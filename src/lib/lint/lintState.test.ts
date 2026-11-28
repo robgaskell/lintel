@@ -12,7 +12,7 @@ import { configSource, currentConfig } from './config';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('@tauri-apps/api/event', () => import('../../test/fakes').then((f) => f.eventModule));
-vi.mock('./lintExtension', () => ({ lintExtension: vi.fn(() => []), relint: vi.fn() }));
+vi.mock('./lintExtension', () => ({ lintExtension: vi.fn(() => []), relint: vi.fn(), openLintCardAtCursor: vi.fn() }));
 vi.mock('./config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./config')>()),
   currentConfig: vi.fn(() => ({ MD004: false })),

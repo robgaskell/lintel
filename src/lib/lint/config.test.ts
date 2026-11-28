@@ -43,7 +43,7 @@ vi.mock('../ipc', async (importOriginal) => ({
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
 vi.mock('../os/recent', () => ({ recordRecent: vi.fn() }));
-vi.mock('./lintExtension', () => ({ relint: vi.fn() }));
+vi.mock('./lintExtension', () => ({ relint: vi.fn(), openLintCardAtCursor: vi.fn() }));
 vi.mock('jsonc-parser', async (importOriginal) => {
   const real = await importOriginal<typeof import('jsonc-parser')>();
   return { ...real, parse: vi.fn(real.parse) };

@@ -62,7 +62,10 @@ const view = EditorView.theme({
   '.cm-lintRange-active': { backgroundColor: 'var(--lint-active)' },
   '.cm-lintPoint-warning:after': { borderBottomColor: 'var(--lint-warning)' },
   '.cm-gutterElement.cm-lintLine': { color: 'var(--lint-warning)', fontWeight: '700' },
-  '.cm-tooltip.cm-tooltip-hover': { borderRadius: '8px', boxShadow: 'var(--lint-card-shadow)' },
+  '.cm-tooltip.cm-tooltip-hover, .cm-tooltip.cm-lintCard-keyboard': {
+    borderRadius: '8px',
+    boxShadow: 'var(--lint-card-shadow)',
+  },
   '.cm-lintCard': {
     width: '340px',
     maxWidth: '80vw',

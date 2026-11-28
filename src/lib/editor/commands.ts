@@ -7,6 +7,7 @@ import {
 } from '@codemirror/state';
 import type { EditorView, KeyBinding } from '@codemirror/view';
 import { openSearchPanel } from '@codemirror/search';
+import { openLintCardAtCursor } from '../lint/lintExtension';
 
 export function toggleBold(view: EditorView): boolean {
   return toggleMarker(view, '**');
@@ -135,6 +136,7 @@ export const formattingKeymap: KeyBinding[] = [
   { key: 'Mod-Shift-t', run: insertTable },
   { key: 'Mod-Shift-c', run: insertCodeBlock },
   { key: 'Mod-Alt-f', run: openFindReplace },
+  { key: 'Alt-Enter', run: openLintCardAtCursor },
 ];
 
 const FENCE = '```';
