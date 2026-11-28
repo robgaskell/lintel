@@ -101,7 +101,10 @@ const view = EditorView.theme({
     color: 'var(--bg)',
     fontWeight: '600',
   },
-  '.cm-lintCard-actions button:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '2px' },
+  '.cm-lintCard-actions button:focus-visible, .cm-lintCard-keyboard:focus-visible': {
+    outline: '2px solid var(--accent)',
+    outlineOffset: '2px',
+  },
 });
 
 // Markdown marks are muted and headings bold, as in the Main artboard; code inside fences

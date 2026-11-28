@@ -109,7 +109,7 @@ export function relint(view: EditorView): void {
 
 /**
  * Lints 400 ms after each edit: a wavy underline under each problem, its line number
- * marked, and a hover card with Fix and Turn off this rule.
+ * marked, and a lint card with Fix and Turn off this rule, on hover or Option+Enter.
  */
 export function lintExtension(
   getConfig: () => object | null,
@@ -128,6 +128,7 @@ export function lintExtension(
     lintedDoc,
     awaitingLint,
     openWhenLinted,
+    cancelWaitOnLeave,
     // The card goes once the text or the problems change. In the lint delay after an edit it can
     // still show the old problems, whose Fix then does nothing (lint.ts refuses them).
     hoverTooltip((view, pos, side) => lintCard(view, pos, side), {
@@ -193,7 +194,8 @@ function lintCard(view: EditorView, pos: number, side: -1 | 1): Tooltip | null {
 }
 
 const setKeyboardCard = StateEffect.define<Tooltip | null>();
-const waitForLint = StateEffect.define<null>();
+// true when Option+Enter starts waiting for a fresh lint, false to stop.
+const waitForLint = StateEffect.define<boolean>();
 
 // The card Option+Enter opens. Like the hover card, it goes when the text, the cursor or the
 // problems change.
@@ -225,7 +227,7 @@ const lintedDoc = StateField.define<Text | null>({
 const awaitingLint = StateField.define<boolean>({
   create: () => false,
   update(waiting, tr) {
-    if (tr.effects.some((e) => e.is(waitForLint))) return true;
+    for (const effect of tr.effects) if (effect.is(waitForLint)) return effect.value;
     if (!waiting || tr.docChanged || tr.selection) return false;
     return !tr.effects.some((e) => e.is(setDiagnosticsEffect));
   },
@@ -237,6 +239,25 @@ const openWhenLinted = EditorView.updateListener.of((update) => {
   // A view cannot dispatch inside the update that brought the result.
   queueMicrotask(() => openCard(update.view, false));
 });
+
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
+
+// Escape, any other key but a modifier, or focus leaving the text stops a pending card, so it
+// never opens once the user has moved on.
+const cancelWaitOnLeave = EditorView.domEventHandlers({
+  keydown: (event, view) => {
+    if (!MODIFIER_KEYS.has(event.key)) cancelWait(view);
+    return false;
+  },
+  blur: (_event, view) => {
+    cancelWait(view);
+    return false;
+  },
+});
+
+function cancelWait(view: EditorView): void {
+  if (view.state.field(awaitingLint, false)) view.dispatch({ effects: waitForLint.of(false) });
+}
 
 /**
  * Option+Enter: opens the lint card for the issues at the cursor, focused on the first Fix,
@@ -254,7 +275,7 @@ function openCard(view: EditorView, mayLint: boolean): void {
   if (!linted?.eq(view.state.doc)) {
     // Problems from older text would offer a Fix that does nothing, so lint now and open then.
     if (mayLint) {
-      view.dispatch({ effects: waitForLint.of(null) });
+      view.dispatch({ effects: waitForLint.of(true) });
       forceLinting(view);
     }
     return;
@@ -270,6 +291,8 @@ function openCard(view: EditorView, mayLint: boolean): void {
   // The card is placed on the next measure, so focusing must not scroll.
   (card.dom.querySelector<HTMLElement>('.cm-lintCard-fix') ?? card.dom).focus({ preventScroll: true });
 }
+
+let messageIds = 0;
 
 function keyboardCardView(view: EditorView, tooltip: Tooltip, issues: LintIssue[]): TooltipView {
   const isOpen = () => view.state.field(keyboardCard, false) === tooltip;
@@ -299,6 +322,8 @@ function keyboardCardView(view: EditorView, tooltip: Tooltip, issues: LintIssue[
   card.tabIndex = -1;
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', 'Lint issues at the cursor');
+  const messages = [...card.querySelectorAll<HTMLElement>('.cm-lintCard-message')];
+  card.setAttribute('aria-describedby', messages.map((m) => (m.id = `cm-lintCard-message-${++messageIds}`)).join(' '));
   // Keys pressed in the card never reach CodeMirror's keymaps, which listen on the text only.
   card.addEventListener('keydown', (event) => onCardKey(event, card, closeToEditor));
   let hasFocus = false;
@@ -381,7 +406,7 @@ export function cardActions(view: EditorView): CardActions {
 }
 
 /**
- * The hover card: for each issue, its rule, message, where the rule came from, Fix (when
+ * The lint card: for each issue, its rule, message, where the rule came from, Fix (when
  * fixable) and Turn off this rule. Turn off writes to Settings, so it is left out while a
  * config file sets the rules (`source`, Ruling 287).
  */

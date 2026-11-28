@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { history } from '@codemirror/commands';
-import { forEachDiagnostic, setDiagnostics, setDiagnosticsEffect, type Diagnostic } from '@codemirror/lint';
+import {
+  forceLinting,
+  forEachDiagnostic,
+  setDiagnostics,
+  setDiagnosticsEffect,
+  type Diagnostic,
+} from '@codemirror/lint';
 import { EditorState, StateEffect, type Extension, type RangeSet } from '@codemirror/state';
 import {
   EditorView,
@@ -8,6 +14,7 @@ import {
   gutterLineClass,
   hasHoverTooltips,
   keymap,
+  showTooltip,
   type GutterMarker,
 } from '@codemirror/view';
 import { disableRule } from './ruleSettings';
@@ -27,6 +34,11 @@ import { editorExtensions, lockCompartment, lockExtension } from '../editor/setu
 
 vi.mock('./ruleSettings', () => ({ disableRule: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
+// Spies on forceLinting while keeping what it does.
+vi.mock('@codemirror/lint', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@codemirror/lint')>();
+  return { ...real, forceLinting: vi.fn(real.forceLinting) };
+});
 
 const TEXT = '# T\n\n- a\n* b\n';
 const CONFIG = { default: true };
@@ -741,6 +753,126 @@ describe('keyboard card edge cases (Ruling 24)', () => {
     } finally {
       errors.mockRestore();
     }
+  });
+
+  describe('while waiting for a fresh lint (Ruling 25)', () => {
+    // An edit above the issue makes the shown problems stale; the cursor maps to 11, on "* b".
+    // The forced lint lands in microtasks, so a test acts before its next await.
+    async function staleEditor(): Promise<{ v: EditorView; results: () => number }> {
+      const v = await keyboardEditor(ONE, 10);
+      let count = 0;
+      v.dispatch({
+        effects: StateEffect.appendConfig.of(
+          EditorView.updateListener.of((u) => {
+            if (u.transactions.some((tr) => tr.effects.some((e) => e.is(setDiagnosticsEffect)))) count++;
+          }),
+        ),
+      });
+      v.dispatch({ changes: { from: 3, insert: 'x' } });
+      expect(v.state.selection.main.head).toBe(11);
+      vi.mocked(forceLinting).mockClear();
+      return { v, results: () => count };
+    }
+
+    function startWaiting(v: EditorView): void {
+      press(v.contentDOM, ALT_ENTER);
+      expect(card()).toBeNull();
+    }
+
+    async function afterLint(results: () => number): Promise<void> {
+      await vi.waitFor(() => expect(results()).toBeGreaterThan(0), { timeout: 2000 });
+      await settle();
+    }
+
+    it('asks the linter to lint now rather than wait out its delay', async () => {
+      const { v, results } = await staleEditor();
+      startWaiting(v);
+
+      expect(forceLinting).toHaveBeenCalledWith(v);
+      await afterLint(results);
+      expect(card()).not.toBeNull();
+    });
+
+    it('Escape cancels the open', async () => {
+      const { v, results } = await staleEditor();
+      startWaiting(v);
+
+      press(v.contentDOM, { key: 'Escape', keyCode: 27 });
+
+      await afterLint(results);
+      expect(card()).toBeNull();
+      expect(document.activeElement).toBe(v.contentDOM);
+    });
+
+    it('focus leaving the editor cancels the open, so the card never takes focus back', async () => {
+      const { v, results } = await staleEditor();
+      const outside = document.body.appendChild(document.createElement('button'));
+      try {
+        startWaiting(v);
+        outside.focus();
+
+        await afterLint(results);
+        expect(card()).toBeNull();
+        expect(document.activeElement).toBe(outside);
+      } finally {
+        outside.remove();
+      }
+    });
+
+    it('any other key cancels the open; a modifier key alone does not', async () => {
+      const first = await staleEditor();
+      startWaiting(first.v);
+      press(first.v.contentDOM, { key: 'F2', keyCode: 113 });
+      await afterLint(first.results);
+      expect(card()).toBeNull();
+      first.v.destroy();
+      view = null;
+
+      const second = await staleEditor();
+      startWaiting(second.v);
+      for (const key of ['Shift', 'Control', 'Alt', 'Meta']) press(second.v.contentDOM, { key });
+      await afterLint(second.results);
+      expect(card()).not.toBeNull();
+    });
+
+    it('a cursor move alone cancels the open', async () => {
+      const { v, results } = await staleEditor();
+      startWaiting(v);
+
+      // Still on the issue, so only the cancelled wait keeps the card shut.
+      v.dispatch({ selection: { anchor: 12 } });
+
+      await afterLint(results);
+      expect(issuesAt(v.state, 12, -1)).not.toBeNull();
+      expect(card()).toBeNull();
+    });
+  });
+
+  it('is anchored at the cursor, not at the start of the issue', async () => {
+    const v = await keyboardEditor(ONE, 11);
+
+    press(v.contentDOM, ALT_ENTER);
+
+    const tooltips = v.state.facet(showTooltip).filter((t) => t !== null);
+    expect(tooltips.map((t) => t!.pos)).toEqual([11]);
+  });
+
+  it('is described by the message of each issue it shows', async () => {
+    const v = await keyboardEditor(TEXT, 9);
+
+    press(v.contentDOM, ALT_ENTER);
+
+    const ids = card()!.getAttribute('aria-describedby')!.split(' ');
+    const messages = [...card()!.querySelectorAll('.cm-lintCard-message')];
+    expect(messages).toHaveLength(2);
+    expect(ids.map((id) => document.getElementById(id))).toEqual(messages);
+    v.destroy();
+    view = null;
+
+    // Ids stay unique across cards.
+    const w = await keyboardEditor(TEXT, 9);
+    press(w.contentDOM, ALT_ENTER);
+    expect(card()!.getAttribute('aria-describedby')!.split(' ')).not.toEqual(ids);
   });
 
   it('survives the editor being destroyed while the card has focus, as when the browser blurs on removal', async () => {
