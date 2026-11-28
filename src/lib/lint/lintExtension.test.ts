@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { history } from '@codemirror/commands';
-import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
-import { EditorState, type Extension, type RangeSet } from '@codemirror/state';
+import { forEachDiagnostic, setDiagnostics, setDiagnosticsEffect, type Diagnostic } from '@codemirror/lint';
+import { EditorState, StateEffect, type Extension, type RangeSet } from '@codemirror/state';
 import {
   EditorView,
   activateHover,
@@ -305,6 +305,8 @@ describe('keyboard card (Option+Enter, Ruling 21)', () => {
   }
 
   const card = () => document.querySelector<HTMLElement>('.cm-lintCard-keyboard');
+  // Lets queued microtasks run, as the card defers some work until an update is over.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const buttons = () => [...card()!.querySelectorAll('button')];
 
   it('opens the card for the issues at the cursor, with focus on the first Fix, and takes the key', async () => {
@@ -471,7 +473,7 @@ describe('keyboard card (Option+Enter, Ruling 21)', () => {
     expect(v.state.doc.toString()).toBe(ONE);
   });
 
-  it('closes on any edit, on a cursor move and on new lint results', async () => {
+  it('closes on any edit, on a cursor move and on new lint results, with focus back in the editor', async () => {
     const v = await keyboardEditor(ONE, 10);
     const closers: [string, () => void][] = [
       ['edit', () => v.dispatch({ changes: { from: 0, insert: 'x' } })],
@@ -484,9 +486,13 @@ describe('keyboard card (Option+Enter, Ruling 21)', () => {
       openLintCardAtCursor(v);
       expect(card(), name).not.toBeNull();
 
+      expect(document.activeElement, name).toBe(card()!.querySelector('.cm-lintCard-fix'));
+
       close();
 
       expect(card(), name).toBeNull();
+      await settle();
+      expect(document.activeElement, name).toBe(v.contentDOM);
     }
   });
 
@@ -541,6 +547,227 @@ describe('keyboard card (Option+Enter, Ruling 21)', () => {
 
     expect(hasHoverTooltips(v.state)).toBe(false);
     expect(document.querySelectorAll('.cm-lintCard')).toHaveLength(1);
+  });
+});
+
+describe('keyboard card edge cases (Ruling 24)', () => {
+  const ONE = '# T\n\n- a\n\n* b\n';
+  const ALT_ENTER = { key: 'Enter', keyCode: 13, altKey: true };
+  const ENTER = { key: 'Enter', keyCode: 13 };
+
+  async function keyboardEditor(doc: string, cursor: number, base: Extension = []): Promise<EditorView> {
+    const v = editor(doc, [base, keymap.of(formattingKeymap), lintExtension(() => CONFIG, () => {})]);
+    await lintNow(v);
+    v.dispatch({ selection: { anchor: cursor } });
+    v.focus();
+    return v;
+  }
+
+  function press(target: EventTarget, init: KeyboardEventInit): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  const card = () => document.querySelector<HTMLElement>('.cm-lintCard-keyboard');
+  const fixButton = () => card()!.querySelector<HTMLElement>('.cm-lintCard-fix')!;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const diagnosticCount = (v: EditorView) => {
+    let n = 0;
+    forEachDiagnostic(v.state, () => n++);
+    return n;
+  };
+
+  it('within the lint delay after an edit, lints now and opens on the fresh result, so Fix applies', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    // An edit above the issue: the shown problems are now from older text.
+    v.dispatch({ changes: { from: 3, insert: 'x' }, selection: { anchor: 11 } });
+
+    expect(press(v.contentDOM, ALT_ENTER).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(card()).not.toBeNull(), { timeout: 2000 });
+
+    expect(document.activeElement).toBe(fixButton());
+    press(document.activeElement!, ENTER);
+    expect(v.state.doc.toString()).toBe('# Tx\n\n- a\n\n- b\n');
+  });
+
+  it('within the lint delay, opens nothing when the fresh result has no issue at the cursor', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    v.dispatch({ changes: { from: 10, to: 11, insert: '-' }, selection: { anchor: 10 } });
+    expect(diagnosticCount(v)).toBe(1);
+
+    press(v.contentDOM, ALT_ENTER);
+    expect(card()).toBeNull();
+    await vi.waitFor(() => expect(diagnosticCount(v)).toBe(0), { timeout: 2000 });
+    await settle();
+
+    expect(card()).toBeNull();
+    expect(v.state.doc.toString()).toBe('# T\n\n- a\n\n- b\n');
+  });
+
+  it('after a settings change, waits for the new lint before opening', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    relint(v);
+
+    press(v.contentDOM, ALT_ENTER);
+    expect(card()).toBeNull();
+
+    await vi.waitFor(() => expect(card()).not.toBeNull(), { timeout: 2000 });
+  });
+
+  it('an edit while waiting for the lint cancels the card', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    v.dispatch({ changes: { from: 3, insert: 'x' }, selection: { anchor: 11 } });
+    press(v.contentDOM, ALT_ENTER);
+    let results = 0;
+    v.dispatch({
+      effects: StateEffect.appendConfig.of(
+        EditorView.updateListener.of((u) => {
+          if (u.transactions.some((tr) => tr.effects.some((e) => e.is(setDiagnosticsEffect)))) results++;
+        }),
+      ),
+    });
+
+    // The cursor stays on the issue, so only the cancelled wait keeps the card shut.
+    v.dispatch({ changes: { from: 0, insert: 'y' }, selection: { anchor: 12 } });
+    await vi.waitFor(() => expect(results).toBeGreaterThan(0), { timeout: 2000 });
+    await settle();
+
+    expect(issuesAt(v.state, 12, 1)).not.toBeNull();
+    expect(card()).toBeNull();
+  });
+
+  it('inside the card, Enter with a modifier, held or repeated, and Space, are taken and apply nothing', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+    const keys: [string, KeyboardEventInit][] = [
+      ['Option+Enter', ALT_ENTER],
+      ['held Option+Enter', { ...ALT_ENTER, repeat: true }],
+      ['held Enter', { ...ENTER, repeat: true }],
+      ['Shift+Enter', { ...ENTER, shiftKey: true }],
+      ['Ctrl+Enter', { ...ENTER, ctrlKey: true }],
+      ['Cmd+Enter', { ...ENTER, metaKey: true }],
+      ['Space', { key: ' ', keyCode: 32 }],
+    ];
+    for (const [name, init] of keys) {
+      expect(press(fixButton(), init).defaultPrevented, name).toBe(true);
+      expect(v.state.doc.toString(), name).toBe(ONE);
+      expect(document.activeElement, name).toBe(fixButton());
+    }
+  });
+
+  it('leaves Ctrl+Tab and other modified keys to the app', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+    const fix = fixButton();
+
+    expect(press(fix, { key: 'Tab', keyCode: 9, ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(fix);
+    expect(press(fix, { key: 'Escape', keyCode: 27, metaKey: true }).defaultPrevented).toBe(false);
+    expect(card()).not.toBeNull();
+  });
+
+  it('scrolls the cursor into view as it opens, and is a labelled dialog', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    const scrolled: boolean[] = [];
+    v.dispatch({
+      effects: StateEffect.appendConfig.of(
+        EditorView.updateListener.of((u) => u.transactions.forEach((tr) => scrolled.push(tr.scrollIntoView))),
+      ),
+    });
+    scrolled.length = 0;
+
+    press(v.contentDOM, ALT_ENTER);
+
+    expect(scrolled).toEqual([true]);
+    expect(card()!.getAttribute('role')).toBe('dialog');
+    expect(card()!.getAttribute('aria-label')).toBe('Lint issues at the cursor');
+  });
+
+  it('closes when focus leaves the editor for somewhere else while the card is open', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    const outside = document.body.appendChild(document.createElement('button'));
+    try {
+      press(v.contentDOM, ALT_ENTER);
+      v.focus();
+      expect(card()).not.toBeNull();
+
+      outside.focus();
+
+      expect(card()).toBeNull();
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('stays open, with focus, through a transaction that changes nothing it depends on', async () => {
+    const v = await keyboardEditor(ONE, 10, editorExtensions(() => {}));
+    press(v.contentDOM, ALT_ENTER);
+    const fix = fixButton();
+
+    v.dispatch({ effects: lockCompartment.reconfigure(lockExtension(true)) });
+    v.dispatch({});
+
+    expect(card()).not.toBeNull();
+    expect(fixButton()).toBe(fix);
+    expect(document.activeElement).toBe(fix);
+  });
+
+  it('a card that is gone cannot close the card that replaced it', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+    const old = card()!;
+    v.focus();
+    v.dispatch({ selection: { anchor: 11 } });
+    press(v.contentDOM, ALT_ENTER);
+    expect(card()).not.toBe(old);
+
+    press(old, { key: 'Escape', keyCode: 27 });
+
+    expect(card()).not.toBeNull();
+  });
+
+  it('can be added to an editor that already exists, as the app adds linting per document', async () => {
+    const v = editor(ONE, keymap.of(formattingKeymap));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      v.dispatch({ effects: StateEffect.appendConfig.of(lintExtension(() => CONFIG, () => {})) });
+      await lintNow(v);
+      v.dispatch({ selection: { anchor: 10 } });
+      press(v.contentDOM, ALT_ENTER);
+
+      expect(errors).not.toHaveBeenCalled();
+      expect(card()).not.toBeNull();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('survives the editor being destroyed while the card has focus, as when the browser blurs on removal', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+    const fix = fixButton();
+    const dom = card()!;
+    // Chrome fires focusout when it removes the focused element; jsdom does not.
+    dom.remove = function () {
+      Element.prototype.remove.call(this);
+      fix.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    // Chrome's crash comes from a dispatch inside destroy(), which jsdom survives.
+    const dispatch = vi.spyOn(v, 'dispatch');
+    try {
+      v.destroy();
+      view = null;
+      await settle();
+
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+      hasFocus.mockRestore();
+    }
   });
 });
 
