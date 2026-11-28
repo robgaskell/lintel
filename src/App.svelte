@@ -11,11 +11,20 @@
   } from './lib/docs/reload';
   import { countWords, saveStateOf } from './lib/docs/stats';
   import { docs, setWatchFailureReporter } from './lib/docs/store.svelte';
-  import { followEditorFont, setActiveDocSource, setEditorsLocked, viewFor } from './lib/editor/views';
+  import {
+    followEditorFont,
+    goTo,
+    setActiveDocSource,
+    setEditorsLocked,
+    setPendingGoTo,
+    viewFor,
+  } from './lib/editor/views';
   import { dropStalePrintRoot } from './lib/export/print';
   import { outline } from './lib/layout/outline.svelte';
   import WindowOutline from './lib/layout/WindowOutline.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
+  import type { LintIssue } from './lib/lint/lint';
+  import { relint } from './lib/lint/lintExtension';
   import { followLintSettings, lintIssues } from './lib/lint/lintState.svelte';
   import { Workspace } from './lib/layout/workspace';
   import {
@@ -45,6 +54,7 @@
   import { loadSettings, settings } from './lib/settings/settings.svelte';
   import { followTheme } from './lib/theme/theme';
   import EmptyState from './lib/ui/EmptyState.svelte';
+  import LintList from './lib/ui/LintList.svelte';
   import StatusBar from './lib/ui/StatusBar.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
 
@@ -73,6 +83,51 @@
     // result from before the latest typing be redone now (Ruling 281).
     const config = currentConfig(active);
     void import('./lib/lint/lint').then(({ fixAll }) => fixAll(view, list, config));
+  }
+
+  // Spec item 9a. Shown only while the active doc has lint results (Ruling 23).
+  let lintListOpen = $state(false);
+  $effect(() => {
+    if (issues === null) untrack(closeLintList);
+  });
+
+  function toggleLintList() {
+    if (lintListOpen) closeLintList();
+    else lintListOpen = true;
+  }
+
+  function closeLintList() {
+    if (!lintListOpen) return;
+    lintListOpen = false;
+    if (!active) return;
+    // In Read the editor is inert, so the preview takes the keyboard.
+    if (active.mode === 'read') host.querySelector<HTMLElement>(`[data-doc-pane="${active.id}"] .preview`)?.focus();
+    else viewFor(active.id)?.focus();
+  }
+
+  function fixIssue(issue: LintIssue) {
+    const view = activeId === null ? null : viewFor(activeId);
+    // Loaded already, as for Fix all; a static import would put markdownlint in the startup bundle.
+    if (view) void import('./lib/lint/lint').then(({ fixOne }) => fixOne(view, issue));
+  }
+
+  function goToIssue(issue: LintIssue) {
+    const doc = active;
+    const view = doc ? viewFor(doc.id) : null;
+    if (!doc || !view) return;
+    // Results trail the text by the lint delay; the next one replaces this row.
+    if (issue.from > view.state.doc.length) {
+      relint(view);
+      return;
+    }
+    lintListOpen = false;
+    if (doc.mode !== 'read') {
+      goTo(view, issue.from);
+      return;
+    }
+    // The pane goes there after its own scroll for the switch (Ruling 23).
+    setPendingGoTo(doc.id, issue.from);
+    handlers?.setMode('split');
   }
 
   // Counted at once on a tab switch, then debounced like the preview (Ruling 109).
@@ -302,6 +357,9 @@
     <!-- One column left of every group, full height (spec item 7). -->
     <WindowOutline docId={activeId} />
     <main class="dock" bind:this={host}></main>
+    {#if lintListOpen && issues}
+      <LintList {issues} onFix={fixIssue} onFixAll={fixAllActive} onGoTo={goToIssue} onClose={closeLintList} />
+    {/if}
     {#if docs.size === 0 && handlers}
       <EmptyState
         {recent}
@@ -320,6 +378,8 @@
       lintCount={issues?.length ?? null}
       lintFixable={issues?.some((i) => i.fixable) ?? false}
       onFixAll={fixAllActive}
+      onLintList={toggleLintList}
+      {lintListOpen}
       {lintConfigStatus}
       {notice}
       {noticeDetails}

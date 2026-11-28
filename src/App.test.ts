@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { fireEvent, render } from '@testing-library/svelte';
+import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
-import { createDoc, docs, setWatchFailureReporter } from './lib/docs/store.svelte';
+import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
 import { registerView, setEditorsLocked } from './lib/editor/views';
 import { dropStalePrintRoot } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
-import { fixAll, type LintIssue } from './lib/lint/lint';
+import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
+import { relint } from './lib/lint/lintExtension';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
@@ -157,8 +158,8 @@ vi.mock('./lib/ipc', async (importOriginal) => ({
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
 }));
-// Fix all reaches markdownlint only through this module; the lint source is stubbed (Ruling 275).
-vi.mock('./lib/lint/lint', () => ({ fixAll: vi.fn() }));
+// Fix and Fix all reach markdownlint only through this module; the lint source is stubbed (Rulings 23, 275).
+vi.mock('./lib/lint/lint', () => ({ fixAll: vi.fn(), fixOne: vi.fn() }));
 vi.mock('./lib/export/print', () => ({ printDoc: vi.fn(), dropStalePrintRoot: vi.fn() }));
 vi.mock('./lib/lint/lintExtension', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/lint/lintExtension')>()),
@@ -1032,5 +1033,176 @@ describe('App print root', () => {
     docs.delete(b.id);
     setActive(null);
     expect(dropStalePrintRoot).toHaveBeenLastCalledWith(undefined);
+  });
+});
+
+describe('App lint list (spec item 9a, Ruling 23)', () => {
+  // markdownlint reports by rule, then line: lines 5, 9, 3, 8, 9. Only MD001 has no fix.
+  const TEXT = '# Title\n\nTrailing \n\n### Skipped\n\n- one\n- two\n* three\n';
+  const real = () => vi.importActual<typeof import('./lib/lint/lint')>('./lib/lint/lint');
+  const setIssues = (id: string, issues: LintIssue[] | null) => {
+    (lintIssues as Map<string, LintIssue[] | null>).set(id, issues);
+    flushSync();
+  };
+  const panel = () => document.querySelector<HTMLElement>('#lint-list');
+  const row = (rule: string) => within(panel()!).getByRole('button', { name: new RegExp(rule) });
+
+  describe('with a stand-in editor', () => {
+    async function app() {
+      const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode: 'edit' });
+      const view = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[1];
+      onTestFinished(registerView(a.id, view));
+      fake.active = a.id;
+      const rendered = render(App);
+      const issues = (await real()).lintText(TEXT, { default: true });
+      setIssues(a.id, issues);
+      const toggle = rendered.getByRole('button', { name: '5 lint warnings' });
+      return { ...rendered, a, view, issues, toggle };
+    }
+
+    it('opens from the status text, focused on the first row, and closes from it again', async () => {
+      const { toggle, view } = await app();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+      await fireEvent.click(toggle);
+      expect(panel()?.textContent).toContain('5 warnings, 4 fixable');
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(document.activeElement).toBe(row('MD009'));
+
+      // As a browser sends a click: the press first, which must not count as outside.
+      await fireEvent.pointerDown(toggle);
+      await fireEvent.click(toggle);
+      expect(panel()).toBeNull();
+      expect(view.focus).toHaveBeenCalledOnce();
+    });
+
+    it('closes on Escape or a press outside, and focuses the editor again', async () => {
+      const { toggle, view, container } = await app();
+      await fireEvent.click(toggle);
+      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(panel()).toBeNull();
+      expect(view.focus).toHaveBeenCalledOnce();
+
+      await fireEvent.click(toggle);
+      await fireEvent.pointerDown(container.querySelector('main.dock')!);
+      expect(panel()).toBeNull();
+      expect(view.focus).toHaveBeenCalledTimes(2);
+    });
+
+    it("applies Fix all through App's fixAllActive, in markdownlint's order", async () => {
+      const { toggle, view, issues } = await app();
+      await fireEvent.click(toggle);
+
+      await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix all' }));
+
+      await vi.waitFor(() => expect(fixAll).toHaveBeenCalledWith(view, issues, { default: true }));
+      expect(vi.mocked(fixAll).mock.lastCall![1].map((issue) => issue.line)).toEqual([5, 9, 3, 8, 9]);
+    });
+
+    it("follows the active doc's results while open, and closes when they go", async () => {
+      const { toggle, a, issues } = await app();
+      await fireEvent.click(toggle);
+
+      setIssues(a.id, issues.slice(0, 2));
+      expect(panel()?.textContent).toContain('2 warnings, 1 fixable');
+
+      setIssues(a.id, []);
+      expect(panel()?.textContent).toContain('No lint warnings');
+
+      setIssues(a.id, null);
+      expect(panel()).toBeNull();
+
+      // Closed, not hidden: results coming back leave it shut.
+      setIssues(a.id, issues);
+      expect(panel()).toBeNull();
+    });
+  });
+
+  describe('beside real tab groups', () => {
+    beforeEach(() => {
+      fake.realWorkspace = true;
+    });
+
+    async function app(mode: ViewMode) {
+      const rendered = render(App);
+      await vi.waitFor(() => expect(rendered.container.querySelector('[role="toolbar"][aria-label="Window"]')).not.toBeNull());
+      const ws = fake.workspace as Workspace;
+      const a = createDoc({ path: '/notes/a.md', raw: TEXT, hash: 'h', mode });
+      ws.openDoc(a);
+      await vi.waitFor(() => expect(document.querySelector(`[data-doc-pane="${a.id}"] .cm-editor`)).not.toBeNull());
+      const view = EditorView.findFromDOM(document.querySelector(`[data-doc-pane="${a.id}"] .cm-editor`) as HTMLElement)!;
+      const issues = (await real()).lintText(TEXT, { default: true });
+      setIssues(a.id, issues);
+      await fireEvent.click(rendered.getByRole('button', { name: '5 lint warnings' }));
+      return { ...rendered, a, view, issues };
+    }
+
+    // scrollIntoView's target is not public; its range says where the editor is sent.
+    const scrollTargets = (dispatch: { mock: { calls: unknown[][] } }) =>
+      dispatch.mock.calls.flatMap(([spec]) =>
+        [(spec as { effects?: unknown }).effects]
+          .flat()
+          .map((effect) => (effect as { value?: { range?: { head: number } } } | undefined)?.value?.range?.head)
+          .filter((head) => head !== undefined),
+      );
+
+    it("applies a row's Fix to the active doc", async () => {
+      vi.mocked(fixOne).mockImplementation((await real()).fixOne);
+      const { a, view } = await app('edit');
+
+      await fireEvent.click(within(row('MD009').closest('li')!).getByRole('button', { name: 'Fix' }));
+
+      await vi.waitFor(() => expect(a.text).toBe(TEXT.replace('Trailing ', 'Trailing')));
+      expect(fixOne).toHaveBeenCalledWith(view, expect.objectContaining({ rule: 'MD009', line: 3 }));
+    });
+
+    it('moves the cursor to a clicked row, scrolls it into view, closes and focuses the editor', async () => {
+      const { view, issues } = await app('edit');
+      const dispatch = vi.spyOn(view, 'dispatch');
+      const md004 = issues.find((issue) => issue.rule === 'MD004')!;
+
+      await fireEvent.click(row('MD004'));
+
+      expect(view.state.selection.main.head).toBe(md004.from);
+      expect(scrollTargets(dispatch).at(-1)).toBe(md004.from);
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(view.contentDOM);
+    });
+
+    it("in Read, switches to Split first and jumps after the switch's own scroll", async () => {
+      const { a, view, issues } = await app('read');
+      const dispatch = vi.spyOn(view, 'dispatch');
+      const md004 = issues.find((issue) => issue.rule === 'MD004')!;
+
+      await fireEvent.keyDown(row('MD004'), { key: 'Enter' });
+      expect(panel()).toBeNull();
+
+      await vi.waitFor(() => expect(a.mode).toBe('split'));
+      await vi.waitFor(() => expect(document.activeElement).toBe(view.contentDOM));
+      // The switch scrolls to the line being read (1) first; the jump comes after.
+      expect(scrollTargets(dispatch)).toEqual([0, md004.from]);
+      expect(view.state.selection.main.head).toBe(md004.from);
+    });
+
+    it('ignores a row that is out of range for the text, and lints again', async () => {
+      const { view } = await app('edit');
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '# T\n' } });
+
+      expect(() => row('MD004').click()).not.toThrow();
+      flushSync();
+
+      expect(view.state.selection.main.head).toBe(0);
+      expect(panel()).not.toBeNull();
+      expect(relint).toHaveBeenCalledWith(view);
+    });
+
+    it('focuses the editor again when closed', async () => {
+      const { view } = await app('edit');
+      expect(panel()!.contains(document.activeElement)).toBe(true);
+
+      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+      expect(document.activeElement).toBe(view.contentDOM);
+    });
   });
 });

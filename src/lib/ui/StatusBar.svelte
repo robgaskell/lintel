@@ -9,6 +9,8 @@
     lintCount,
     lintFixable,
     onFixAll,
+    onLintList,
+    lintListOpen = false,
     lintConfigStatus = null,
     notice,
     noticeDetails = null,
@@ -23,6 +25,8 @@
     lintCount: number | null;
     lintFixable: boolean;
     onFixAll?: () => void;
+    onLintList?: () => void; // opens or closes the lint list
+    lintListOpen?: boolean;
     lintConfigStatus?: { text: string; details: string | null } | null; // details shown on hover
     notice: string | null;
     noticeDetails?: string | null; // shown on hover
@@ -52,7 +56,18 @@
       {/if}
     </span>
     {#if lintCount !== null}
-      <span class="lint">{plural(lintCount, 'lint warning', 'lint warnings')}</span>
+      {#if onLintList}
+        <!-- LintList's outside-press check skips whatever controls it, so this click can close it. -->
+        <button
+          type="button"
+          class="link lint"
+          aria-expanded={lintListOpen}
+          aria-controls={lintListOpen ? 'lint-list' : undefined}
+          onclick={onLintList}>{plural(lintCount, 'lint warning', 'lint warnings')}</button
+        >
+      {:else}
+        <span class="lint">{plural(lintCount, 'lint warning', 'lint warnings')}</span>
+      {/if}
       {#if lintFixable && onFixAll}
         <button type="button" class="link" onclick={onFixAll}>Fix all</button>
       {/if}
@@ -108,7 +123,9 @@
     gap: 4px;
   }
 
-  .lint {
+  /* .link.lint outranks .link's accent colour. */
+  .lint,
+  .link.lint {
     color: var(--lint-warning);
     font-weight: 600;
   }

@@ -10,6 +10,8 @@ type Props = {
   lintCount: number | null;
   lintFixable: boolean;
   onFixAll?: () => void;
+  onLintList?: () => void;
+  lintListOpen?: boolean;
   lintConfigStatus?: { text: string; details: string | null } | null;
   notice: string | null;
   update: 'none' | 'ready';
@@ -74,6 +76,27 @@ describe('StatusBar', () => {
 
     const { text } = bar({ lintCount: null });
     expect(text()).not.toMatch(/lint/i);
+  });
+
+  it('makes the lint count a button that opens the lint list, only when lint results exist (Ruling 23)', async () => {
+    const onLintList = vi.fn();
+    const { getByRole, rerender } = bar({ lintCount: 2, onLintList });
+    const button = getByRole('button', { name: '2 lint warnings' });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(button.hasAttribute('aria-controls')).toBe(false);
+
+    await fireEvent.click(button);
+    expect(onLintList).toHaveBeenCalledOnce();
+
+    await rerender({ lintListOpen: true });
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(button.getAttribute('aria-controls')).toBe('lint-list');
+
+    await rerender({ lintCount: 0 });
+    expect(getByRole('button', { name: '0 lint warnings' })).toBeTruthy();
+
+    const off = bar({ lintCount: null, onLintList });
+    expect(off.container.querySelector('button')).toBeNull();
   });
 
   it('offers Fix all only when lint is fixable and a handler is given', async () => {

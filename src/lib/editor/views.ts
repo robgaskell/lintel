@@ -1,4 +1,4 @@
-import type { EditorView } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 import { fontCompartment, fontTheme, lockCompartment, lockExtension, setNewEditorsLocked } from './setup';
 import { onSettingsChanged, settings, type Settings } from '../settings/settings.svelte';
 
@@ -35,6 +35,27 @@ export function activeDocId(): string | null {
 export function activeView(): EditorView | null {
   const id = activeDocId();
   return id ? viewFor(id) : null;
+}
+
+/** Puts the cursor at `pos`, scrolls it into view and focuses the editor. */
+export function goTo(view: EditorView, pos: number): void {
+  view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+  view.focus();
+}
+
+// Where to put the cursor once a doc leaves Read; its pane applies it after its own scroll.
+const pendingGoTos = new Map<string, number>();
+
+/** Makes `docId`'s pane go to `pos` on its next switch out of Read (Ruling 23). */
+export function setPendingGoTo(docId: string, pos: number): void {
+  pendingGoTos.set(docId, pos);
+}
+
+/** The position set for `docId`, once. */
+export function takePendingGoTo(docId: string): number | undefined {
+  const pos = pendingGoTos.get(docId);
+  pendingGoTos.delete(docId);
+  return pos;
 }
 
 /**

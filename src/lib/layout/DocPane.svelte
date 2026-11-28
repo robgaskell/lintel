@@ -13,7 +13,7 @@
   import { setTopLine, takeStartCursor, takeStartTopLine, trackCursor } from '../docs/cursor.svelte';
   import { keepMine, loadDisk } from '../docs/reload';
   import { attachEditorContextMenu } from '../editor/contextMenu';
-  import { registerView } from '../editor/views';
+  import { goTo, registerView, takePendingGoTo } from '../editor/views';
   import { attachLint } from '../lint/lintState.svelte';
   import { settings } from '../settings/settings.svelte';
   import { largeFileNotices } from '../os/open';
@@ -220,6 +220,12 @@
       // The editor stays mounted while hidden (Ruling 77), but its layout is stale.
       view.requestMeasure();
       scrollEditorTo(topLine);
+      // After that scroll, which would replace this one's (Ruling 23).
+      const pending = takePendingGoTo(doc.id);
+      if (pending !== undefined) {
+        goTo(view, Math.min(pending, view.state.doc.length));
+        topLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+      }
     }
     void tick().then(() => {
       if (mode !== 'edit') preview?.scrollToLine(topLine);
