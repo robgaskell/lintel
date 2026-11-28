@@ -17,6 +17,8 @@
   const width = $derived(shownOutlineWidth(outline.width, windowWidth));
   let column = $state<HTMLElement>();
   let dragging = $state(false);
+  // A press that moves less than this is a click, so a double-click can reset the width.
+  const DRAG_THRESHOLD_PX = 3;
 
   // A click keeps focus where it was, as in the window toolbar. When focus was in the
   // column (a keyboard press), it moves to the button that replaces the one pressed.
@@ -49,8 +51,14 @@
       // What the drag shows is what is saved, so a narrow window caps it too.
       const move = (e: PointerEvent) => {
         // No button held: the pointerup went to another window.
-        if (e.buttons === 0) end();
-        else setOutlineWidth(shownOutlineWidth(startWidth + e.clientX - startX, windowWidth));
+        if (e.buttons === 0) return end();
+        const dx = e.clientX - startX;
+        if (!dragging && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
+        // Only now: the class turns off pointer events, so a click or double-click with no
+        // drag must still land on the edge.
+        page.body.classList.add('outline-resizing');
+        dragging = true;
+        setOutlineWidth(shownOutlineWidth(startWidth + dx, windowWidth));
       };
       const end = () => {
         page.removeEventListener('pointermove', move);
@@ -68,8 +76,6 @@
       page.addEventListener('pointercancel', end);
       page.addEventListener('contextmenu', end);
       win.addEventListener('blur', end);
-      page.body.classList.add('outline-resizing');
-      dragging = true;
     }
 
     edge.addEventListener('pointerdown', start);
@@ -85,11 +91,15 @@
 <svelte:window bind:innerWidth={windowWidth} />
 
 {#if outline.visible && source}
+  <!-- A click anywhere in the column keeps focus where it was, as in the window toolbar;
+       a picked heading moves focus to its view itself. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="outline-column"
     class:collapsed={outline.collapsed}
     style:width={outline.collapsed ? null : `${width}px`}
     bind:this={column}
+    onmousedown={keepFocus}
   >
     {#if outline.collapsed}
       <button
@@ -97,7 +107,6 @@
         class="expand"
         aria-label="Expand Outline"
         title="Expand Outline"
-        onmousedown={keepFocus}
         onclick={() => setCollapsed(false)}
       >
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"></path></svg>

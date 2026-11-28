@@ -182,25 +182,48 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     expect(down.defaultPrevented).toBe(true);
   });
 
-  it('marks the page as resizing only while the drag lasts', () => {
+  it('marks the page as resizing once the pointer has moved, and only until it is let go', () => {
     render(WindowOutline, { docId: 'a' });
     expect(resizing()).toBe(false);
 
     edge().dispatchEvent(pointer('pointerdown', 210));
+    document.dispatchEvent(pointer('pointermove', 212));
+    expect(resizing()).toBe(false);
+    expect(outline.width).toBe(210);
+
+    document.dispatchEvent(pointer('pointermove', 250));
     expect(resizing()).toBe(true);
+    expect(outline.width).toBe(250);
 
     document.dispatchEvent(pointer('pointerup', 250, 0, 0));
     expect(resizing()).toBe(false);
+  });
+
+  it('turns off pointer events under the page during a drag, so nothing takes hover or sets its cursor', () => {
+    render(WindowOutline, { docId: 'a' });
+    const tab = document.createElement('div');
+    document.body.append(tab);
+    expect(getComputedStyle(tab).pointerEvents).not.toBe('none');
+
+    edge().dispatchEvent(pointer('pointerdown', 210));
+    document.dispatchEvent(pointer('pointermove', 250));
+    expect(getComputedStyle(tab).pointerEvents).toBe('none');
+    expect(getComputedStyle(document.body).cursor).toBe('ew-resize');
+
+    document.dispatchEvent(pointer('pointerup', 250, 0, 0));
+    expect(getComputedStyle(tab).pointerEvents).not.toBe('none');
+    tab.remove();
   });
 
   it('stops following the pointer when a context menu opens', () => {
     render(WindowOutline, { docId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
+    document.dispatchEvent(pointer('pointermove', 250));
     document.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     document.dispatchEvent(pointer('pointermove', 300));
 
-    expect(outline.width).toBe(210);
+    expect(outline.width).toBe(250);
     expect(resizing()).toBe(false);
   });
 
@@ -209,10 +232,11 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     render(WindowOutline, { docId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
+    document.dispatchEvent(pointer('pointermove', 250));
     window.dispatchEvent(new Event('blur'));
     document.dispatchEvent(pointer('pointermove', 300));
 
-    expect(outline.width).toBe(210);
+    expect(outline.width).toBe(250);
     expect(resizing()).toBe(false);
   });
 
@@ -220,10 +244,11 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     render(WindowOutline, { docId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
+    document.dispatchEvent(pointer('pointermove', 250));
     document.dispatchEvent(pointer('pointermove', 300, 0, 0));
     document.dispatchEvent(pointer('pointermove', 350));
 
-    expect(outline.width).toBe(210);
+    expect(outline.width).toBe(250);
     expect(resizing()).toBe(false);
   });
 
@@ -246,13 +271,30 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     expect(outline.width).toBe(210);
   });
 
-  it('goes back to 210 px on a double-click of the edge', async () => {
+  // Chrome sends each event to the element under the pointer, which is body while the
+  // page is marked as resizing; a click goes to what the press and the release share.
+  function pressOnEdge(detail: number) {
+    const down = edge();
+    down.dispatchEvent(pointer('pointerdown', 400));
+    down.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
+    const up = resizing() ? document.body : edge();
+    up.dispatchEvent(pointer('pointerup', 400, 0, 0));
+    up.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, detail }));
+    const clicked = up === down ? down : document.body;
+    clicked.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+    return clicked;
+  }
+
+  it('goes back to 210 px on a real double-click of the edge', () => {
     outline.width = 400;
     render(WindowOutline, { docId: 'a' });
 
-    await fireEvent.dblClick(edge());
+    pressOnEdge(1);
+    const clicked = pressOnEdge(2);
+    clicked.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
 
     expect(outline.width).toBe(210);
+    expect(resizing()).toBe(false);
   });
 
   it('lets go of the pointer when the column goes mid-drag', () => {
@@ -278,12 +320,16 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
   });
   afterEach(() => editor.remove());
 
-  // As a browser does: a press focuses the button unless its mousedown is cancelled.
-  async function mouseClick(button: HTMLElement) {
+  // As a browser does: unless its mousedown is cancelled, a press focuses what it lands on,
+  // or takes focus away when that cannot be focused.
+  async function mouseClick(target: HTMLElement) {
     const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
-    button.dispatchEvent(down);
-    if (!down.defaultPrevented) button.focus();
-    await fireEvent.click(button, { detail: 1 });
+    target.dispatchEvent(down);
+    if (!down.defaultPrevented) {
+      if (target.matches('button, a[href], input, textarea, [tabindex]')) target.focus();
+      else (document.activeElement as HTMLElement | null)?.blur();
+    }
+    await fireEvent.click(target, { detail: 1 });
     await tick();
   }
 
@@ -297,6 +343,35 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
 
     await mouseClick(expandButton());
     expect(outline.collapsed).toBe(false);
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it('keeps focus in the editor on a click in the empty part of the rail', async () => {
+    outline.collapsed = true;
+    render(WindowOutline, { docId: 'a' });
+    editor.focus();
+
+    await mouseClick(column()!);
+
+    expect(document.activeElement).toBe(editor);
+    expect(outline.collapsed).toBe(true);
+  });
+
+  it('keeps focus in the editor on a click on the Outline label', async () => {
+    render(WindowOutline, { docId: 'a' });
+    editor.focus();
+
+    await mouseClick(document.querySelector<HTMLElement>('.outline-column .label')!);
+
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it('keeps focus in the editor on a click in the empty space below the headings', async () => {
+    render(WindowOutline, { docId: 'a' });
+    editor.focus();
+
+    await mouseClick(nav()!);
+
     expect(document.activeElement).toBe(editor);
   });
 
