@@ -8,4 +8,4 @@ minimumReleaseAgeExclude:
 # CodeMirror breaks when two copies of state or view load.
 overrides:
   '@codemirror/state': 6.7.6
-  '@codemirror/view': 6.44.1
+  '@codemirror/view': 6.44.2
