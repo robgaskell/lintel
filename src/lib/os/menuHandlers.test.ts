@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { message, open } from '@tauri-apps/plugin-dialog';
 import { docs, saveDoc, saveDocAs, type DocState } from '../docs/store.svelte';
 import { listenTabSwitchKeys, makeMenuHandlers, tabSwitchKey, type MenuHandlerDeps } from './menuHandlers';
@@ -95,7 +95,7 @@ describe('makeMenuHandlers', () => {
     });
   });
 
-  it('leaves every tab alone on Close Tab while a native panel such as About is key (Ruling 13)', async () => {
+  it('leaves every tab alone on Close Tab while a native panel such as About is key on macOS (Rulings 13, 17)', async () => {
     const d = deps();
     mainWindow.isFocused.mockResolvedValue(false);
 
@@ -111,6 +111,23 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(d).closeTab();
     await vi.waitFor(() => expect(closeTabOrWindow).toHaveBeenCalledWith(d.workspace, mainWindow));
   });
+
+  it.each(['Windows', 'Linux'])(
+    'closes the tab on %s even while the window reports no focus (Ruling 17)',
+    async () => {
+      vi.mocked(isMac).mockReturnValue(false);
+      onTestFinished(() => {
+        vi.mocked(isMac).mockReturnValue(true);
+      });
+      const d = deps();
+      mainWindow.isFocused.mockResolvedValue(false);
+
+      makeMenuHandlers(d).closeTab();
+
+      await vi.waitFor(() => expect(closeTabOrWindow).toHaveBeenCalledWith(d.workspace, mainWindow));
+      expect(message).not.toHaveBeenCalled();
+    },
+  );
 
   it('re-reads the recent list after an Open Recent attempt, so a dead entry is pruned', async () => {
     let finishOpen: () => void = () => {};
@@ -239,6 +256,7 @@ describe('makeMenuHandlers', () => {
 
   it('toggles the toolbar from a focused Settings window too, as the setting is app-wide', async () => {
     vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
+    mainWindow.isFocused.mockResolvedValue(false);
     const d = deps();
 
     makeMenuHandlers(d).toggleToolbar();
@@ -402,6 +420,8 @@ describe('makeMenuHandlers', () => {
     const settingsWindow = { destroy: vi.fn(async () => {}) };
     beforeEach(() => {
       vi.mocked(focusedSettingsWindow).mockResolvedValue(settingsWindow as never);
+      // As in the app: the document window that owns the menu is not the focused one.
+      mainWindow.isFocused.mockResolvedValue(false);
     });
 
     // The menu bar still belongs to a document window, which runs this.

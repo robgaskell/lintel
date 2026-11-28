@@ -120,10 +120,11 @@ export function makeMenuHandlers({
   async function closeTab() {
     const settingsWindow = await focusedSettingsWindow();
     if (settingsWindow) return settingsWindow.destroy();
-    // The native About panel can be key over this window, and Cmd+W still reaches this menu
-    // item. No API closes that panel, so nothing closes (Ruling 13).
+    // macOS's About panel is not modal: it can be key over this window while Cmd+W still
+    // reaches this item, and no API closes it, so nothing closes (Ruling 13). Elsewhere About
+    // is modal, and on Windows isFocused can be false while WebView2 has the keys (Ruling 17).
     const win = currentWindow();
-    if (!(await win.isFocused())) return;
+    if (isMac() && !(await win.isFocused())) return;
     return closeTabOrWindow(workspace, win);
   }
 
