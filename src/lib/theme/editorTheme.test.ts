@@ -3,7 +3,8 @@ import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { forceParsing } from '@codemirror/language';
 import { editorExtensions } from '../editor/setup';
-import { lintExtension, renderLintCard } from '../lint/lintExtension';
+import { setDiagnostics } from '@codemirror/lint';
+import { lintExtension, lintSource, openLintCardAtCursor, renderLintCard } from '../lint/lintExtension';
 import type { LintIssue } from '../lint/lint';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 
@@ -187,6 +188,18 @@ describe('lint surfaces (Rulings 152, 272)', () => {
     expect(getComputedStyle(off).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(off).color).toBe(rgb(TOKENS['--text']));
     expect(getComputedStyle(off).borderTopColor).toBe(rgb(TOKENS['--border']));
+  });
+
+  it('gives the Option+Enter card the hover card corners and shadow (Ruling 21)', async () => {
+    const v = mount('- a\n\n* b\n', withLint);
+    const diagnostics = await lintSource(() => ({ default: true }), () => {})(v);
+    v.dispatch(setDiagnostics(v.state, diagnostics), { selection: { anchor: 5 } });
+
+    openLintCardAtCursor(v);
+
+    const card = v.dom.querySelector('.cm-tooltip.cm-lintCard')!;
+    expect(getComputedStyle(card).borderTopLeftRadius).toBe('8px');
+    expect(getComputedStyle(card).boxShadow).toBe('rgb(17, 17, 17) 0px 1px 2px');
   });
 
   it('marks a problem with no width in the warning colour', () => {

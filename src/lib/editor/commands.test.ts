@@ -14,6 +14,7 @@ import {
   toggleTaskList,
 } from './commands';
 import { editorExtensions } from './setup';
+import { openLintCardAtCursor } from '../lint/lintExtension';
 import { registerView, setEditorsLocked } from './views';
 
 type Command = (view: EditorView) => boolean;
@@ -171,9 +172,9 @@ describe('line commands with several ranges on one line', () => {
 });
 
 describe('formattingKeymap', () => {
-  it('binds exactly the nine keys, each to its command', () => {
+  it('binds exactly the ten keys, each to its command', () => {
     const bindings = Object.fromEntries(formattingKeymap.map((b) => [b.key, b.run]));
-    expect(formattingKeymap).toHaveLength(9);
+    expect(formattingKeymap).toHaveLength(10);
     expect(bindings).toEqual({
       'Mod-b': toggleBold,
       'Mod-i': toggleItalic,
@@ -184,6 +185,7 @@ describe('formattingKeymap', () => {
       'Mod-Shift-t': insertTable,
       'Mod-Shift-c': insertCodeBlock,
       'Mod-Alt-f': openFindReplace,
+      'Alt-Enter': openLintCardAtCursor,
     });
   });
 });

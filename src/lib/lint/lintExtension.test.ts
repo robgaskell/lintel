@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { history } from '@codemirror/commands';
 import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
-import { EditorState, type RangeSet } from '@codemirror/state';
-import { EditorView, activateHover, gutterLineClass, hasHoverTooltips, type GutterMarker } from '@codemirror/view';
+import { EditorState, type Extension, type RangeSet } from '@codemirror/state';
+import {
+  EditorView,
+  activateHover,
+  gutterLineClass,
+  hasHoverTooltips,
+  keymap,
+  type GutterMarker,
+} from '@codemirror/view';
 import { disableRule } from './ruleSettings';
 import type { LintIssue } from './lint';
 import {
@@ -10,10 +17,13 @@ import {
   lintExtension,
   lintSource,
   MAX_LINT_BYTES,
+  openLintCardAtCursor,
   relint,
   renderLintCard,
   cardActions,
 } from './lintExtension';
+import { formattingKeymap } from '../editor/commands';
+import { editorExtensions, lockCompartment, lockExtension } from '../editor/setup';
 
 vi.mock('./ruleSettings', () => ({ disableRule: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
@@ -264,6 +274,273 @@ describe('hover card (Ruling 273)', () => {
     cardActions(v).turnOff(issue());
 
     expect(disableRule).toHaveBeenCalledWith('ul-style');
+  });
+});
+
+describe('keyboard card (Option+Enter, Ruling 21)', () => {
+  // One MD004 issue at 10-11, on "* b".
+  const ONE = '# T\n\n- a\n\n* b\n';
+  const ONE_FIXED = '# T\n\n- a\n\n- b\n';
+  // One MD033 issue at 5-8, which markdownlint cannot fix.
+  const UNFIXABLE = '# T\n\n<b>x</b>\n';
+  const ALT_ENTER = { key: 'Enter', keyCode: 13, altKey: true };
+
+  async function keyboardEditor(
+    doc: string,
+    cursor: number,
+    { source = null as string | null, base = [] as Extension } = {},
+  ): Promise<EditorView> {
+    const extensions = [base, keymap.of(formattingKeymap), lintExtension(() => CONFIG, () => {})];
+    const v = editor(doc, extensions);
+    await lintNow(v, vi.fn(), source);
+    v.dispatch({ selection: { anchor: cursor } });
+    v.focus();
+    return v;
+  }
+
+  function press(target: EventTarget, init: KeyboardEventInit): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  const card = () => document.querySelector<HTMLElement>('.cm-lintCard-keyboard');
+  const buttons = () => [...card()!.querySelectorAll('button')];
+
+  it('opens the card for the issues at the cursor, with focus on the first Fix, and takes the key', async () => {
+    const v = await keyboardEditor(TEXT, 9);
+
+    const event = press(v.contentDOM, ALT_ENTER);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect([...card()!.querySelectorAll('.cm-lintCard-rule')].map((r) => r.textContent).sort()).toEqual([
+      'MD004 ul-style',
+      'MD032 blanks-around-lists',
+    ]);
+    expect(document.activeElement).toBe(card()!.querySelector('.cm-lintCard-fix'));
+    expect(v.state.doc.toString()).toBe(TEXT);
+  });
+
+  it('finds the issue with the cursor at either edge of its range, and returns true', async () => {
+    for (const cursor of [10, 11]) {
+      const v = await keyboardEditor(ONE, cursor);
+
+      expect(openLintCardAtCursor(v)).toBe(true);
+
+      expect(card()!.querySelector('.cm-lintCard-rule')!.textContent).toBe('MD004 ul-style');
+      v.destroy();
+      view = null;
+    }
+  });
+
+  it('focuses the card itself when no issue at the cursor is fixable', async () => {
+    const v = await keyboardEditor(UNFIXABLE, 6);
+
+    press(v.contentDOM, ALT_ENTER);
+
+    expect(document.activeElement).toBe(card());
+    expect(card()!.tabIndex).toBe(-1);
+  });
+
+  it('Enter on the focused Fix applies that fix only, closes the card and puts focus back in the editor', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+
+    const event = press(document.activeElement!, { key: 'Enter', keyCode: 13 });
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(v.state.doc.toString()).toBe(ONE_FIXED);
+    expect(card()).toBeNull();
+    expect(v.state.selection.main.head).toBe(10);
+    expect(document.activeElement).toBe(v.contentDOM);
+  });
+
+  it('Enter applies only the fix whose button has focus when several issues are at the cursor', async () => {
+    const v = await keyboardEditor(TEXT, 9);
+    press(v.contentDOM, ALT_ENTER);
+    const rules = [...card()!.querySelectorAll('.cm-lintCard-issue')].map(
+      (row) => row.querySelector('.cm-lintCard-rule')!.textContent,
+    );
+    // Fix, Turn off, Fix, Turn off: the third button is the second issue's Fix.
+    press(document.activeElement!, { key: 'Tab', keyCode: 9 });
+    press(document.activeElement!, { key: 'Tab', keyCode: 9 });
+
+    press(document.activeElement!, { key: 'Enter', keyCode: 13 });
+
+    const md004Fixed = '# T\n\n- a\n- b\n';
+    const md032Fixed = '# T\n\n- a\n\n* b\n';
+    expect(v.state.doc.toString()).toBe(rules[1] === 'MD004 ul-style' ? md004Fixed : md032Fixed);
+  });
+
+  it('Escape closes the card with no change and puts focus back in the editor', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+
+    const event = press(document.activeElement!, { key: 'Escape', keyCode: 27 });
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(card()).toBeNull();
+    expect(v.state.doc.toString()).toBe(ONE);
+    expect(v.state.selection.main.head).toBe(10);
+    expect(document.activeElement).toBe(v.contentDOM);
+  });
+
+  it('Tab and Shift+Tab move between the card buttons and wrap at both ends', async () => {
+    const v = await keyboardEditor(TEXT, 9);
+    press(v.contentDOM, ALT_ENTER);
+    const all = buttons();
+    expect(all.map((b) => b.textContent)).toEqual(['Fix', 'Turn off this rule', 'Fix', 'Turn off this rule']);
+
+    const seen: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      expect(press(document.activeElement!, { key: 'Tab', keyCode: 9 }).defaultPrevented).toBe(true);
+      seen.push(all.indexOf(document.activeElement as HTMLButtonElement));
+    }
+    expect(seen).toEqual([1, 2, 3, 0]);
+
+    press(document.activeElement!, { key: 'Tab', keyCode: 9, shiftKey: true });
+    expect(document.activeElement).toBe(all[3]);
+    press(document.activeElement!, { key: 'Tab', keyCode: 9, shiftKey: true });
+    expect(document.activeElement).toBe(all[2]);
+  });
+
+  it('Tab from the card itself goes to its first button; with no buttons, focus stays on the card', async () => {
+    const v = await keyboardEditor(UNFIXABLE, 6);
+    press(v.contentDOM, ALT_ENTER);
+
+    press(card()!, { key: 'Tab', keyCode: 9 });
+    expect(document.activeElement).toBe(card()!.querySelector('.cm-lintCard-off'));
+    v.destroy();
+    view = null;
+
+    const w = await keyboardEditor(UNFIXABLE, 6, { source: '.markdownlint.json' });
+    press(w.contentDOM, ALT_ENTER);
+    expect(buttons()).toEqual([]);
+
+    expect(press(card()!, { key: 'Tab', keyCode: 9 }).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(card());
+  });
+
+  it('Enter on Turn off this rule turns the rule off, closes the card and puts focus back in the editor', async () => {
+    const v = await keyboardEditor(UNFIXABLE, 6);
+    press(v.contentDOM, ALT_ENTER);
+    press(card()!, { key: 'Tab', keyCode: 9 });
+
+    press(document.activeElement!, { key: 'Enter', keyCode: 13 });
+
+    expect(disableRule).toHaveBeenCalledWith('no-inline-html');
+    expect(card()).toBeNull();
+    expect(document.activeElement).toBe(v.contentDOM);
+  });
+
+  it('with no issue at the cursor, takes the key and changes nothing, so no newline is typed', async () => {
+    const v = await keyboardEditor(TEXT, 1);
+
+    const event = press(v.contentDOM, ALT_ENTER);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(card()).toBeNull();
+    expect(v.state.doc.toString()).toBe(TEXT);
+    expect(openLintCardAtCursor(v)).toBe(true);
+  });
+
+  it('takes the key in an editor with no linting at all', () => {
+    const v = editor('- a\n', keymap.of(formattingKeymap));
+    v.dispatch({ selection: { anchor: 3 } });
+
+    const event = press(v.contentDOM, ALT_ENTER);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(v.state.doc.toString()).toBe('- a\n');
+  });
+
+  it('applies no fix while the editor is locked for an update', async () => {
+    const v = await keyboardEditor(ONE, 10, { base: editorExtensions(() => {}) });
+    // A card opened before the lock: Enter closes it but the fix is refused.
+    press(v.contentDOM, ALT_ENTER);
+    expect(document.activeElement).toBe(card()!.querySelector('.cm-lintCard-fix'));
+    v.dispatch({ effects: lockCompartment.reconfigure(lockExtension(true)) });
+
+    press(document.activeElement!, { key: 'Enter', keyCode: 13 });
+    expect(v.state.doc.toString()).toBe(ONE);
+    expect(card()).toBeNull();
+
+    // Locked first: the lock takes Option+Enter, so no card opens.
+    press(v.contentDOM, ALT_ENTER);
+    expect(card()).toBeNull();
+    expect(v.state.doc.toString()).toBe(ONE);
+  });
+
+  it('closes on any edit, on a cursor move and on new lint results', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    const closers: [string, () => void][] = [
+      ['edit', () => v.dispatch({ changes: { from: 0, insert: 'x' } })],
+      ['cursor move', () => v.dispatch({ selection: { anchor: 11 } })],
+      ['lint results', () => v.dispatch(setDiagnostics(v.state, []))],
+    ];
+    for (const [name, close] of closers) {
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ONE }, selection: { anchor: 10 } });
+      await lintNow(v);
+      openLintCardAtCursor(v);
+      expect(card(), name).not.toBeNull();
+
+      close();
+
+      expect(card(), name).toBeNull();
+    }
+  });
+
+  it('closes when focus leaves both the card and the editor, not when it moves between them', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    const outside = document.body.appendChild(document.createElement('button'));
+    try {
+      press(v.contentDOM, ALT_ENTER);
+      v.focus();
+      expect(card()).not.toBeNull();
+      card()!.querySelector<HTMLElement>('.cm-lintCard-fix')!.focus();
+      expect(card()).not.toBeNull();
+
+      outside.focus();
+
+      expect(card()).toBeNull();
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('stays open when the whole window loses focus, as when switching apps', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      (document.activeElement as HTMLElement).blur();
+
+      expect(card()).not.toBeNull();
+    } finally {
+      hasFocus.mockRestore();
+    }
+  });
+
+  it('opening it closes a hover card over the same range', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    activateHover(v, 10, 1);
+    expect(hasHoverTooltips(v.state)).toBe(true);
+
+    press(v.contentDOM, ALT_ENTER);
+
+    expect(hasHoverTooltips(v.state)).toBe(false);
+    expect(document.querySelectorAll('.cm-lintCard')).toHaveLength(1);
+  });
+
+  it('a hover over the range while the card is open adds no second card', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+    expect(card()).not.toBeNull();
+
+    activateHover(v, 10, 1);
+
+    expect(hasHoverTooltips(v.state)).toBe(false);
+    expect(document.querySelectorAll('.cm-lintCard')).toHaveLength(1);
   });
 });
 
