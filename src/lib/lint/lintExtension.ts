@@ -125,7 +125,11 @@ export function lintExtension(
     }),
     lintLines,
     keyboardCard,
-    // The card goes once the text or the problems change, so it never offers a stale fix.
+    lintedDoc,
+    awaitingLint,
+    openWhenLinted,
+    // The card goes once the text or the problems change. In the lint delay after an edit it can
+    // still show the old problems, whose Fix then does nothing (lint.ts refuses them).
     hoverTooltip((view, pos, side) => lintCard(view, pos, side), {
       hideOnChange: true,
       hideOn: (tr) => tr.effects.some((e) => e.is(setDiagnosticsEffect)),
@@ -189,6 +193,7 @@ function lintCard(view: EditorView, pos: number, side: -1 | 1): Tooltip | null {
 }
 
 const setKeyboardCard = StateEffect.define<Tooltip | null>();
+const waitForLint = StateEffect.define<null>();
 
 // The card Option+Enter opens. Like the hover card, it goes when the text, the cursor or the
 // problems change.
@@ -203,28 +208,73 @@ const keyboardCard = StateField.define<Tooltip | null>({
   provide: (field) => showTooltip.from(field),
 });
 
+// The text the shown problems were linted from: null before the first result and after a
+// settings change.
+const lintedDoc = StateField.define<Text | null>({
+  create: () => null,
+  update(doc, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setDiagnosticsEffect)) return tr.state.doc;
+      if (effect.is(refreshLint)) return null;
+    }
+    return doc;
+  },
+});
+
+// Set while Option+Enter waits for a lint of the current text; an edit or cursor move drops it.
+const awaitingLint = StateField.define<boolean>({
+  create: () => false,
+  update(waiting, tr) {
+    if (tr.effects.some((e) => e.is(waitForLint))) return true;
+    if (!waiting || tr.docChanged || tr.selection) return false;
+    return !tr.effects.some((e) => e.is(setDiagnosticsEffect));
+  },
+});
+
+const openWhenLinted = EditorView.updateListener.of((update) => {
+  const linted = update.startState.field(awaitingLint, false) && !update.state.field(awaitingLint);
+  if (!linted || update.docChanged || update.selectionSet) return;
+  // A view cannot dispatch inside the update that brought the result.
+  queueMicrotask(() => openCard(update.view, false));
+});
+
 /**
  * Option+Enter: opens the lint card for the issues at the cursor, focused on the first Fix,
  * or on the card when none is fixable. Always takes the key, so it never types a newline.
  */
 export function openLintCardAtCursor(view: EditorView): boolean {
-  // Editors without linting have no card field.
-  if (view.state.field(keyboardCard, false) === undefined) return true;
-  const head = view.state.selection.main.head;
-  // The cursor has no side, so a range's start and end both count.
-  const found = issuesAt(view.state, head, 1) ?? issuesAt(view.state, head, -1);
-  if (!found) return true;
-  const tooltip: Tooltip = { pos: found.from, end: found.to, above: false, create: () => card };
-  const card = keyboardCardView(view, tooltip, found.issues);
-  view.dispatch({ effects: [setKeyboardCard.of(tooltip), closeHoverTooltips] });
-  // The card is still off screen until CodeMirror places it, so focusing must not scroll.
-  (card.dom.querySelector<HTMLElement>('.cm-lintCard-fix') ?? card.dom).focus({ preventScroll: true });
+  openCard(view, true);
   return true;
 }
 
+function openCard(view: EditorView, mayLint: boolean): void {
+  const linted = view.state.field(lintedDoc, false);
+  // Editors without linting have no card.
+  if (linted === undefined) return;
+  if (!linted?.eq(view.state.doc)) {
+    // Problems from older text would offer a Fix that does nothing, so lint now and open then.
+    if (mayLint) {
+      view.dispatch({ effects: waitForLint.of(null) });
+      forceLinting(view);
+    }
+    return;
+  }
+  const head = view.state.selection.main.head;
+  // The cursor has no side, so a range's start and end both count.
+  const found = issuesAt(view.state, head, 1) ?? issuesAt(view.state, head, -1);
+  if (!found) return;
+  // At the cursor, which is scrolled into view: CodeMirror hides a card whose place is off screen.
+  const tooltip: Tooltip = { pos: head, above: false, create: () => card };
+  const card = keyboardCardView(view, tooltip, found.issues);
+  view.dispatch({ effects: [setKeyboardCard.of(tooltip), closeHoverTooltips], scrollIntoView: true });
+  // The card is placed on the next measure, so focusing must not scroll.
+  (card.dom.querySelector<HTMLElement>('.cm-lintCard-fix') ?? card.dom).focus({ preventScroll: true });
+}
+
 function keyboardCardView(view: EditorView, tooltip: Tooltip, issues: LintIssue[]): TooltipView {
+  const isOpen = () => view.state.field(keyboardCard, false) === tooltip;
   const close = () => {
-    if (view.state.field(keyboardCard, false) === tooltip) view.dispatch({ effects: setKeyboardCard.of(null) });
+    if (isOpen()) view.dispatch({ effects: setKeyboardCard.of(null) });
   };
   const closeToEditor = () => {
     close();
@@ -247,29 +297,57 @@ function keyboardCardView(view: EditorView, tooltip: Tooltip, issues: LintIssue[
   );
   card.classList.add('cm-lintCard-keyboard');
   card.tabIndex = -1;
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-label', 'Lint issues at the cursor');
   // Keys pressed in the card never reach CodeMirror's keymaps, which listen on the text only.
-  card.addEventListener('keydown', (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === 'Escape') closeToEditor();
-    else if (event.key === 'Enter' && !event.shiftKey) {
-      if (event.target instanceof HTMLButtonElement) event.target.click();
-    } else if (event.key === 'Tab') focusNextButton(card, event.shiftKey ? -1 : 1);
-    else return;
-    event.preventDefault();
-  });
+  card.addEventListener('keydown', (event) => onCardKey(event, card, closeToEditor));
+  let hasFocus = false;
+  card.addEventListener('focusin', () => (hasFocus = true));
   // Closes when focus leaves both card and editor, but not when the whole window loses focus.
   const onFocusOut = (event: FocusEvent) => {
     const to = event.relatedTarget;
-    if (to instanceof Node && (card.contains(to) || view.contentDOM.contains(to))) return;
-    if (!to && !document.hasFocus()) return;
-    close();
+    if (to instanceof Node && card.contains(to)) return;
+    if (to instanceof Node) {
+      hasFocus = false;
+      if (!view.contentDOM.contains(to)) close();
+      return;
+    }
+    // Focus went nowhere: a click on a plain area, the window losing focus, or the card being
+    // removed, which can happen inside view.destroy(), where dispatching crashes a plugin.
+    queueMicrotask(() => {
+      if (!card.isConnected || !document.hasFocus() || card.contains(document.activeElement) || view.hasFocus) return;
+      hasFocus = false;
+      close();
+    });
   };
   card.addEventListener('focusout', onFocusOut);
   return {
     dom: card,
     mount: () => view.contentDOM.addEventListener('focusout', onFocusOut),
-    destroy: () => view.contentDOM.removeEventListener('focusout', onFocusOut),
+    destroy: () => {
+      view.contentDOM.removeEventListener('focusout', onFocusOut);
+      // Closed by an edit, cursor move or lint result while focused: focus goes back to the text.
+      // When the editor itself is destroyed the card is still set, so nothing happens.
+      if (hasFocus && !isOpen()) {
+        queueMicrotask(() => {
+          if (view.dom.isConnected && !view.hasFocus) view.focus();
+        });
+      }
+    },
   };
+}
+
+function onCardKey(event: KeyboardEvent, card: HTMLElement, closeToEditor: () => void): void {
+  const modified = event.ctrlKey || event.metaKey || event.altKey;
+  if (event.key === 'Enter' || event.key === ' ') {
+    // Only a plain Enter acts, so a held or repeated Option+Enter cannot apply a fix.
+    const plain = event.key === 'Enter' && !modified && !event.shiftKey && !event.repeat;
+    if (plain && event.target instanceof HTMLButtonElement) event.target.click();
+  } else if (modified) return;
+  else if (event.key === 'Escape') closeToEditor();
+  else if (event.key === 'Tab') focusNextButton(card, event.shiftKey ? -1 : 1);
+  else return;
+  event.preventDefault();
 }
 
 // Tab and Shift+Tab go round the card's buttons instead of leaving the card.
