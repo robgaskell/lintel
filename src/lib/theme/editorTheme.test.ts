@@ -202,6 +202,20 @@ describe('lint surfaces (Rulings 152, 272)', () => {
     expect(getComputedStyle(card).boxShadow).toBe('rgb(17, 17, 17) 0px 1px 2px');
   });
 
+  it('rings the Option+Enter card in the accent colour when it holds focus, as with nothing to fix', async () => {
+    const v = mount('# T\n\n<b>x</b>\n', withLint);
+    const diagnostics = await lintSource(() => ({ default: true }), () => {})(v);
+    v.dispatch(setDiagnostics(v.state, diagnostics), { selection: { anchor: 6 } });
+
+    openLintCardAtCursor(v);
+
+    const card = v.dom.querySelector<HTMLElement>('.cm-tooltip.cm-lintCard')!;
+    expect(document.activeElement).toBe(card);
+    expect(card.matches(':focus-visible')).toBe(true);
+    expect(getComputedStyle(card).outlineStyle).toBe('solid');
+    expect(getComputedStyle(card).outlineColor).toBe(rgb(TOKENS['--accent']));
+  });
+
   it('marks a problem with no width in the warning colour', () => {
     const v = mount('text', withLint);
     const point = inside(v, 'span', 'cm-lintPoint cm-lintPoint-warning', v.contentDOM);
