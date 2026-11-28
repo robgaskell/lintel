@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
+import { setPendingGoTo } from '../editor/views';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
@@ -307,6 +308,40 @@ describe('DocPane scroll sync', () => {
 
     expect(measure).toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ effects: expect.anything() }));
+  });
+
+  it('applies a pending go-to after its own scroll when leaving Read, so the jump stands (Ruling 23)', async () => {
+    const { doc, q } = pane('read', src);
+    userScroll(q('.preview')!, 200); // reading line 5
+    const view = EditorView.findFromDOM(q('.cm-editor') as HTMLElement)!;
+    const dispatch = vi.spyOn(view, 'dispatch');
+    const at = view.state.doc.line(7).from;
+    setPendingGoTo(doc.id, at);
+
+    doc.mode = 'split';
+    flushSync();
+    await tick();
+
+    // scrollIntoView's target is not public; its range says where the editor is sent.
+    const targets = dispatch.mock.calls.flatMap(([spec]) =>
+      [(spec as { effects?: unknown }).effects]
+        .flat()
+        .map((effect) => (effect as { value?: { range?: { head: number } } } | undefined)?.value?.range?.head)
+        .filter((head) => head !== undefined),
+    );
+    expect(targets).toEqual([view.state.doc.line(5).from, at]);
+    expect(view.state.selection.main.head).toBe(at);
+    expect(q('.preview')!.scrollTop).toBe(300); // line 7
+    expect(document.activeElement).toBe(view.contentDOM);
+
+    // Taken once: the next switch from Read goes to the line being read.
+    doc.mode = 'read';
+    flushSync();
+    dispatch.mockClear();
+    doc.mode = 'split';
+    flushSync();
+    expect(view.state.selection.main.head).toBe(at);
+    expect(dispatch.mock.calls).toHaveLength(1);
   });
 
   it('publishes the first visible line as a whole number, for the session (Ruling 208)', () => {
