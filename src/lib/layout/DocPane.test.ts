@@ -355,15 +355,32 @@ describe('DocPane scroll sync', () => {
     expect(view.state.selection.main.head).toBe(view.state.doc.length);
   });
 
-  it("drops a pending go-to once the doc's next mode switch is done, whatever it is (Ruling 26)", () => {
-    const { doc, q } = pane('edit', src);
+  it('drops a pending go-to whose switch out of Read did not come within 1000 ms (Ruling 28)', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { doc, q } = pane('read', src);
+    const view = EditorView.findFromDOM(q('.cm-editor') as HTMLElement)!;
+    // As the app sets it from Read; the switch it asked for never happened.
+    setPendingGoTo(doc.id, view.state.doc.line(7).from);
+    vi.setSystemTime(Date.now() + 1001);
+
+    doc.mode = 'edit';
+    flushSync();
+
+    expect(view.state.selection.main.head).toBe(0);
+    expect(takePendingGoTo(doc.id)).toBeUndefined();
+  });
+
+  it('still applies a pending go-to whose switch comes at 1000 ms', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { doc, q } = pane('read', src);
     const view = EditorView.findFromDOM(q('.cm-editor') as HTMLElement)!;
     setPendingGoTo(doc.id, view.state.doc.line(7).from);
+    vi.setSystemTime(Date.now() + 1000);
 
     doc.mode = 'split';
     flushSync();
-    expect(takePendingGoTo(doc.id)).toBeUndefined();
-    expect(view.state.selection.main.head).toBe(0);
+
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(7).from);
   });
 
   it('publishes the first visible line as a whole number, for the session (Ruling 208)', () => {

@@ -44,18 +44,23 @@ export function goTo(view: EditorView, pos: number): void {
 }
 
 // Where to put the cursor once a doc leaves Read; its pane applies it after its own scroll.
-const pendingGoTos = new Map<string, number>();
+const pendingGoTos = new Map<string, { pos: number; at: number }>();
+
+// The switch to Split is one IPC check away. Later than this, it was skipped (Settings had
+// focus), and the next switch is the user's own (Ruling 28).
+const PENDING_GO_TO_MS = 1000;
 
 /** Makes `docId`'s pane go to `pos` on its next switch out of Read (Ruling 23). */
 export function setPendingGoTo(docId: string, pos: number): void {
-  pendingGoTos.set(docId, pos);
+  pendingGoTos.set(docId, { pos, at: Date.now() });
 }
 
-/** The position set for `docId`, once. */
+/** The position set for `docId`, once, if it was set no more than 1000 ms ago. */
 export function takePendingGoTo(docId: string): number | undefined {
-  const pos = pendingGoTos.get(docId);
+  const pending = pendingGoTos.get(docId);
   pendingGoTos.delete(docId);
-  return pos;
+  if (!pending || Date.now() - pending.at > PENDING_GO_TO_MS) return undefined;
+  return pending.pos;
 }
 
 /** Drops every pending go-to, as when the active tab changes before the switch happens. */

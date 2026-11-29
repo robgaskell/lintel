@@ -23,6 +23,7 @@ import { restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule } from './test/fakes';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
 // App's own wiring is under test; everything it calls out to is faked.
@@ -1231,6 +1232,27 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       // The switch scrolls to the line being read (1) first; the jump comes after.
       expect(scrollTargets(dispatch)).toEqual([0, md004.from]);
       expect(view.state.selection.main.head).toBe(md004.from);
+    });
+
+    it('does not use a Read go-to whose Split was skipped on a later, unrelated switch (Ruling 28)', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const { a, view } = await app('read');
+      // Menu-style document commands do nothing while the Settings window has focus.
+      const settingsFocused = vi
+        .spyOn(WebviewWindow, 'getByLabel')
+        .mockResolvedValue({ isFocused: async () => true } as unknown as WebviewWindow);
+
+      await fireEvent.keyDown(row('MD004'), { key: 'Enter' });
+      await vi.waitFor(() => expect(settingsFocused).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(a.mode).toBe('read');
+      settingsFocused.mockRestore();
+
+      vi.setSystemTime(Date.now() + 1001);
+      a.mode = 'edit';
+      flushSync();
+
+      expect(view.state.selection.main.head).toBe(0);
     });
 
     it('ignores a row that is out of range for the text, and lints again', async () => {
