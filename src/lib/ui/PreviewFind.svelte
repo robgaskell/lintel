@@ -22,7 +22,7 @@
   let current = $state(-1);
   const paint = createFindPaint();
 
-  const status = $derived(query === '' ? '' : count === 0 ? 'No results' : `${current + 1} of ${count}`);
+  const status = $derived(!/\S/u.test(query) ? '' : count === 0 ? 'No results' : `${current + 1} of ${count}`);
 
   onMount(() => {
     search(false);
@@ -38,13 +38,16 @@
   /** Searches again after the preview renders, keeping the current match if it is still there. */
   export function refresh(): void {
     const kept = current;
+    paint.clear();
     const matches = findMatches(root, query);
     paint.show(matches);
     count = matches.length;
     go(kept >= 0 && kept < count ? kept : count > 0 ? 0 : -1, false);
   }
 
+  // Cleared first: the marks of the last search split the text nodes a new search walks.
   function search(reveal: boolean) {
+    paint.clear();
     const matches = findMatches(root, query);
     // Measured before painting: marks replace the text nodes the matches point at.
     const start = firstInView(matches);
@@ -139,8 +142,10 @@
     outline-offset: -1px;
   }
 
+  /* Wide enough for "No results" and "99 of 999", so the buttons stay put. */
   .count {
     display: inline-block;
+    min-width: 6.5em;
     font-size: 80%;
     white-space: pre;
   }

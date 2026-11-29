@@ -592,6 +592,10 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     return { bar, input, count, type, key, button };
   }
 
+  const marks = (container: Element) => [...container.querySelectorAll('mark.lintel-find')].map((m) => m.textContent);
+  const currentMarks = (container: Element) =>
+    [...container.querySelectorAll('mark.lintel-find.current')].map((m) => m.textContent);
+
   const currentIndex = (container: Element) => {
     const marks = [...container.querySelectorAll('mark.lintel-find')];
     return marks.findIndex((m) => m.classList.contains('current'));
@@ -621,14 +625,91 @@ describe('Preview find (v0.2.1 M1.3)', () => {
 
     type('bold text');
     expect(count()).toBe('1 of 1');
-    expect([...view.container.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['bold', ' text']);
+    expect(marks(view.container)).toEqual(['bold', ' text']);
+    expect(currentMarks(view.container)).toEqual(['bold', ' text']);
     type('BOLD TEXT');
     expect(count()).toBe('1 of 1');
+    expect(marks(view.container)).toEqual(['bold', ' text']);
+    expect(currentMarks(view.container)).toEqual(['bold', ' text']);
     type('bolder');
     expect(count()).toBe('No results');
     expect(view.container.querySelector('mark')).toBeNull();
     type('');
     expect(count()).toBe('');
+  });
+
+  it('paints the marks of each query in turn, typed over the marks of the last', () => {
+    const view = show('Some text here, tea.\n');
+    const { type, count, key } = openFind(view);
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent) => errors.push(e.error);
+    window.addEventListener('error', onError);
+    try {
+      type('t');
+      expect([count(), marks(view.container)]).toEqual(['1 of 3', ['t', 't', 't']]);
+      type('te');
+      expect([count(), marks(view.container)]).toEqual(['1 of 2', ['te', 'te']]);
+      key('Enter');
+      expect([count(), currentMarks(view.container)]).toEqual(['2 of 2', ['te']]);
+      expect(currentIndex(view.container)).toBe(1);
+      type('tex');
+      expect([count(), marks(view.container)]).toEqual(['1 of 1', ['tex']]);
+      type('t');
+      expect([count(), marks(view.container)]).toEqual(['1 of 3', ['t', 't', 't']]);
+      expect(errors).toEqual([]);
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+  });
+
+  it('searches nothing for a query of spaces only', () => {
+    const view = show('- a\n- b\n\n| x | y |\n| - | - |\n| 1 | 2 |\n\nx y\n');
+    const before = view.container.querySelector('.content')!.innerHTML;
+    const { type, count } = openFind(view);
+
+    type(' ');
+    expect(count()).toBe('');
+    expect(view.container.querySelector('mark')).toBeNull();
+    type('   ');
+    expect(count()).toBe('');
+    expect(view.container.querySelector('.content')!.innerHTML).toBe(before);
+  });
+
+  it('closes on Escape with focus in the preview, and the key goes no further', () => {
+    const view = show('one\n');
+    const { type } = openFind(view);
+    type('one');
+    const scroller = view.container.querySelector<HTMLElement>('.preview')!;
+    scroller.focus();
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    try {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      view.container.querySelector('.content p')!.dispatchEvent(event);
+      flushSync();
+
+      expect(view.container.querySelector('.find-bar')).toBeNull();
+      expect(view.container.querySelector('mark')).toBeNull();
+      expect(event.defaultPrevented).toBe(true);
+      expect(seen).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', seen);
+    }
+  });
+
+  it('leaves Escape in the preview alone while the bar is closed', () => {
+    const view = show('one\n');
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    try {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      view.container.querySelector('.preview')!.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(seen).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('keydown', seen);
+    }
   });
 
   it('goes to the next match on Enter and the down button, and back on Shift+Enter and the up button, wrapping', () => {
@@ -744,10 +825,18 @@ describe('Preview find (v0.2.1 M1.3)', () => {
 
     await view.rerender({ result: renderMarkdown('one\n\none\n\none\n\none\n') });
     expect(count()).toBe('2 of 4');
+    expect(marks(view.container)).toEqual(['one', 'one', 'one', 'one']);
+    expect(currentIndex(view.container)).toBe(1);
+    // The search after the diagrams settle runs on the painted DOM.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(count()).toBe('2 of 4');
+    expect(marks(view.container)).toEqual(['one', 'one', 'one', 'one']);
     expect(currentIndex(view.container)).toBe(1);
 
     await view.rerender({ result: renderMarkdown('one\n') });
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(count()).toBe('1 of 1');
+    expect(marks(view.container)).toEqual(['one']);
 
     await view.rerender({ result: renderMarkdown('two\n') });
     expect(count()).toBe('No results');
@@ -762,6 +851,7 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     type('zebra');
 
     await vi.waitFor(() => expect(count()).toBe('1 of 1'));
+    expect(marks(view.container)).toEqual(['zebra']);
   });
 
   it('colours marks in rules of their own, which a webview without ::highlight still reads', () => {
@@ -773,6 +863,14 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     expect(markRules.length).toBeGreaterThanOrEqual(2);
     expect(markRules.filter((sel) => sel.includes('::highlight'))).toEqual([]);
     expect(selectors.some((sel) => sel.includes('::highlight(lintel-find-current)'))).toBe(true);
+  });
+
+  it('gives the count a fixed minimum width, so the buttons do not move as it changes', () => {
+    openFind(show('one\n'));
+    const css = [...document.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n');
+    const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => /\.count\b/.test(m[1]) && /min-width/.test(m[2]));
+
+    expect(rule?.[2]).toMatch(/min-width:\s*[1-9]/);
   });
 
   it('uses the Highlight API when there is one: no marks, and the highlights go on close', () => {
@@ -788,6 +886,8 @@ describe('Preview find (v0.2.1 M1.3)', () => {
       expect(view.container.querySelector('.content')!.innerHTML).toBe(before);
       expect(api.texts('lintel-find-current')).toEqual(['two']);
       expect(api.texts('lintel-find')).toEqual(['two']);
+      type('one two');
+      expect(api.texts('lintel-find-current')).toEqual(['one ', 'two']);
 
       key('Escape');
       expect(api.texts('lintel-find')).toEqual([]);

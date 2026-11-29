@@ -20,10 +20,12 @@ const SKIPPED = 'svg, script, style, template, .mermaid-src';
 
 /**
  * Every match of `query` in the text under `root`, in document order, without overlaps.
- * Case-insensitive plain text; a space in the query matches any run of white space.
+ * Case-insensitive plain text; a space in the query matches any run of white space. A query
+ * of spaces only finds nothing.
  */
 export function findMatches(root: Element, query: string): Match[] {
-  if (query === '') return [];
+  // Spaces alone would match the white space between blocks, which shows nothing.
+  if (!/\S/u.test(query)) return [];
   const pattern = new RegExp(query.split(/\s+/u).map(escapeRegExp).join('\\s+'), 'giu');
   const matches: Match[] = [];
   for (const run of textRuns(root)) {

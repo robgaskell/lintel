@@ -44,7 +44,9 @@ describe('find highlights without the Highlight API', () => {
 
     paint.show(findMatches(el, 'two'));
     paint.select(2);
+    paint.clear();
     paint.show(findMatches(el, 'o'));
+    expect([...el.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['o', 'o', 'o', 'o']);
     paint.clear();
 
     expect(el.innerHTML).toBe(before);
@@ -64,9 +66,40 @@ describe('find highlights without the Highlight API', () => {
     expect(el.querySelectorAll('mark.current')).toHaveLength(0);
     expect(paint.currentRange()).toBeNull();
   });
+
+  it('paints matches found again after a clear, over the marks of the last search', () => {
+    const el = root('<p>Some text, tea.</p>');
+    const paint = createFindPaint();
+
+    for (const [query, expected] of [
+      ['t', ['t', 't', 't']],
+      ['te', ['te', 'te']],
+      ['tex', ['tex']],
+    ] as const) {
+      paint.clear();
+      paint.show(findMatches(el, query));
+      paint.select(0);
+      expect([...el.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(expected);
+      expect(paint.currentRange()?.toString()).toBe(query);
+    }
+  });
 });
 
 describe('find highlights with the Highlight API', () => {
+  it('puts every piece of a match over inline formatting in the current highlight', () => {
+    const api = stubHighlightApi();
+    const el = root('<p>a <em>bold</em> text, bold text</p>');
+    const paint = createFindPaint();
+
+    paint.show(findMatches(el, 'bold text'));
+    paint.select(0);
+
+    expect(api.texts('lintel-find-current')).toEqual(['bold', ' text']);
+    expect(api.texts('lintel-find')).toEqual(['bold text']);
+    expect(paint.currentRange()?.toString()).toBe('bold text');
+    api.restore();
+  });
+
   it('registers the matches and the current one as two highlights and leaves the DOM alone', () => {
     const api = stubHighlightApi();
     const el = root('<p>one two <em>two</em></p>');
