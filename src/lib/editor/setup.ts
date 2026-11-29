@@ -124,8 +124,15 @@ export function runHistoryCommand(view: EditorView, command: StateCommand): bool
   return route ? route(command, view) : command(view);
 }
 
-/** historyKeymap, each key run through runHistoryCommand. */
-export const routedHistoryKeymap: readonly KeyBinding[] = historyKeymap.map((binding) => ({
+/**
+ * historyKeymap, each key run through runHistoryCommand, plus Ctrl+Shift+Z for Redo on
+ * every platform: historyKeymap has it on macOS and Linux only, and the page leaves Redo to
+ * the editor when it has focus (v0.2 Ruling 62).
+ */
+export const routedHistoryKeymap: readonly KeyBinding[] = [
+  ...historyKeymap,
+  { key: 'Mod-Shift-z', run: redo, preventDefault: true },
+].map((binding) => ({
   ...binding,
   run: binding.run && routed(binding.run as StateCommand),
 }));
