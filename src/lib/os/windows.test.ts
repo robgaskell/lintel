@@ -27,6 +27,7 @@ import {
   writeTextFile,
 } from '../ipc';
 import { isMac } from './platform';
+import { unknownWindowOptions } from '../../test/tauriWindowConfig';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { largeFileNotices, openPaths, setWorkspace } from './open';
@@ -278,6 +279,24 @@ describe('createAppWindow', () => {
     placeThisWindow(430, 220);
     await createAppWindow('w-1');
     expect(fake.created[0].options).toMatchObject({ x: 0, y: 25, width: 1000, height: 700 });
+  });
+
+  // create_webview_window refuses the whole call over one unknown key (Ruling 59).
+  it.each([
+    ['cascaded from this window', undefined, true, false],
+    ['when this window\'s frame cannot be read', undefined, true, true],
+    ['at a drop point on macOS', { x: 200, y: 100 }, true, false],
+    ['at a drop point off macOS', { x: 3000, y: 1000 }, false, false],
+  ])('sends only option keys Tauri accepts when it opens a window %s', async (_name, at, mac, noFrame) => {
+    vi.mocked(isMac).mockReturnValue(mac);
+    if (!mac) fake.monitors.mockResolvedValue(PC_SCREENS);
+    if (noFrame) fake.win.innerSize.mockRejectedValueOnce(new Error('no frame'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await createAppWindow('w-1', at);
+
+    expect(unknownWindowOptions(fake.created[0].options)).toEqual([]);
+    logged.mockRestore();
   });
 
   it("opens at 1200x800 where the OS likes when this window's frame cannot be read", async () => {
