@@ -53,9 +53,10 @@ export function isLargeFile(raw: string): boolean {
 }
 
 /**
- * Opens a file from the last session under its old id, so the saved layout finds its tab
- * (Ruling 204). No dialogs and no Open Recent entry; a large file opens in Edit (Ruling 222).
- * Null when another window, or this one, has the file already; rejects when it cannot be read.
+ * Opens a file from the last session under its old id, so the saved layout's views of it find
+ * it (Ruling 204); Workspace.fromJSON gives a tab to a doc the layout leaves out. No dialogs and
+ * no Open Recent entry; a large file opens in Edit (Ruling 222). Null when another window, or
+ * this one, has the file already; rejects when it cannot be read.
  */
 export async function restoreDoc(init: {
   id: string;

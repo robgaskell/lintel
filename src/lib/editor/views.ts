@@ -7,6 +7,16 @@ export function viewPanelId(docId: string, n: number): string {
   return n === 1 ? docId : `${docId}~${n}`;
 }
 
+/**
+ * The panel id for a new view of `docId`: the smallest `~n` from 2 that `open` lacks. The doc
+ * id itself is never reused, though its first view may have closed.
+ */
+export function nextViewPanelId(docId: string, open: string[]): string {
+  let n = 2;
+  while (open.includes(viewPanelId(docId, n))) n++;
+  return viewPanelId(docId, n);
+}
+
 // Doc ids never hold a `~`: new ones are UUIDs, and session restore replaces a saved id that does.
 export function docIdOfPanel(panelId: string): string {
   const cut = panelId.indexOf('~');

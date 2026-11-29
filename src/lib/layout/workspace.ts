@@ -1,9 +1,13 @@
 import {
   createDockview,
   type DockviewApi,
+  type DockviewGroupDropLocation,
   type DockviewGroupPanel,
   type IContentRenderer,
+  type IDockviewPanel,
   type ITabRenderer,
+  type PanelTransfer,
+  type Position,
   type SerializedDockview,
 } from 'dockview-core';
 import { mount, unmount } from 'svelte';
@@ -16,7 +20,8 @@ import {
   removeDoc,
   type DocState,
 } from '../docs/store.svelte';
-import { docIdOfPanel, viewPanelId } from '../editor/views';
+import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
+import { docIdOfPanel, nextViewPanelId, viewPanelId } from '../editor/views';
 import { resolvedTheme, type ResolvedTheme } from '../theme/theme';
 import DocPane, { PANE_MOVED } from './DocPane.svelte';
 import Tab from './Tab.svelte';
@@ -52,6 +57,8 @@ export class Workspace {
   private readonly lastActivePanel = new Map<string, string>();
   private readonly focusListener: { dispose(): void };
   private readonly moveListener: { dispose(): void };
+  private readonly overlayListener: { dispose(): void };
+  private readonly dropListener: { dispose(): void };
   private readonly stopTheme: () => void;
   private readonly detachTabMenu: () => void;
   private readonly onKeydown = (e: KeyboardEvent) => this.closeTabFromKeyboard(e);
@@ -80,6 +87,14 @@ export class Workspace {
       this.sortPinnedFirst(e.panel.group);
       // The pane left the page during the move, which reset its scroll.
       this.panes.get(e.panel.id)?.querySelector('[data-doc-pane]')?.dispatchEvent(new Event(PANE_MOVED));
+    });
+    // A group never shows two views of one doc (spec Non-goals). Refusing the overlay keeps the
+    // drop zone from lighting up; refusing the drop as well is the backup.
+    this.overlayListener = this.api.onWillShowOverlay((e) => {
+      if (this.dropShowsTwice(e.getData(), e.group, e.kind, e.position)) e.preventDefault();
+    });
+    this.dropListener = this.api.onWillDrop((e) => {
+      if (this.dropShowsTwice(e.getData(), e.group, e.kind, e.position)) e.preventDefault();
     });
     // Capture phase, so this runs before dockview's own tab-list key handler.
     el.addEventListener('keydown', this.onKeydown, true);
@@ -170,22 +185,36 @@ export class Workspace {
   }
 
   /**
-   * Moves the tab into a new group on that side of its own. Moving, not copying, keeps a
-   * doc in one place (Ruling 178). A tab alone in its group stays put.
+   * Keeps the tab where it is and opens another view of its doc in a new group on that side,
+   * also for a lone tab (spec item 11). Returns the new view's panel id.
    */
-  split(panelId: string, direction: 'right' | 'below'): void {
-    const panel = this.api.getPanel(panelId);
-    if (!panel || panel.group.panels.length < 2) return;
-    // moveTo takes a Position, which says 'bottom' where addPanel's Direction says 'below'.
-    panel.api.moveTo({ group: panel.group, position: direction === 'right' ? 'right' : 'bottom' });
+  split(panelId: string, direction: 'right' | 'below'): string {
+    return this.openView(docIdOfPanel(panelId), { referenceId: panelId, direction });
+  }
+
+  /**
+   * Adds a view of an open doc in a new group beside the view `referenceId`, scrolled to the
+   * line that view shows. Returns its panel id.
+   */
+  openView(docId: string, opts: { referenceId: string; direction: 'right' | 'below' }): string {
+    const doc = docs.get(docId);
+    if (!doc) throw new Error(`No open document has the id ${docId}.`);
+    const panelId = nextViewPanelId(docId, this.api.panels.map((panel) => panel.id));
+    // Set first: the pane reads it as it mounts, inside addPanel.
+    setStartTopLine(panelId, topLineOf(opts.referenceId));
+    const params: PanelParams = { docId };
+    this.api.addPanel({
+      id: panelId,
+      component: COMPONENT,
+      title: doc.title,
+      params,
+      position: { referencePanel: opts.referenceId, direction: opts.direction },
+    });
+    return panelId;
   }
 
   groupCount(): number {
     return this.api.groups.length;
-  }
-
-  isAloneInGroup(panelId: string): boolean {
-    return this.api.getPanel(panelId)?.group.panels.length === 1;
   }
 
   /** Activates the next tab of the active group in visible order, wrapping at the end. */
@@ -230,7 +259,8 @@ export class Workspace {
   }
 
   /**
-   * Every doc the layout names must already be in `docs`; panels for missing docs are dropped.
+   * Every doc the layout names must already be in `docs`; panels for missing docs are dropped,
+   * as are panels whose saved doc is not the doc their id names (a hand-edited layout).
    * A doc in `docs` that the layout leaves out keeps a tab, even when the layout is rejected.
    */
   fromJSON(layout: unknown): void {
@@ -238,7 +268,9 @@ export class Workspace {
       this.api.fromJSON(layout as SerializedDockview);
     } finally {
       for (const panel of [...this.api.panels]) {
-        if (!docs.has(docIdOfPanel(panel.id))) this.api.removePanel(panel);
+        const docId = docIdOfPanel(panel.id);
+        const saved = (panel.params as PanelParams | undefined)?.docId;
+        if (!docs.has(docId) || saved !== docId) this.api.removePanel(panel);
       }
       for (const doc of docs.values()) {
         if (this.panelIdsOf(doc.id).length === 0) this.openDoc(doc);
@@ -271,6 +303,8 @@ export class Workspace {
     this.detachTabMenu();
     this.focusListener.dispose();
     this.moveListener.dispose();
+    this.overlayListener.dispose();
+    this.dropListener.dispose();
     this.stopTheme();
     this.api.dispose();
   }
@@ -321,6 +355,41 @@ export class Workspace {
     }
   }
 
+  // Whether dropping the dragged tab, or whole group, into `group` this way shows a doc there twice.
+  private dropShowsTwice(
+    data: PanelTransfer | undefined,
+    group: DockviewGroupPanel | undefined,
+    kind: DockviewGroupDropLocation,
+    position: Position,
+  ): boolean {
+    // Other drops on a group's content, and edge drops, make a new group.
+    const joins = kind === 'tab' || kind === 'header_space' || (kind === 'content' && position === 'center');
+    // A drag within its own group only reorders.
+    if (!joins || !data || !group || data.viewId !== this.api.id || data.groupId === group.id) return false;
+    const dragged =
+      data.panelId !== null ? [data.panelId] : (this.api.getGroup(data.groupId)?.panels.map((p) => p.id) ?? []);
+    return dragged.some((panelId) => this.showsOtherView(group, panelId));
+  }
+
+  private showsOtherView(group: DockviewGroupPanel, panelId: string): boolean {
+    const docId = docIdOfPanel(panelId);
+    return group.panels.some((panel) => panel.id !== panelId && docIdOfPanel(panel.id) === docId);
+  }
+
+  /**
+   * Every move Lintel makes goes through here: dockview's moveTo raises no drop event for the
+   * guard to see. False, with nothing moved, when `group` would show the doc twice.
+   */
+  private moveView(
+    panel: IDockviewPanel,
+    group: DockviewGroupPanel,
+    opts: { index?: number; skipSetActive?: boolean },
+  ): boolean {
+    if (panel.group !== group && this.showsOtherView(group, panel.id)) return false;
+    panel.api.moveTo({ group, ...opts });
+    return true;
+  }
+
   private groupPanelIds(panelId?: string): string[] {
     const group = panelId === undefined ? this.api.activeGroup : this.api.getPanel(panelId)?.group;
     return group?.panels.map((panel) => panel.id) ?? [];
@@ -349,7 +418,7 @@ export class Workspace {
         if (group.panels[i] === panel) return;
         // Moving the group's shown tab without activating it would show a neighbour instead;
         // activating any other tab would show that one (Ruling 175).
-        panel.api.moveTo({ group, index: i, skipSetActive: panel !== group.activePanel });
+        this.moveView(panel, group, { index: i, skipSetActive: panel !== group.activePanel });
       });
     } finally {
       this.sorting = false;

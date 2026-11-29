@@ -34,7 +34,6 @@ const fake = vi.hoisted(() => ({
   active: null as string | null,
   activeListeners: new Set<(id: string | null) => void>(),
   layoutListeners: new Set<() => void>(),
-  alone: new Set<string>(),
   focusHandler: null as ((event: { payload: boolean }) => void) | null,
   closeHandler: null as ((event: { preventDefault(): void }) => unknown) | null,
   label: 'main',
@@ -60,7 +59,6 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
       fake.layoutListeners.add(cb);
       return () => fake.layoutListeners.delete(cb);
     }
-    isAloneInGroup = (id: string) => fake.alone.has(id);
     isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
     dispose() {}
   }
@@ -199,7 +197,6 @@ beforeEach(() => {
   fake.active = null;
   fake.activeListeners.clear();
   fake.layoutListeners.clear();
-  fake.alone.clear();
   fake.focusHandler = null;
   fake.label = 'main';
   fake.focused = true;
@@ -613,8 +610,7 @@ describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
     const { ws } = await app();
     const [a, b] = [doc('a'), doc('b')];
     ws.openDoc(a);
-    ws.openDoc(b);
-    ws.split(b.id, 'right');
+    ws.openDoc(b, { referenceId: a.id, direction: 'right' });
     await vi.waitFor(() => expect(link('b two')).toBeDefined());
     const target = link('b two')!;
 
@@ -650,27 +646,20 @@ describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
   });
 });
 
-describe('App View > Split (Ruling 192)', () => {
-  function layoutChanged() {
-    for (const cb of fake.layoutListeners) cb();
-  }
-
-  it('greys out Split Right and Split Down while the active tab is alone in its group', () => {
-    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
-    const b = createDoc({ path: '/b.md', raw: '', hash: 'h', mode: 'edit' });
-    fake.active = a.id;
-    fake.alone.add(a.id);
+describe('App View > Split (spec item 11)', () => {
+  it('enables Split Right and Split Down on a tab alone in its group, and greys them out with no tab (spec item 11)', async () => {
+    fake.realWorkspace = true;
     render(App);
+    await vi.waitFor(() => expect(fake.workspace).not.toBeNull());
     expect(setSplitEnabled).toHaveBeenLastCalledWith(false);
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
 
-    fake.alone.clear();
-    layoutChanged();
-    expect(setSplitEnabled).toHaveBeenLastCalledWith(true);
+    ws.openDoc(a);
+    await vi.waitFor(() => expect(setSplitEnabled).toHaveBeenLastCalledWith(true));
 
-    fake.active = b.id;
-    fake.alone.add(b.id);
-    layoutChanged();
-    expect(setSplitEnabled).toHaveBeenLastCalledWith(false);
+    await ws.closeDoc(a.id);
+    await vi.waitFor(() => expect(setSplitEnabled).toHaveBeenLastCalledWith(false));
   });
 
   it('greys them out with no tab open, and sets them again when the window gains focus', async () => {
@@ -688,10 +677,6 @@ describe('App window toolbar (v0.2 items 5, 6)', () => {
   const toolbar = (container: HTMLElement) => container.querySelector('[role="toolbar"][aria-label="Window"]');
   const button = (container: HTMLElement, name: string) =>
     toolbar(container)?.querySelector(`button[aria-label="${name}"]`) as HTMLButtonElement | null;
-  function layoutChanged() {
-    for (const cb of fake.layoutListeners) cb();
-    flushSync();
-  }
 
   it('puts the toolbar in its own row above the tab groups', async () => {
     const { container } = render(App);
@@ -701,26 +686,22 @@ describe('App window toolbar (v0.2 items 5, 6)', () => {
     expect(toolbar(container)?.nextElementSibling?.classList.contains('work')).toBe(true);
   });
 
-  it('greys out the split buttons exactly when View > Split Right and Split Down are', async () => {
-    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
-    fake.active = a.id;
-    fake.alone.add(a.id);
+  it('enables the split buttons on a lone tab, exactly when View > Split Right and Split Down are', async () => {
+    fake.realWorkspace = true;
     const { container } = render(App);
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
     const splitsEnabled = () => [button(container, 'Split Right')!, button(container, 'Split Down')!].map((b) => b.getAttribute('aria-disabled') !== 'true');
-
-    expect(setSplitEnabled).toHaveBeenLastCalledWith(false);
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
     expect(splitsEnabled()).toEqual([false, false]);
 
-    fake.alone.clear();
-    layoutChanged();
+    ws.openDoc(a);
+    await vi.waitFor(() => expect(splitsEnabled()).toEqual([true, true]));
     expect(setSplitEnabled).toHaveBeenLastCalledWith(true);
-    expect(splitsEnabled()).toEqual([true, true]);
 
-    fake.active = null;
-    layoutChanged();
+    await ws.closeDoc(a.id);
+    await vi.waitFor(() => expect(splitsEnabled()).toEqual([false, false]));
     expect(setSplitEnabled).toHaveBeenLastCalledWith(false);
-    expect(splitsEnabled()).toEqual([false, false]);
   });
 
   it('presses Outline while this window shows its outline', async () => {

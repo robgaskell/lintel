@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { load, type Store } from '@tauri-apps/plugin-store';
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docs, restoreDoc, type ViewMode } from '../docs/store.svelte';
+import { docIdOfPanel } from '../editor/views';
 import { pathsExist } from '../ipc';
 import { outline, restoreOutlineWidth } from '../layout/outline.svelte';
 import type { Workspace } from '../layout/workspace';
@@ -22,7 +23,7 @@ export interface SessionState {
 export interface WindowSession {
   label: string;
   layout: unknown; // dockview toJSON() output, stored as-is
-  tabs: Record<string, PersistedTab>; // keyed by DocState.id / panel id
+  tabs: Record<string, PersistedTab>; // keyed by panel id (a doc's first view: its DocState.id)
   outlineVisible: boolean;
   outlineCollapsed: boolean; // missing in a v0.1.0 session = false
   outlineWidth: number; // px, integer 160-480; missing or out of range = 210
@@ -33,6 +34,7 @@ export interface PersistedTab {
   pinned: boolean;
   mode: ViewMode;
   topLine: number; // first visible source line, 1-based
+  docId?: string; // the DocState.id, on every view whose panel id is not the doc id
 }
 
 const FILE = 'session.json';
@@ -42,16 +44,19 @@ const MAIN = 'main';
 const SAVE_DELAY_MS = 1000;
 const MODES: readonly ViewMode[] = ['edit', 'split', 'read'];
 
-/** This window's session as it stands. Untitled docs are left out. */
+/** This window's session as it stands: one tab per view, each with its own line. Untitled docs are left out. */
 export function toWindowSession(
-  ws: Pick<Workspace, 'toJSON'>,
+  ws: Pick<Workspace, 'toJSON' | 'panelIdsInOrder'>,
   column: { visible: boolean; collapsed: boolean; width: number },
   label: string = getCurrentWindow().label,
 ): WindowSession {
   const tabs: Record<string, PersistedTab> = {};
-  for (const doc of docs.values()) {
-    if (doc.path === null) continue;
-    tabs[doc.id] = { path: doc.path, pinned: doc.pinned, mode: doc.mode, topLine: topLineOf(doc.id) };
+  for (const panelId of ws.panelIdsInOrder()) {
+    const doc = docs.get(docIdOfPanel(panelId));
+    if (!doc || doc.path === null) continue;
+    const tab: PersistedTab = { path: doc.path, pinned: doc.pinned, mode: doc.mode, topLine: topLineOf(panelId) };
+    if (panelId !== doc.id) tab.docId = doc.id;
+    tabs[panelId] = tab;
   }
   return {
     label,
@@ -218,24 +223,22 @@ export async function restoreAllWindows(): Promise<void> {
 
 async function rebuild(session: WindowSession): Promise<{ restored: number; missing: string[] }> {
   const ws = requireWorkspace();
-  const tabs = Object.entries(session.tabs);
+  const saved = savedDocs(session.tabs);
   // Checked first, so a gone file is counted, not shown as an error dialog.
-  const found = await pathsExist(tabs.map(([, tab]) => tab.path));
+  const found = await pathsExist(saved.map(({ tab }) => tab.path));
   const missing: string[] = [];
   let restored = 0;
-  for (const [i, [key, tab]] of tabs.entries()) {
+  for (const [i, { id, tab, views }] of saved.entries()) {
     if (!found[i]) {
       missing.push(tab.path);
       continue;
     }
-    // A `~` marks a later view's panel id, so a doc id never holds one; such a key gets a new id.
-    const id = key.includes('~') ? crypto.randomUUID() : key;
     try {
       const opened = await restoreDoc({ id, path: tab.path, mode: tab.mode, pinned: tab.pinned });
       // Null: another window shows the file, or this one does already.
       if (!opened) continue;
       if (opened.large) largeFileNotices.add(id);
-      setStartTopLine(id, tab.topLine);
+      for (const [panelId, topLine] of views) setStartTopLine(panelId, topLine);
       restored++;
     } catch (err) {
       console.error(`Could not reopen ${tab.path}:`, err);
@@ -251,6 +254,31 @@ async function rebuild(session: WindowSession): Promise<{ restored: number; miss
     console.error('Could not restore the tab layout:', err);
   }
   return { restored, missing };
+}
+
+interface SavedDoc {
+  id: string;
+  tab: PersistedTab; // its first view's tab, or its first saved one
+  views: [panelId: string, topLine: number][];
+}
+
+/**
+ * The saved tabs grouped by doc, so each file is read, and counted when gone, once. A tab with
+ * `docId` is a later view of that doc; a `~` key without one (hand-edited) gets a new doc id,
+ * as a doc id never holds a `~`.
+ */
+function savedDocs(tabs: Record<string, PersistedTab>): SavedDoc[] {
+  const byId = new Map<string, SavedDoc>();
+  for (const [key, tab] of Object.entries(tabs)) {
+    const later = docIdOfPanel(key) === tab.docId && key !== tab.docId;
+    const panelId = later || !key.includes('~') ? key : crypto.randomUUID();
+    const id = docIdOfPanel(panelId);
+    const doc = byId.get(id) ?? { id, tab, views: [] };
+    doc.views.push([panelId, tab.topLine]);
+    if (panelId === id) doc.tab = tab;
+    byId.set(id, doc);
+  }
+  return [...byId.values()];
 }
 
 async function readSession(label: string): Promise<WindowSession | null> {
