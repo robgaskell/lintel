@@ -192,16 +192,15 @@ Lintel window, rather than opening in a new one. So does a tab released where a 
 window on another workspace would be. To open the tab in a new window, release it over
 the bare desktop, or use **Open in New Window** in the tab's menu.
 
-## macOS: dragging text into the editor does nothing
+## macOS and Windows: dragging text into the editor does nothing
 
-On macOS, Lintel takes every drag onto its window as a possible file drop, so files can
-be dropped anywhere. Text dragged into the editor is not inserted: neither a selection
-dragged to a new place in the same document nor text dragged from another app. Use cut,
-copy and paste instead.
+On macOS and Windows, Lintel takes every drag onto its window as a possible file drop, so
+files can be dropped anywhere. Text dragged into the editor is not inserted: neither a
+selection dragged to a new place in the same document nor text dragged from another app.
+Use cut, copy and paste instead.
 
 ## Dragging an image from a web page does not insert it
 
 Dropping an image file from Finder, Explorer or a file manager inserts a reference to it.
 Dragging an image from a web page is different: the browser sends the image's web address,
-not a file. On macOS this inserts nothing. On Windows and Linux it may insert the address
-as plain text. Save the image to a file first, then drop the file.
+not a file, and Lintel inserts nothing. Save the image to a file first, then drop the file.

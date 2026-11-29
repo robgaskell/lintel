@@ -52,8 +52,13 @@ describe('imageReference (spec: Image drops; Ruling 44)', () => {
       'linux',
       '![a (1)<2>#3?4%5](a%20%281%29%3C2%3E%233%3F4%255.png)',
     ],
-    ['[ ] \\ escaped in the alt text', '/n/doc.md', '/n/[draft] a\\b.png', 'linux', '![\\[draft\\] a\\\\b]([draft]%20a\\b.png)'],
+    ['[ ] \\ escaped in the alt text', '/n/doc.md', '/n/[draft] a\\b.png', 'linux', '![\\[draft\\] a\\\\b]([draft]%20a%5Cb.png)'],
     ['[ ] alone', '/n/doc.md', '/n/img [1].png', 'macos', '![img \\[1\\]](img%20[1].png)'],
+    // A `\` before punctuation would be a markdown escape, and `&...;` an HTML entity.
+    ['\\ and & in a name', '/n/doc.md', '/n/a\\_b&amp;c.png', 'linux', '![a\\\\_b\\&amp;c](a%5C_b%26amp;c.png)'],
+    ['\\( in a name', '/n/doc.md', '/n/a\\(b).png', 'linux', '![a\\\\(b)](a%5C%28b%29.png)'],
+    ['an entity name', '/n/doc.md', '/n/a&copy;b.png', 'macos', '![a\\&copy;b](a%26copy;b.png)'],
+    ['tab and newline', '/n/doc.md', '/n/tab\there\nnew\rend.png', 'linux', '![tab here new end](tab%09here%0Anew%0Dend.png)'],
     ['only the last extension goes', '/n/doc.md', '/n/photo.final.PNG', 'macos', '![photo.final](photo.final.PNG)'],
     ['untitled: absolute', null, '/Users/me/pics/p.png', 'macos', '![p](/Users/me/pics/p.png)'],
     ['untitled on Windows: absolute', null, 'C:\\pics\\my photo.png', 'windows', '![my photo](C:/pics/my%20photo.png)'],
@@ -69,17 +74,31 @@ describe('imageReference (spec: Image drops; Ruling 44)', () => {
     expect(imageReference(docPath, imagePath, platform)).toBe(expected);
   });
 
-  // What the preview loads: Lintel's renderer, then the path the preview resolves. The
-  // preview reads `\` as a separator everywhere (links.ts), so that name is left out.
-  const roundTrips = cases.filter(([, doc, image, platform]) => platform !== 'windows' && doc && !image.includes('\\'));
-  it.each(roundTrips)(
-    'renders and resolves back to the image: %s',
+  // What the preview loads: Lintel's renderer, then the path the preview resolves.
+  function rendered(ref: string): HTMLImageElement {
+    const html = renderMarkdown(ref).html;
+    const img = new DOMParser().parseFromString(html, 'text/html').querySelector('img');
+    expect(img, html).not.toBeNull();
+    return img!;
+  }
+
+  it.each(cases)('renders as an image with the name and path written: %s', (_, docPath, imagePath, platform) => {
+    const ref = imageReference(docPath, imagePath, platform);
+    const img = rendered(ref);
+    const name = imagePath.split(platform === 'windows' ? /[\\/]/ : '/').pop()!;
+    expect(img.getAttribute('alt')).toBe(name.replace(/\.[^.]*$/, '').replace(/[\t\r\n]/g, ' '));
+    const written = decodeURIComponent(ref.slice(ref.lastIndexOf('](') + 2, -1));
+    const src = img.getAttribute('src');
+    // The sanitiser drops a drive-letter src as an unknown scheme (Ruling 81, known-issues).
+    expect(src === null ? null : decodeURIComponent(src)).toBe(/^[a-z]:/i.test(written) ? null : written);
+  });
+
+  // links.ts reads `\` in a target as a separator on every platform (its own tests pin that).
+  it.each(cases.filter(([, docPath, , platform]) => docPath !== null && platform !== 'windows'))(
+    'resolves back to the image: %s',
     (_, docPath, imagePath, platform) => {
-      const html = renderMarkdown(imageReference(docPath, imagePath, platform)).html;
-      const img = new DOMParser().parseFromString(html, 'text/html').querySelector('img');
-      expect(img).not.toBeNull();
-      expect(img!.getAttribute('alt')).toBe(imagePath.split('/').pop()!.replace(/\.[^.]*$/, ''));
-      expect(resolveTarget(docPath, img!.getAttribute('src')!)).toBe(imagePath);
+      const src = rendered(imageReference(docPath, imagePath, platform)).getAttribute('src')!;
+      expect(resolveTarget(docPath, src)).toBe(imagePath.replace(/\\/g, '/'));
     },
   );
 });
@@ -161,6 +180,9 @@ describe("CodeMirror's own drop (spec item 3; Ruling 44 f)", () => {
     ['a file URL as text', { 'text/plain': 'file:///Users/me/a.png' }],
     ['a file URL in a URI list', { 'text/uri-list': 'file:///Users/me/a.png', 'text/plain': '/Users/me/a.png' }],
     ['a URI list that starts with a comment', { 'text/uri-list': '# dragged\r\nfile:///a.png\r\nfile:///b.png' }],
+    ['a file URL in capitals', { 'text/plain': 'FILE:///A.PNG' }],
+    ['a URI list with a closing line break', { 'text/uri-list': 'file:///a.png\r\n' }],
+    ['a file URL with spaces round it', { 'text/plain': '  file:///a.png ' }],
   ])('inserts nothing for %s', (_, data) => {
     const { doc, view } = editor();
     const event = dropOn(view, data);
@@ -175,7 +197,15 @@ describe("CodeMirror's own drop (spec item 3; Ruling 44 f)", () => {
     expect(doc.text).toBe('abc');
   });
 
-  it.each(['hello', 'https://example.com/a.png'])('still inserts dragged text: %s', (text) => {
+  it.each([
+    'hello',
+    'https://example.com/a.png',
+    'Notes\nFile: report.pdf',
+    '---\nfile: a.md\n---',
+    'FILE:x',
+    'see file:///a.png here',
+    'file:///a.png\nand some words',
+  ])('still inserts dragged text: %s', (text) => {
     const { doc, view } = editor();
     dropOn(view, { 'text/plain': text });
     expect(doc.text).toContain(text);

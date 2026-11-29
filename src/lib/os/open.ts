@@ -15,7 +15,7 @@ import {
 import { createDoc, docs, findByPath, isLargeFile, opening, setTabShower } from '../docs/store.svelte';
 import { imageReference, insertImageReferences, isImagePath } from '../editor/imageDrop';
 import { editorsLocked } from '../editor/setup';
-import { docIdOfPanel, viewForPanel } from '../editor/views';
+import { activePanelId, docIdOfPanel, viewForPanel } from '../editor/views';
 import type { Workspace } from '../layout/workspace';
 import { settings } from '../settings/settings.svelte';
 import { currentPlatform, type Platform } from './platform';
@@ -198,7 +198,7 @@ interface Point {
   y: number;
 }
 
-/** The document pane under a drop; `point` is set when it fell on the pane's editor. */
+/** The document pane a drop goes to; `point` is set when it fell on the pane's editor. */
 interface DropTarget {
   panelId: string;
   point: Point | null;
@@ -211,13 +211,15 @@ async function windowFrame(): Promise<WindowFrame> {
   return { scale, outerHeight: outer.height / scale, innerHeight: inner.height / scale };
 }
 
-// Read before any dropped file opens, as a new tab changes what is under the point.
+// Read before any dropped file opens, as a new tab changes what is under the point. Off
+// every pane (tab strip, outline, status bar) the active view takes it (Ruling 64).
 async function dropTarget(position: Point): Promise<DropTarget | null> {
   const point = dropPointInPage(position, currentPlatform(), await windowFrame());
   const hit = document.elementFromPoint(point.x, point.y);
   const panelId = hit?.closest<HTMLElement>('[data-doc-pane]')?.dataset.docPane;
-  if (!hit || !panelId) return null;
-  return { panelId, point: hit.closest('.editor-host') ? point : null };
+  if (hit && panelId) return { panelId, point: hit.closest('.editor-host') ? point : null };
+  const active = activePanelId();
+  return active ? { panelId: active, point: null } : null;
 }
 
 // Folders are skipped; any file that is not an image opens as File > Open's "All files"
@@ -237,7 +239,7 @@ async function takeDrop(paths: string[], position: Point): Promise<void> {
     failures.push(...opened.map(({ text }) => text));
     const lines = failures.slice();
     if (files.length > MAX_DROPPED_FILES) {
-      lines.push(`Lintel opened the first ${MAX_DROPPED_FILES} of the ${files.length} files dropped.`);
+      lines.push(`Lintel used the first ${MAX_DROPPED_FILES} of the ${files.length} files dropped.`);
     }
     if (lines.length === 0) return;
     await message(lines.join('\n\n'), { title: 'Lintel', kind: failures.length > 0 ? 'error' : 'info' });
