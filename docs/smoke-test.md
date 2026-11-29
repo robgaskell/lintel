@@ -60,6 +60,7 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] Windows, with the cursor in the editor: Ctrl+S saves, Ctrl+W closes the tab, and Ctrl+Q quits (asking first about unsaved edits).
 - [ ] Windows: Ctrl+1, Ctrl+2 and Ctrl+3 switch to Edit, Split and Read.
 - [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab.
+- [ ] Windows (Ruling 56): open README.md, drag CLAUDE.md in from Explorer, choose Split Right from the tab menu, close CLAUDE.md, drag CLAUDE.md in again, then right-click README.md's tab. The menu works and Lintel does not hang.
 
 ## Dragging tabs between windows (v0.2 M5.2)
 

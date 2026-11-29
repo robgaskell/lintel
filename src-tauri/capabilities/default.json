@@ -29,6 +29,7 @@
     "allow-cancel-handoff",
     "allow-handoff-status",
     "allow-window-at",
+    "allow-popup-menu",
     "allow-set-window-appearance",
     "allow-frontend-ready",
     "allow-watch-path",

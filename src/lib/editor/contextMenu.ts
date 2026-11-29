@@ -1,6 +1,7 @@
 import { Menu } from '@tauri-apps/api/menu';
 import { redo, undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
+import { popupMenu } from '../ipc';
 import { insertLink, toggleBold, toggleItalic } from './commands';
 import { runHistoryCommand } from './setup';
 
@@ -16,7 +17,7 @@ export function attachEditorContextMenu(view: EditorView): () => void {
     target = view;
     // No position: the menu opens at the mouse.
     void sharedMenu()
-      .then((m) => m.popup())
+      .then((m) => popupMenu(m.rid))
       .catch((err) => console.error('Context menu failed', err));
   };
 

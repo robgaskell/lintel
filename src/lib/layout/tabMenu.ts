@@ -1,10 +1,10 @@
 import { Menu, MenuItem, PredefinedMenuItem } from '@tauri-apps/api/menu';
-import { LogicalPosition } from '@tauri-apps/api/dpi';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { message } from '@tauri-apps/plugin-dialog';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { docs, type DocState } from '../docs/store.svelte';
+import { popupMenu } from '../ipc';
 import { docIdOfPanel } from '../editor/views';
 import { currentPlatform, type Platform } from '../os/platform';
 import { openDocInNewWindow, tooLargeToMove } from '../os/windows';
@@ -123,8 +123,8 @@ export async function showTabMenu(panelId: string, x: number, y: number): Promis
         await item?.setEnabled(enabled);
       }),
     );
-    // Tauri answers popup only after the menu closes (macOS and Windows run it modally).
-    await menu.popup(new LogicalPosition(x, y));
+    // Answers only after the menu closes (macOS and Windows run it modally).
+    await popupMenu(menu.rid, { x, y });
   } finally {
     showing = false;
   }
