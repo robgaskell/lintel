@@ -81,42 +81,47 @@ Then check the draft's notes and publish it on the Releases page. Only then do t
 download links in `latest.json` work, so installed copies of Lintel see the update only
 after you publish.
 
-## Testing the updater (v0.1.0 -> v0.1.1)
+## Testing the updater
 
 The updater can only be tested once a release is published, because Lintel reads
-`latest.json` from the newest published release. So publish v0.1.0, then publish v0.1.1
-soon after and check that v0.1.0 updates itself to it, before you announce Lintel. If the
-update fails, people who installed v0.1.0 have no way to get a fix except by downloading
-it again.
+`latest.json` from the newest published release. So test each release just after you
+publish it: check that the version before it updates itself to the new one, before you
+announce the release. If the update fails, people on the old version have no way to get a
+fix except by downloading Lintel again.
 
-### 1. Install v0.1.0
+Below, the old version is the one people have installed, such as `0.1.0`, and the new
+version is the one you are releasing, such as `0.2.0`.
 
-Publish v0.1.0 with steps 1 to 4 above. Install it from the published release on macOS,
-Windows and Linux, and open it once on each.
+### 1. Install the old version
 
-### 2. Make v0.1.1
+Install the old version from its published release on macOS, Windows and Linux, and open
+it once on each.
 
-Change the version from `0.1.0` to `0.1.1` in all three of these files:
+### 2. Make the new version
+
+Change the version from the old one to the new one in all three of these files:
 
 - `src-tauri/tauri.conf.json` (`"version"`): the tag and `latest.json` must match it
 - `src-tauri/Cargo.toml` (`version` under `[package]`)
 - `package.json` (`"version"`)
 
-Then update `src-tauri/Cargo.lock`, check that nothing else changed, and commit:
+Then update `src-tauri/Cargo.lock`, check that nothing else changed, and commit. Set `new`
+to the new version first:
 
 ```sh
+new=0.2.0
 cargo check --manifest-path src-tauri/Cargo.toml
 git diff --stat    # the three files and src-tauri/Cargo.lock only
-git commit -am "Version 0.1.1"
+git commit -am "Version $new"
 git push origin main
 ```
 
-Wait for CI to pass on that commit, then tag `v0.1.1` and publish it with steps 1 to 4
-above (`git tag v0.1.1 "$sha"`).
+Wait for CI to pass on that commit, then tag `v$new` and publish it with steps 1 to 4
+above (`git tag "v$new" "$sha"`).
 
 ### 3. Check the update on each system
 
-On each system where v0.1.0 is installed:
+On each system where the old version is installed:
 
 1. Open Lintel. It checks 10 seconds after it starts and downloads the update; the status
    bar then shows **Update ready: restart**. To check at once, open **Settings > Updates**
@@ -127,8 +132,8 @@ On each system where v0.1.0 is installed:
 3. Choose **Update ready: restart** again and save the change. On Linux, enter your
    password when asked. Lintel installs the update and opens again with the same windows
    and tabs.
-4. **Settings > Updates** shows **Lintel 0.1.1**, and **Check now** says Lintel is up to
-   date.
+4. **Settings > Updates** shows **Lintel** and the new version, and **Check now** says
+   Lintel is up to date.
 
-If a step fails, do not announce Lintel yet: fix the cause and test again with the next
+If a step fails, do not announce the release: fix the cause and test again with the next
 version.
