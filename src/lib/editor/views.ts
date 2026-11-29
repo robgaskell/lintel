@@ -135,7 +135,15 @@ export function activeFind(): (() => void) | null {
 
 /** Puts the cursor at `pos`, scrolls it into view and focuses the editor. */
 export function goTo(view: EditorView, pos: number): void {
-  view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+  // The open lint list covers the editor's bottom, so the line goes in the top third above it.
+  const list = document.getElementById('lint-list')?.getBoundingClientRect();
+  const pane = view.scrollDOM.getBoundingClientRect();
+  const covered = list ? Math.min(Math.max(0, pane.bottom - list.top), pane.height) : 0;
+  const scroll =
+    covered > 0
+      ? EditorView.scrollIntoView(pos, { y: 'start', yMargin: Math.max(5, (pane.height - covered) / 3) })
+      : EditorView.scrollIntoView(pos, { y: 'center' });
+  view.dispatch({ selection: { anchor: pos }, effects: scroll });
   view.focus();
 }
 

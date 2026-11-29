@@ -1262,7 +1262,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
   describe('with a stand-in editor', () => {
     async function app() {
       const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode: 'edit' });
-      const view = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+      const view = { dispatch: vi.fn(), focus: vi.fn(), scrollDOM: document.createElement('div') } as unknown as Parameters<typeof registerView>[2];
       onTestFinished(registerView(a.id, a.id, view));
       fake.active = a.id;
       const rendered = render(App);
@@ -1320,7 +1320,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
     it("fixes in the active doc's editor after a tab switch", async () => {
       const { view, getByRole } = await app();
       const b = createDoc({ path: '/b.md', raw: TEXT, hash: 'h', mode: 'edit' });
-      const viewB = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+      const viewB = { dispatch: vi.fn(), focus: vi.fn(), scrollDOM: document.createElement('div') } as unknown as Parameters<typeof registerView>[2];
       onTestFinished(registerView(b.id, b.id, viewB));
       setIssues(b.id, (await real()).lintText(TEXT, { default: true }));
       setActive(b.id);
@@ -1380,7 +1380,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode });
       const panel2 = viewPanelId(a.id, 2);
       const standIn = () =>
-        ({ dispatch: vi.fn(), focus: vi.fn(), state: { doc: { length: TEXT.length } } }) as unknown as EditorView;
+        ({ dispatch: vi.fn(), focus: vi.fn(), scrollDOM: document.createElement('div'), state: { doc: { length: TEXT.length } } }) as unknown as EditorView;
       const one = standIn();
       const two = standIn();
       // The active panel registers first, so the doc's last used view is the other one.
@@ -1521,6 +1521,41 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
           .map((effect) => (effect as { value?: { range?: { head: number } } } | undefined)?.value?.range?.head)
           .filter((head) => head !== undefined),
       );
+
+    // The editor is 600 px tall and the open list covers its bottom 240 px.
+    const coverBottom = (view: EditorView) => {
+      const box = (top: number, bottom: number) =>
+        ({ top, bottom, height: bottom - top, left: 0, right: 0, width: 0, x: 0, y: top, toJSON() {} }) as DOMRect;
+      vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue(box(0, 600));
+      vi.spyOn(panel()!, 'getBoundingClientRect').mockReturnValue(box(360, 600));
+    };
+    const lastScroll = (dispatch: { mock: { calls: unknown[][] } }) =>
+      dispatch.mock.calls
+        .flatMap(([spec]) => [(spec as { effects?: unknown }).effects].flat())
+        .map((effect) => (effect as { value?: { y?: string; yMargin?: number } } | undefined)?.value)
+        .filter((value) => value?.y !== undefined)
+        .at(-1);
+
+    it('scrolls a clicked row into the top third above the open list, not under it', async () => {
+      const { view } = await app('edit');
+      coverBottom(view);
+      const dispatch = vi.spyOn(view, 'dispatch');
+
+      await fireEvent.click(row('MD004'));
+
+      expect(lastScroll(dispatch)).toMatchObject({ y: 'start', yMargin: 120 });
+    });
+
+    it('does the same for a jump from Read, after the switch to Split', async () => {
+      const { a, view } = await app('read');
+      coverBottom(view);
+      const dispatch = vi.spyOn(view, 'dispatch');
+
+      await fireEvent.keyDown(row('MD004'), { key: 'Enter' });
+      await vi.waitFor(() => expect(a.mode).toBe('split'));
+
+      await vi.waitFor(() => expect(lastScroll(dispatch)).toMatchObject({ y: 'start', yMargin: 120 }));
+    });
 
     it("applies a row's Fix to the active doc", async () => {
       vi.mocked(fixOne).mockImplementation((await real()).fixOne);
