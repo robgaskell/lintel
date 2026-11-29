@@ -600,9 +600,29 @@ describe('App update bar (spec item 4)', () => {
     expect(restartToUpdate).toHaveBeenCalledTimes(2);
   });
 
-  it("runs the restart when Settings' Restart now picks this window", () => {
+  it("the empty window's link starts no second round while one runs", async () => {
+    let finish = () => {};
+    vi.mocked(restartToUpdate).mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    const { getByRole } = render(App);
+    updates.send(ready);
+    flushSync();
+    const emptyLink = () => getByRole('button', link);
+    expect(emptyLink().closest('footer')?.classList.contains('notice-bar')).toBe(true);
+
+    await fireEvent.click(emptyLink());
+    await fireEvent.click(emptyLink());
+    expect(restartToUpdate).toHaveBeenCalledOnce();
+
+    finish();
+    await vi.waitFor(() => expect(getByRole('button', { name: 'Restart now' }).hasAttribute('disabled')).toBe(false));
+    await fireEvent.click(emptyLink());
+    expect(restartToUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs the restart when Settings' Restart now picks this window, by its own label", () => {
+    fake.label = 'w-3';
     docWindow();
-    expect(listenForRestartRequests).toHaveBeenCalledWith('main', expect.any(Function));
+    expect(listenForRestartRequests).toHaveBeenCalledWith('w-3', expect.any(Function));
 
     updates.restartRequest();
 

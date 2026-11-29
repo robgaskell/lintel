@@ -123,11 +123,7 @@ fn setup_app<R: Runtime>(
     startup::disable_window_tabbing();
     // The run that installed an update relaunched this one behind the app in front.
     #[cfg(target_os = "macos")]
-    if let Ok(dir) = app.path().app_data_dir() {
-        if updater::take_relaunch_mark(&dir, std::time::SystemTime::now()) {
-            startup::activate_app();
-        }
-    }
+    startup::come_forward_after_update(app.handle());
     if let Some(window) = app.get_webview_window("main") {
         startup::prepare_main_window(&window);
     }
@@ -323,20 +319,6 @@ mod tests {
         }
     }
 
-    // AppKit cannot run in a test, so the startup wiring is checked as written.
-    #[test]
-    fn only_a_marked_relaunch_brings_the_app_forward() {
-        // A Windows checkout has CRLF line ends.
-        let source = include_str!("lib.rs").replace("\r\n", "\n");
-        let wiring = concat!(
-            "if updater::take_relaunch_mark(&dir, std::time::SystemTime::now()) {\n",
-            "            startup::",
-            "activate_app();"
-        );
-        assert_eq!(source.matches(wiring).count(), 1);
-        assert_eq!(source.matches(concat!("startup::", "activate_app()")).count(), 1, "nowhere else");
-    }
-
     // Their paths are Unix paths.
     #[cfg(not(windows))]
     mod open_routes {
@@ -407,6 +389,23 @@ mod tests {
             let (app, heard) = app();
             setup_app(&app, args(&["lintel", "a.md"]), None);
             assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["a.md"]}"#]);
+        }
+
+        // The last run's relaunch writes the marker; this run's setup must find it there.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn setup_takes_the_marker_the_last_run_wrote_before_its_relaunch() {
+            let (app, _) = app();
+            let relaunch = || updater::relaunch_in_front(app.handle());
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch)).is_err());
+            let marker = updater::relaunch_marker_dir(app.handle())
+                .unwrap()
+                .join(updater::RELAUNCH_MARKER);
+            assert!(marker.exists(), "the relaunch wrote its marker");
+
+            setup_app(&app, args(&["lintel"]), None);
+
+            assert!(!marker.exists(), "setup took it");
         }
 
         #[cfg(target_os = "macos")]

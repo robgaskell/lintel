@@ -80,15 +80,46 @@ pub fn disable_window_tabbing() {
     }
 }
 
-/// Brings Lintel in front of the app that was in front. Only after an update's relaunch:
+/// Brings this run to the front when the last run relaunched it for an update. Only then:
 /// a launch from Finder or `open -g` must not take focus (lib.rs).
 #[cfg(target_os = "macos")]
-pub fn activate_app() {
-    match objc2::MainThreadMarker::new() {
-        // Not set_focus: it does nothing to the main window, which is still hidden here.
+pub fn come_forward_after_update<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(dir) = crate::updater::relaunch_marker_dir(app) else {
+        return;
+    };
+    if crate::updater::take_relaunch_mark(&dir, std::time::SystemTime::now()) {
+        activate_app();
+    }
+}
+
+// Not set_focus: it does nothing to the main window, which is still hidden here. From macOS
+// 14 activation is cooperative: it works because the last run yielded to this bundle.
+#[cfg(target_os = "macos")]
+fn activate_app() {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        eprintln!("Could not bring Lintel to the front: not on the main thread");
+        return;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    if objc2::available!(macos = 14.0) {
+        app.activate();
+    } else {
         #[allow(deprecated)]
-        Some(mtm) => objc2_app_kit::NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true),
-        None => eprintln!("Could not bring Lintel to the front: not on the main thread"),
+        app.activateIgnoringOtherApps(true);
+    }
+}
+
+/// Lets the next run of `bundle` take the front from this one (macOS 14 and later). The
+/// relaunched run is not running yet, hence the bundle ID rather than the app.
+#[cfg(target_os = "macos")]
+pub fn yield_activation_to(bundle: &str) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        eprintln!("Could not yield to the relaunched app: not on the main thread");
+        return;
+    };
+    if objc2::available!(macos = 14.0) {
+        let bundle = objc2_foundation::NSString::from_str(bundle);
+        objc2_app_kit::NSApplication::sharedApplication(mtm).yieldActivationToApplicationWithBundleIdentifier(&bundle);
     }
 }
 
