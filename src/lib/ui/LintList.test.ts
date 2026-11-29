@@ -108,6 +108,17 @@ describe('LintList (spec item 9a)', () => {
     expect(marked()).toEqual([]);
   });
 
+  it('sets the bottom space for the editor to its own height while open, and clears it on close', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(240);
+    const space = () => document.documentElement.style.getPropertyValue('--lint-list-space');
+    const { unmount } = list(lintText(TEXT, CONFIG));
+    expect(space()).toBe('240px');
+
+    unmount();
+    expect(space()).toBe('');
+    height.mockRestore();
+  });
+
   it('focuses the first row on open, and Up and Down move between rows', async () => {
     const { go, fix } = list(lintText(TEXT, CONFIG));
     expect(document.activeElement).toBe(go(0));

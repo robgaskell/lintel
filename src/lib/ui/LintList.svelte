@@ -126,8 +126,15 @@
       onClose();
     };
     window.addEventListener('pointerdown', onPress, true);
+    const root = document.documentElement;
+    const setSpace = () => root.style.setProperty('--lint-list-space', `${panel.offsetHeight}px`);
+    setSpace();
+    const observer = new ResizeObserver(setSpace);
+    observer.observe(panel);
     return () => {
       window.removeEventListener('pointerdown', onPress, true);
+      observer.disconnect();
+      root.style.removeProperty('--lint-list-space');
     };
   });
 </script>
