@@ -1,6 +1,7 @@
 mod appearance;
 mod files;
 mod lint_config;
+mod menu_popup;
 mod notices;
 mod open_queue;
 mod os_integration;
@@ -70,6 +71,7 @@ pub fn run() {
             windows::cancel_handoff,
             windows::handoff_status,
             windows::window_at,
+            menu_popup::popup_menu,
             appearance::set_window_appearance,
             open_queue::frontend_ready,
             watch::watch_path,

@@ -7,7 +7,11 @@ import { lockExtension } from './setup';
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
-const tauri = vi.hoisted(() => ({ channels: new Map<string, (id: string) => void>() }));
+const tauri = vi.hoisted(() => ({
+  channels: new Map<string, (id: string) => void>(),
+  menus: [] as { rid: number; popup: ReturnType<typeof vi.fn> }[],
+  popupMenu: vi.fn(async (_rid: number, _at?: { x: number; y: number } | null) => {}),
+}));
 
 type Item = { id?: string; action?: (id: string) => void };
 
@@ -17,15 +21,20 @@ vi.mock('@tauri-apps/api/menu', () => ({
       for (const item of items) {
         if (item.id && item.action) tauri.channels.set(item.id, item.action);
       }
-      return {
+      const menu = {
+        rid: 70 + tauri.menus.length,
+        // Must never be called (Ruling 56).
         popup: vi.fn(async () => {}),
         close: vi.fn(async () => {
           for (const item of items) if (item.id) tauri.channels.delete(item.id);
         }),
       };
+      tauri.menus.push(menu);
+      return menu;
     }),
   },
 }));
+vi.mock('../ipc', () => ({ popupMenu: tauri.popupMenu }));
 
 let attachEditorContextMenu: typeof import('./contextMenu').attachEditorContextMenu;
 const views: EditorView[] = [];
@@ -64,6 +73,8 @@ beforeEach(async () => {
   vi.resetModules();
   vi.mocked(Menu.new).mockClear();
   tauri.channels.clear();
+  tauri.menus.length = 0;
+  tauri.popupMenu.mockClear();
   ({ attachEditorContextMenu } = await import('./contextMenu'));
 });
 
@@ -164,5 +175,15 @@ describe('editor context menu', () => {
 
     expect(first.defaultPrevented).toBe(true);
     expect(Menu.new).toHaveBeenCalledOnce();
+  });
+
+  it('opens the menu at the mouse through popup_menu, never Menu.popup (Ruling 56)', async () => {
+    attachEditorContextMenu(editor('alpha'));
+
+    await rightClick(views[0]);
+
+    expect(tauri.popupMenu).toHaveBeenCalledOnce();
+    expect(tauri.popupMenu).toHaveBeenCalledWith(tauri.menus[0].rid);
+    expect(tauri.menus[0].popup).not.toHaveBeenCalled();
   });
 });

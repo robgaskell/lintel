@@ -4,7 +4,7 @@ import { MenuItem } from '@tauri-apps/api/menu';
 import { message } from '@tauri-apps/plugin-dialog';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { releasePath } from '../ipc';
+import { popupMenu, releasePath } from '../ipc';
 import { createDoc, docs, removeDoc, trackHandoff, untitledCounter, type DocState } from '../docs/store.svelte';
 import { openDocInNewWindow } from '../os/windows';
 import { viewPanelId } from '../editor/views';
@@ -23,13 +23,14 @@ type FakeItem = {
 // One app-wide id -> item map, as Tauri keeps it.
 const native = vi.hoisted(() => ({
   items: new Map<string, FakeItem>(),
-  menus: [] as { items: FakeItem[]; popup: ReturnType<typeof vi.fn> }[],
+  menus: [] as { items: FakeItem[]; rid: number; popup: ReturnType<typeof vi.fn> }[],
 }));
 
 vi.mock('@tauri-apps/api/menu', () => ({
   Menu: {
     new: vi.fn(async ({ items }: { items: FakeItem[] }) => {
-      const menu = { items, popup: vi.fn(async () => {}) };
+      // Menu.popup must never be called (Ruling 56).
+      const menu = { items, rid: 40 + native.menus.length, popup: vi.fn(async () => {}) };
       native.menus.push(menu);
       return menu;
     }),
@@ -64,6 +65,7 @@ vi.mock('../ipc', () => ({
   transferPath: vi.fn(async () => 1),
   completeHandoff: vi.fn(async () => true),
   cancelHandoff: vi.fn(async () => true),
+  popupMenu: vi.fn(async () => {}),
 }));
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ label: 'main', setTheme: async () => {} }),
@@ -107,6 +109,7 @@ beforeEach(() => {
   vi.mocked(revealItemInDir).mockClear();
   vi.mocked(releasePath).mockClear();
   vi.mocked(openDocInNewWindow).mockClear();
+  vi.mocked(popupMenu).mockReset().mockImplementation(async () => {});
   host = document.createElement('div');
   document.body.append(host);
   ws = new Workspace(host);
@@ -388,7 +391,8 @@ describe('showTabMenu', () => {
     expect(hints).toEqual(['Close', 'Split Right']);
     expect(menu.items.find((item) => item.text === 'Close')?.accelerator).toBe('CmdOrCtrl+W');
     expect(menu.items.find((item) => item.text === 'Split Right')?.accelerator).toBe('CmdOrCtrl+\\');
-    expect(menu.popup).toHaveBeenLastCalledWith(expect.objectContaining({ x: 30, y: 40 }));
+    expect(popupMenu).toHaveBeenLastCalledWith(menu.rid, { x: 30, y: 40 });
+    expect(menu.popup).not.toHaveBeenCalled();
   });
 
   it('updates labels and enabled flags for the doc right-clicked', async () => {
@@ -540,7 +544,7 @@ describe('showTabMenu', () => {
     open(a, b);
     ws.setPinned(a.id, true);
     await showTabMenu(b.id, 0, 0);
-    const popup = native.menus[0].popup;
+    const popup = vi.mocked(popupMenu);
     popup.mockClear();
     let closeMenu: () => void = () => {};
     popup.mockImplementationOnce(() => new Promise<void>((resolve) => (closeMenu = resolve)));
@@ -563,7 +567,7 @@ describe('showTabMenu', () => {
     const a = fileDoc('a.md');
     open(a);
     await showTabMenu(a.id, 0, 0);
-    native.menus[0].popup.mockRejectedValueOnce(new Error('popup refused'));
+    vi.mocked(popupMenu).mockRejectedValueOnce(new Error('popup refused'));
 
     host
       .querySelector(`.lintel-tab[data-doc-id="${a.id}"]`)!
@@ -571,7 +575,7 @@ describe('showTabMenu', () => {
 
     await vi.waitFor(() => expect(String(messageDialog.mock.calls[0]?.[0])).toContain('popup refused'));
     await showTabMenu(a.id, 0, 0);
-    expect(native.menus[0].popup).toHaveBeenCalled();
+    expect(popupMenu).toHaveBeenCalled();
   });
 
   it('shows an error from an action in a dialog', async () => {
@@ -681,7 +685,8 @@ describe('right-clicking a tab', () => {
     name.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(true);
-    await vi.waitFor(() => expect(native.menus[0]?.popup).toHaveBeenCalled());
+    await vi.waitFor(() => expect(popupMenu).toHaveBeenCalledWith(native.menus[0].rid, { x: 5, y: 6 }));
+    expect(native.menus[0].popup).not.toHaveBeenCalled();
     choose(idOf('Close'));
     await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id]));
   });
