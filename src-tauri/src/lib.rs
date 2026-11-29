@@ -326,7 +326,8 @@ mod tests {
     // AppKit cannot run in a test, so the startup wiring is checked as written.
     #[test]
     fn only_a_marked_relaunch_brings_the_app_forward() {
-        let source = include_str!("lib.rs");
+        // A Windows checkout has CRLF line ends.
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
         let wiring = concat!(
             "if updater::take_relaunch_mark(&dir, std::time::SystemTime::now()) {\n",
             "            startup::",
