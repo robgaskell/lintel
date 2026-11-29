@@ -192,6 +192,13 @@ Lintel window, rather than opening in a new one. So does a tab released where a 
 window on another workspace would be. To open the tab in a new window, release it over
 the bare desktop, or use **Open in New Window** in the tab's menu.
 
+## Where a dragged-out tab opens on several screens is checked by hand only
+
+A tab dragged out of its window should open at the pointer, on the screen you released it
+on. With two or more screens, or screens with different scaling, only the release smoke
+test checks this, not Lintel's automatic tests. If the new window opens on another screen
+or far from the pointer, move it where you want it.
+
 ## macOS and Windows: dragging text into the editor does nothing
 
 On macOS and Windows, Lintel takes every drag onto its window as a possible file drop, so
@@ -204,3 +211,15 @@ Use cut, copy and paste instead.
 Dropping an image file from Finder, Explorer or a file manager inserts a reference to it.
 Dragging an image from a web page is different: the browser sends the image's web address,
 not a file, and Lintel inserts nothing. Save the image to a file first, then drop the file.
+
+## macOS and Linux: an image with a backslash in its name does not show
+
+On macOS and Linux a file name can contain `\`. Dropping such an image writes a correct
+reference, and other Markdown apps show the image. Lintel's own preview reads `\` as a
+folder separator, so it shows the alt text instead. Rename the file without the backslash.
+
+## macOS and Linux: right-click menus open when you release the button
+
+The tab menu and the editor menu open when you let go of the right button, not when you
+press it. So you cannot press, drag to a menu item and release to choose it: click the item
+once the menu is open. If the window loses focus before you let go, no menu opens.

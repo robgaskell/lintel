@@ -1,6 +1,6 @@
 # Smoke test: Windows and Linux
 
-Run once, after the v0.1.0 tag, with builds installed from its draft release (see
+Run once, after the v0.2.0 tag, with builds installed from its draft release (see
 docs/releasing.md), on:
 
 - Windows 10 or 11 (x64), with the `.exe`
@@ -54,12 +54,29 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] Windows and Linux: File > Export as Word… offers `<name>.docx`. Change the name to one without `.docx` and save. Note whether the saved file ends in `.docx`; if it does not, add that to docs/known-issues.md.
 - [ ] Windows and Linux: open the exported file in Word (on Linux, LibreOffice). It opens without a repair prompt, and a flowchart shows as a picture with its labels.
 
-## Keyboard and tabs on Windows (Rulings 62 and 182)
+## Keyboard and tabs on Windows and Linux (Rulings 62 and 182)
 
 - [ ] Windows, with the cursor in the editor: type a word, wait two seconds, type a second word, then press Ctrl+Z once. Only the second word goes, not both. Ctrl+Shift+Z once brings back only that word.
 - [ ] Windows, with the cursor in the editor: Ctrl+S saves, Ctrl+W closes the tab, and Ctrl+Q quits (asking first about unsaved edits).
 - [ ] Windows (v0.2 Ruling 58), with the cursor in the editor: Ctrl+N, Ctrl+O, Ctrl+Shift+S, Ctrl+, , Ctrl+1/2/3, Ctrl+\\, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+Alt+F and Ctrl+Shift+Z (after a Ctrl+Z) each work once: one new document, one Open dialog, one Save As dialog, Settings, Edit/Split/Read, one new view on the right, the next and the previous tab, Find and Replace, and one redo.
-- [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab.
+- [ ] Linux (v0.2 Ruling 58), with the cursor in the editor: the keys in the line above each work once, with the same results.
+- [ ] Windows and Linux: dropping a `.md` file from Explorer or the file manager on the window opens it in a tab.
+
+## v0.2.0 features (v0.2 spec items 1 to 13a)
+
+- [ ] Windows and Linux (item 1): close every tab, so the window shows its empty page. With the mouse, click "Open a file": the Open dialog shows. Click "Create one": a new document opens. Close it, then click a file in the recent list: it opens in a tab.
+- [ ] Windows and Linux (item 2): open three documents. Drag a tab to another place in its strip: it moves there. Drag a tab to the right edge of the document: a shaded drop area shows while you drag, and on release the tab opens in a new group on that side. Drag a tab from one group onto the other group's tab strip: it moves into that group.
+- [ ] Windows and Linux (item 3): drop a file that is not text, such as a `.zip`, on the window. Nothing opens, and a message says "Lintel opens UTF-8 text files only."
+- [ ] Windows and Linux (item 4): open Settings with Ctrl+, and scroll each section to its end with the mouse wheel. In Lint, the list scrolls down to the last of the 53 rules.
+- [ ] Windows and Linux (item 5): a toolbar runs across the top of each document window, above the tab strips, with New, Open, Save, Undo, Redo, Split Right, Split Down and Outline in that order. Hovering a button shows its name and shortcut, such as `Save (Ctrl+S)` and `Split Right (Ctrl+\)`; Split Down and Outline show their name only. Each button acts on the active tab. With no tab open, Split Right and Split Down are greyed out. Outline is pressed while the outline shows.
+- [ ] Windows and Linux (item 6): untick View > Show Toolbar. The toolbar and each pane's formatting buttons go, in every window, and each pane's Edit/Split/Read switch stays. Quit and reopen Lintel: they are still hidden. Tick it again: they come back.
+- [ ] Windows and Linux (items 7 and 8): the outline is one column at the left of the window, between the toolbar and the status bar, left of every group. Click a tab in another group: the outline shows that tab's headings. Click the collapse button at the top of the column: it becomes a narrow rail with an expand button. Expand it and drag its right edge: the pointer shows a resize arrow, and the width stops at about 160 px and 480 px. Double-click the edge: the width goes back to 210 px. Drag it wider again, collapse it, then quit and reopen Lintel: the outline is still collapsed, and expanding it shows the width you set. View > Show Outline hides the column completely.
+- [ ] Windows and Linux (item 9): put the cursor on a lint-underlined word whose issue has a fix, and press Alt+Enter. A lint card opens with focus on its first Fix button. Enter applies the fix, closes the card and leaves the cursor where it was. On another issue, press Alt+Enter, move between the card's buttons with Tab and Shift+Tab, then press Escape: the card closes with no change. After each, typing goes into the editor. With no issue at the cursor, Alt+Enter does nothing.
+- [ ] Windows and Linux (item 9a): click "N lint warnings" in the status bar. A panel opens above the status bar, headed "N warnings, M fixable" with Fix all, and lists every issue sorted by line. Up and Down move between rows. Enter on a row moves the cursor to that issue and closes the panel. Open it again and press Escape: it closes.
+- [ ] Windows and Linux (item 11): with one tab open, press `Ctrl+\` (`Cmd+\` on macOS). The tab stays, and a second view of the document opens in a new group on the right. View > Split Down opens a view below in the same way. Type in one view: the text shows at once in the other. Press Ctrl+Z in the other view: that typing goes. Both tabs show the document as unsaved, and one Ctrl+S saves it. Each view keeps its own cursor and scroll position.
+- [ ] Windows and Linux (item 12): make an unsaved edit in a document shown in two views, then close one view. It closes with no prompt, and the other view keeps the edit. Close the last view: Lintel asks about the unsaved changes.
+- [ ] Windows and Linux (item 13): open two windows, split a document in one, and scroll each view to a different place. Quit and reopen Lintel: every view is back in its group, each at its own scroll position.
+- [ ] Windows and Linux (item 13a): Help > About Lintel shows the version 0.2.0 once, not "0.2.0 (0.2.0)" or "0.2.0 ()", and the address https://github.com/robgaskell/lintel (as plain text on Windows). Help > Lintel on GitHub opens that page in the browser.
 
 ## Dragging tabs between windows (v0.2 M5.2)
 
@@ -83,11 +100,12 @@ built. Mark each line pass or fail, and note what happened on a fail.
 
 ## Updating (M8.3)
 
-Run after v0.1.1 is published, on each system above with v0.1.0 installed (see "Testing
-the updater" in docs/releasing.md).
+Run after v0.2.0 is published, on each system above with v0.1.0 installed (see "Testing
+the updater" in docs/releasing.md). If the steps above replaced v0.1.0, install v0.1.0
+again from its release first.
 
-- [ ] Windows and Linux: open Lintel 0.1.0. Once the update has downloaded, the status bar shows **Update ready: restart**, or **Settings > Updates > Check now** finds Lintel 0.1.1.
+- [ ] Windows and Linux: open Lintel 0.1.0. Once the update has downloaded, the status bar shows **Update ready: restart**, or **Settings > Updates > Check now** finds Lintel 0.2.0.
 - [ ] Windows and Linux: with an unsaved edit, choose **Update ready: restart**. Lintel asks about the edit first, and **Cancel** keeps Lintel running with the update still ready.
-- [ ] Windows: choose **Update ready: restart** and answer the prompt. The installer runs, and Lintel opens again as 0.1.1 (**Settings > Updates** shows **Lintel 0.1.1**) with the same windows and tabs.
-- [ ] Linux: choose **Update ready: restart** and answer the prompt. The system asks for your password, as docs/known-issues.md says. After it, Lintel opens again as 0.1.1 with the same windows and tabs.
-- [ ] Windows and Linux: on 0.1.1, **Settings > Updates > Check now** says Lintel is up to date.
+- [ ] Windows: choose **Update ready: restart** and answer the prompt. The installer runs, and Lintel opens again as 0.2.0 (**Settings > Updates** shows **Lintel 0.2.0**) with the same windows and tabs.
+- [ ] Linux: choose **Update ready: restart** and answer the prompt. The system asks for your password, as docs/known-issues.md says. After it, Lintel opens again as 0.2.0 with the same windows and tabs.
+- [ ] Windows and Linux: on 0.2.0, **Settings > Updates > Check now** says Lintel is up to date.
