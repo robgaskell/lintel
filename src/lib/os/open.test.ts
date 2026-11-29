@@ -33,8 +33,9 @@ type Handler = (e: { payload: unknown }) => void;
 const fake = vi.hoisted(() => ({
   listeners: new Map<string, Handler>(),
   drop: null as Handler | null,
-  // Logical points: a 1080-point window whose webview is 1048 high, on a 2x screen.
-  frame: { scale: 2, outer: 1080, inner: 1048 },
+  // The probe's window on a 2x screen, in points: under fullSizeContentView the webview
+  // fills the 1080-point frame, and the page viewport below the title bar is 1048.
+  frame: { scale: 2, outer: 1080, inner: 1080, viewport: 1048 },
   owner: {
     isMinimized: vi.fn(async () => false),
     isVisible: vi.fn(async () => true),
@@ -81,6 +82,7 @@ vi.mock('@tauri-apps/api/webview', () => ({
     },
   }),
 }));
+Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => fake.frame.viewport });
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   message: vi.fn(),
   save: vi.fn(),
@@ -123,7 +125,7 @@ beforeEach(() => {
   fake.owner.isVisible.mockResolvedValue(true);
   fake.listeners.clear();
   fake.drop = null;
-  fake.frame = { scale: 2, outer: 1080, inner: 1048 };
+  fake.frame = { scale: 2, outer: 1080, inner: 1080, viewport: 1048 };
   vi.mocked(currentPlatform).mockReturnValue('macos');
   setWorkspace(workspace as unknown as Workspace);
 });
@@ -583,23 +585,23 @@ describe('listenForDrops (Ruling 232)', () => {
   });
 });
 
-describe('dropPointInPage (Rulings 44 a, 47)', () => {
-  const frame = { scale: 2, outerHeight: 1080, innerHeight: 1048 };
+describe('dropPointInPage (Rulings 44 a, 47, 68)', () => {
+  const frame = { scale: 2, innerHeight: 1080, viewportHeight: 1048 };
 
-  it('takes macOS points from the frame top, so the title bar comes off y only', () => {
+  it('takes the webview height above the page viewport off macOS y only', () => {
     // The probe: a click at client 355,668 dropped at 355,700.
     expect(dropPointInPage({ x: 355, y: 700 }, 'macos', frame)).toEqual({ x: 355, y: 668 });
   });
 
   it('takes the measured title bar off at scale 1, whatever its height', () => {
-    expect(dropPointInPage({ x: 40, y: 700 }, 'macos', { scale: 1, outerHeight: 900, innerHeight: 872 })).toEqual({
+    expect(dropPointInPage({ x: 40, y: 700 }, 'macos', { scale: 1, innerHeight: 900, viewportHeight: 872 })).toEqual({
       x: 40,
       y: 672,
     });
   });
 
   it('takes nothing off on macOS in full screen, where there is no title bar', () => {
-    expect(dropPointInPage({ x: 355, y: 700 }, 'macos', { ...frame, outerHeight: 1048 })).toEqual({ x: 355, y: 700 });
+    expect(dropPointInPage({ x: 355, y: 700 }, 'macos', { ...frame, viewportHeight: 1080 })).toEqual({ x: 355, y: 700 });
   });
 
   it('divides Windows physical pixels by the scale factor', () => {
@@ -814,7 +816,7 @@ describe('image drops (spec item 3; Ruling 44)', () => {
 
   it('measures a title bar that is not 32 points high, at scale 1', async () => {
     const { paneB } = twoDocs();
-    fake.frame = { scale: 1, outer: 900, inner: 872 };
+    fake.frame = { scale: 1, outer: 900, inner: 900, viewport: 872 };
     under = paneB.editor;
     await dropFiles(['/private/tmp/n/p.png']);
     await vi.waitFor(() => expect(elementFromPoint).toHaveBeenCalledWith(355, 672));
@@ -822,7 +824,7 @@ describe('image drops (spec item 3; Ruling 44)', () => {
 
   it('measures the title bar from the window, so a full-screen drop is not moved', async () => {
     const { paneB } = twoDocs();
-    fake.frame = { scale: 2, outer: 1048, inner: 1048 };
+    fake.frame = { scale: 2, outer: 1080, inner: 1080, viewport: 1080 };
     under = paneB.editor;
     await dropFiles(['/private/tmp/n/p.png']);
     await vi.waitFor(() => expect(elementFromPoint).toHaveBeenCalledWith(355, 700));
