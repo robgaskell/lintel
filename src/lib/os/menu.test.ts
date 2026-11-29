@@ -6,7 +6,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { createDoc } from '../docs/store.svelte';
 import { outline } from '../layout/outline.svelte';
-import { registerView, setActiveDocSource, viewPanelId } from '../editor/views';
+import { registerFind, registerView, setActiveDocSource, viewPanelId } from '../editor/views';
 import { closeFollower, followDoc } from '../editor/docState';
 import { editorExtensions } from '../editor/setup';
 import { eventModule, events, listenCalls, resetFakes } from '../../test/fakes';
@@ -477,13 +477,19 @@ describe('menuEntries', () => {
     view.destroy();
   });
 
-  it('leaves the hidden editor alone in Read: Undo, Redo and Find do nothing (Ruling 97)', async () => {
+  it("leaves the hidden editor alone in Read: Undo and Redo do nothing, and Find opens the active panel's find bar (Ruling 97, v0.2.1 M1.3)", async () => {
     const doc = createDoc({ path: '/r.md', raw: 'a', hash: 'h', mode: 'read' });
     const view = new EditorView({
       parent: document.body,
       state: EditorState.create({ doc: 'a', extensions: [history(), search()] }),
     });
-    const forget = registerView(doc.id, doc.id, view);
+    const openBar = vi.fn();
+    const openOtherBar = vi.fn();
+    const forget = [
+      registerView(doc.id, doc.id, view),
+      registerFind(doc.id, openBar),
+      registerFind(viewPanelId(doc.id, 2), openOtherBar),
+    ];
     setActiveDocSource({ activePanelId: () => doc.id });
     view.dispatch({ changes: { from: 1, insert: 'b' } });
     const entries = menuEntries(handlers(), [], 'macos') as Entry[];
@@ -493,6 +499,8 @@ describe('menuEntries', () => {
     await settle();
     expect(view.state.doc.toString()).toBe('ab');
     expect(view.dom.querySelector('.cm-search')).toBeNull();
+    expect(openBar).toHaveBeenCalledOnce();
+    expect(openOtherBar).not.toHaveBeenCalled();
 
     doc.mode = 'split';
     byId(entries, 'undo').action!();
@@ -501,15 +509,34 @@ describe('menuEntries', () => {
     byId(entries, 'redo').action!();
     await settle();
     expect(view.state.doc.toString()).toBe('ab');
+    byId(entries, 'find').action!();
+    await settle();
+    expect(view.dom.querySelector('.cm-search')).not.toBeNull();
+    expect(openBar).toHaveBeenCalledOnce();
 
     doc.mode = 'read';
     byId(entries, 'undo').action!();
     await settle();
     expect(view.state.doc.toString()).toBe('ab');
 
-    forget();
+    forget.forEach((f) => f());
     setActiveDocSource(null);
     view.destroy();
+  });
+
+  it('opens no find bar in Read while Settings is focused (Ruling 142)', async () => {
+    const doc = createDoc({ path: '/q.md', raw: 'a', hash: 'h', mode: 'read' });
+    const openBar = vi.fn();
+    const forget = registerFind(doc.id, openBar);
+    setActiveDocSource({ activePanelId: () => doc.id });
+    vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
+
+    byId(menuEntries(handlers(), [], 'macos') as Entry[], 'find').action!();
+    await settle();
+    expect(openBar).not.toHaveBeenCalled();
+
+    forget();
+    setActiveDocSource(null);
   });
 
   it('lists recent paths, and disables Open Recent when there are none', () => {

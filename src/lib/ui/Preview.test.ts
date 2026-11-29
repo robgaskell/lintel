@@ -10,6 +10,7 @@ import { renderMermaidIn } from '../render/mermaid';
 import { DEFAULT_SETTINGS, settings, updateSettings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { fakePreviewLayout } from '../../test/layout';
+import { stubHighlightApi } from '../../test/highlight';
 import Preview from './Preview.svelte';
 
 vi.mock('../ipc', () => ({
@@ -562,5 +563,237 @@ describe('Preview front matter', () => {
     const { container } = show('---\nname: [unclosed\n---\n# Title\n');
 
     expect(container.querySelector('.fm-error')?.textContent).toMatch(/at line \d+, column \d+/);
+  });
+});
+
+describe('Preview find (v0.2.1 M1.3)', () => {
+  let restoreLayout: () => void;
+  beforeEach(() => (restoreLayout = fakePreviewLayout()));
+  afterEach(() => restoreLayout());
+
+  function openFind(view: ReturnType<typeof show>) {
+    view.component.openFind();
+    flushSync();
+    const bar = view.container.querySelector<HTMLElement>('.find-bar');
+    const input = bar?.querySelector<HTMLInputElement>('input') ?? null;
+    const count = () => bar?.querySelector('.count')?.textContent?.trim();
+    const type = (text: string) => {
+      input!.value = text;
+      input!.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+    };
+    const key = (k: string, init: KeyboardEventInit = {}, target: Element = input!) => {
+      const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      flushSync();
+      return event;
+    };
+    const button = (name: string) => bar!.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    return { bar, input, count, type, key, button };
+  }
+
+  const currentIndex = (container: Element) => {
+    const marks = [...container.querySelectorAll('mark.lintel-find')];
+    return marks.findIndex((m) => m.classList.contains('current'));
+  };
+
+  it('opens a find bar with its field focused', () => {
+    const view = show('Text.\n');
+
+    const { bar, input } = openFind(view);
+
+    expect(bar).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('never opens a find bar in the print root', () => {
+    const view = render(Preview, { result: renderMarkdown('Text.\n'), docId: 'doc-print', print: true });
+
+    view.component.openFind();
+    flushSync();
+
+    expect(view.container.querySelector('.find-bar')).toBeNull();
+  });
+
+  it('finds "bold text" in `**bold** text`, ignoring case, and counts the matches', () => {
+    const view = show('Some **bold** text.\n');
+    const { type, count } = openFind(view);
+
+    type('bold text');
+    expect(count()).toBe('1 of 1');
+    expect([...view.container.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['bold', ' text']);
+    type('BOLD TEXT');
+    expect(count()).toBe('1 of 1');
+    type('bolder');
+    expect(count()).toBe('No results');
+    expect(view.container.querySelector('mark')).toBeNull();
+    type('');
+    expect(count()).toBe('');
+  });
+
+  it('goes to the next match on Enter and the down button, and back on Shift+Enter and the up button, wrapping', () => {
+    const view = show('one\n\ntwo one\n\nthree one\n');
+    const { type, count, key, button } = openFind(view);
+
+    type('one');
+    expect([count(), currentIndex(view.container)]).toEqual(['1 of 3', 0]);
+    key('Enter');
+    expect([count(), currentIndex(view.container)]).toEqual(['2 of 3', 1]);
+    button('Next match').click();
+    flushSync();
+    expect([count(), currentIndex(view.container)]).toEqual(['3 of 3', 2]);
+    key('Enter');
+    expect([count(), currentIndex(view.container)]).toEqual(['1 of 3', 0]);
+    key('Enter', { shiftKey: true });
+    expect([count(), currentIndex(view.container)]).toEqual(['3 of 3', 2]);
+    button('Previous match').click();
+    flushSync();
+    expect([count(), currentIndex(view.container)]).toEqual(['2 of 3', 1]);
+  });
+
+  it('scrolls the current match into view, and a resize then keeps it there', () => {
+    const resized: (() => void)[] = [];
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(callback: () => void) {
+        resized.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 100, width: 100 }) as DOMRect;
+    const rangeRect = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(rect(950, 20));
+    try {
+      const view = show(Array.from({ length: 9 }, (_, i) => `p${i}`).join('\n\n') + '\n\nneedle\n');
+      const scroller = view.container.querySelector<HTMLElement>('.preview')!;
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(0, 400));
+      const { type } = openFind(view);
+
+      type('needle');
+      // Centred: 950 - (400 - 20) / 2.
+      expect(scroller.scrollTop).toBeCloseTo(760);
+
+      for (const callback of resized) callback();
+      expect(scroller.scrollTop).toBeCloseTo(760);
+    } finally {
+      rangeRect.mockRestore();
+      globalThis.ResizeObserver = original;
+    }
+  });
+
+  it('closes on Escape, clears the marks and puts the DOM back, and the key goes no further', () => {
+    const view = show('one **two** one\n');
+    const before = view.container.querySelector('.content')!.innerHTML;
+    const { type, key } = openFind(view);
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    try {
+      type('one');
+      expect(view.container.querySelectorAll('mark')).toHaveLength(2);
+
+      const event = key('Escape');
+
+      expect(view.container.querySelector('.find-bar')).toBeNull();
+      expect(view.container.querySelector('.content')!.innerHTML).toBe(before);
+      expect(event.defaultPrevented).toBe(true);
+      expect(seen).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(view.container.querySelector('.preview'));
+    } finally {
+      window.removeEventListener('keydown', seen);
+    }
+  });
+
+  it('closes on the x button, and on Escape with focus on a bar button', () => {
+    const view = show('one\n');
+    let find = openFind(view);
+    find.type('one');
+
+    find.button('Close find bar').click();
+    flushSync();
+    expect(view.container.querySelector('.find-bar')).toBeNull();
+    expect(view.container.querySelector('mark')).toBeNull();
+
+    find = openFind(view);
+    find.key('Escape', {}, find.button('Next match'));
+    expect(view.container.querySelector('.find-bar')).toBeNull();
+  });
+
+  it('selects the query when opened again, and keeps it through a close', () => {
+    const view = show('one\n');
+    const { type, input, key } = openFind(view);
+    type('one');
+
+    view.component.openFind();
+    flushSync();
+    expect([input!.selectionStart, input!.selectionEnd]).toEqual([0, 3]);
+    expect(document.activeElement).toBe(input);
+
+    key('Escape');
+    const again = openFind(view);
+    expect(again.input!.value).toBe('one');
+    expect([again.input!.selectionStart, again.input!.selectionEnd]).toEqual([0, 3]);
+    expect(again.count()).toBe('1 of 1');
+  });
+
+  it('keeps the bar open and searches again when the preview renders again, keeping the current match if it is still there', async () => {
+    const view = show('one\n\none\n\none\n');
+    const { type, key, count } = openFind(view);
+    type('one');
+    key('Enter');
+    expect(count()).toBe('2 of 3');
+
+    await view.rerender({ result: renderMarkdown('one\n\none\n\none\n\none\n') });
+    expect(count()).toBe('2 of 4');
+    expect(currentIndex(view.container)).toBe(1);
+
+    await view.rerender({ result: renderMarkdown('one\n') });
+    expect(count()).toBe('1 of 1');
+
+    await view.rerender({ result: renderMarkdown('two\n') });
+    expect(count()).toBe('No results');
+    expect(view.container.querySelector('.find-bar')).not.toBeNull();
+  });
+
+  it('searches again once a diagram has drawn', async () => {
+    mermaid.render.mockRejectedValue(new Error('Parse error on line 1:\nzebra'));
+    const view = show('# A\n\n```mermaid\ngraph TD; Stripes\n```\n');
+    const { type, count } = openFind(view);
+
+    type('zebra');
+
+    await vi.waitFor(() => expect(count()).toBe('1 of 1'));
+  });
+
+  it('colours marks in rules of their own, which a webview without ::highlight still reads', () => {
+    openFind(show('one\n'));
+    const css = [...document.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n');
+    const selectors = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim());
+
+    const markRules = selectors.filter((sel) => sel.includes('mark.lintel-find'));
+    expect(markRules.length).toBeGreaterThanOrEqual(2);
+    expect(markRules.filter((sel) => sel.includes('::highlight'))).toEqual([]);
+    expect(selectors.some((sel) => sel.includes('::highlight(lintel-find-current)'))).toBe(true);
+  });
+
+  it('uses the Highlight API when there is one: no marks, and the highlights go on close', () => {
+    const api = stubHighlightApi();
+    try {
+      const view = show('one **two** two\n');
+      const before = view.container.querySelector('.content')!.innerHTML;
+      const { type, key, count } = openFind(view);
+
+      type('two');
+      expect(count()).toBe('1 of 2');
+      expect(view.container.querySelector('mark')).toBeNull();
+      expect(view.container.querySelector('.content')!.innerHTML).toBe(before);
+      expect(api.texts('lintel-find-current')).toEqual(['two']);
+      expect(api.texts('lintel-find')).toEqual(['two']);
+
+      key('Escape');
+      expect(api.texts('lintel-find')).toEqual([]);
+      expect(api.texts('lintel-find-current')).toEqual([]);
+    } finally {
+      api.restore();
+    }
   });
 });

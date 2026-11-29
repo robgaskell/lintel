@@ -17,6 +17,7 @@
   import '../theme/hljs.css';
   import '../render/article.css';
   import FrontMatterCard from './FrontMatterCard.svelte';
+  import PreviewFind from './PreviewFind.svelte';
   import RemoteImagesBanner from './RemoteImagesBanner.svelte';
   import { openPaths } from '../os/open';
   import {
@@ -50,9 +51,10 @@
     printTheme?: DiagramTheme; // diagrams in print mode: light, but dark for a dark HTML export
   } = $props();
 
-  let scroller: HTMLDivElement;
+  // State only because the find bar takes them as props; each is bound once.
+  let scroller = $state.raw<HTMLDivElement>()!;
   let page: HTMLDivElement;
-  let content: HTMLDivElement;
+  let content = $state.raw<HTMLDivElement>()!;
 
   // The theme diagrams are drawn in; follows the theme engine (Ruling 128).
   let theme: DiagramTheme = untrack(() => (print ? printTheme : $resolvedTheme));
@@ -68,6 +70,10 @@
   let ownTop: number | null = null;
   let anchors: Anchor[] = [];
   let anchorsStale = true;
+
+  let findOpen = $state(false);
+  let findQuery = $state('');
+  let find = $state<ReturnType<typeof PreviewFind>>();
 
   // One per doc, so closing the tab drops its images (Ruling 97). Remote images have their
   // own loader with the same limits, and each URL is fetched once per doc (Ruling 137).
@@ -115,6 +121,40 @@
     scroller?.focus({ preventScroll: true });
   }
 
+  /** Opens the find bar, or focuses its field again. The print root has none. */
+  export function openFind(): void {
+    if (find) find.focusField();
+    else findOpen = true;
+  }
+
+  export function closeFind(): void {
+    findOpen = false;
+  }
+
+  function closeFindToPreview() {
+    closeFind();
+    focus();
+  }
+
+  // Centres the match if it is out of view. A wide code block or table scrolls sideways too.
+  function revealMatch(range: Range) {
+    const start = range.startContainer;
+    for (let el = start instanceof Element ? start : start.parentElement; el && el !== scroller; el = el.parentElement) {
+      if (el.scrollWidth <= el.clientWidth) continue;
+      const box = el.getBoundingClientRect();
+      const r = range.getBoundingClientRect();
+      if (r.left < box.left || r.right > box.right) el.scrollLeft += r.left - box.left - (box.width - r.width) / 2;
+    }
+    const before = scroller.scrollTop;
+    const box = scroller.getBoundingClientRect();
+    const r = range.getBoundingClientRect();
+    if (r.top < box.top || r.bottom > box.bottom) scroller.scrollTop += r.top - box.top - (box.height - r.height) / 2;
+    if (scroller.scrollTop === before) return;
+    // Now, not on the scroll event: a resize before it would scroll back to the old line.
+    ownTop = null;
+    topLine = offsetToLine(measureAnchors(), scroller.scrollTop);
+  }
+
   /** Settles once the latest render's diagrams are drawn and, in print mode, its images loaded or failed. */
   export async function drawn(): Promise<void> {
     await Promise.allSettled([diagramsDrawn, ...imagesLoading]);
@@ -160,13 +200,18 @@
     drawDiagrams();
     anchorsStale = true;
     scrollToLine(topLine);
+    find?.refresh();
     timing('lintel:patch', started);
   }
 
   // The print root is hidden on screen, but its diagrams are drawn at once.
   function drawDiagrams() {
     diagramsWaiting = !print && scroller.clientHeight === 0;
-    if (!diagramsWaiting) diagramsDrawn = renderMermaidIn(content, theme);
+    if (diagramsWaiting) return;
+    const drawing = renderMermaidIn(content, theme);
+    diagramsDrawn = drawing;
+    // A drawn diagram or error box replaces its source after the search ran.
+    void drawing.then(() => find?.refresh());
   }
 
   function measureAnchors(): Anchor[] {
@@ -314,6 +359,16 @@
       <div class="content" bind:this={content}></div>
     </div>
   </div>
+  {#if findOpen && !print}
+    <PreviewFind
+      bind:this={find}
+      bind:query={findQuery}
+      root={content}
+      {scroller}
+      onReveal={revealMatch}
+      onClose={closeFindToPreview}
+    />
+  {/if}
 </div>
 
 <style>
