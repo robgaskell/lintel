@@ -121,16 +121,24 @@ fn setup_app<R: Runtime>(
 ) {
     #[cfg(target_os = "macos")]
     startup::disable_window_tabbing();
-    // The run that installed an update relaunched this one behind the app in front.
+    // The run that installed an update relaunched this one.
+    let relaunched = updater::take_relaunch_marker(app.handle());
     #[cfg(target_os = "macos")]
-    startup::come_forward_after_update(app.handle());
+    if relaunched {
+        startup::activate_app();
+    }
     if let Some(window) = app.get_webview_window("main") {
         startup::prepare_main_window(&window);
     }
     os_integration::listen_for_os_actions(app.handle());
     updater::start(app.handle());
     let cwd = cwd.map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut paths = open_queue::paths_from_args(args, &cwd);
+    // A relaunch may carry the last run's file arguments; its session brings those back.
+    let mut paths = if relaunched {
+        Vec::new()
+    } else {
+        open_queue::paths_from_args(args, &cwd)
+    };
     // Files opened while the last run installed an update (Ruling 349).
     if let Some(file) = open_queue::held_file(app.handle()) {
         paths.extend(open_queue::take_held(&file));
@@ -156,6 +164,10 @@ fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
             ..
         } if updater::installing(app) => api.prevent_close(),
         _ => {}
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(event, RunEvent::Exit) {
+        updater::relaunch_at_exit(app);
     }
     // macOS passes files from Finder, `open` and the Dock here, not through argv.
     #[cfg(target_os = "macos")]
@@ -382,6 +394,23 @@ mod tests {
             );
             assert!(!file.exists(), "they open once");
             std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_relaunch_for_an_update_opens_no_launch_arguments_but_the_held_files() {
+            let (app, heard) = app();
+            let file = open_queue::held_file(app.handle()).unwrap();
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, r#"["/tmp/held.md"]"#).unwrap();
+            let dir = updater::relaunch_marker_dir(app.handle()).unwrap();
+            updater::mark_relaunch(&dir).unwrap();
+
+            setup_app(&app, args(&["lintel", "a.md", "b.md"]), Some("/tmp/x".into()));
+
+            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/held.md"]}"#]);
+            assert!(!dir.join(updater::RELAUNCH_MARKER).exists(), "once only");
+            setup_app(&app, args(&["lintel", "a.md"]), Some("/tmp/x".into()));
+            assert_eq!(heard.lock().unwrap().last().unwrap(), r#"{"paths":["/tmp/x/a.md"]}"#);
         }
 
         #[test]

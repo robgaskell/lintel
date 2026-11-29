@@ -80,22 +80,12 @@ pub fn disable_window_tabbing() {
     }
 }
 
-/// Brings this run to the front when the last run relaunched it for an update. Only then:
-/// a launch from Finder or `open -g` must not take focus (lib.rs).
-#[cfg(target_os = "macos")]
-pub fn come_forward_after_update<R: Runtime>(app: &tauri::AppHandle<R>) {
-    let Some(dir) = crate::updater::relaunch_marker_dir(app) else {
-        return;
-    };
-    if crate::updater::take_relaunch_mark(&dir, std::time::SystemTime::now()) {
-        activate_app();
-    }
-}
-
+/// Brings the run an update relaunched to the front, should its activating launch not have.
+/// Only then: a launch from Finder or `open -g` must not take focus (lib.rs).
 // Not set_focus: it does nothing to the main window, which is still hidden here. From macOS
-// 14 activation is cooperative: it works because the last run yielded to this bundle.
+// 14 activation is cooperative: the last run yielded to this bundle first.
 #[cfg(target_os = "macos")]
-fn activate_app() {
+pub fn activate_app() {
     let Some(mtm) = objc2::MainThreadMarker::new() else {
         eprintln!("Could not bring Lintel to the front: not on the main thread");
         return;
