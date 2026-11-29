@@ -10,7 +10,7 @@ import { lockExtension } from './setup';
 const tauri = vi.hoisted(() => ({
   channels: new Map<string, (id: string) => void>(),
   menus: [] as { rid: number; popup: ReturnType<typeof vi.fn> }[],
-  popupMenu: vi.fn(async (_rid: number, _at?: { x: number; y: number } | null) => {}),
+  popupMenu: vi.fn(async (_rid: number) => {}),
 }));
 
 type Item = { id?: string; action?: (id: string) => void };
@@ -185,5 +185,21 @@ describe('editor context menu', () => {
     expect(tauri.popupMenu).toHaveBeenCalledOnce();
     expect(tauri.popupMenu).toHaveBeenCalledWith(tauri.menus[0].rid);
     expect(tauri.menus[0].popup).not.toHaveBeenCalled();
+  });
+
+  // The menu would take the release, and WebKit would lose the next click (v0.2 Ruling 61).
+  it('opens the menu only once the right button is released', async () => {
+    const view = editor('alpha');
+    attachEditorContextMenu(view);
+
+    view.contentDOM.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, buttons: 2 }),
+    );
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tauri.popupMenu).not.toHaveBeenCalled();
+    window.dispatchEvent(new MouseEvent('pointerup', { button: 2, buttons: 0 }));
+
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledWith(tauri.menus[0].rid));
   });
 });

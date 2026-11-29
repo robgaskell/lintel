@@ -76,8 +76,9 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] Linux: select a word in the editor and drag it to another line. The word moves. Drag some text from another app into the editor: it is inserted.
 - [ ] Windows: select a word in the editor and drag it to another line, then drag some text in from another app. Nothing changes in either case, as docs/known-issues.md says.
 
-## Tab menu on Windows (v0.2 M5.7)
+## Right-click menus (v0.2 M5.7)
 
+- [ ] Windows and Linux (v0.2 Ruling 61): right-click a tab, then the editor. Each menu opens at the pointer, not above it. Choose Split Right from the tab menu, then click once on a tab's close mark: the tab closes on that first click.
 - [ ] Windows (v0.2 Ruling 56): open README.md, drag CLAUDE.md in from Explorer, choose Split Right from the tab menu, close CLAUDE.md, drag CLAUDE.md in again, then right-click README.md's tab. The menu works and Lintel does not hang.
 
 ## Updating (M8.3)
