@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { EditorState, Prec } from '@codemirror/state';
 import { EditorView, runScopeHandlers, type KeyBinding } from '@codemirror/view';
-import { defaultKeymap, historyKeymap, redo, redoSelection, undo, undoSelection } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, redo, redoSelection, undo, undoSelection } from '@codemirror/commands';
 import { markdownKeymap } from '@codemirror/lang-markdown';
 import {
   openSearchPanel,
@@ -100,8 +100,9 @@ function prepared(doc: string, selection: Selection, undone: boolean, locked: bo
   return ready;
 }
 
+// A view of its own history, as docState's main state keeps for a document's views.
 function make(doc: string, selection: Selection, undone: boolean, locked: boolean): EditorState {
-  let state = EditorState.create({ doc, extensions: editorExtensions(() => {}), selection });
+  let state = EditorState.create({ doc, extensions: [editorExtensions(() => {}), history()], selection });
   state = state.update({ changes: { from: 0, insert: 'X' }, userEvent: 'input' }).state;
   if (undone) undo({ state, dispatch: (tr) => (state = tr.state) });
   if (locked) state = state.update({ effects: lockCompartment.reconfigure(lockExtension(true)) }).state;

@@ -1,6 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { message } from '@tauri-apps/plugin-dialog';
 import { arrivalKey, confirmCloseAll, docs, handoffsSettled } from '../docs/store.svelte';
+import { docIdOfPanel } from '../editor/views';
 import type { Workspace } from '../layout/workspace';
 import { readyForOpenFilesAgain } from './open';
 import { forgetWindowSessionLater, saveWindowSession } from './session';
@@ -40,22 +41,25 @@ export async function handleCloseRequested(
   await endWindowSession(label);
 }
 
-/** Cmd+W: closes the active tab, or the window when no tab is open (macOS convention). */
+/**
+ * Cmd+W: closes the active tab, or the window when no tab is open (macOS convention). The tab
+ * closes as one view: the doc closes only with its last view (spec item 12).
+ */
 export async function closeTabOrWindow(
-  workspace: Pick<Workspace, 'activeDocId' | 'closeDoc'>,
+  workspace: Pick<Workspace, 'activePanelId' | 'closeView'>,
   win: { destroy(): Promise<void> },
   label: string = getCurrentWindow().label,
 ): Promise<void> {
-  const id = workspace.activeDocId();
-  if (id) {
+  const panelId = workspace.activePanelId();
+  if (panelId) {
     // A tab on its way to another window is never asked about (Ruling 217).
     await handoffsSettled();
-    if (docs.has(id)) {
-      await workspace.closeDoc(id);
+    if (docs.has(docIdOfPanel(panelId))) {
+      await workspace.closeView(panelId);
       return;
     }
     // It moved away. If that left this window empty, the key press closes the window.
-    if (workspace.activeDocId() !== null) return;
+    if (workspace.activePanelId() !== null) return;
   }
   // destroy raises no close-requested event, so the session is settled here (Ruling 209).
   await endWindowSession(label);

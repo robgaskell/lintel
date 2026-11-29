@@ -1,7 +1,13 @@
-import { redoSelection, undoSelection } from '@codemirror/commands';
+import { historyKeymap, redoSelection, undoSelection } from '@codemirror/commands';
 import { keymap, type EditorView } from '@codemirror/view';
+import { routedHistoryKeymap } from '../lib/editor/setup';
 
-const SELECTION_HISTORY = new Set<unknown>([undoSelection, redoSelection]);
+// The editor's own keys run them through the document's history (setup.ts).
+const SELECTION_HISTORY = new Set<unknown>([
+  undoSelection,
+  redoSelection,
+  ...routedHistoryKeymap.filter((_, i) => [undoSelection, redoSelection].some((c) => c === historyKeymap[i].run)).map((b) => b.run),
+]);
 
 /** Every key name the editor's keymaps bind to selection undo or redo, on any platform. */
 export function selectionHistoryKeys(view: EditorView): string[] {

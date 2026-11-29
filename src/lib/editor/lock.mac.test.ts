@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
 const { EditorState, Prec } = await import('@codemirror/state');
 const { EditorView, runScopeHandlers } = await import('@codemirror/view');
-const { undo } = await import('@codemirror/commands');
+const { history, undo } = await import('@codemirror/commands');
 const { editorExtensions, lockCompartment, lockExtension } = await import('./setup');
 const { eventFor, selectionHistoryKeys } = await import('../../test/lockKeys');
 
@@ -28,7 +28,8 @@ afterEach(() => {
 
 /** `doc` with an "X" typed, that typing undone if `undone`, and locked if `locked`. */
 function prepared(doc: string, selection: Selection, undone: boolean, locked: boolean): State {
-  let state = EditorState.create({ doc, selection, extensions: [editorExtensions(() => {}), spy] });
+  // A history of its own, as docState's main state keeps for a document's views.
+  let state = EditorState.create({ doc, selection, extensions: [editorExtensions(() => {}), history(), spy] });
   state = state.update({ changes: { from: 0, insert: 'X' }, userEvent: 'input' }).state;
   if (undone) undo({ state, dispatch: (tr) => (state = tr.state) });
   if (locked) state = state.update({ effects: lockCompartment.reconfigure(lockExtension(true)) }).state;

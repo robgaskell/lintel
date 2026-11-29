@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listen } from '@tauri-apps/api/event';
 import { message } from '@tauri-apps/plugin-dialog';
-import { undo } from '@codemirror/commands';
-import { EditorState, type ChangeSet } from '@codemirror/state';
+import { undo, undoDepth } from '@codemirror/commands';
+import type { ChangeSet } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { FILE_CHANGED, FILE_REMOVED, pathsExist, readTextFile, WATCH_FAILED, writeTextFile } from '../ipc';
-import { editorExtensions } from '../editor/setup';
-import { registerView, setActiveDocSource, setEditorsLocked } from '../editor/views';
+import { closeFollower, followDoc, mainStateFor } from '../editor/docState';
+import { editorExtensions, runHistoryCommand } from '../editor/setup';
+import { registerView, setActiveDocSource, setEditorsLocked, viewPanelId } from '../editor/views';
 import {
   followWorkspace,
   handleFileChanged,
@@ -45,6 +46,7 @@ const write = vi.mocked(writeTextFile);
 const notices: string[] = [];
 let active: string | null = null;
 const views: EditorView[] = [];
+const forgets: (() => void)[] = [];
 
 beforeEach(() => {
   docs.clear();
@@ -59,7 +61,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const view of views.splice(0)) view.destroy();
+  for (const forget of forgets.splice(0)) forget();
+  for (const view of views.splice(0)) closeFollower(view);
   setActiveDocSource(null);
 });
 
@@ -67,21 +70,15 @@ function openDoc(raw: string, path = '/notes/plan.md'): DocState {
   return createDoc({ path, raw, hash: 'h-old', mode: 'edit' });
 }
 
-// The editor as DocPane mounts it: edits flow into doc.text. `changes` records each edit.
-function editorFor(doc: DocState, changes: ChangeSet[] = []): EditorView {
-  const view = new EditorView({
-    parent: document.body,
-    state: EditorState.create({
-      doc: doc.text,
-      extensions: [
-        editorExtensions((text) => (doc.text = text)),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) changes.push(update.changes);
-        }),
-      ],
+// The editor as DocPane mounts it: a view of the document state. `changes` records each edit.
+function editorFor(doc: DocState, changes: ChangeSet[] = [], panelId = doc.id): EditorView {
+  const view = followDoc(doc, document.body, [
+    editorExtensions(),
+    EditorView.updateListener.of((update) => {
+      if (update.docChanged) changes.push(update.changes);
     }),
-  });
-  registerView(doc.id, doc.id, view);
+  ]);
+  forgets.push(registerView(panelId, doc.id, view));
   views.push(view);
   return view;
 }
@@ -275,10 +272,55 @@ describe('handleFileChanged', () => {
     diskHas('new\n', 'h-new');
 
     await handleFileChanged({ path: '/notes/plan.md', hash: 'h-new' });
-    undo(view);
+    runHistoryCommand(view, undo);
 
     expect(doc.text).toBe('xold\n');
     expect(isDirty(doc)).toBe(true);
+  });
+});
+
+describe('a doc with two views (M4.2)', () => {
+  it('changes the doc once, shows it in both views with each cursor on its line, as one undo step', async () => {
+    const doc = openDoc('a\nb\nc\nd\n');
+    const [firstChanges, secondChanges]: ChangeSet[][] = [[], []];
+    const first = editorFor(doc, firstChanges);
+    const second = editorFor(doc, secondChanges, viewPanelId(doc.id, 2));
+    first.dispatch({ selection: { anchor: first.state.doc.line(2).from + 1 } });
+    second.dispatch({ selection: { anchor: second.state.doc.line(4).from } });
+    active = doc.id;
+    diskHas('A\nb\nc\nd\ne\n', 'h-new');
+
+    await handleFileChanged({ path: '/notes/plan.md', hash: 'h-new' });
+
+    expect([first.state.doc.toString(), second.state.doc.toString(), doc.text]).toEqual([
+      'A\nb\nc\nd\ne\n',
+      'A\nb\nc\nd\ne\n',
+      'A\nb\nc\nd\ne\n',
+    ]);
+    expect([firstChanges.length, secondChanges.length]).toEqual([1, 1]);
+    expect([cursorLine(first), cursorLine(second)]).toEqual([2, 4]);
+    expect(undoDepth(mainStateFor(doc.id))).toBe(1);
+    runHistoryCommand(first, undo);
+    expect([first.state.doc.toString(), second.state.doc.toString()]).toEqual(['a\nb\nc\nd\n', 'a\nb\nc\nd\n']);
+  });
+
+  it('loads the disk version into both views of a locked doc', async () => {
+    const doc = openDoc('old\n');
+    const first = editorFor(doc);
+    const second = editorFor(doc, [], viewPanelId(doc.id, 2));
+    first.dispatch({ changes: { from: 3, insert: ' mine' } });
+    await conflictOver(doc, 'theirs\n', 'h-theirs');
+    diskHas('newest\n', 'h-newest');
+    setEditorsLocked(true);
+
+    await loadDisk(doc.id);
+    setEditorsLocked(false);
+
+    expect([first.state.doc.toString(), second.state.doc.toString(), doc.text]).toEqual([
+      'newest\n',
+      'newest\n',
+      'newest\n',
+    ]);
   });
 });
 
@@ -317,7 +359,7 @@ describe('loadDisk', () => {
     expect(doc.diskHash).toBe('h-newest');
     expect(doc.diskText).toBeNull();
     expect(doc.external).toBe('none');
-    undo(view);
+    runHistoryCommand(view, undo);
     expect(doc.text).toBe('old mine\n');
   });
 

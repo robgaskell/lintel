@@ -7,6 +7,8 @@ import { EditorView } from '@codemirror/view';
 import { createDoc } from '../docs/store.svelte';
 import { outline } from '../layout/outline.svelte';
 import { registerView, setActiveDocSource, viewPanelId } from '../editor/views';
+import { closeFollower, followDoc } from '../editor/docState';
+import { editorExtensions } from '../editor/setup';
 import { eventModule, events, listenCalls, resetFakes } from '../../test/fakes';
 import { loadSettings, settings, updateSettings } from '../settings/settings.svelte';
 import {
@@ -381,6 +383,24 @@ describe('menuEntries', () => {
     forget();
     setActiveDocSource(null);
     view.destroy();
+  });
+
+  it("undoes and redoes the doc's one history from its active view, the edit made in another (M4.2)", async () => {
+    const doc = createDoc({ path: null, raw: 'ab', hash: '', mode: 'edit' });
+    const panel2 = viewPanelId(doc.id, 2);
+    const one = followDoc(doc, document.body, editorExtensions());
+    const two = followDoc(doc, document.body, editorExtensions());
+    onTestFinished(() => [one, two].forEach(closeFollower));
+    onTestFinished(registerView(doc.id, doc.id, one));
+    onTestFinished(registerView(panel2, doc.id, two));
+    setActiveDocSource({ activePanelId: () => panel2 });
+    onTestFinished(() => setActiveDocSource(null));
+    one.dispatch({ changes: { from: 2, insert: 'c' }, userEvent: 'input.type' });
+
+    await runHistory('undo');
+    expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['ab', 'ab', 'ab']);
+    await runHistory('redo');
+    expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['abc', 'abc', 'abc']);
   });
 
   it("runs Undo, Redo and Find in the active panel's editor, not the doc's last used one (M4.1)", async () => {

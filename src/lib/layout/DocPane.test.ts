@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
+import { StateField } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
@@ -511,8 +512,8 @@ describe('two panes of one doc (M4.1)', () => {
     return { doc, first, second };
   }
 
-  it("runs a formatting button on its own pane's editor", async () => {
-    const { first, second } = twoPanes('edit', 'one two\n');
+  it("runs a formatting button on its own pane's selection; the one document shows it in both (M4.2)", async () => {
+    const { doc, first, second } = twoPanes('edit', 'one two\n');
     const one = editorOf(first.container);
     const two = editorOf(second.container);
     one.dispatch({ selection: { anchor: 0, head: 3 } });
@@ -521,9 +522,26 @@ describe('two panes of one doc (M4.1)', () => {
 
     await fireEvent.click(second.container.querySelector('.toolbar button[aria-label="Bold"]')!);
 
-    expect(two.state.doc.toString()).toBe('one **two**\n');
-    expect(one.state.doc.toString()).toBe('one two\n');
+    expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(Array(3).fill('one **two**\n'));
     expect([one.state.selection.main.from, one.state.selection.main.to]).toEqual([0, 3]);
+  });
+
+  it("keeps the other pane's cursor tracking and lint after an edit in one pane (Ruling 31 f)", () => {
+    const marker = StateField.define<number>({ create: () => 0, update: (n, tr) => n + (tr.docChanged ? 1 : 0) });
+    vi.mocked(lintExtension).mockImplementation(() => marker);
+    try {
+      const { doc, first, second } = twoPanes('edit', 'one\ntwo\n');
+      const one = editorOf(first.container);
+      const two = editorOf(second.container);
+
+      one.dispatch({ changes: { from: 0, insert: 'zero\n' }, userEvent: 'input.type' });
+      two.dispatch({ selection: { anchor: two.state.doc.line(3).from + 1 } });
+
+      expect(cursorOf(viewPanelId(doc.id, 2))).toEqual({ line: 3, col: 2 });
+      expect([one.state.field(marker, false), two.state.field(marker, false)]).toEqual([1, 1]);
+    } finally {
+      vi.mocked(lintExtension).mockImplementation(() => []);
+    }
   });
 
   it("keeps the other pane's outline, cursor and top line when one pane goes", () => {

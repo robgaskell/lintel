@@ -1,11 +1,23 @@
-import { minimalSetup } from 'codemirror';
-import { Annotation, Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import { defaultKeymap, historyKeymap } from '@codemirror/commands';
+import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import {
+  Annotation,
+  Compartment,
+  EditorState,
+  Facet,
+  Prec,
+  type Extension,
+  type StateCommand,
+} from '@codemirror/state';
+import {
+  drawSelection,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
+  highlightSpecialChars,
   keymap,
   lineNumbers,
+  type KeyBinding,
 } from '@codemirror/view';
 import { search, searchKeymap } from '@codemirror/search';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -36,8 +48,8 @@ export const lockExempt = Annotation.define<boolean>();
 /**
  * While locked, keys (except moving and copying), typed input, paste, cut and drop are
  * swallowed before any other handler, and the change filter drops changes not marked
- * lockExempt. History changes skip that filter, so history is blocked at its keys; selection
- * undo and redo, which ignore read-only, have their keys bound to nothing here.
+ * lockExempt. History changes skip that filter, so history is blocked at its keys and in
+ * docState; selection undo and redo, which ignore read-only, have their keys bound to nothing here.
  */
 export function lockExtension(locked: boolean): Extension {
   if (!locked) return [];
@@ -93,11 +105,45 @@ export function setNewEditorsLocked(locked: boolean): void {
   lock.on = locked;
 }
 
-/** Extensions for one markdown editor; `onChange` gets the full text after each edit. */
-export function editorExtensions(onChange: (text: string) => void): Extension[] {
+export function editorsLocked(): boolean {
+  return lock.on;
+}
+
+/** Runs a history command for a view whose history is kept elsewhere. */
+export type HistoryRoute = (command: StateCommand, view: EditorView) => boolean;
+
+/** Set by docState on each view of a document, whose views share one history (Ruling 31). */
+export const historyRoute = Facet.define<HistoryRoute, HistoryRoute | null>({
+  combine: (routes) => routes[0] ?? null,
+});
+
+/** Runs undo, redo or selection undo on the history `view` shows, wherever it is kept. */
+export function runHistoryCommand(view: EditorView, command: StateCommand): boolean {
+  const route = view.state.facet(historyRoute);
+  return route ? route(command, view) : command(view);
+}
+
+/** historyKeymap, each key run through runHistoryCommand. */
+export const routedHistoryKeymap: readonly KeyBinding[] = historyKeymap.map((binding) => ({
+  ...binding,
+  run: binding.run && routed(binding.run as StateCommand),
+}));
+
+function routed(command: StateCommand): (view: EditorView) => boolean {
+  return (view) => runHistoryCommand(view, command);
+}
+
+/**
+ * Extensions for one markdown editor; `onChange` gets the full text after each edit. The
+ * history itself is not here: docState keeps it in the document's main state.
+ */
+export function editorExtensions(onChange?: (text: string) => void): Extension[] {
   return [
-    // History, its keymap and the default keymap; editorTheme replaces its highlighting.
-    minimalSetup,
+    // minimalSetup less its history; editorTheme replaces its highlighting.
+    highlightSpecialChars(),
+    drawSelection(),
+    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    keymap.of([...defaultKeymap, ...routedHistoryKeymap]),
     // Above minimalSetup, whose Mod-i (select parent syntax) would otherwise beat italic.
     Prec.high(keymap.of(formattingKeymap)),
     search(),
@@ -108,7 +154,7 @@ export function editorExtensions(onChange: (text: string) => void): Extension[] 
     markdown({ base: markdownLanguage, codeLanguages: languages }),
     EditorView.lineWrapping,
     EditorView.updateListener.of((update) => {
-      if (update.docChanged) onChange(update.state.doc.toString());
+      if (update.docChanged) onChange?.(update.state.doc.toString());
     }),
     editorTheme,
     fontCompartment.of(fontTheme(settings)),

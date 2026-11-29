@@ -16,6 +16,7 @@ import { openSearchPanel } from '@codemirror/search';
 import type { EditorView } from '@codemirror/view';
 import type { ViewMode } from '../docs/store.svelte';
 import { openFindReplace } from '../editor/commands';
+import { runHistoryCommand } from '../editor/setup';
 import { docs } from '../docs/store.svelte';
 import { activeDocId, activeView } from '../editor/views';
 import { outline } from '../layout/outline.svelte';
@@ -565,5 +566,6 @@ export async function runHistory(kind: 'undo' | 'redo'): Promise<void> {
     document.execCommand(kind);
     return;
   }
-  onActiveNow(kind === 'undo' ? undo : redo);
+  // The document's one history, whichever of its views is active (Ruling 31).
+  onActiveNow((view) => runHistoryCommand(view, kind === 'undo' ? undo : redo));
 }

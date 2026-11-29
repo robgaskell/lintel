@@ -52,7 +52,7 @@ function deps(): MenuHandlerDeps {
       activeDocId: vi.fn(() => 'doc-1'),
       activePanelId: vi.fn(() => 'doc-1'),
       panelIdsInOrder: vi.fn(() => ['doc-1']),
-      closeDoc: vi.fn(),
+      closeView: vi.fn(),
       refreshTab: vi.fn(),
       docIdsInOrder: vi.fn(() => []),
       activateDoc: vi.fn(),

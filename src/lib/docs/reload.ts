@@ -1,5 +1,5 @@
 import { isolateHistory } from '@codemirror/commands';
-import type { EditorView } from '@codemirror/view';
+import type { EditorState, Text } from '@codemirror/state';
 import { listen } from '@tauri-apps/api/event';
 import { message } from '@tauri-apps/plugin-dialog';
 import {
@@ -13,7 +13,8 @@ import {
   type WatchFailedEvent,
 } from '../ipc';
 import { lockExempt } from '../editor/setup';
-import { activeDocId, docIdOfPanel, viewFor } from '../editor/views';
+import { dispatchToDoc, mainStateFor } from '../editor/docState';
+import { activeDocId, docIdOfPanel, viewFor, viewsOf } from '../editor/views';
 import { handleConfigFileEvent } from '../lint/config';
 import type { Workspace } from '../layout/workspace';
 import { docs, findByPath, hasUnsavedEdits, type DocState } from './store.svelte';
@@ -189,8 +190,7 @@ export function listenForFileEvents(label: string): { ready: Promise<void>; stop
 }
 
 function showDiskVersion(doc: DocState, text: string, lineEnding: LineEnding, hash: string): void {
-  const view = viewFor(doc.id);
-  if (view) replaceKeepingCursorLine(view, text);
+  replaceKeepingCursorLines(doc.id, text);
   doc.text = text;
   doc.savedText = text;
   doc.lineEnding = lineEnding;
@@ -199,12 +199,13 @@ function showDiskVersion(doc: DocState, text: string, lineEnding: LineEnding, ha
 }
 
 /**
- * One transaction, kept apart from the edits around it in the undo history. Only the
- * differing middle is replaced, so the editor does not jump; the cursor stays on its line.
+ * One change to the document, kept apart from the edits around it in the undo history, and
+ * shown in each of its views. Only the differing middle is replaced, so no view jumps; each
+ * view's cursor stays on its line.
  */
-function replaceKeepingCursorLine(view: EditorView, text: string): void {
-  const { state } = view;
-  const old = state.doc.toString();
+function replaceKeepingCursorLines(docId: string, text: string): void {
+  const main = mainStateFor(docId);
+  const old = main.doc.toString();
   if (old === text) return;
   let start = 0;
   while (start < old.length && start < text.length && old[start] === text[start]) start++;
@@ -216,14 +217,29 @@ function replaceKeepingCursorLine(view: EditorView, text: string): void {
   ) {
     end++;
   }
+  const acting = viewFor(docId);
+  const others = viewsOf(docId).filter((view) => view !== acting);
+  const places = others.map((view) => cursorPlace(view.state));
+  const next = main.toText(text);
+  dispatchToDoc(
+    docId,
+    {
+      changes: { from: start, to: old.length - end, insert: text.slice(start, text.length - end) },
+      selection: acting ? cursorOnLine(next, cursorPlace(acting.state)) : undefined,
+      // The file's own text, which a locked editor still takes.
+      annotations: [isolateHistory.of('full'), lockExempt.of(true)],
+    },
+    acting ?? undefined,
+  );
+  others.forEach((view, i) => view.dispatch({ selection: cursorOnLine(view.state.doc, places[i]) }));
+}
+
+function cursorPlace(state: EditorState): { line: number; column: number } {
   const head = state.doc.lineAt(state.selection.main.head);
-  const column = state.selection.main.head - head.from;
-  const next = state.toText(text);
-  const line = next.line(Math.min(head.number, next.lines));
-  view.dispatch({
-    changes: { from: start, to: old.length - end, insert: text.slice(start, text.length - end) },
-    selection: { anchor: line.from + Math.min(column, line.length) },
-    // The file's own text, which a locked editor still takes.
-    annotations: [isolateHistory.of('full'), lockExempt.of(true)],
-  });
+  return { line: head.number, column: state.selection.main.head - head.from };
+}
+
+function cursorOnLine(doc: Text, place: { line: number; column: number }): { anchor: number } {
+  const line = doc.line(Math.min(place.line, doc.lines));
+  return { anchor: line.from + Math.min(place.column, line.length) };
 }
