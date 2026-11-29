@@ -18,7 +18,7 @@ export interface TabMenuItem {
 
 type TabActions = Pick<
   Workspace,
-  'closeDoc' | 'closeOthers' | 'closeAll' | 'setPinned' | 'split' | 'isAloneInGroup'
+  'closeView' | 'closeOthers' | 'closeAll' | 'setPinned' | 'split' | 'isAloneInGroup'
 >;
 
 const REVEAL_LABEL: Record<Platform, string> = {
@@ -53,7 +53,7 @@ export function tabMenuItems(doc: DocState, platform: Platform, aloneInGroup: bo
 
 // `panelId` is the clicked tab; doc-level items use `doc` instead.
 const ACTIONS: Record<string, (tabs: TabActions, doc: DocState, panelId: string) => unknown> = {
-  'tab-close': (tabs, doc) => tabs.closeDoc(doc.id),
+  'tab-close': (tabs, _, panelId) => tabs.closeView(panelId),
   'tab-close-others': (tabs, _, panelId) => tabs.closeOthers(panelId),
   'tab-close-all': (tabs, _, panelId) => tabs.closeAll(panelId),
   // The live buffer, so unsaved edits are copied too.

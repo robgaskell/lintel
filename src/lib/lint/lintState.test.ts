@@ -84,6 +84,28 @@ describe('attachLint', () => {
   });
 });
 
+describe('attachLint with two views of one doc (M4.2, Ruling 31 e)', () => {
+  it("keeps the doc's issues while another of its views is open, whichever reported last", () => {
+    const stopFirst = attachLint('a', editor());
+    const stopSecond = attachLint('a', editor());
+    lastReporter()(issues);
+
+    stopSecond();
+    expect(lintIssues.get('a')).toBe(issues);
+    stopFirst();
+    expect(lintIssues.has('a')).toBe(false);
+  });
+
+  it("gives the doc's views one shared result, apart from other docs'", () => {
+    cleanups.push(attachLint('a', editor()), attachLint('a', editor()), attachLint('b', editor()));
+    const shared = vi.mocked(lintExtension).mock.calls.map((call) => call[3]);
+
+    expect(shared[0]).toBeDefined();
+    expect(shared[1]).toBe(shared[0]);
+    expect(shared[2]).not.toBe(shared[0]);
+  });
+});
+
 describe('settingsLintConfig', () => {
   it('is null while linting is off, so nothing is linted (Ruling 268)', () => {
     settings.lint.enabled = false;

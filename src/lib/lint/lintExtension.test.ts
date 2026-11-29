@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { history, historyKeymap } from '@codemirror/commands';
+import { history, historyKeymap, undo, undoDepth } from '@codemirror/commands';
 import {
   forceLinting,
   forEachDiagnostic,
@@ -31,7 +31,9 @@ import {
 } from './lintExtension';
 import { formattingKeymap } from '../editor/commands';
 import { listenTabSwitchKeys } from '../os/menuHandlers';
-import { editorExtensions, lockCompartment, lockExtension } from '../editor/setup';
+import { editorExtensions, lockCompartment, lockExtension, runHistoryCommand } from '../editor/setup';
+import { closeFollower, followDoc, mainStateFor } from '../editor/docState';
+import { createDoc } from '../docs/store.svelte';
 
 vi.mock('./ruleSettings', () => ({ disableRule: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
@@ -132,6 +134,23 @@ describe('lintSource', () => {
     expect(onIssues).not.toHaveBeenCalled();
   });
 
+  it("lints a text once for every view sharing the doc's result, and again once it changes (Ruling 31 e)", async () => {
+    const shared = { last: null };
+    const [first, second] = [vi.fn(), vi.fn()];
+    const other = new EditorView({ state: EditorState.create({ doc: TEXT }), parent: document.body });
+
+    await lintSource(() => CONFIG, first, () => null, shared)(editor(TEXT));
+    await lintSource(() => CONFIG, second, () => null, shared)(other);
+    expect(second.mock.calls[0][0]).toBe(first.mock.calls[0][0]);
+
+    other.dispatch({ changes: { from: 0, insert: 'x' } });
+    await lintSource(() => CONFIG, second, () => null, shared)(other);
+    expect(second.mock.calls[1][0]).not.toBe(first.mock.calls[0][0]);
+    await lintSource(() => ({ default: false }), second, () => null, shared)(other);
+    expect(second.mock.calls[2][0]).toEqual([]);
+    other.destroy();
+  });
+
   it('reports a config markdownlint rejects as no lint, not as a crash', async () => {
     const onIssues = vi.fn();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -226,6 +245,23 @@ describe('hover card (Ruling 273)', () => {
     cardActions(v).fix(md004);
 
     expect(v.state.doc.toString()).toBe('# T\n\n- a\n- b\n');
+  });
+
+  it("Fix in one view of a doc changes the document once; the other view shows it and undoes it (Ruling 31 h)", async () => {
+    const doc = createDoc({ path: null, raw: TEXT, hash: '', mode: 'edit' });
+    const extensions = lintExtension(() => CONFIG, () => {});
+    const one = followDoc(doc, document.body, [editorExtensions(), extensions]);
+    const two = followDoc(doc, document.body, [editorExtensions(), extensions]);
+    await lintNow(one);
+    const md004 = issuesAt(one.state, 9, 1)!.issues.find((i) => i.rule === 'MD004')!;
+
+    cardActions(one).fix(md004);
+
+    expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(Array(3).fill('# T\n\n- a\n- b\n'));
+    expect(undoDepth(mainStateFor(doc.id))).toBe(1);
+    runHistoryCommand(two, undo);
+    expect([one.state.doc.toString(), doc.text]).toEqual([TEXT, TEXT]);
+    [one, two].forEach(closeFollower);
   });
 
   it('opens over a problem and closes on any edit, so it never offers a stale fix', async () => {

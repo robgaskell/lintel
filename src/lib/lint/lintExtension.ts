@@ -54,6 +54,11 @@ const issueOf = new WeakMap<Diagnostic, LintIssue>();
 // The config file each issue's rules came from; null for Settings.
 const sourceOf = new WeakMap<LintIssue, string | null>();
 
+/** The last result for a document, which all its views share, so each text is linted once (Ruling 31 e). */
+export interface SharedLint {
+  last: { text: string; key: string; issues: LintIssue[] } | null;
+}
+
 /**
  * Lints the editor's text with the config `getConfig` returns, or not at all when it
  * returns null (linting off). `onIssues` hears each result; null means "not linted".
@@ -63,6 +68,7 @@ export function lintSource(
   getConfig: () => object | null,
   onIssues: (issues: LintIssue[] | null) => void,
   getSource: () => string | null = () => null,
+  shared: SharedLint = { last: null },
 ): (view: EditorView) => Promise<Diagnostic[]> {
   return async (view) => {
     const doc = view.state.doc;
@@ -75,13 +81,20 @@ export function lintSource(
     const { lintText } = await loadLint();
     // The linter drops a result for old text anyway; this keeps it from the status bar too.
     if (view.state.doc !== doc) return [];
+    const text = doc.toString();
+    const key = JSON.stringify([config, source]);
     let issues: LintIssue[];
-    try {
-      issues = lintText(doc.toString(), config);
-    } catch (err) {
-      console.error('Could not lint this document:', err);
-      onIssues(null);
-      return [];
+    if (shared.last?.text === text && shared.last.key === key) {
+      issues = shared.last.issues;
+    } else {
+      try {
+        issues = lintText(text, config);
+      } catch (err) {
+        console.error('Could not lint this document:', err);
+        onIssues(null);
+        return [];
+      }
+      shared.last = { text, key, issues };
     }
     onIssues(issues);
     return issues.map((issue) => {
@@ -116,9 +129,10 @@ export function lintExtension(
   getConfig: () => object | null,
   onIssues: (issues: LintIssue[] | null) => void,
   getSource?: () => string | null,
+  shared?: SharedLint,
 ): Extension {
   return [
-    linter(lintSource(getConfig, onIssues, getSource), {
+    linter(lintSource(getConfig, onIssues, getSource, shared), {
       delay: LINT_DELAY_MS,
       needsRefresh: (update) => update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshLint))),
       // null, not [], drops the linter's own tooltip; the card below replaces it.

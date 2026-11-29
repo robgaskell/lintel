@@ -611,6 +611,26 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
     await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([a.id, panel2]));
   });
 
+  it('Close closes only the view right-clicked and keeps the doc (M4.2)', async () => {
+    const { a, c, panel2 } = twoViews();
+
+    await showTabMenu(panel2, 0, 0);
+    choose(idOf('Close'));
+
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([a.id, c.id]));
+    expect(docs.has(a.id)).toBe(true);
+  });
+
+  it('Close on the first view closes only it while the doc has another (M4.2)', async () => {
+    const { a, c, panel2 } = twoViews();
+
+    await showTabMenu(a.id, 0, 0);
+    choose(idOf('Close'));
+
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([c.id, panel2]));
+    expect(docs.has(a.id)).toBe(true);
+  });
+
   it('splits the view right-clicked', async () => {
     const { a, c, panel2 } = twoViews();
     ws.activate(c.id);

@@ -1,32 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { EditorState } from '@codemirror/state';
-  import { EditorView } from '@codemirror/view';
+  import type { EditorView } from '@codemirror/view';
   import type { DocState } from '../docs/store.svelte';
+  import { closeFollower, followDoc } from './docState';
   import { editorExtensions } from './setup';
 
+  // Edits reach `doc.text` through the document state, which every view of the doc shares.
   let {
     doc,
-    onChange,
     onReady,
   }: {
     doc: DocState;
-    onChange: (text: string) => void;
     onReady?: (view: EditorView) => void;
   } = $props();
 
   let host: HTMLDivElement;
 
   onMount(() => {
-    const view = new EditorView({
-      parent: host,
-      state: EditorState.create({
-        doc: doc.text,
-        extensions: editorExtensions((text) => onChange(text)),
-      }),
-    });
+    const view = followDoc(doc, host, editorExtensions());
     onReady?.(view);
-    return () => view.destroy();
+    return () => closeFollower(view);
   });
 </script>
 

@@ -6,6 +6,9 @@ import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
 import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
 import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo, viewPanelId } from './lib/editor/views';
+import { undo } from '@codemirror/commands';
+import { closeFollower, followDoc } from './lib/editor/docState';
+import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
@@ -1249,6 +1252,39 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       await vi.waitFor(() => expect(a.mode).toBe('split'));
       expect(takePendingGoTo(a.id)).toBeUndefined();
       expect(takePendingGoTo(panel2)).toBe(md004.from);
+    });
+  });
+
+  describe('with two views of one doc sharing its buffer (M4.2, Ruling 31 h)', () => {
+    it('applies Fix and Fix all to the document once, so either view undoes them', async () => {
+      const lint = await real();
+      vi.mocked(fixOne).mockImplementation(lint.fixOne);
+      vi.mocked(fixAll).mockImplementation(lint.fixAll);
+      const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode: 'edit' });
+      const panel2 = viewPanelId(a.id, 2);
+      const one = followDoc(a, document.body, editorExtensions());
+      const two = followDoc(a, document.body, editorExtensions());
+      onTestFinished(() => [one, two].forEach(closeFollower));
+      onTestFinished(registerView(panel2, a.id, two));
+      onTestFinished(registerView(a.id, a.id, one));
+      fake.active = panel2;
+      const rendered = render(App);
+      setIssues(a.id, lint.lintText(TEXT, { default: true }));
+      await fireEvent.click(rendered.getByRole('button', { name: '5 lint warnings' }));
+
+      await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix MD009 on line 3' }));
+      const fixed = TEXT.replace('Trailing ', 'Trailing');
+      await vi.waitFor(() => expect(a.text).toBe(fixed));
+      expect(one.state.doc.toString()).toBe(fixed);
+      runHistoryCommand(one, undo);
+      expect([a.text, two.state.doc.toString()]).toEqual([TEXT, TEXT]);
+
+      setIssues(a.id, lint.lintText(TEXT, { default: true }));
+      await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix all' }));
+      await vi.waitFor(() => expect(a.text).not.toBe(TEXT));
+      expect(one.state.doc.toString()).toBe(a.text);
+      runHistoryCommand(one, undo);
+      expect([a.text, one.state.doc.toString(), two.state.doc.toString()]).toEqual([TEXT, TEXT, TEXT]);
     });
   });
 

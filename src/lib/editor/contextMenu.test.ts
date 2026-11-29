@@ -114,6 +114,25 @@ describe('editor context menu', () => {
     expect(view.state.doc.toString()).toBe('alpha!');
   });
 
+  it("undoes and redoes the doc's one history from either of its views (M4.2, Ruling 31 h)", async () => {
+    // Fresh modules, as contextMenu's: the history route is a facet of this setup module.
+    const { followDoc, closeFollower } = await import('./docState');
+    const { editorExtensions } = await import('./setup');
+    const { createDoc } = await import('../docs/store.svelte');
+    const doc = createDoc({ path: null, raw: 'alpha', hash: '', mode: 'edit' });
+    const one = followDoc(doc, document.body, editorExtensions());
+    const two = followDoc(doc, document.body, editorExtensions());
+    attachEditorContextMenu(two);
+    one.dispatch({ changes: { from: 5, insert: '!' }, userEvent: 'input.type' });
+
+    await rightClick(two);
+    click('undo');
+    expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['alpha', 'alpha', 'alpha']);
+    click('redo');
+    expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['alpha!', 'alpha!', 'alpha!']);
+    [one, two].forEach(closeFollower);
+  });
+
   it('lists Undo and Redo first, then the clipboard items', async () => {
     attachEditorContextMenu(editor('alpha'));
 

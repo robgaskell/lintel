@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { message } from '@tauri-apps/plugin-dialog';
 import { adoptDoc, createDoc, docs, trackHandoff, untitledCounter } from '../docs/store.svelte';
+import { viewPanelId } from '../editor/views';
 import { forgetWindowSessionLater, saveWindowSession } from './session';
 import { closeTabOrWindow, handleCloseRequested } from './window';
 import { docWindowLabels } from './windows';
@@ -90,7 +91,7 @@ describe('the session when a window closes (spec: Session lifetime, Ruling 209)'
     vi.mocked(docWindowLabels).mockResolvedValue(['main', 'w-1']);
     const win = { destroy: vi.fn(async () => {}) };
 
-    await closeTabOrWindow({ activeDocId: () => null, closeDoc: vi.fn() }, win, 'w-1');
+    await closeTabOrWindow({ activePanelId: () => null, closeView: vi.fn() }, win, 'w-1');
 
     expect(forgetWindowSessionLater).toHaveBeenCalledWith('w-1');
     expect(vi.mocked(forgetWindowSessionLater).mock.invocationCallOrder[0]).toBeLessThan(
@@ -289,12 +290,24 @@ describe('handleCloseRequested', () => {
 describe('closeTabOrWindow', () => {
   it('closes the active tab when there is one', async () => {
     const doc = dirtyDoc('/a.md');
-    const workspace = { activeDocId: () => doc.id, closeDoc: vi.fn(async () => true) };
+    const workspace = { activePanelId: () => doc.id, closeView: vi.fn(async () => true) };
     const win = { destroy: vi.fn(async () => {}) };
 
     await closeTabOrWindow(workspace, win);
 
-    expect(workspace.closeDoc).toHaveBeenCalledWith(doc.id);
+    expect(workspace.closeView).toHaveBeenCalledWith(doc.id);
+    expect(win.destroy).not.toHaveBeenCalled();
+  });
+
+  it('closes only the active view when it is a later view of its doc (M4.2)', async () => {
+    const doc = dirtyDoc('/a.md');
+    const panel2 = viewPanelId(doc.id, 2);
+    const workspace = { activePanelId: () => panel2, closeView: vi.fn(async () => true) };
+    const win = { destroy: vi.fn(async () => {}) };
+
+    await closeTabOrWindow(workspace, win);
+
+    expect(workspace.closeView).toHaveBeenCalledWith(panel2);
     expect(win.destroy).not.toHaveBeenCalled();
   });
 
@@ -302,7 +315,7 @@ describe('closeTabOrWindow', () => {
     const doc = dirtyDoc('/moving.md');
     let settle: () => void = () => {};
     trackHandoff(new Promise<void>((resolve) => (settle = resolve)));
-    const workspace = { activeDocId: () => (docs.has(doc.id) ? doc.id : null), closeDoc: vi.fn(async () => true) };
+    const workspace = { activePanelId: () => (docs.has(doc.id) ? doc.id : null), closeView: vi.fn(async () => true) };
     const win = { destroy: vi.fn(async () => {}) };
 
     const closing = closeTabOrWindow(workspace, win, 'w-1');
@@ -311,7 +324,7 @@ describe('closeTabOrWindow', () => {
     settle();
     await closing;
 
-    expect(workspace.closeDoc).not.toHaveBeenCalled();
+    expect(workspace.closeView).not.toHaveBeenCalled();
     expect(win.destroy).toHaveBeenCalled();
   });
 
@@ -320,7 +333,7 @@ describe('closeTabOrWindow', () => {
     const other = dirtyDoc('/other.md');
     let settle: () => void = () => {};
     trackHandoff(new Promise<void>((resolve) => (settle = resolve)));
-    const workspace = { activeDocId: () => (docs.has(doc.id) ? doc.id : other.id), closeDoc: vi.fn(async () => true) };
+    const workspace = { activePanelId: () => (docs.has(doc.id) ? doc.id : other.id), closeView: vi.fn(async () => true) };
     const win = { destroy: vi.fn(async () => {}) };
 
     const closing = closeTabOrWindow(workspace, win, 'w-1');
@@ -329,17 +342,17 @@ describe('closeTabOrWindow', () => {
     settle();
     await closing;
 
-    expect(workspace.closeDoc).not.toHaveBeenCalled();
+    expect(workspace.closeView).not.toHaveBeenCalled();
     expect(win.destroy).not.toHaveBeenCalled();
   });
 
   it('closes the window when no tab is open', async () => {
-    const workspace = { activeDocId: () => null, closeDoc: vi.fn(async () => true) };
+    const workspace = { activePanelId: () => null, closeView: vi.fn(async () => true) };
     const win = { destroy: vi.fn(async () => {}) };
 
     await closeTabOrWindow(workspace, win);
 
     expect(win.destroy).toHaveBeenCalled();
-    expect(workspace.closeDoc).not.toHaveBeenCalled();
+    expect(workspace.closeView).not.toHaveBeenCalled();
   });
 });

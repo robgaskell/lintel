@@ -22,7 +22,7 @@ export interface MenuHandlerDeps {
     | 'activeDocId'
     | 'activePanelId'
     | 'panelIdsInOrder'
-    | 'closeDoc'
+    | 'closeView'
     | 'refreshTab'
     | 'docIdsInOrder'
     | 'activateDoc'

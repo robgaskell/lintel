@@ -6,7 +6,7 @@ import { docs } from '../docs/store.svelte';
 import { onSettingsChanged, settings, type Settings } from '../settings/settings.svelte';
 import { configSource, currentConfig } from './config';
 import type { LintIssue } from './lint';
-import { lintExtension, relint } from './lintExtension';
+import { lintExtension, relint, type SharedLint } from './lintExtension';
 
 export { settingsLintConfig } from './config';
 
@@ -15,34 +15,36 @@ export const lintIssues: ReadonlyMap<string, LintIssue[] | null> = new SvelteMap
 
 /**
  * Lints `view`, the editor of `docId`, and keeps `lintIssues` up to date. Returns the undo.
+ * The doc's views share one result, and its issues stay until its last view goes (Ruling 31 e).
  * Same trap as trackCursor: replacing the editor's state drops the appended extension.
  */
 export function attachLint(docId: string, view: EditorView): () => void {
   const map = lintIssues as SvelteMap<string, LintIssue[] | null>;
-  const token = {};
+  let doc = linted.get(docId);
+  if (!doc) linted.set(docId, (doc = { views: 0, shared: { last: null } }));
+  doc.views++;
   let stopped = false;
   const report = (issues: LintIssue[] | null) => {
-    if (stopped) return;
-    reporters.set(docId, token);
-    map.set(docId, issues);
+    if (!stopped) map.set(docId, issues);
   };
   const extension = lintExtension(
     () => currentConfig(docs.get(docId)),
     report,
     () => configSource(docs.get(docId)),
+    doc.shared,
   );
   view.dispatch({ effects: StateEffect.appendConfig.of(extension) });
   return () => {
+    if (stopped) return;
     stopped = true;
-    // A remounted pane may already lint the same doc.
-    if (reporters.get(docId) !== token) return;
-    reporters.delete(docId);
+    if (--doc.views > 0) return;
+    linted.delete(docId);
     map.delete(docId);
   };
 }
 
-// Which attachLint last reported for each doc.
-const reporters = new Map<string, object>();
+// The views linting each doc, and the result they share.
+const linted = new Map<string, { views: number; shared: SharedLint }>();
 
 /**
  * Lints every editor again now, then after each change to the lint settings in any

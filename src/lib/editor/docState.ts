@@ -1,0 +1,166 @@
+import {
+  Annotation,
+  EditorState,
+  Transaction,
+  type AnnotationType,
+  type ChangeSet,
+  type Extension,
+  type StateCommand,
+  type TransactionSpec,
+} from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { history, isolateHistory } from '@codemirror/commands';
+import { docs, type DocState } from '../docs/store.svelte';
+import { editorsLocked, historyRoute, lockExempt } from './setup';
+
+/**
+ * A document's main editor state, which holds its text and its one undo history, and the
+ * views that follow it. No view owns it, so closing any view loses nothing (spec: Two views,
+ * one buffer). Views send their edits here and take each other's.
+ */
+interface Shared {
+  doc: DocState | undefined;
+  main: EditorState;
+  views: Set<EditorView>;
+}
+
+// By doc id.
+const shared = new Map<string, Shared>();
+const docIdOfView = new WeakMap<EditorView, string>();
+
+// Marks a change the document sends into a view, so the view does not send it back.
+const fromDoc = Annotation.define<boolean>();
+
+// Carried from a view's change to the main state, so history groups it as one view would.
+const CARRIED: AnnotationType<unknown>[] = [
+  Transaction.userEvent,
+  Transaction.addToHistory,
+  isolateHistory,
+  lockExempt,
+] as AnnotationType<unknown>[];
+
+/** The document's main state, made from `doc.text` if it has none yet. */
+export function mainStateFor(docId: string): EditorState {
+  return entry(docId).main;
+}
+
+/**
+ * A new editor in `parent` for `doc`, following the document's main state. Close it with
+ * closeFollower. Never replace its state: that drops what DocPane appends (Ruling 31 f).
+ */
+export function followDoc(doc: DocState, parent: HTMLElement, extensions: Extension): EditorView {
+  const found = entry(doc.id, doc);
+  found.doc = doc;
+  // Text set while no view was open, which no path does today.
+  if (found.views.size === 0 && found.main.doc.toString() !== doc.text) found.main = mainState(doc.text);
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({ doc: found.main.doc, extensions: [extensions, historyRoute.of(runOnDoc)] }),
+    dispatchTransactions: (trs, target) => receive(found, trs, target),
+  });
+  found.views.add(view);
+  docIdOfView.set(view, doc.id);
+  return view;
+}
+
+/** Destroys a view made by followDoc. The document keeps its state while it stays open. */
+export function closeFollower(view: EditorView): void {
+  view.destroy();
+  const docId = docIdOfView.get(view);
+  const found = docId === undefined ? undefined : shared.get(docId);
+  if (docId === undefined || !found) return;
+  docIdOfView.delete(view);
+  found.views.delete(view);
+  if (found.views.size === 0 && docs.get(docId) !== found.doc) shared.delete(docId);
+}
+
+/**
+ * Applies `spec` to the document once and shows the change in every view. Only `from`, the
+ * view acting, takes the spec's selection and scroll. Refused while editors are locked
+ * unless marked lockExempt, as the file's own text is.
+ */
+export function dispatchToDoc(docId: string, spec: TransactionSpec, from?: EditorView): void {
+  const found = entry(docId);
+  if (from && found.views.has(from)) syncSelection(found, from.state);
+  const tr = found.main.update(spec);
+  if (tr.docChanged && editorsLocked() && !tr.annotation(lockExempt)) return;
+  apply(found, tr, from);
+}
+
+function entry(docId: string, doc = docs.get(docId)): Shared {
+  let found = shared.get(docId);
+  if (!found) {
+    found = { doc, main: mainState(doc?.text ?? ''), views: new Set() };
+    shared.set(docId, found);
+  }
+  return found;
+}
+
+function mainState(text: string): EditorState {
+  // drawSelection lets views have several cursors; Undo should put them all back.
+  return EditorState.create({ doc: text, extensions: [history(), EditorState.allowMultipleSelections.of(true)] });
+}
+
+function receive(found: Shared, trs: readonly Transaction[], view: EditorView): void {
+  view.update(trs);
+  let changed = false;
+  for (const tr of trs) {
+    if (tr.annotation(fromDoc) || (!tr.docChanged && !tr.selection)) continue;
+    // A locked view's filter has already dropped any change it refuses.
+    if (tr.docChanged) syncSelection(found, tr.startState);
+    found.main = found.main.update({
+      changes: tr.changes,
+      // The view's own selection, so Undo puts back this view's cursor (Ruling 31 a).
+      selection: tr.newSelection,
+      annotations: CARRIED.flatMap((type) => {
+        const value = tr.annotation(type);
+        return value === undefined ? [] : [type.of(value)];
+      }),
+    }).state;
+    if (!tr.docChanged) continue;
+    changed = true;
+    sendChanges(found, tr.changes, view);
+  }
+  if (changed) writeText(found);
+}
+
+// History records the main state's selection before each change, and Undo restores it.
+function syncSelection(found: Shared, state: EditorState): void {
+  if (!found.main.selection.eq(state.selection)) {
+    found.main = found.main.update({ selection: state.selection }).state;
+  }
+}
+
+function sendChanges(found: Shared, changes: ChangeSet, except: EditorView): void {
+  for (const view of found.views) {
+    // filter: false, so a view locked for an update still keeps in step (Ruling 31 c).
+    if (view !== except) view.dispatch({ changes, annotations: fromDoc.of(true), filter: false });
+  }
+}
+
+function apply(found: Shared, tr: Transaction, from: EditorView | undefined): void {
+  found.main = tr.state;
+  for (const view of found.views) {
+    const acting = view === from;
+    view.dispatch({
+      changes: tr.changes,
+      selection: acting ? tr.selection : undefined,
+      scrollIntoView: acting && tr.scrollIntoView,
+      annotations: fromDoc.of(true),
+      filter: false,
+    });
+  }
+  if (tr.docChanged) writeText(found);
+}
+
+function writeText(found: Shared): void {
+  if (found.doc) found.doc.text = found.main.doc.toString();
+}
+
+// History changes skip change filters, so the lock is checked here (Ruling 31 d).
+function runOnDoc(command: StateCommand, view: EditorView): boolean {
+  const docId = docIdOfView.get(view);
+  const found = docId === undefined ? undefined : shared.get(docId);
+  if (!found || view.state.readOnly || editorsLocked()) return false;
+  return command({ state: found.main, dispatch: (tr) => apply(found, tr, view) });
+}

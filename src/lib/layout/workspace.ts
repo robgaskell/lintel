@@ -120,6 +120,17 @@ export class Workspace {
     if (panelId !== undefined) this.activate(panelId);
   }
 
+  /**
+   * Closes one view. While the doc has another view open, only this one goes, with no prompt;
+   * the last view closes the doc as closeDoc does (spec item 12).
+   */
+  closeView(panelId: string): Promise<boolean> {
+    const docId = docIdOfPanel(panelId);
+    if (!this.panelIdsOf(docId).some((other) => other !== panelId)) return this.closeDoc(docId);
+    this.removePanels([panelId]);
+    return Promise.resolve(true);
+  }
+
   /** Closes every view of the doc. False when the user cancels the prompt or the save fails; the tabs stay. */
   closeDoc(docId: string): Promise<boolean> {
     // A doc already gone, as one handed to another window, leaves its tabs at once.
@@ -146,17 +157,16 @@ export class Workspace {
   }
 
   /**
-   * Closes the docs of the other unpinned tabs in the group of `panelId`, after one round of
-   * prompts (Rulings 166, 172).
+   * Closes the other unpinned tabs in the group of `panelId`, after one round of prompts
+   * (Rulings 166, 172). Each tab closes as closeView does.
    */
   closeOthers(panelId: string): Promise<void> {
-    const docId = docIdOfPanel(panelId);
-    return this.closeUnpinned(this.groupDocIds(panelId).filter((other) => other !== docId));
+    return this.closeUnpinned(this.groupPanelIds(panelId).filter((other) => other !== panelId));
   }
 
-  /** Closes the docs of the unpinned tabs in the group of `panelId`, or of the active tab (Rulings 166, 172). */
+  /** Closes the unpinned tabs in the group of `panelId`, or of the active tab, as closeOthers does. */
   closeAll(panelId?: string): Promise<void> {
-    return this.closeUnpinned(this.groupDocIds(panelId));
+    return this.closeUnpinned(this.groupPanelIds(panelId));
   }
 
   /**
@@ -279,29 +289,41 @@ export class Workspace {
 
   private removeViews(docId: string): void {
     this.lastActivePanel.delete(docId);
-    for (const panelId of this.panelIdsOf(docId)) {
+    this.removePanels(this.panelIdsOf(docId));
+  }
+
+  private removePanels(panelIds: string[]): void {
+    for (const panelId of panelIds) {
       const panel = this.api.getPanel(panelId);
       if (panel) this.api.removePanel(panel);
+      const docId = docIdOfPanel(panelId);
+      if (this.lastActivePanel.get(docId) === panelId) this.lastActivePanel.delete(docId);
     }
   }
 
-  // Cancel at any prompt closes nothing, as with Quit (Ruling 32).
-  private async closeUnpinned(docIds: string[]): Promise<void> {
+  /**
+   * Closes these tabs. A doc with a view left open loses only these views; the others close
+   * whole, after one round of prompts. Cancel at any prompt closes nothing, as with Quit (Ruling 32).
+   */
+  private async closeUnpinned(panelIds: string[]): Promise<void> {
     // As in runClose: a tab on its way to another window is never asked about.
     await handoffsSettled();
-    const targets = docIds.filter((id) => docs.has(id) && !docs.get(id)?.pinned);
-    if (!(await confirmCloseAll(targets, (id) => this.activateDoc(id)))) return;
-    for (const id of targets) {
+    const targets = panelIds.filter((id) => this.api.getPanel(id) && docs.has(docIdOfPanel(id)));
+    const unpinned = targets.filter((id) => !docs.get(docIdOfPanel(id))?.pinned);
+    const docIds = [...new Set(unpinned.map(docIdOfPanel))];
+    const closing = docIds.filter((docId) => this.panelIdsOf(docId).every((id) => unpinned.includes(id)));
+    if (!(await confirmCloseAll(closing, (id) => this.activateDoc(id)))) return;
+    this.removePanels(unpinned.filter((id) => !closing.includes(docIdOfPanel(id))));
+    for (const id of closing) {
       // Already asked: a Don't Save answer leaves the doc dirty, so closeDoc would ask again.
       removeDoc(id);
       this.removeViews(id);
     }
   }
 
-  // Each doc once, in tab order.
-  private groupDocIds(panelId?: string): string[] {
+  private groupPanelIds(panelId?: string): string[] {
     const group = panelId === undefined ? this.api.activeGroup : this.api.getPanel(panelId)?.group;
-    return [...new Set(group?.panels.map((panel) => docIdOfPanel(panel.id)) ?? [])];
+    return group?.panels.map((panel) => panel.id) ?? [];
   }
 
   private stepTab(step: 1 | -1): void {
@@ -344,10 +366,9 @@ export class Workspace {
     if (!panelId) return;
     e.preventDefault();
     e.stopPropagation();
-    const docId = docIdOfPanel(panelId);
     // A pinned tab has no close button, so the keys do nothing either (Ruling 48).
-    if (docs.get(docId)?.pinned) return;
-    void this.closeDoc(docId);
+    if (docs.get(docIdOfPanel(panelId))?.pinned) return;
+    void this.closeView(panelId);
   }
 
   // A press on a group's preview moves no focus, so dockview would leave the group inactive.
@@ -404,7 +425,7 @@ export class Workspace {
         if (!doc) return;
         component = mount(Tab, {
           target: element,
-          props: { doc, panelId: api.id, onClose: () => void this.closeDoc(docId) },
+          props: { doc, panelId: api.id, onClose: () => void this.closeView(api.id) },
         });
       },
       dispose: () => {

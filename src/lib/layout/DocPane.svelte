@@ -299,7 +299,7 @@
       <div class="doc-row">
         <!-- Inert in Read, so keys never edit a hidden document. -->
         <div class="editor-host" inert={doc.mode === 'read'}>
-          <Editor {doc} onChange={(text) => (doc.text = text)} {onReady} />
+          <Editor {doc} {onReady} />
         </div>
         <div class="preview-host">
           {#if renderError}

@@ -2,6 +2,7 @@ import { Menu } from '@tauri-apps/api/menu';
 import { redo, undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
 import { insertLink, toggleBold, toggleItalic } from './commands';
+import { runHistoryCommand } from './setup';
 
 // Tauri routes menu clicks through one app-wide map keyed by item id, so per-editor
 // menus with the same ids would steal each other's clicks. One menu serves every editor.
@@ -29,9 +30,9 @@ export function attachEditorContextMenu(view: EditorView): () => void {
 function sharedMenu(): Promise<Menu> {
   menu ??= Menu.new({
     items: [
-      // CodeMirror's own history: a native Undo item would not reach it on every OS.
-      { id: 'undo', text: 'Undo', action: () => onTarget(undo) },
-      { id: 'redo', text: 'Redo', action: () => onTarget(redo) },
+      // The document's history: a native Undo item would not reach it on every OS.
+      { id: 'undo', text: 'Undo', action: () => onTarget((view) => runHistoryCommand(view, undo)) },
+      { id: 'redo', text: 'Redo', action: () => onTarget((view) => runHistoryCommand(view, redo)) },
       { item: 'Separator' },
       { item: 'Cut' },
       { item: 'Copy' },

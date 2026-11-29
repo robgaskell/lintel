@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { EditorView } from '@codemirror/view';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
 import { followWorkspace } from '../docs/reload';
 import { createDoc, docs, untitledCounter, type DocState } from '../docs/store.svelte';
@@ -896,12 +896,15 @@ describe('empty window (Ruling 2)', () => {
 // No command makes a second view before M4.3; a restored layout that names one does.
 describe('Workspace with two views of one doc (M4.1)', () => {
   // a's first view on the left, then `left`; on the right `right`, then a's second view.
-  function twoViews({ left, right }: { left?: DocState; right?: DocState } = {}) {
+  // With `sameGroup`, both of a's views are in one group.
+  function twoViews({ left, right, sameGroup }: { left?: DocState; right?: DocState; sameGroup?: boolean } = {}) {
     const a = fileDoc('a.md');
     const stand = fileDoc('stand-in.md');
     ws.openDoc(a);
     if (left) ws.openDoc(left);
-    if (right) {
+    if (sameGroup) {
+      ws.openDoc(stand, { referenceId: a.id });
+    } else if (right) {
       ws.openDoc(right, { referenceId: a.id, direction: 'right' });
       ws.openDoc(stand, { referenceId: right.id });
     } else {
@@ -1005,13 +1008,13 @@ describe('Workspace with two views of one doc (M4.1)', () => {
     expect(panels[panel2].title).toBe('renamed.md');
   });
 
-  it("Delete on a later view's tab closes the doc", async () => {
+  it("Delete on a later view's tab closes only that view", async () => {
     const { a, panel2 } = twoViews();
 
     tabOf(panel2)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
 
-    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([]));
-    expect(docs.has(a.id)).toBe(false);
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([a.id]));
+    expect(docs.has(a.id)).toBe(true);
   });
 
   it('counts a doc as visible while any of its views is shown', () => {
@@ -1071,5 +1074,158 @@ describe('Workspace with two views of one doc (M4.1)', () => {
 
     expect(a.external).toBe('none');
     stop();
+  });
+});
+
+// Spec items 11 and 12; Ruling 31.
+describe('Workspace views of one buffer (M4.2)', () => {
+  function twoViews({ right, sameGroup }: { right?: DocState; sameGroup?: boolean } = {}) {
+    const a = fileDoc('a.md');
+    const stand = fileDoc('stand-in.md');
+    ws.openDoc(a);
+    if (sameGroup) {
+      ws.openDoc(stand, { referenceId: a.id });
+    } else if (right) {
+      ws.openDoc(right, { referenceId: a.id, direction: 'right' });
+      ws.openDoc(stand, { referenceId: right.id });
+    } else {
+      ws.openDoc(stand, { referenceId: a.id, direction: 'right' });
+    }
+    const panel2 = viewPanelId(a.id, 2);
+    const layout = JSON.parse(JSON.stringify(ws.toJSON()).replaceAll(`"${stand.id}"`, `"${panel2}"`));
+    layout.panels[panel2].params.docId = a.id;
+    docs.delete(stand.id);
+    ws.fromJSON(layout);
+    flushSync();
+    return { a, panel2 };
+  }
+
+  const tabOf = (panelId: string) => host.querySelector<HTMLElement>(`.lintel-tab[data-panel-id="${panelId}"]`);
+  const editorOf = (panelId: string) =>
+    EditorView.findFromDOM(host.querySelector<HTMLElement>(`[data-doc-pane="${panelId}"] .cm-editor`)!)!;
+
+  function pressClose(panelId: string): void {
+    const close = tabOf(panelId)!.querySelector('.close')!;
+    close.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+    close.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0 }));
+  }
+
+  function type(view: EditorView, text: string): void {
+    const at = view.state.doc.length;
+    view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length }, userEvent: 'input.type' });
+  }
+
+  it('shows typing in either view in the other and in doc.text', () => {
+    const { a, panel2 } = twoViews();
+
+    type(editorOf(a.id), 'one');
+    type(editorOf(panel2), ' two');
+
+    expect(editorOf(a.id).state.doc.toString()).toBe('# a.md\none two');
+    expect(editorOf(panel2).state.doc.toString()).toBe('# a.md\none two');
+    expect(a.text).toBe('# a.md\none two');
+  });
+
+  it("the tab X on a later view closes only that view, with no prompt though the doc is unsaved", async () => {
+    const { a, panel2 } = twoViews();
+    type(editorOf(panel2), 'edit');
+
+    pressClose(panel2);
+
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([a.id]));
+    expect(docs.has(a.id)).toBe(true);
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('the tab X on the first view closes only it; the other view keeps the text and the full history', async () => {
+    const { a, panel2 } = twoViews();
+    type(editorOf(a.id), 'one');
+    type(editorOf(a.id), '\n\ntwo');
+
+    pressClose(a.id);
+
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([panel2]));
+    expect(messageDialog).not.toHaveBeenCalled();
+    const left = editorOf(panel2);
+    expect(left.state.doc.toString()).toBe('# a.md\none\n\ntwo');
+    const undoKey = () => runScopeHandlers(left, new KeyboardEvent('keydown', { key: 'z', keyCode: 90, ctrlKey: true }), 'editor');
+    undoKey();
+    undoKey();
+    expect([left.state.doc.toString(), a.text]).toEqual(['# a.md\n', '# a.md\n']);
+  });
+
+  it('Backspace on the first view\'s tab closes only that view', async () => {
+    const { a, panel2 } = twoViews();
+
+    tabOf(a.id)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([panel2]));
+    expect(docs.has(a.id)).toBe(true);
+  });
+
+  it('closeView on the last view runs the unsaved-changes prompt (spec item 12)', async () => {
+    const { a, panel2 } = twoViews();
+    type(editorOf(a.id), 'edit');
+    expect(await ws.closeView(panel2)).toBe(true);
+    messageDialog.mockResolvedValue('Cancel');
+
+    expect(await ws.closeView(a.id)).toBe(false);
+
+    expect(messageDialog).toHaveBeenCalledTimes(1);
+    expect(ws.panelIdsInOrder()).toEqual([a.id]);
+    messageDialog.mockResolvedValue("Don't Save");
+    expect(await ws.closeView(a.id)).toBe(true);
+    expect(ws.panelIdsInOrder()).toEqual([]);
+    expect(docs.has(a.id)).toBe(false);
+  });
+
+  it("Close All on a group closes its views but not a doc whose other view stays open, with no prompt for it", async () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+    type(editorOf(a.id), 'edit');
+
+    await ws.closeAll(panel2);
+
+    expect(ws.panelIdsInOrder()).toEqual([a.id]);
+    expect(docs.has(a.id)).toBe(true);
+    expect(docs.has(c.id)).toBe(false);
+    expect(messageDialog).not.toHaveBeenCalled();
+    expect(editorOf(a.id).state.doc.toString()).toBe('# a.md\nedit');
+  });
+
+  it("Close Others from another doc's tab closes a later view only, keeping its doc", async () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+
+    await ws.closeOthers(c.id);
+
+    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id]);
+    expect(docs.has(a.id)).toBe(true);
+  });
+
+  it('Close Others from one view closes the other view of its doc in the same group, with no prompt', async () => {
+    const { a, panel2 } = twoViews({ sameGroup: true });
+    // A group mounts the pane of its shown tab only.
+    ws.activate(a.id);
+    type(editorOf(a.id), 'edit');
+
+    await ws.closeOthers(panel2);
+
+    expect(ws.panelIdsInOrder()).toEqual([panel2]);
+    expect(docs.has(a.id)).toBe(true);
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('Close All on a group holding every view of a doc closes the doc, prompting once', async () => {
+    const { a } = twoViews({ sameGroup: true });
+    ws.activate(a.id);
+    type(editorOf(a.id), 'edit');
+    messageDialog.mockResolvedValue("Don't Save");
+
+    await ws.closeAll(a.id);
+
+    expect(ws.panelIdsInOrder()).toEqual([]);
+    expect(docs.has(a.id)).toBe(false);
+    expect(messageDialog).toHaveBeenCalledTimes(1);
   });
 });
