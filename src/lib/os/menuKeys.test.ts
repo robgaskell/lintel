@@ -497,6 +497,37 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     expect(h.print).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['print', 'CmdOrCtrl+P'],
+    ['open', 'CmdOrCtrl+O'],
+    ['save-as', 'CmdOrCtrl+Shift+S'],
+    ['settings', 'CmdOrCtrl+,'],
+  ] as const)('a held key does not re-run the %s dialog, and is still stopped', (id, accelerator) => {
+    const h = handlers();
+    const table = menuShortcuts(h, 'windows');
+    const action = vi.fn();
+    listen(table.map((s) => (s.id === id ? { ...s, action } : s)), 'windows');
+    document.body.dispatchEvent(chordEvent(accelerator));
+    vi.setSystemTime(now + 10 * PAIR_MS);
+    const held = chordEvent(accelerator, { repeat: true });
+    document.body.dispatchEvent(held);
+    expect(action).toHaveBeenCalledOnce();
+    expect(held.defaultPrevented).toBe(true);
+  });
+
+  it.each([
+    ['save', 'CmdOrCtrl+S'],
+    ['next-tab', 'Ctrl+Tab'],
+  ] as const)('a held key still repeats %s', (id, accelerator) => {
+    const table = menuShortcuts(handlers(), 'windows');
+    const action = vi.fn();
+    listen(table.map((s) => (s.id === id ? { ...s, action } : s)), 'windows');
+    document.body.dispatchEvent(chordEvent(accelerator));
+    vi.setSystemTime(now + 10 * PAIR_MS);
+    document.body.dispatchEvent(chordEvent(accelerator, { repeat: true }));
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
   it('pairs runs of the same item only', () => {
     const { h, menuFires, keyPress } = setup();
     keyPress('CmdOrCtrl+S');

@@ -540,14 +540,27 @@ describe('App with several windows (M4.3)', () => {
     expect(fake.stopEscape).toHaveBeenCalledOnce();
   });
 
-  it("fills browser-started prints with the active doc, and stops when the window goes (v0.2.1 Ruling 10)", () => {
+  it.each([
+    ['Mozilla/5.0 (X11; Linux x86_64)', 'Linux'],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Windows'],
+  ])('fills browser-started prints with the active doc on %s, and stops when the window goes (Ruling 10)', (ua) => {
     fake.stopPrint = vi.fn();
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
+    onTestFinished(() => agent.mockRestore());
     const { unmount } = render(App);
     expect(listenBrowserPrint).toHaveBeenCalledOnce();
     expect(vi.mocked(listenBrowserPrint).mock.calls[0][0]()).toBeUndefined();
 
     unmount();
     expect(fake.stopPrint).toHaveBeenCalledOnce();
+  });
+
+  it('does not listen for browser prints on macOS, where WebKit prints through printDoc', () => {
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+    onTestFinished(() => agent.mockRestore());
+    const { unmount } = render(App);
+    expect(listenBrowserPrint).not.toHaveBeenCalled();
+    unmount();
   });
 
   it('takes the app menu when the window gains focus, not when it loses it (Ruling 188)', async () => {

@@ -22,6 +22,7 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
     if (!hit || (EDITOR_OWNED.has(hit.id) && inEditor(e.target))) return;
     e.preventDefault();
     e.stopPropagation();
+    if (e.repeat && NO_REPEAT.has(hit.id)) return;
     runOncePerPress(hit.id, 'key', hit.action);
   };
   window.addEventListener('keydown', onKeydown, true);
@@ -31,6 +32,9 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
 // None now. Print was left to WebView2 and printed a blank page, so Ctrl+P is routed here; a
 // browser print that still starts is filled by listenBrowserPrint (v0.2.1 Ruling 10).
 const LEFT_TO_WEBVIEW = new Set<string>();
+
+// A held key must not reopen a dialog the first press already opened.
+const NO_REPEAT = new Set(['print', 'open', 'save-as', 'settings']);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
 // Find and Replace is not here: opening it twice is harmless (v0.2 Ruling 62).
