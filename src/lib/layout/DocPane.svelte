@@ -89,10 +89,23 @@
     putEditorBack(topLine);
   }
 
+  // Find asked for before the first render, or while a render error shows, opens on the next preview.
+  let findPending = false;
+
+  function openFind() {
+    if (preview) preview.openFind();
+    else findPending = true;
+  }
+
   // A new preview starts at its own line 1; it shows the pane's line instead.
   $effect(() => {
     const shown = preview;
-    if (shown) untrack(() => shown.scrollToLine(topLine));
+    if (!shown) return;
+    untrack(() => {
+      shown.scrollToLine(topLine);
+      if (findPending) shown.openFind();
+      findPending = false;
+    });
   });
 
   // Ends the hold on any transaction, but this pane's own, that sets a selection or asks to
@@ -271,7 +284,10 @@
     // The notice goes once the user asks for a preview (Ruling 79).
     if (mode !== 'edit') largeFileNotices.delete(doc.id);
     if (previous === null || previous === mode) return;
-    if (mode !== 'read') preview?.closeFind();
+    if (mode !== 'read') {
+      preview?.closeFind();
+      findPending = false;
+    }
     // Any switch uses it up; one set over 1000 ms ago is dropped as stale (Rulings 26, 28).
     const pending = takePendingGoTo(panelId);
     if (previous === 'read' && view) {
@@ -326,7 +342,7 @@
       },
       pick: pickHeading,
     });
-    const forgetFind = registerFind(panelId, () => preview?.openFind());
+    const forgetFind = registerFind(panelId, openFind);
     return () => {
       forgetFind();
       observer.disconnect();

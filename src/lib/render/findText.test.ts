@@ -77,8 +77,12 @@ describe('findMatches', () => {
     ]);
   });
 
-  it('finds nothing for an empty query', () => {
-    expect(findMatches(root('<p>text</p>'), '')).toEqual([]);
+  it('finds nothing for an empty query or one of spaces only', () => {
+    const el = root('<ul>\n<li>a</li>\n</ul>\n<table>\n<tr><td>x</td></tr>\n</table>\n<p>x y</p>');
+
+    expect(findMatches(el, '')).toEqual([]);
+    expect(findMatches(el, ' ')).toEqual([]);
+    expect(findMatches(el, ' \t ')).toEqual([]);
   });
 
   it('skips diagrams and their source, where a mark would not show', () => {

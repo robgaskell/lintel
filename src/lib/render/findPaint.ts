@@ -2,7 +2,10 @@ import { rangeOf, type Match } from './findText';
 
 /** Shows a find bar's matches on the page, the current one styled apart. */
 export interface FindPaint {
-  /** Replaces the matches shown; none is current until `select`. */
+  /**
+   * Replaces the matches shown; none is current until `select`. Find `matches` after clear():
+   * the <mark> fallback replaces the text nodes that matches found before it point at.
+   */
   show(matches: Match[]): void;
   /** Makes match `index` the current one; -1 for none. */
   select(index: number): void;
@@ -31,43 +34,49 @@ function sharedHighlights(): { all: Highlight; current: Highlight } {
   return { all, current };
 }
 
+// One range per piece, not one over the whole match: WebKit painted a range over inline
+// formatting unevenly (v0.2.1 Ruling 17).
 class HighlightPaint implements FindPaint {
-  private ranges: Range[] = [];
+  private matches: Match[] = [];
+  private pieces: Range[][] = [];
   private current = -1;
 
   show(matches: Match[]): void {
     this.clear();
-    this.ranges = matches.map(rangeOf);
+    this.matches = matches;
+    this.pieces = matches.map((match) => match.map((piece) => rangeOf([piece])));
     const { all } = sharedHighlights();
-    for (const range of this.ranges) all.add(range);
+    for (const ranges of this.pieces) for (const range of ranges) all.add(range);
   }
 
   select(index: number): void {
     const { all, current } = sharedHighlights();
-    const before = this.ranges[this.current];
-    if (before) {
-      current.delete(before);
-      all.add(before);
+    for (const range of this.pieces[this.current] ?? []) {
+      current.delete(range);
+      all.add(range);
     }
     this.current = index;
-    const after = this.ranges[index];
-    if (after) {
-      all.delete(after);
-      current.add(after);
+    for (const range of this.pieces[index] ?? []) {
+      all.delete(range);
+      current.add(range);
     }
   }
 
   currentRange(): Range | null {
-    return this.ranges[this.current] ?? null;
+    const match = this.matches[this.current];
+    return match ? rangeOf(match) : null;
   }
 
   clear(): void {
     const { all, current } = sharedHighlights();
-    for (const range of this.ranges) {
-      all.delete(range);
-      current.delete(range);
+    for (const ranges of this.pieces) {
+      for (const range of ranges) {
+        all.delete(range);
+        current.delete(range);
+      }
     }
-    this.ranges = [];
+    this.matches = [];
+    this.pieces = [];
     this.current = -1;
   }
 }

@@ -15,6 +15,7 @@ import {
   viewPanelId,
 } from '../editor/views';
 import { menuEntries, menuShortcuts, type MenuHandlers } from '../os/menu';
+import { renderMarkdown } from '../render/markdown';
 import { listenMenuKeys, PAIR_MS } from '../os/menuKeys';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
@@ -26,6 +27,11 @@ import { outline, outlineSources } from './outline.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
+// Passed through, so a test can make one render fail.
+vi.mock('../render/markdown', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../render/markdown')>();
+  return { ...real, renderMarkdown: vi.fn(real.renderMarkdown) };
+});
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
 // Load disk version reads the file again (Ruling 263).
 vi.mock('../ipc', async (importOriginal) => ({
@@ -875,12 +881,6 @@ describe('find in Read (v0.2.1 M1.3)', () => {
       flushSync();
       expect(q('.cm-search')).not.toBeNull();
       expect(q('.find-bar')).toBeNull();
-
-      for (const key of ['a', 'Enter', 'Escape']) {
-        content.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-      }
-      flushSync();
-      expect(q('.find-bar')).toBeNull();
     } finally {
       stop();
     }
@@ -902,6 +902,68 @@ describe('find in Read (v0.2.1 M1.3)', () => {
       expect(q('.find-bar')).toBeNull();
       unmount();
     }
+  });
+
+  it("never lets keys typed in an editor reach an open find bar in another pane", () => {
+    const reader = pane('read', 'one one one\n');
+    const writer = pane('split', 'text\n');
+    setActiveDocSource({ activePanelId: () => reader.doc.id });
+    activeFind()!();
+    flushSync();
+    const input = reader.q('.find-bar input') as HTMLInputElement;
+    typeInto(input, 'one');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    flushSync();
+    const count = () => reader.q('.find-bar .count')?.textContent?.trim();
+    expect(count()).toBe('2 of 3');
+
+    const content = writer.q('.cm-content') as HTMLElement;
+    content.focus();
+    for (const init of [{ key: 'Enter' }, { key: 'Enter', shiftKey: true }, { key: 'Escape' }, { key: 'x' }]) {
+      content.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }));
+      flushSync();
+    }
+
+    expect(reader.q('.find-bar')).not.toBeNull();
+    expect([input.value, count()]).toEqual(['one', '2 of 3']);
+    expect(reader.q('mark.current')?.textContent).toBe('one');
+  });
+
+  it('opens a find bar asked for before the preview first renders, once it renders', async () => {
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('not yet');
+    });
+    const { doc, q } = pane('read', 'Some text.\n');
+    setActiveDocSource({ activePanelId: () => doc.id });
+    expect(q('.preview')).toBeNull();
+
+    activeFind()!();
+    flushSync();
+    doc.text = 'Some text here.\n';
+    await vi.waitFor(() => expect(q('.find-bar input')).not.toBeNull());
+
+    const input = q('.find-bar input') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    typeInto(input, 'text');
+    expect(q('.find-bar .count')?.textContent?.trim()).toBe('1 of 1');
+  });
+
+  it('drops a find asked for before the first render if the pane leaves Read first', async () => {
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('not yet');
+    });
+    const { doc, q } = pane('read', 'Some text.\n');
+    setActiveDocSource({ activePanelId: () => doc.id });
+
+    activeFind()!();
+    doc.mode = 'split';
+    flushSync();
+    doc.text = 'Some text here.\n';
+    await vi.waitFor(() => expect(q('.preview')).not.toBeNull());
+    doc.mode = 'read';
+    flushSync();
+
+    expect(q('.find-bar')).toBeNull();
   });
 
   it('gives each Read view of one doc its own find bar and state', () => {

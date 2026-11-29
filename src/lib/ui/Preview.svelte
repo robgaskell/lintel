@@ -136,6 +136,14 @@
     focus();
   }
 
+  // Escape in the preview closes its open bar too, as CodeMirror's does from the editor.
+  function onKeydown(event: KeyboardEvent) {
+    if (!findOpen || event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeFindToPreview();
+  }
+
   // Centres the match if it is out of view. A wide code block or table scrolls sideways too.
   function revealMatch(range: Range) {
     const start = range.startContainer;
@@ -351,6 +359,7 @@
     aria-label="Preview"
     onscroll={onScroll}
     onclick={onClick}
+    onkeydown={onKeydown}
     onauxclick={onAuxClick}
   >
     <!-- The card sits outside .content, which every patch replaces (Ruling 102). -->
