@@ -338,16 +338,25 @@ pub fn on_window_event(
     }
 }
 
-/// The label of the document window under a screen point, or None over another app's window,
-/// the desktop, Settings, or a hidden or minimised window (Ruling 42). The point is in
-/// points on macOS and physical pixels elsewhere: the units each OS's hit test takes.
+/// The document window under the drop point, and the point itself.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct WindowAt {
+    /// None over another app's window, the desktop, Settings, or a hidden or minimised window.
+    label: Option<String>,
+    x: f64,
+    y: f64,
+}
+
+/// Finds the document window under a screen point (Ruling 42). Physical pixels on Windows and
+/// Linux. macOS ignores the point given and reads the cursor, in points from the primary
+/// screen's top-left: WKWebView's screenY is not known to count from there (Ruling 50).
 #[tauri::command]
 pub fn window_at<R: Runtime>(
     window: Window<R>,
     focus: State<'_, FocusOrder>,
     x: f64,
     y: f64,
-) -> Option<String> {
+) -> WindowAt {
     let app = window.app_handle();
     let windows: Vec<WebviewWindow<R>> = app
         .webview_windows()
@@ -362,13 +371,22 @@ pub fn window_at<R: Runtime>(
     #[cfg(windows)]
     {
         let _ = focus;
-        win32_window_at(&windows, x, y)
+        let label = win32_window_at(&windows, x, y);
+        WindowAt { label, x, y }
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = app;
-        linux_window_at(&windows, &focus, x, y)
+        let label = linux_window_at(&windows, &focus, x, y);
+        WindowAt { label, x, y }
     }
+}
+
+// Cocoa counts y up from the primary screen's bottom edge; the drop point counts it down from
+// that screen's top.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn from_cocoa(x: f64, y: f64, primary_height: f64) -> (f64, f64) {
+    (x, primary_height - y)
 }
 
 /// A document window's outer frame, in the units of the point it is tested against.
@@ -483,15 +501,14 @@ fn macos_window_at<R: Runtime>(
     windows: Vec<WebviewWindow<R>>,
     x: f64,
     y: f64,
-) -> Option<String> {
-    use objc2_app_kit::{NSScreen, NSWindow};
-    use objc2_foundation::NSPoint;
+) -> WindowAt {
+    use objc2_app_kit::{NSEvent, NSScreen, NSWindow};
     on_main_thread(app, move |mtm| {
-        // Cocoa's screen origin is the primary screen's bottom-left, y up; the point's is its
-        // top-left, y down.
+        let cursor = NSEvent::mouseLocation();
+        // The first screen is the one Cocoa's coordinates start from.
         let primary = NSScreen::screens(mtm).firstObject()?;
-        let point = NSPoint::new(x, primary.frame().size.height - y);
-        let hit = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm);
+        let (x, y) = from_cocoa(cursor.x, cursor.y, primary.frame().size.height);
+        let hit = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(cursor, 0, mtm);
         let ours: Vec<NativeWindow> = windows
             .iter()
             .filter_map(|each| {
@@ -508,9 +525,14 @@ fn macos_window_at<R: Runtime>(
                 })
             })
             .collect();
-        window_with_id(hit, &ours)
+        Some(WindowAt {
+            label: window_with_id(hit, &ours),
+            x,
+            y,
+        })
     })
     .flatten()
+    .unwrap_or(WindowAt { label: None, x, y })
 }
 
 // AppKit's hit test needs the main thread. A sync command already runs there; the
@@ -640,6 +662,13 @@ mod tests {
             assert_eq!(window_with_id(99, &ours), None);
             assert_eq!(window_with_id(0, &ours), None);
             assert_eq!(window_with_id(13, &ours), None);
+        }
+
+        #[test]
+        fn turns_a_cocoa_point_into_one_from_the_primary_screens_top_left() {
+            // A 900 pt tall primary screen; a screen above it has negative y.
+            assert_eq!(from_cocoa(200.0, 800.0, 900.0), (200.0, 100.0));
+            assert_eq!(from_cocoa(-300.0, 1200.0, 900.0), (-300.0, -300.0));
         }
 
         #[test]

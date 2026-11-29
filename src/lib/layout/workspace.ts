@@ -90,8 +90,9 @@ export class Workspace {
   private pointerActivating = false;
   // The pointer pressed on a tab or group strip, until released. dockview drags once it moves 5 px.
   private pressPointerId: number | null = null;
-  // The tab dockview is dragging; null for a whole group, which never leaves the window (Ruling 42).
-  private dragPanelId: string | null = null;
+  // dockview's drag once past its threshold. panelId is null for a whole group, which never
+  // leaves the window (Ruling 42).
+  private drag: { panelId: string | null } | null = null;
 
   constructor(private readonly el: HTMLElement) {
     this.api = createDockview(el, {
@@ -517,20 +518,21 @@ export class Workspace {
   private trackDrag(start: DragEvent | PointerEvent, panelId: string | null): void {
     if (!(start instanceof PointerEvent)) return;
     this.pressPointerId = start.pointerId;
-    this.dragPanelId = panelId;
+    this.drag = { panelId };
   }
 
   private endPress(e: PointerEvent): void {
     if (e.pointerId !== this.pressPointerId) return;
-    const panelId = this.dragPanelId;
-    if (e.type === 'pointerup' && panelId !== null && outsideWindow(e)) {
+    const drag = this.drag;
+    if (e.type === 'pointerup' && drag !== null && outsideWindow(e)) {
       // dockview drops on the target it hovered last, which a quick flick out leaves set.
       this.cancelDrag();
-      for (const cb of [...this.dragOutsideListeners]) cb(panelId, { x: e.screenX, y: e.screenY });
+      if (drag.panelId === null) return;
+      for (const cb of [...this.dragOutsideListeners]) cb(drag.panelId, { x: e.screenX, y: e.screenY });
       return;
     }
     this.pressPointerId = null;
-    this.dragPanelId = null;
+    this.drag = null;
   }
 
   /**
@@ -541,7 +543,7 @@ export class Workspace {
     const pointerId = this.pressPointerId;
     if (pointerId === null) return false;
     this.pressPointerId = null;
-    this.dragPanelId = null;
+    this.drag = null;
     window.dispatchEvent(new PointerEvent('pointercancel', { pointerId }));
     return true;
   }

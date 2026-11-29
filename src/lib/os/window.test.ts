@@ -4,7 +4,7 @@ import { adoptDoc, createDoc, docs, trackHandoff, untitledCounter } from '../doc
 import { viewPanelId } from '../editor/views';
 import { forgetWindowSessionLater, saveWindowSession } from './session';
 import { closeTabOrWindow, handleCloseRequested } from './window';
-import { docWindowLabels } from './windows';
+import { docWindowLabels, refuseAdoptions } from './windows';
 import { readyForOpenFilesAgain } from './open';
 
 vi.mock('../ipc', () => ({
@@ -29,7 +29,7 @@ vi.mock('./session', () => ({
   forgetWindowSessionLater: vi.fn(async () => {}),
   saveWindowSession: vi.fn(async () => {}),
 }));
-vi.mock('./windows', () => ({ docWindowLabels: vi.fn(async () => ['main']) }));
+vi.mock('./windows', () => ({ docWindowLabels: vi.fn(async () => ['main']), refuseAdoptions: vi.fn() }));
 vi.mock('./open', () => ({ readyForOpenFilesAgain: vi.fn() }));
 
 const messageDialog = vi.mocked(message);
@@ -113,6 +113,35 @@ describe('the session when a window closes (spec: Session lifetime, Ruling 209)'
 });
 
 describe('handleCloseRequested', () => {
+  // Ruling 50: a doc arriving after the hand-over check would be closed with the window.
+  it('refuses docs handed to the window from the close request on, before it waits for hand-overs', async () => {
+    vi.mocked(refuseAdoptions).mockClear();
+    let settle: () => void = () => {};
+    trackHandoff(new Promise<void>((resolve) => (settle = resolve)));
+    const event = { preventDefault: vi.fn() };
+
+    const closing = handleCloseRequested(event, { docIdsInOrder: () => [], activateDoc: vi.fn() });
+    expect(refuseAdoptions).toHaveBeenLastCalledWith(true);
+    settle();
+    await closing;
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(refuseAdoptions).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['cancelled', () => messageDialog.mockResolvedValue('Cancel')],
+    ['failed', () => messageDialog.mockRejectedValueOnce(new Error('no dialog'))],
+  ])('takes docs in again once the close is %s', async (_name, arrange) => {
+    vi.mocked(refuseAdoptions).mockClear();
+    const a = dirtyDoc('/a.md');
+    arrange();
+
+    await handleCloseRequested({ preventDefault: vi.fn() }, { docIdsInOrder: () => [a.id], activateDoc: vi.fn() });
+
+    expect(refuseAdoptions).toHaveBeenLastCalledWith(false);
+  });
+
   it('waits for a hand-over to settle, then asks about a doc that came back (Ruling 213)', async () => {
     let settle: () => void = () => {};
     trackHandoff(new Promise<void>((resolve) => (settle = resolve)));
@@ -346,9 +375,10 @@ describe('closeTabOrWindow', () => {
     expect(win.destroy).not.toHaveBeenCalled();
   });
 
-  it('closes the window when no tab is open', async () => {
+  it('closes the window when no tab is open, refusing docs handed to it first (Ruling 50)', async () => {
+    vi.mocked(refuseAdoptions).mockClear();
     const workspace = { activePanelId: () => null, closeView: vi.fn(async () => true) };
-    const win = { destroy: vi.fn(async () => {}) };
+    const win = { destroy: vi.fn(async () => expect(refuseAdoptions).toHaveBeenLastCalledWith(true)) };
 
     await closeTabOrWindow(workspace, win);
 

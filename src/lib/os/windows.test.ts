@@ -37,10 +37,13 @@ import {
   DOC_ADOPTED,
   docWindowLabels,
   listenForAdoption,
+  DOC_REFUSED,
   listenForDragOut,
   listenForReveal,
   openDocInNewWindow,
   openDocInWindow,
+  refuseAdoptions,
+  TOO_LARGE_TO_MOVE,
   REVEAL_ANSWER,
   REVEAL_DOC,
   setRestoring,
@@ -53,7 +56,12 @@ type Listener = { event: string; handler: (e: { payload: unknown }) => void; opt
 
 const fake = vi.hoisted(() => ({
   listeners: [] as Listener[],
-  created: [] as { label: string; options: Record<string, unknown>; destroy: ReturnType<typeof vi.fn> }[],
+  created: [] as {
+    label: string;
+    options: Record<string, unknown>;
+    destroy: ReturnType<typeof vi.fn>;
+    setPosition: ReturnType<typeof vi.fn>;
+  }[],
   // What the new window does: announce itself ready, and confirm it took the doc.
   announce: true,
   acknowledge: true,
@@ -97,9 +105,11 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   WebviewWindow: Object.assign(vi.fn(function (this: Record<string, unknown>, label: string, options: Record<string, unknown>) {
     const destroy = vi.fn(async () => {});
-    fake.created.push({ label, options, destroy });
+    const setPosition = vi.fn(async () => {});
+    fake.created.push({ label, options, destroy, setPosition });
     this.label = label;
     this.destroy = destroy;
+    this.setPosition = setPosition;
     this.once = async (event: string, cb: () => void) => {
       if (event !== 'tauri://created') return;
       setTimeout(() => {
@@ -167,6 +177,12 @@ function placeThisWindow(x = 100, y = 50) {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// Rust names this window under the point and gives the point back, as off macOS.
+function found(label: string | null): void {
+  vi.mocked(windowAt).mockReset();
+  vi.mocked(windowAt).mockImplementation(async (x, y) => ({ label, x, y }));
+}
+
 function monitor(x: number, y: number, width: number, height: number, scaleFactor: number, menuBar = 0) {
   return {
     name: null,
@@ -226,8 +242,8 @@ beforeEach(() => {
   fake.monitors.mockResolvedValue(MAC_SCREENS);
   fake.focused.length = 0;
   vi.mocked(isMac).mockReturnValue(true);
-  vi.mocked(windowAt).mockReset();
-  vi.mocked(windowAt).mockResolvedValue(null);
+  found(null);
+  refuseAdoptions(false);
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   setWorkspace(workspace as unknown as Workspace);
 });
@@ -699,26 +715,118 @@ describe('openDocInWindow (M5.2)', () => {
     expect(fake.created[0].options).toMatchObject({ x: 2000, y: 352 });
   });
 
+  it('moves the window right of a dock on the left and below the menu bar', async () => {
+    fake.monitors.mockResolvedValue([
+      { ...monitor(0, 0, 2880, 1800, 2), workArea: { position: new PhysicalPosition(160, 50), size: new PhysicalSize(2720, 1750) } },
+    ]);
+
+    await openDocInWindow(fileDoc().id, { at: { x: 20, y: 10 } });
+
+    expect(fake.created[0].options).toMatchObject({ x: 80, y: 25 });
+  });
+
   it.each([
-    [{ x: 400, y: 300 }, { x: 200, y: 132 }],
+    [{ x: 400, y: 300 }, { x: 400, y: 264 }],
+    [{ x: 2600, y: 300 }, { x: 880, y: 264 }],
     [{ x: 3000, y: 1000 }, { x: 3000, y: 312 }],
-  ])('off macOS, places a physical drop point %o at %o, in logical pixels of the screen under it', async (at, placed) => {
+  ])('off macOS, puts a window dropped at %o at physical %o, once it exists and before it shows', async (at, placed) => {
     vi.mocked(isMac).mockReturnValue(false);
     fake.monitors.mockResolvedValue(PC_SCREENS);
 
     await openDocInWindow(fileDoc().id, { at });
 
-    expect(fake.created[0].options).toMatchObject(placed);
+    const made = fake.created[0];
+    expect(made.options).toMatchObject({ width: 1000, height: 700, visible: false });
+    expect(made.options.x).toBeUndefined();
+    expect(made.setPosition).toHaveBeenCalledExactlyOnceWith(new PhysicalPosition(placed.x, placed.y));
   });
 
-  it('places the window at the point as it is when no screen holds it', async () => {
+  // Ruling 50: tao read a logical 1850,300 on the 100% screen, so the window opened there.
+  it.each([
+    [{ x: 3700, y: 600 }, { x: 3700, y: 600 }],
+    [{ x: 5500, y: 2000 }, { x: 3760, y: 704 }],
+  ])('on a 1920 px 100%% screen beside a 4K 200%% one, a drop at %o on the 4K opens there at %o', async (at, placed) => {
+    vi.mocked(isMac).mockReturnValue(false);
+    fake.monitors.mockResolvedValue([monitor(0, 0, 1920, 1080, 1), monitor(1920, 0, 3840, 2160, 2)]);
+
+    await openDocInWindow(fileDoc().id, { at });
+
+    expect(fake.created[0].setPosition).toHaveBeenCalledExactlyOnceWith(new PhysicalPosition(placed.x, placed.y));
+  });
+
+  it.each([
+    ['macOS', true],
+    ['Windows and Linux', false],
+  ])('on %s, places the window at the point as it is when no screen can be read', async (_name, mac) => {
+    vi.mocked(isMac).mockReturnValue(mac);
     fake.monitors.mockRejectedValueOnce(new Error('no screens'));
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    await openDocInWindow(fileDoc().id, { at: { x: 200, y: 100 } });
+    await openDocInWindow(fileDoc().id, { at: { x: 3700, y: 600 } });
 
-    expect(fake.created[0].options).toMatchObject({ x: 200, y: 100 });
+    const made = fake.created[0];
+    if (mac) expect(made.options).toMatchObject({ x: 3700, y: 600 });
+    else expect(made.setPosition).toHaveBeenCalledWith(new PhysicalPosition(3700, 600));
     logged.mockRestore();
+  });
+
+  it('waits for a save of the doc that is running before it hands the doc to an open window', async () => {
+    const doc = fileDoc('# saved\n');
+    doc.text = '# saving\n';
+    let finish: (hash: string) => void = () => {};
+    vi.mocked(writeTextFile).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    void saveDoc(doc.id);
+
+    const moving = openDocInWindow(doc.id, { label: 'w-1' });
+    await tick();
+    await tick();
+    expect(transferPath).not.toHaveBeenCalled();
+    expect(docs.has(doc.id)).toBe(true);
+
+    finish('h1');
+    await moving;
+    expect(adoptEvent().doc).toMatchObject({ text: '# saving\n', savedText: '# saving\n', diskHash: 'h1' });
+  });
+
+  it('brings the doc back at once, quietly, when the other window refuses it as it closes (Ruling 50)', async () => {
+    vi.mocked(emitTo).mockImplementation(async (label, event, payload) => {
+      const sent = payload as AdoptDocEvent;
+      if (event === ADOPT_DOC) setTimeout(() => deliver(DOC_REFUSED, { label, docId: sent.doc.id }), 0);
+    });
+    const doc = fileDoc();
+    doc.text = 'dirty';
+
+    await openDocInWindow(doc.id, { label: 'w-1' });
+
+    expect(docs.get(doc.id)).toMatchObject({ text: 'dirty', path: '/notes/a.md' });
+    expect(cancelHandoff).toHaveBeenCalledWith(7);
+    expect(fake.focused).toEqual([]);
+    expect(fake.listeners.filter((l) => l.event === DOC_REFUSED || l.event === DOC_ADOPTED)).toEqual([]);
+  });
+
+  it('carries the cursor of the view that was dragged, not the one focused last', async () => {
+    const doc = fileDoc();
+    const editor = (head: number) => {
+      const view = new EditorView({ parent: document.body, state: EditorState.create({ doc: 'ab\ncd\nef' }) });
+      view.dispatch({ selection: { anchor: head } });
+      return view;
+    };
+    const second = editor(4);
+    const first = editor(1);
+    const panel2 = viewPanelId(doc.id, 2);
+    const stops = [
+      registerView(panel2, doc.id, second),
+      trackCursor(panel2, second),
+      registerView(doc.id, doc.id, first),
+      trackCursor(doc.id, first),
+    ];
+    first.focus();
+
+    await openDocInWindow(doc.id, { label: 'w-1' }, panel2);
+
+    expect(adoptEvent()).toMatchObject({ cursor: { line: 2, col: 2 } });
+    stops.forEach((stop) => stop());
+    [first, second].forEach((view) => view.destroy());
   });
 });
 
@@ -739,7 +847,7 @@ describe('listenForDragOut (M5.2)', () => {
 
   it('moves a tab dropped on another Lintel window into it, asking Rust with the screen point in points (macOS)', async () => {
     const doc = fileDoc();
-    vi.mocked(windowAt).mockResolvedValue('w-1');
+    found('w-1');
 
     dragOut(doc.id, { x: 1500, y: 300 });
 
@@ -758,9 +866,19 @@ describe('listenForDragOut (M5.2)', () => {
     expect(fake.created[0].options).toMatchObject({ x: 200, y: 100 });
   });
 
+  it("on macOS, places the new window at the point Rust read from the cursor, not the page's (Ruling 50)", async () => {
+    const doc = fileDoc();
+    vi.mocked(windowAt).mockResolvedValue({ label: null, x: 300, y: 150 });
+
+    dragOut(doc.id, { x: 200, y: 100 });
+
+    await vi.waitFor(() => expect(docs.has(doc.id)).toBe(false));
+    expect(fake.created[0].options).toMatchObject({ x: 300, y: 150 });
+  });
+
   it("does nothing for a drop on this window's own frame", async () => {
     const doc = fileDoc();
-    vi.mocked(windowAt).mockResolvedValue('main');
+    found('main');
 
     dragOut(doc.id, { x: 300, y: 60 });
     await vi.waitFor(() => expect(windowAt).toHaveBeenCalled());
@@ -773,7 +891,7 @@ describe('listenForDragOut (M5.2)', () => {
 
   it("moves a later view's doc, found from its panel id", async () => {
     const doc = fileDoc();
-    vi.mocked(windowAt).mockResolvedValue('w-1');
+    found('w-1');
 
     dragOut(viewPanelId(doc.id, 2), { x: 1500, y: 300 });
 
@@ -790,7 +908,7 @@ describe('listenForDragOut (M5.2)', () => {
 
     await vi.waitFor(() => expect(docs.has(doc.id)).toBe(false));
     expect(windowAt).toHaveBeenCalledWith(3000, 1000);
-    expect(fake.created[0].options).toMatchObject({ x: 3000, y: 312 });
+    expect(fake.created[0].setPosition).toHaveBeenCalledWith(new PhysicalPosition(3000, 312));
   });
 
   it('opens the doc as Open in New Window does when the OS gives no cursor position (Wayland, Ruling 42)', async () => {
@@ -807,7 +925,7 @@ describe('listenForDragOut (M5.2)', () => {
 
   it('says why and keeps the doc when the hand-over fails', async () => {
     const doc = fileDoc();
-    vi.mocked(windowAt).mockResolvedValue('w-1');
+    found('w-1');
     vi.mocked(emitTo).mockRejectedValueOnce(new Error('gone'));
 
     dragOut(doc.id, { x: 1500, y: 300 });
@@ -816,13 +934,14 @@ describe('listenForDragOut (M5.2)', () => {
     expect(docs.has(doc.id)).toBe(true);
   });
 
-  it('leaves a doc over 10,000,000 bytes where it is (Ruling 187)', async () => {
+  it('leaves a doc over 10,000,000 bytes where it is and says why (Rulings 187, 50)', async () => {
     const doc = fileDoc();
     doc.text = 'x'.repeat(10_000_001);
 
     dragOut(doc.id, { x: 200, y: 100 });
     await handoffsSettled();
 
+    expect(message).toHaveBeenCalledWith(TOO_LARGE_TO_MOVE, { title: 'Lintel', kind: 'info' });
     expect(windowAt).not.toHaveBeenCalled();
     expect(fake.created).toHaveLength(0);
     expect(docs.has(doc.id)).toBe(true);
@@ -830,7 +949,7 @@ describe('listenForDragOut (M5.2)', () => {
 
   it('counts as a hand-over from the drop, so a close meanwhile waits (Ruling 216)', async () => {
     const doc = fileDoc();
-    let answer: (label: string | null) => void = () => {};
+    let answer: (found: { label: string | null; x: number; y: number }) => void = () => {};
     vi.mocked(windowAt).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
 
     dragOut(doc.id, { x: 1500, y: 300 });
@@ -839,7 +958,7 @@ describe('listenForDragOut (M5.2)', () => {
     await tick();
     expect(settled).toBe(false);
 
-    answer('w-1');
+    answer({ label: 'w-1', x: 1500, y: 300 });
     await waiting;
     expect(docs.has(doc.id)).toBe(false);
   });
@@ -981,7 +1100,7 @@ describe('a doc with two views moving to a new window (M4.3)', () => {
       return () => {};
     });
     listenForDragOut(ws);
-    vi.mocked(windowAt).mockResolvedValue('w-1');
+    found('w-1');
 
     dragOut(second, { x: 1500, y: 300 });
 
@@ -1065,6 +1184,19 @@ describe('listenForAdoption', () => {
     expect(largeFileNotices.has('moved-1')).toBe(true);
     expect(takeStartCursor('moved-1')).toEqual({ line: 12, col: 5 });
     await whenAdopted();
+  });
+
+  it('refuses a doc at once while the window closes, and tells the opener (Ruling 50)', async () => {
+    refuseAdoptions(true);
+    listenForAdoption();
+    await vi.waitFor(() => expect(emit).toHaveBeenCalled());
+
+    deliver(ADOPT_DOC, handedOver, 'main');
+
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledWith(DOC_REFUSED, { label: 'main', docId: 'moved-1' }));
+    expect(completeHandoff).not.toHaveBeenCalled();
+    expect(workspace.openDoc).not.toHaveBeenCalled();
+    expect(docs.size).toBe(0);
   });
 
   it('shows nothing when the opener has taken the doc back (Ruling 213)', async () => {

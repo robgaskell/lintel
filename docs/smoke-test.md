@@ -58,15 +58,15 @@ built. Mark each line pass or fail, and note what happened on a fail.
 
 - [ ] Windows, with the cursor in the editor: type a word, wait two seconds, type a second word, then press Ctrl+Z once. Only the second word goes, not both. Ctrl+Shift+Z once brings back only that word.
 - [ ] Windows, with the cursor in the editor: Ctrl+S saves, Ctrl+W closes the tab, and Ctrl+Q quits (asking first about unsaved edits).
-- [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab. Dragging a tab into another group does not work, as docs/known-issues.md says; Split Right and Split Down in the tab's menu and the View menu move the tab instead.
+- [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab.
 
 ## Dragging tabs between windows (v0.2 M5.2)
 
-- [ ] Drag a tab out of the window onto the bare desktop and release: it opens in a new window whose top-left corner is at the pointer, moved in to stay on that screen. The tab is gone from the first window.
+- [ ] Drag a tab out of the window onto the bare desktop and release: it opens in a new window whose top-left corner is at the pointer (on Windows, a few pixels off, where the window's invisible resize border is), moved in to stay on that screen. The tab is gone from the first window.
 - [ ] With two Lintel windows open, drag a tab from one onto the other and release: the tab moves into the other window's active group, with its unsaved edits.
-- [ ] Drag a tab out and release it over another app's window that covers a Lintel window: it opens in a new window, not in the covered one.
-- [ ] Windows, two screens with different scaling: drag a tab out onto the second screen; the new window opens there, at the pointer.
-- [ ] Linux on X11: drag a tab onto a second window and out to the desktop, as above. On Wayland it opens beside the first window, as docs/known-issues.md says.
+- [ ] macOS and Windows only: drag a tab out and release it over another app's window that covers a Lintel window: it opens in a new window, not in the covered one. On Linux it can move into the covered window, as docs/known-issues.md says.
+- [ ] Windows, two screens with different scaling (say 100% and 200%): drag a tab out onto each screen in turn; the new window opens on that screen, near the pointer.
+- [ ] Linux on X11: drag a tab onto a second window and out to the desktop, as above. On Wayland it opens in a new window wherever the system puts it, as docs/known-issues.md says.
 
 ## Updating (M8.3)
 

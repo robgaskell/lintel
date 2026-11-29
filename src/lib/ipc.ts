@@ -150,12 +150,20 @@ export function cancelHandoff(id: number): Promise<boolean> {
   return invoke<boolean>('cancel_handoff', { id });
 }
 
+/** The document window under a drop point, or null, and the point it looked at. */
+export interface WindowAt {
+  label: string | null;
+  x: number;
+  y: number;
+}
+
 /**
- * The label of the document window under a screen point, or null over another app's window,
- * the desktop or Settings. The point is in points on macOS, physical pixels elsewhere.
+ * Finds the document window under a screen point; null over another app's window, the
+ * desktop or Settings. Off macOS the point is in physical pixels. macOS reads the cursor
+ * instead and gives it back in points from the primary screen's top-left (Ruling 50).
  */
-export function windowAt(x: number, y: number): Promise<string | null> {
-  return invoke<string | null>('window_at', { x, y });
+export function windowAt(x: number, y: number): Promise<WindowAt> {
+  return invoke<WindowAt>('window_at', { x, y });
 }
 
 /** Where hand-overs stand app-wide; `since` is the `completed` count from an earlier call. */

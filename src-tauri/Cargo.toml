@@ -39,11 +39,11 @@ tauri-plugin-updater = "=2.14.1"
 tauri = { version = "=2.12.7", features = ["test"] }
 
 # NSWindow, to turn off macOS automatic window tabbing (Ruling 173), set a window's own
-# appearance (Ruling 195) and find the window under a drop (Ruling 42); tao already builds
+# appearance (Ruling 195) and find the window and cursor under a drop (Rulings 42, 50); tao builds
 # both crates.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSAppearance", "NSResponder", "NSScreen", "NSWindow"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSAppearance", "NSEvent", "NSResponder", "NSScreen", "NSWindow"] }
 # NSUserDefaults, to turn off AppKit's own window restoration (Ruling 218), and the point
 # for the hit test; already built.
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSUserDefaults"] }
