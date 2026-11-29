@@ -41,7 +41,7 @@
 </script>
 
 <footer class="status-bar">
-  <span class="group">
+  <span class="group left">
     <span class="facts">
       {#if reading}
         <span>{plural(words, 'word', 'words')}</span>
@@ -114,8 +114,16 @@
     min-width: 0;
   }
 
+  /* The left group shrinks to the space the right group leaves. Inside it the lint config
+     line goes first, then the facts are cut short; its buttons never shrink, so nothing in
+     it reaches under the right group. */
+  .left {
+    flex: 0 1 auto;
+  }
+
   /* The link never shrinks or clips: the notice gives way first, then the left group.
-     Its width: 0 keeps the notice out of this group's minimum, which is then the link. */
+     Its width: 0 keeps the notice out of this group's minimum, which is then the link;
+     the two flex-grow rules give the notice the space left over. */
   .right {
     flex: 1 1 auto;
     justify-content: flex-end;
@@ -132,9 +140,18 @@
     text-align: right;
   }
 
+  /* A block, so the facts end in an ellipsis; the spaces between its spans are the gaps. */
   .facts {
-    display: flex;
-    gap: 4px;
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .left > button,
+  .left > .lint {
+    flex: none;
   }
 
   /* .link.lint outranks .link's accent colour. */
@@ -145,6 +162,8 @@
   }
 
   .lint-config {
+    flex: 0 1000 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }

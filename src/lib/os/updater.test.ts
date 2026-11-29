@@ -6,6 +6,7 @@ import {
   checkForUpdates,
   dismissUpdate,
   followQuitRounds,
+  ROUND_GIVE_UP_MS,
   followUpdates,
   followUpdatesInSettings,
   listenForRestartRequests,
@@ -222,5 +223,24 @@ describe('Restart now and Later (spec item 4)', () => {
     }
 
     expect(seen).toEqual([true, true, true, false]);
+  });
+
+  it('counts a round as over once its window has said nothing for a while', async () => {
+    vi.useFakeTimers();
+    try {
+      const seen: boolean[] = [];
+      followQuitRounds((running) => seen.push(running));
+      await vi.waitFor(() => expect(listenCalls.some((c) => c.event === QUIT_ROUND)).toBe(true));
+      await eventModule.emit(QUIT_ROUND, { label: 'main', running: true });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(seen).toEqual([true]);
+
+      await vi.advanceTimersByTimeAsync(ROUND_GIVE_UP_MS - 10);
+      expect(seen).toEqual([true]);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(seen).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

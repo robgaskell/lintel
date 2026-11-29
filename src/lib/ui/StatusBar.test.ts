@@ -137,25 +137,62 @@ const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) 
   readFileSync(path: string, encoding: 'utf8'): string;
 };
 
-describe('StatusBar: the update link is never clipped (spec item 4c)', () => {
-  // jsdom lays nothing out, so the rules are checked. Measured in Chrome at 480 px wide
-  // with a long notice and a long lint config line: the link stays whole.
+describe('StatusBar: nothing overlaps and the update link is never clipped (spec item 4c)', () => {
+  // jsdom lays nothing out, so the rules are checked. Measured in Chrome from 480 px up, with
+  // long facts, lint warnings, Fix all, a long lint config line and a long notice: no two
+  // items overlap, every button takes its own clicks, and the link stays whole.
   const css = readFileSync('src/lib/ui/StatusBar.svelte', 'utf8');
+  const rule = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&');
+    return css.match(new RegExp(`(?:^|[\\s,])${escaped} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+  };
 
   it('never shrinks the link', () => {
-    expect(css).toMatch(/\.update \{[^}]*flex: none/);
-  });
-
-  it('lets the notice give way, cut short with an ellipsis', () => {
-    expect(css).toMatch(/\.notice-text \{[^}]*min-width: 0[^}]*overflow: hidden[^}]*text-overflow: ellipsis/);
+    expect(rule('.update')).toMatch(/flex: none/);
   });
 
   it("keeps the notice out of the right group's minimum, which is then the link", () => {
-    expect(css).toMatch(/\.notice-text \{[^}]*[^-]width: 0;/);
-    expect(css).toMatch(/\.right \{[^}]*min-width: auto/);
+    expect(rule('.notice-text')).toMatch(/[^-]width: 0;/);
+    expect(rule('.right')).toMatch(/min-width: auto/);
   });
 
-  it('puts the notice and the file type in that cut-short span', () => {
+  it('gives the notice the space left over, cut short with an ellipsis', () => {
+    expect(rule('.right')).toMatch(/flex: 1 1 auto/);
+    expect(rule('.notice-text')).toMatch(/flex: 1 1 auto/);
+    expect(rule('.notice-text')).toMatch(/min-width: 0[^}]*overflow: hidden[^}]*text-overflow: ellipsis/);
+  });
+
+  it('lets the left group shrink, so it never reaches under the right group', () => {
+    expect(rule('.group')).toMatch(/min-width: 0/);
+    expect(rule('.left')).toMatch(/flex: 0 1 auto/);
+  });
+
+  it('cuts the facts short with an ellipsis, as a block that can shrink', () => {
+    const facts = rule('.facts');
+    expect(facts).toMatch(/display: block/);
+    expect(facts).toMatch(/min-width: 0/);
+    expect(facts).toMatch(/overflow: hidden/);
+    expect(facts).toMatch(/text-overflow: ellipsis/);
+  });
+
+  it('never shrinks the lint buttons, so each stays whole and clickable', () => {
+    expect(css).toMatch(/\.left > button,\s*\.left > \.lint \{[^}]*flex: none/);
+  });
+
+  it('gives up the lint config line first', () => {
+    expect(rule('.lint-config')).toMatch(/flex: 0 1000 auto/);
+    expect(rule('.lint-config')).toMatch(/min-width: 0[^}]*overflow: hidden[^}]*text-overflow: ellipsis/);
+  });
+
+  it('marks the groups the rules name', () => {
+    const { container } = bar({ lintCount: 2, lintFixable: true, onFixAll: () => {}, onLintList: () => {} });
+    const left = container.querySelector('.group.left');
+    expect(left?.querySelector('.facts')).toBeTruthy();
+    expect([...left!.children].filter((c) => c.tagName === 'BUTTON')).toHaveLength(2);
+    expect(container.querySelector('.group.right')).toBeTruthy();
+  });
+
+  it('puts the notice and the file type in the cut-short span', () => {
     expect(bar({ notice: 'a.md reloaded from disk' }).getByRole('status').classList).toContain('notice-text');
     expect(bar({}).getByText('Markdown · UTF-8').classList).toContain('notice-text');
   });

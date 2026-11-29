@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::future::Future;
 #[cfg(any(target_os = "macos", test))]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -27,9 +27,10 @@ const TEST_VAR: &str = "LINTEL_UPDATE_TEST";
 const TEST_URL_VAR: &str = "LINTEL_UPDATE_URL";
 
 /// Written in the app data folder just before the relaunch; the new run reads it once.
+/// Its name and folder must stay the same in every release: the old run writes it.
 #[cfg(any(target_os = "macos", test))]
-const RELAUNCH_MARKER: &str = "relaunched-for-update";
-/// An older marker is left from a relaunch that never happened, and is ignored.
+pub(crate) const RELAUNCH_MARKER: &str = "relaunched-for-update";
+/// An older marker, or one dated after now, is left from a relaunch that never happened.
 #[cfg(any(target_os = "macos", test))]
 const RELAUNCH_MARKER_AGE: Duration = Duration::from_secs(60);
 
@@ -566,15 +567,28 @@ fn start_from_env<R: Runtime>(
 }
 
 // tauri relaunches with `open -n -g`, which leaves the new run behind the app in front.
-// The marker tells that run to come forward (spec item 4d).
-fn relaunch_in_front<R: Runtime>(app: &AppHandle<R>) {
+// The marker tells that run to come forward, and from macOS 14 this run must also yield
+// activation to it first (spec item 4d).
+pub(crate) fn relaunch_in_front<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(target_os = "macos")]
-    if let Ok(dir) = app.path().app_data_dir() {
-        if let Err(err) = mark_relaunch(&dir) {
-            eprintln!("Could not mark the relaunch: {err}");
+    {
+        if let Some(dir) = relaunch_marker_dir(app) {
+            if let Err(err) = mark_relaunch(&dir) {
+                eprintln!("Could not mark the relaunch: {err}");
+            }
+        }
+        let bundle = app.config().identifier.clone();
+        if !on_main_thread(app, MAIN_THREAD_WAIT, move |_| crate::startup::yield_activation_to(&bundle)) {
+            eprintln!("Could not let the relaunched app come to the front: the app did not answer");
         }
     }
     app.request_restart();
+}
+
+/// Where the relaunch marker lives, for the run that writes it and the run that reads it.
+#[cfg(any(target_os = "macos", test))]
+pub fn relaunch_marker_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.path().app_data_dir().ok()
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -594,9 +608,8 @@ pub fn take_relaunch_mark(dir: &Path, now: SystemTime) -> bool {
     if std::fs::remove_file(&marker).is_err() {
         return false;
     }
-    // Dated after now: the clock was set back since, so it counts as fresh.
     now.duration_since(written)
-        .map_or(true, |age| age <= RELAUNCH_MARKER_AGE)
+        .is_ok_and(|age| age <= RELAUNCH_MARKER_AGE)
 }
 
 fn start_with<R, S>(
@@ -1481,7 +1494,7 @@ mod tests {
         #[test]
         fn on_macos_the_relaunch_marks_itself_before_asking_tauri() {
             let app = plain_app();
-            let dir = app.path().app_data_dir().unwrap();
+            let dir = relaunch_marker_dir(app.handle()).unwrap();
             let relaunch = || relaunch_in_front(app.handle());
             assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch)).is_err());
             assert!(take_relaunch_mark(&dir, SystemTime::now()));
@@ -1681,11 +1694,20 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_dated_after_now_counts_as_fresh() {
+    fn a_marker_dated_after_now_is_removed_and_ignored() {
         let dir = crate::test_support::temp_dir("relaunch-future");
         mark_relaunch(&dir).unwrap();
         let earlier = SystemTime::now() - Duration::from_secs(5);
-        assert!(take_relaunch_mark(&dir, earlier));
+        assert!(!take_relaunch_mark(&dir, earlier));
+        assert!(!dir.join(RELAUNCH_MARKER).exists());
+    }
+
+    #[test]
+    fn a_marker_up_to_a_minute_old_counts() {
+        let dir = crate::test_support::temp_dir("relaunch-edge");
+        mark_relaunch(&dir).unwrap();
+        let written = std::fs::metadata(dir.join(RELAUNCH_MARKER)).unwrap().modified().unwrap();
+        assert!(take_relaunch_mark(&dir, written + RELAUNCH_MARKER_AGE));
     }
 
     #[test]

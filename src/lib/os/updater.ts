@@ -74,18 +74,41 @@ export function listenForRestartRequests(label: string, onRestart: () => void): 
 }
 
 /**
+ * A window closed mid-round, or whose end announcement failed, never says its round ended.
+ * After this long it counts as over; a request sent meanwhile is still dropped by the
+ * window running the round.
+ */
+export const ROUND_GIVE_UP_MS = 30_000;
+
+/**
  * Calls `onRunning` with true while any window runs a quit or update round, and false once
  * none does. Settings uses it to turn Restart now off. Returns a stop function.
  */
 export function followQuitRounds(onRunning: (running: boolean) => void): () => void {
-  const running = new Set<string>();
+  const running = new Map<string, ReturnType<typeof setTimeout>>();
+  const end = (label: string) => {
+    clearTimeout(running.get(label));
+    running.delete(label);
+  };
   const stop = listen<QuitRoundEvent>(QUIT_ROUND, ({ payload }) => {
-    if (payload.running) running.add(payload.label);
-    else running.delete(payload.label);
+    end(payload.label);
+    if (payload.running) {
+      const label = payload.label;
+      running.set(
+        label,
+        setTimeout(() => {
+          end(label);
+          onRunning(running.size > 0);
+        }, ROUND_GIVE_UP_MS),
+      );
+    }
     onRunning(running.size > 0);
   });
   stop.catch((err) => console.error('Could not follow quit rounds:', err));
-  return () => void stop.then((unlisten) => unlisten()).catch(() => {});
+  return () => {
+    for (const label of [...running.keys()]) end(label);
+    void stop.then((unlisten) => unlisten()).catch(() => {});
+  };
 }
 
 /**
