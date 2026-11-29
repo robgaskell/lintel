@@ -335,6 +335,36 @@ describe('restoreWindow', () => {
     expect(takeStartTopLine('v2')).toBeUndefined();
   });
 
+  it("takes a doc's pin and mode from its first view's tab, wherever that tab is listed (M4.3)", async () => {
+    store().data.set('version', 1);
+    store().data.set(
+      'window:w-17',
+      session({
+        'v5~2': { path: '/v5.md', pinned: false, mode: 'edit', topLine: 1, docId: 'v5' },
+        v5: { path: '/v5.md', pinned: true, mode: 'read', topLine: 1 },
+      }),
+    );
+
+    await restoreWindow('w-17');
+
+    expect(docs.get('v5')).toMatchObject({ pinned: true, mode: 'read' });
+  });
+
+  it('gives a "~" key whose docId does not match it a new doc id, like one with no docId', async () => {
+    store().data.set('version', 1);
+    store().data.set(
+      'window:w-18',
+      session({ 'v6~2': { path: '/v6.md', pinned: false, mode: 'edit', topLine: 1, docId: 'other' } }),
+    );
+
+    await restoreWindow('w-18');
+
+    const [doc] = [...docs.values()];
+    expect(docs.size).toBe(1);
+    expect(doc.path).toBe('/v6.md');
+    expect([doc.id.includes('~'), doc.id === 'v6', doc.id === 'other']).toEqual([false, false, false]);
+  });
+
   it('counts a gone file once however many views it had (M4.3)', async () => {
     store().data.set('version', 1);
     store().data.set(
@@ -451,7 +481,7 @@ describe('a real Workspace round trip', () => {
     const b = fileDoc('/b.md');
     ws.openDoc(a);
     ws.openDoc(b);
-    const second = ws.split(a.id, 'right');
+    const second = ws.split(a.id, 'right')!;
     flushSync();
     setTopLine(a.id, 3);
     setTopLine(second, 7);

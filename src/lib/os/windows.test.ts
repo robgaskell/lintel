@@ -674,7 +674,7 @@ describe('a doc with two views moving to a new window (M4.3)', () => {
     const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h0', mode: 'split' });
     ws.openDoc(a);
     ws.openDoc(b);
-    const second = ws.split(a.id, 'right');
+    const second = ws.split(a.id, 'right')!;
     const from = which === 'first' ? a.id : second;
     ws.activate(from);
 

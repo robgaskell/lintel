@@ -4,7 +4,6 @@ import {
   type DockviewGroupDropLocation,
   type DockviewGroupPanel,
   type IContentRenderer,
-  type IDockviewPanel,
   type ITabRenderer,
   type PanelTransfer,
   type Position,
@@ -186,30 +185,35 @@ export class Workspace {
 
   /**
    * Keeps the tab where it is and opens another view of its doc in a new group on that side,
-   * also for a lone tab (spec item 11). Returns the new view's panel id.
+   * also for a lone tab (spec item 11). Returns the new view's panel id, or null when the tab
+   * has gone, as when it closed while its tab menu was open.
    */
-  split(panelId: string, direction: 'right' | 'below'): string {
+  split(panelId: string, direction: 'right' | 'below'): string | null {
     return this.openView(docIdOfPanel(panelId), { referenceId: panelId, direction });
   }
 
   /**
    * Adds a view of an open doc in a new group beside the view `referenceId`, scrolled to the
-   * line that view shows. Returns its panel id.
+   * line that view shows. Returns its panel id; null, adding nothing, when the doc is not open or
+   * that view has gone.
    */
-  openView(docId: string, opts: { referenceId: string; direction: 'right' | 'below' }): string {
+  openView(docId: string, opts: { referenceId: string; direction: 'right' | 'below' }): string | null {
     const doc = docs.get(docId);
-    if (!doc) throw new Error(`No open document has the id ${docId}.`);
+    if (!doc || !this.api.getPanel(opts.referenceId)) return null;
     const panelId = nextViewPanelId(docId, this.api.panels.map((panel) => panel.id));
     // Set first: the pane reads it as it mounts, inside addPanel.
     setStartTopLine(panelId, topLineOf(opts.referenceId));
     const params: PanelParams = { docId };
-    this.api.addPanel({
-      id: panelId,
-      component: COMPONENT,
-      title: doc.title,
-      params,
-      position: { referencePanel: opts.referenceId, direction: opts.direction },
-    });
+    const moved = this.panesMovedBy(() =>
+      this.api.addPanel({
+        id: panelId,
+        component: COMPONENT,
+        title: doc.title,
+        params,
+        position: { referencePanel: opts.referenceId, direction: opts.direction },
+      }),
+    );
+    for (const pane of moved) pane.querySelector('[data-doc-pane]')?.dispatchEvent(new Event(PANE_MOVED));
     return panelId;
   }
 
@@ -377,17 +381,23 @@ export class Workspace {
   }
 
   /**
-   * Every move Lintel makes goes through here: dockview's moveTo raises no drop event for the
-   * guard to see. False, with nothing moved, when `group` would show the doc twice.
+   * The panes that `change` moves under another parent, as a split across a group's row or column
+   * does to that group's element. Leaving the page reset their scroll, as on a tab move (Ruling 40).
    */
-  private moveView(
-    panel: IDockviewPanel,
-    group: DockviewGroupPanel,
-    opts: { index?: number; skipSetActive?: boolean },
-  ): boolean {
-    if (panel.group !== group && this.showsOtherView(group, panel.id)) return false;
-    panel.api.moveTo({ group, ...opts });
-    return true;
+  private panesMovedBy(change: () => void): HTMLElement[] {
+    const ancestors = (pane: HTMLElement) => {
+      const chain: Element[] = [];
+      for (let el = pane.parentElement; el && el !== this.el; el = el.parentElement) chain.push(el);
+      return chain;
+    };
+    const before = [...this.panes.values()].map((pane) => ({ pane, chain: ancestors(pane) }));
+    change();
+    return before
+      .filter(({ pane, chain }) => {
+        const now = ancestors(pane);
+        return pane.isConnected && (now.length !== chain.length || now.some((el, i) => el !== chain[i]));
+      })
+      .map(({ pane }) => pane);
   }
 
   private groupPanelIds(panelId?: string): string[] {
@@ -418,7 +428,7 @@ export class Workspace {
         if (group.panels[i] === panel) return;
         // Moving the group's shown tab without activating it would show a neighbour instead;
         // activating any other tab would show that one (Ruling 175).
-        this.moveView(panel, group, { index: i, skipSetActive: panel !== group.activePanel });
+        panel.api.moveTo({ group, index: i, skipSetActive: panel !== group.activePanel });
       });
     } finally {
       this.sorting = false;

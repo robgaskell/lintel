@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
-import { topLineOf } from '../docs/cursor.svelte';
+import { setTopLine, topLineOf } from '../docs/cursor.svelte';
 import { followWorkspace } from '../docs/reload';
 import { createDoc, docs, untitledCounter, type DocState } from '../docs/store.svelte';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.svelte';
@@ -18,6 +18,7 @@ import {
   type DockviewGroupPanel,
 } from 'dockview-core';
 import { viewPanelId } from '../editor/views';
+import { PANE_MOVED } from './DocPane.svelte';
 import { Workspace } from './workspace';
 
 vi.mock('../ipc', () => ({
@@ -662,7 +663,7 @@ describe('Workspace split (spec item 11)', () => {
     ws.openDoc(a);
     ws.openDoc(b);
 
-    const added = ws.split(a.id, 'right');
+    const added = ws.split(a.id, 'right')!;
 
     expect(added).toBe(viewPanelId(a.id, 2));
     expect(ws.groupCount()).toBe(2);
@@ -677,7 +678,7 @@ describe('Workspace split (spec item 11)', () => {
     ws.openDoc(a);
     ws.openDoc(b);
 
-    const added = ws.split(b.id, 'below');
+    const added = ws.split(b.id, 'below')!;
 
     expect(ws.groupCount()).toBe(2);
     expect(grid().orientation).toBe('HORIZONTAL');
@@ -692,7 +693,7 @@ describe('Workspace split (spec item 11)', () => {
     const editor = editorOf(a.id);
     viewOf(a.id).dispatch({ changes: { from: 0, insert: 'kept ' }, userEvent: 'input.type' });
 
-    const added = ws.split(a.id, 'right');
+    const added = ws.split(a.id, 'right')!;
     flushSync();
 
     expect(editorOf(a.id)).toBe(editor);
@@ -707,10 +708,10 @@ describe('Workspace split (spec item 11)', () => {
     const a = fileDoc('a.md');
     ws.openDoc(a);
 
-    const right = ws.split(a.id, 'right');
+    const right = ws.split(a.id, 'right')!;
     expect(shapeOf(grid().root)).toEqual([[a.id], [right]]);
 
-    const below = ws.split(a.id, 'below');
+    const below = ws.split(a.id, 'below')!;
     expect(below).toBe(viewPanelId(a.id, 3));
     expect(shapeOf(grid().root)).toEqual([[[a.id], [below]], [right]]);
     expect(ws.groupCount()).toBe(3);
@@ -720,8 +721,8 @@ describe('Workspace split (spec item 11)', () => {
     const a = fileDoc('a.md');
     ws.openDoc(a);
 
-    const second = ws.split(a.id, 'right');
-    const third = ws.split(second, 'below');
+    const second = ws.split(a.id, 'right')!;
+    const third = ws.split(second, 'below')!;
     expect([second, third]).toEqual([viewPanelId(a.id, 2), viewPanelId(a.id, 3)]);
     await ws.closeView(second);
 
@@ -732,8 +733,8 @@ describe('Workspace split (spec item 11)', () => {
   it('after the first view closes, gives the smallest free ~n and never the doc id', async () => {
     const a = fileDoc('a.md');
     ws.openDoc(a);
-    const second = ws.split(a.id, 'right');
-    const third = ws.split(a.id, 'below');
+    const second = ws.split(a.id, 'right')!;
+    const third = ws.split(a.id, 'below')!;
     await ws.closeView(a.id);
 
     expect(ws.split(third, 'right')).toBe(viewPanelId(a.id, 4));
@@ -763,7 +764,7 @@ describe('Workspace split (spec item 11)', () => {
     document.body.append(elsewhere);
     elsewhere.focus();
 
-    const added = ws.split(b.id, 'right');
+    const added = ws.split(b.id, 'right')!;
 
     expect(added).toBe(viewPanelId(b.id, 2));
     const focusedPane = () => document.activeElement?.closest('[data-doc-pane]')?.getAttribute('data-doc-pane');
@@ -782,11 +783,82 @@ describe('Workspace split (spec item 11)', () => {
     preview(a.id)!.dispatchEvent(new Event('scroll'));
     await vi.waitFor(() => expect(topLineOf(a.id)).toBe(5));
 
-    const added = ws.split(a.id, 'right');
+    const added = ws.split(a.id, 'right')!;
 
     await vi.waitFor(() => expect(preview(added)?.scrollTop).toBe(200));
     expect(topLineOf(added)).toBe(5);
     restoreLayout();
+  });
+
+  it("opens a view split from a later view at that view's line, not the first view's (Ruling 38)", async () => {
+    const restoreLayout = fakePreviewLayout();
+    const a = createDoc({ path: '/notes/a.md', raw: '# A\n\nb\n\n## C\n\nd\n\n### E\n\nf\n', hash: 'h', mode: 'split' });
+    ws.openDoc(a);
+    const second = ws.split(a.id, 'right')!;
+    flushSync();
+    setTopLine(a.id, 5);
+    setTopLine(second, 3);
+
+    const third = ws.split(second, 'below')!;
+
+    expect(topLineOf(third)).toBe(3);
+    // With the fake layout, line 3 is 100 px down the preview.
+    const preview = () => host.querySelector<HTMLElement>(`[data-doc-pane="${third}"] .preview`);
+    await vi.waitFor(() => expect(preview()?.scrollTop).toBe(100));
+    restoreLayout();
+  });
+
+  // Split below in a row, or right in a column, moves the source group's element out of the page.
+  it.each(['below', 'right'] as const)('keeps the source view at its line when Split %s moves its group', async (direction) => {
+    const restoreLayout = fakePreviewLayout();
+    const a = createDoc({ path: '/notes/a.md', raw: '# A\n\nb\n\n## C\n\nd\n\n### E\n\nf\n', hash: 'h', mode: 'split' });
+    ws.openDoc(a);
+    // Split Right only moves a group that sits in a column.
+    if (direction === 'right') ws.split(a.id, 'below');
+    flushSync();
+    const preview = host.querySelector(`[data-doc-pane="${a.id}"] .preview`) as HTMLElement;
+    const view = viewOf(a.id);
+    // With the fake layout, 200 px down the preview is line 5 (## C).
+    preview.scrollTop = 200;
+    preview.dispatchEvent(new Event('scroll'));
+    await vi.waitFor(() => expect(topLineOf(a.id)).toBe(5));
+    preview.scrollTop = 0; // what leaving the page does
+    const dispatch = vi.spyOn(view, 'dispatch');
+
+    ws.split(a.id, direction);
+
+    const target = (spec: unknown) =>
+      (spec as { effects?: { value?: { range?: { head: number } } } }).effects?.value?.range?.head;
+    await vi.waitFor(() => expect(dispatch.mock.calls.map(([spec]) => target(spec))).toContain(view.state.doc.line(5).from));
+    expect(preview.scrollTop).toBe(200);
+    expect(topLineOf(a.id)).toBe(5);
+    restoreLayout();
+  });
+
+  it("leaves the source view's scroll alone when Split Right does not move its group", async () => {
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    flushSync();
+    const moved = vi.fn();
+    host.querySelector(`[data-doc-pane="${a.id}"]`)!.addEventListener(PANE_MOVED, moved);
+
+    ws.split(a.id, 'right');
+    flushSync();
+
+    expect(moved).not.toHaveBeenCalled();
+  });
+
+  it('does nothing, quietly, for a tab that has closed or a doc that is not open', async () => {
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    const second = ws.split(a.id, 'right')!;
+    await ws.closeView(second);
+
+    expect(ws.split(second, 'right')).toBeNull();
+    expect(ws.split('gone~3', 'below')).toBeNull();
+    expect(ws.openView('gone', { referenceId: a.id, direction: 'right' })).toBeNull();
+    expect(ws.panelIdsInOrder()).toEqual([a.id]);
+    expect(ws.groupCount()).toBe(1);
   });
 
   it('brings a moved editor and preview back to their line, as a move out of the page resets scroll', async () => {
@@ -820,7 +892,7 @@ describe('Workspace split (spec item 11)', () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
     ws.openDoc(a);
     ws.openDoc(b);
-    const added = ws.split(a.id, 'right');
+    const added = ws.split(a.id, 'right')!;
 
     ws.activate(b.id);
     expect(ws.isVisible(a.id)).toBe(true);
@@ -830,7 +902,7 @@ describe('Workspace split (spec item 11)', () => {
   });
 });
 
-// Spec Non-goals; Rulings 1 and 34. dockview's moveTo fires no drop event, so Lintel's own move checks too.
+// Spec Non-goals; Rulings 1, 34 and 40.
 describe('a second view of a doc in one group', () => {
   type Kind = 'tab' | 'header_space' | 'content' | 'edge';
   type Place = 'center' | 'left' | 'right' | 'top' | 'bottom';
@@ -840,7 +912,7 @@ describe('a second view of a doc in one group', () => {
     const [a, c] = ['a.md', 'c.md'].map(fileDoc);
     ws.openDoc(a);
     ws.openDoc(c);
-    const second = ws.split(a.id, 'right');
+    const second = ws.split(a.id, 'right')!;
     const api = (ws as unknown as { api: DockviewApi }).api;
     const left = api.getPanel(a.id)!.group;
     const right = api.getPanel(second)!.group;
@@ -933,15 +1005,35 @@ describe('a second view of a doc in one group', () => {
     stop.dispose();
   });
 
-  it("refuses Lintel's own move of a view into a group that shows its doc", () => {
-    const { a, c, second, api, left, right } = layout();
-    const move = (id: string, to: DockviewGroupPanel) => ws['moveView'](api.getPanel(id)!, to, {});
+  it("leaves a drag that another dockview started to that dockview", () => {
+    const { second, api, left, right } = layout();
 
-    expect(move(second, left)).toBe(false);
-    expect(order()).toEqual([a.id, c.id, second]);
+    LocalSelectionTransfer.getInstance<PanelTransfer>().setData(
+      [new PanelTransfer('another-dockview', right.id, second)],
+      PanelTransfer.prototype,
+    );
 
-    expect(move(c.id, right)).toBe(true);
-    expect(order()).toEqual([a.id, second, c.id]);
+    expect(overlayRefused(api, left, 'content', 'center')).toBe(false);
+  });
+
+  it('lets a view move along its own strip when an older layout put two views of its doc there', () => {
+    const a = fileDoc('a.md');
+    const stand = fileDoc('stand-in.md');
+    ws.openDoc(a);
+    ws.openDoc(stand, { referenceId: a.id });
+    const panel2 = viewPanelId(a.id, 2);
+    const saved = JSON.parse(JSON.stringify(ws.toJSON()).replaceAll(`"${stand.id}"`, `"${panel2}"`));
+    saved.panels[panel2].params.docId = a.id;
+    docs.delete(stand.id);
+    ws.fromJSON(saved);
+    const api = (ws as unknown as { api: DockviewApi }).api;
+    const group = api.getPanel(a.id)!.group;
+    expect(api.getPanel(panel2)!.group).toBe(group);
+
+    drag(api, group, panel2);
+
+    expect(overlayRefused(api, group, 'tab', 'center')).toBe(false);
+    expect(overlayRefused(api, group, 'header_space', 'center')).toBe(false);
   });
 });
 
