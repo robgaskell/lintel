@@ -223,3 +223,10 @@ folder separator, so it shows the alt text instead. Rename the file without the 
 The tab menu and the editor menu open when you let go of the right button, not when you
 press it. So you cannot press, drag to a menu item and release to choose it: click the item
 once the menu is open. If the window loses focus before you let go, no menu opens.
+
+## Going back from 0.2.0 to 0.1.0 can leave a blank tab
+
+If you go back to 0.1.0 by reinstalling it, a document that was open only in a second view
+(you split it, then closed the first view) shows as a blank tab. Close it with Cmd+W or
+Ctrl+W. The file is not changed. The updater never goes backwards, so reinstalling is the
+only way back.
