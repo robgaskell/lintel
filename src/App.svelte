@@ -12,6 +12,7 @@
   import { countWords, saveStateOf } from './lib/docs/stats';
   import { docs, setWatchFailureReporter } from './lib/docs/store.svelte';
   import {
+    clearPendingGoTos,
     followEditorFont,
     goTo,
     setActiveDocSource,
@@ -82,7 +83,10 @@
     // Loaded already: there are issues only once markdownlint has run. The config lets a
     // result from before the latest typing be redone now (Ruling 281).
     const config = currentConfig(active);
-    void import('./lib/lint/lint').then(({ fixAll }) => fixAll(view, list, config));
+    void import('./lib/lint/lint').then(({ fixAll }) => {
+      fixAll(view, list, config);
+      relint(view);
+    });
   }
 
   // Spec item 9a. Shown only while the active doc has lint results (Ruling 23).
@@ -107,15 +111,20 @@
 
   function fixIssue(issue: LintIssue) {
     const view = activeId === null ? null : viewFor(activeId);
+    if (!view) return;
     // Loaded already, as for Fix all; a static import would put markdownlint in the startup bundle.
-    if (view) void import('./lib/lint/lint').then(({ fixOne }) => fixOne(view, issue));
+    // The list waits for the next result after a fix, so lint now (Ruling 26).
+    void import('./lib/lint/lint').then(({ fixOne }) => {
+      fixOne(view, issue);
+      relint(view);
+    });
   }
 
   function goToIssue(issue: LintIssue) {
     const doc = active;
     const view = doc ? viewFor(doc.id) : null;
     if (!doc || !view) return;
-    // Results trail the text by the lint delay; the next one replaces this row.
+    // Results trail the text by the lint delay. Past the end there is nothing to go to, so lint now.
     if (issue.from > view.state.doc.length) {
       relint(view);
       return;
@@ -226,7 +235,11 @@
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
     activeId = workspace.activeDocId();
-    const stopActive = workspace.onActiveChange((id) => (activeId = id));
+    const stopActive = workspace.onActiveChange((id) => {
+      activeId = id;
+      // A go-to from Read belongs to the tab it was chosen in (Ruling 26).
+      clearPendingGoTos();
+    });
     const stopUpdates = followWorkspace(workspace);
     // View > Split Right and Split Down grey out for a lone tab, as in the tab menu (Ruling 192).
     const syncSplit = () => {
@@ -358,7 +371,14 @@
     <WindowOutline docId={activeId} />
     <main class="dock" bind:this={host}></main>
     {#if lintListOpen && issues}
-      <LintList {issues} onFix={fixIssue} onFixAll={fixAllActive} onGoTo={goToIssue} onClose={closeLintList} />
+      <LintList
+        {issues}
+        locked={installing}
+        onFix={fixIssue}
+        onFixAll={fixAllActive}
+        onGoTo={goToIssue}
+        onClose={closeLintList}
+      />
     {/if}
     {#if docs.size === 0 && handlers}
       <EmptyState

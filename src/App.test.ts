@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
 import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
-import { registerView, setEditorsLocked } from './lib/editor/views';
+import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo } from './lib/editor/views';
 import { dropStalePrintRoot } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
@@ -1045,7 +1045,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
     flushSync();
   };
   const panel = () => document.querySelector<HTMLElement>('#lint-list');
-  const row = (rule: string) => within(panel()!).getByRole('button', { name: new RegExp(rule) });
+  const row = (rule: string) => within(panel()!).getByRole('button', { name: new RegExp(`^Ln \\d+ ${rule}`) });
 
   describe('with a stand-in editor', () => {
     async function app() {
@@ -1093,10 +1093,55 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       const { toggle, view, issues } = await app();
       await fireEvent.click(toggle);
 
+      // Settings loading lints every editor once.
+      await vi.waitFor(() => expect(relint).toHaveBeenCalled());
+      vi.mocked(relint).mockClear();
+
       await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix all' }));
 
       await vi.waitFor(() => expect(fixAll).toHaveBeenCalledWith(view, issues, { default: true }));
       expect(vi.mocked(fixAll).mock.lastCall![1].map((issue) => issue.line)).toEqual([5, 9, 3, 8, 9]);
+      // Lints at once, so the list's Fix buttons wait as short a time as they can (Ruling 26).
+      expect(relint).toHaveBeenCalledWith(view);
+    });
+
+    it("fixes in the active doc's editor after a tab switch", async () => {
+      const { view, getByRole } = await app();
+      const b = createDoc({ path: '/b.md', raw: TEXT, hash: 'h', mode: 'edit' });
+      const viewB = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[1];
+      onTestFinished(registerView(b.id, viewB));
+      setIssues(b.id, (await real()).lintText(TEXT, { default: true }));
+      setActive(b.id);
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
+
+      await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix MD009 on line 3' }));
+
+      await vi.waitFor(() => expect(fixOne).toHaveBeenCalledOnce());
+      expect(vi.mocked(fixOne).mock.lastCall![0]).toBe(viewB);
+      expect(fixOne).not.toHaveBeenCalledWith(view, expect.anything());
+    });
+
+    it('drops a pending Read go-to when the active tab changes (Ruling 26)', async () => {
+      const { a } = await app();
+      const b = createDoc({ path: '/b.md', raw: TEXT, hash: 'h', mode: 'edit' });
+      setPendingGoTo(a.id, 5);
+
+      setActive(b.id);
+
+      expect(takePendingGoTo(a.id)).toBeUndefined();
+    });
+
+    it('marks Fix and Fix all as unavailable while an update installs', async () => {
+      const { toggle } = await app();
+      await fireEvent.click(toggle);
+      const fixes = () => within(panel()!).getAllByRole('button', { name: /^Fix/ });
+      expect(fixes().every((b) => b.getAttribute('aria-disabled') === 'false')).toBe(true);
+
+      updates.send({ status: 'installing', version: '0.1.1', error: null, appVersion: '0.1.0', lastChecked: 1, revision: 1 });
+      flushSync();
+
+      expect(fixes().length).toBe(5);
+      expect(fixes().every((b) => b.getAttribute('aria-disabled') === 'true')).toBe(true);
     });
 
     it("follows the active doc's results while open, and closes when they go", async () => {
@@ -1150,10 +1195,14 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       vi.mocked(fixOne).mockImplementation((await real()).fixOne);
       const { a, view } = await app('edit');
 
-      await fireEvent.click(within(row('MD009').closest('li')!).getByRole('button', { name: 'Fix' }));
+      vi.mocked(relint).mockClear();
+
+      await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix MD009 on line 3' }));
 
       await vi.waitFor(() => expect(a.text).toBe(TEXT.replace('Trailing ', 'Trailing')));
       expect(fixOne).toHaveBeenCalledWith(view, expect.objectContaining({ rule: 'MD009', line: 3 }));
+      // Lints at once, so the list's Fix buttons wait as short a time as they can (Ruling 26).
+      expect(relint).toHaveBeenCalledWith(view);
     });
 
     it('moves the cursor to a clicked row, scrolls it into view, closes and focuses the editor', async () => {
@@ -1188,12 +1237,27 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       const { view } = await app('edit');
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '# T\n' } });
 
-      expect(() => row('MD004').click()).not.toThrow();
+      // An error in a click listener never leaves click(); jsdom reports it on the window.
+      const errors: unknown[] = [];
+      const onError = (event: ErrorEvent) => errors.push(event.error);
+      window.addEventListener('error', onError);
+      onTestFinished(() => window.removeEventListener('error', onError));
+      row('MD004').click();
       flushSync();
 
+      expect(errors).toEqual([]);
       expect(view.state.selection.main.head).toBe(0);
       expect(panel()).not.toBeNull();
       expect(relint).toHaveBeenCalledWith(view);
+    });
+
+    it('focuses the preview when closed in Read, where the editor is inert', async () => {
+      const { a } = await app('read');
+
+      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] .preview`));
     });
 
     it('focuses the editor again when closed', async () => {

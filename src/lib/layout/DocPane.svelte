@@ -216,12 +216,13 @@
     // The notice goes once the user asks for a preview (Ruling 79).
     if (mode !== 'edit') largeFileNotices.delete(doc.id);
     if (previous === null || previous === mode) return;
+    // Any switch uses it up, so it never lands on a later, unrelated one (Ruling 26).
+    const pending = takePendingGoTo(doc.id);
     if (previous === 'read' && view) {
       // The editor stays mounted while hidden (Ruling 77), but its layout is stale.
       view.requestMeasure();
       scrollEditorTo(topLine);
       // After that scroll, which would replace this one's (Ruling 23).
-      const pending = takePendingGoTo(doc.id);
       if (pending !== undefined) {
         goTo(view, Math.min(pending, view.state.doc.length));
         topLine = view.state.doc.lineAt(view.state.selection.main.head).number;
