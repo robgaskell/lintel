@@ -125,12 +125,12 @@ wry issue #1300.
 File > Print and Export as PDF on Linux use WebKitGTK's print dialog, which has not been
 tried yet. The release smoke test checks it.
 
-### Windows: Ctrl+P prints a blank page
+### Windows and Linux: Ctrl+P
 
-On Windows, the WebView2 browser engine has its own Ctrl+P shortcut, and Lintel does not
-turn off WebView2's own print shortcut yet. Ctrl+P prints a blank page; use File > Print.
-Straight after File > Print, Ctrl+P can print that same document again, until you edit it,
-switch tabs, or it reloads from disk.
+Ctrl+P runs File > Print, so it prints the active document like the menu. If WebView2 or
+WebKitGTK starts its own print anyway, Lintel fills the page with the active document first,
+without waiting for diagrams or images, so a diagram or image still loading can be missing
+from that print. Not yet checked on a real Windows or Linux machine; the smoke test covers it.
 
 ## Word export
 

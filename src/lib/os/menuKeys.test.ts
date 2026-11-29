@@ -134,10 +134,9 @@ describe('the menu shortcut table (v0.2 Ruling 58)', () => {
     for (const { id, accelerator } of shortcuts) {
       const press = chordEvent(accelerator);
       document.body.dispatchEvent(press);
-      const runs = id !== 'print';
-      expect(press.defaultPrevented, accelerator).toBe(runs);
+      expect(press.defaultPrevented, accelerator).toBe(true);
       for (const [other, spy] of spies) {
-        expect(spy, `${accelerator} ran ${other}`).toHaveBeenCalledTimes(other === id && runs ? 1 : 0);
+        expect(spy, `${accelerator} ran ${other}`).toHaveBeenCalledTimes(other === id ? 1 : 0);
       }
       for (const spy of spies.values()) spy.mockClear();
     }
@@ -165,13 +164,14 @@ describe('the menu shortcut table (v0.2 Ruling 58)', () => {
     expect(h[handler]).toHaveBeenCalledWith(...args);
   });
 
-  it("leaves Ctrl+P to WebView2's own print, which the page cannot stop", () => {
+  it('runs Ctrl+P as File > Print and stops the key, so WebView2 does not print as well', () => {
     const h = handlers();
     listen(menuShortcuts(h, 'windows'), 'windows');
     const press = chordEvent('CmdOrCtrl+P');
     document.body.dispatchEvent(press);
-    expect(press.defaultPrevented).toBe(false);
-    expect(h.print).not.toHaveBeenCalled();
+    expect(press.defaultPrevented).toBe(true);
+    expect(h.print).toHaveBeenCalledOnce();
+    expect(h.print).toHaveBeenCalledWith();
   });
 
   it('does nothing on macOS, where the menu accelerators fire', () => {
@@ -484,6 +484,17 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     vi.setSystemTime(now + PAIR_MS - 1);
     menuFires('save');
     expect(h.save).toHaveBeenCalledOnce();
+  });
+
+  it('prints once for Ctrl+P seen by both the key handler and the native accelerator, in either order', () => {
+    const { h, menuFires, keyPress } = setup();
+    keyPress('CmdOrCtrl+P');
+    menuFires('print');
+    expect(h.print).toHaveBeenCalledOnce();
+    vi.setSystemTime(now + 10 * PAIR_MS);
+    menuFires('print');
+    keyPress('CmdOrCtrl+P');
+    expect(h.print).toHaveBeenCalledTimes(2);
   });
 
   it('pairs runs of the same item only', () => {

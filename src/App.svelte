@@ -21,7 +21,7 @@
     setPendingGoTo,
     viewForPanel,
   } from './lib/editor/views';
-  import { dropStalePrintRoot } from './lib/export/print';
+  import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
   import { outline } from './lib/layout/outline.svelte';
   import WindowOutline from './lib/layout/WindowOutline.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
@@ -276,6 +276,7 @@
     const menuHandlers = handlers;
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());
     const stopMenuKeys = listenMenuKeys(menuShortcuts(menuHandlers, currentPlatform()), currentPlatform());
+    const stopBrowserPrint = listenBrowserPrint(() => active);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) closeLintList();
@@ -352,6 +353,7 @@
       stopTabKeys();
       stopMenuKeys();
       stopEscape();
+      stopBrowserPrint();
       window.removeEventListener('keydown', onEscape);
       stopMenu();
       stopTheme();

@@ -28,9 +28,9 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
 
-// A judgement, not checked on Windows: WebView2's documented key order runs its own print
-// before the page sees Ctrl+P, so taking the key as well could print twice (v0.2 Ruling 58).
-const LEFT_TO_WEBVIEW = new Set(['print']);
+// None now. Print was left to WebView2 and printed a blank page, so Ctrl+P is routed here; a
+// browser print that still starts is filled by listenBrowserPrint (v0.2.1 Ruling 10).
+const LEFT_TO_WEBVIEW = new Set<string>();
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
 // Find and Replace is not here: opening it twice is harmless (v0.2 Ruling 62).

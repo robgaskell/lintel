@@ -9,7 +9,7 @@ import { currentPlatform } from '../os/platform';
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
-import { dropStalePrintRoot, printDoc } from './print';
+import { dropStalePrintRoot, listenBrowserPrint, printDoc } from './print';
 
 vi.mock('../ipc', () => ({
   readImageAsDataUri: vi.fn(),
@@ -448,5 +448,115 @@ describe('printDoc', () => {
 
     expect(message).toHaveBeenCalledWith(hint, { title: 'Export as PDF', kind: 'info' });
     expect(vi.mocked(message).mock.invocationCallOrder[0]).toBeLessThan(print.mock.invocationCallOrder[0]);
+  });
+});
+
+describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
+  let active: DocState | undefined;
+  const browserPrint = () => window.dispatchEvent(new Event('beforeprint'));
+  const afterBrowserPrint = () => window.dispatchEvent(new Event('afterprint'));
+
+  beforeEach(() => {
+    active = undefined;
+    const stop = listenBrowserPrint(() => active);
+    return stop;
+  });
+
+  afterEach(() => afterBrowserPrint());
+
+  it('fills the print root with the active doc at once when no Lintel print started', () => {
+    active = doc('# Active title\n\nBody.\n');
+    browserPrint();
+
+    const roots = document.querySelectorAll('.print-root');
+    expect(roots).toHaveLength(1);
+    expect(roots[0].querySelector('h1')!.textContent).toBe('Active title');
+    expect((roots[0] as HTMLElement).style.colorScheme).toBe('light');
+  });
+
+  it('replaces the root of an earlier, different doc, never printing it stale', async () => {
+    await printDoc(doc('# Earlier\n'), { pdfHint: false });
+    endPrint();
+    active = doc('# Now\n');
+    browserPrint();
+
+    const roots = document.querySelectorAll('.print-root');
+    expect(roots).toHaveLength(1);
+    expect(roots[0].querySelector('h1')!.textContent).toBe('Now');
+  });
+
+  it("keeps Lintel's own root when it is the active doc as it was printed", async () => {
+    const printedDoc = doc('# Same\n');
+    await printDoc(printedDoc, { pdfHint: false });
+    endPrint();
+    const root = document.querySelector('.print-root');
+    active = printedDoc;
+    browserPrint();
+
+    expect(document.querySelector('.print-root')).toBe(root);
+  });
+
+  it('leaves the page without a root when no doc is active', async () => {
+    await printDoc(doc('# Earlier\n'), { pdfHint: false });
+    endPrint();
+    browserPrint();
+    expect(document.querySelector('.print-root')).toBeNull();
+  });
+
+  it('replaces its own earlier fill when afterprint never came', () => {
+    active = doc('# First\n');
+    browserPrint();
+    active = doc('# Second\n');
+    browserPrint();
+
+    const roots = document.querySelectorAll('.print-root');
+    expect(roots).toHaveLength(1);
+    expect(roots[0].querySelector('h1')!.textContent).toBe('Second');
+  });
+
+  it('removes what it put in on afterprint', () => {
+    active = doc('# Active\n');
+    browserPrint();
+    afterBrowserPrint();
+    expect(document.querySelector('.print-root')).toBeNull();
+  });
+
+  it('does not overwrite a Lintel print that is still rendering', async () => {
+    active = doc('# Other tab\n');
+    const own = doc('# Own print\n');
+    const running = printDoc(own, { pdfHint: false });
+    const root = document.querySelector('.print-root');
+    browserPrint();
+    expect(document.querySelector('.print-root')).toBe(root);
+    await running;
+
+    expect(document.querySelectorAll('.print-root')).toHaveLength(1);
+    expect(printed[0].root!.querySelector('h1')!.textContent).toBe('Own print');
+    afterBrowserPrint();
+    expect(document.querySelector('.print-root')).toBe(root);
+  });
+
+  it('does not overwrite a Lintel print whose dialog is open', async () => {
+    active = doc('# Other tab\n');
+    print.mockImplementationOnce(() => {
+      const root = document.querySelector('.print-root');
+      browserPrint();
+      expect(document.querySelector('.print-root')).toBe(root);
+      expect(root!.querySelector('h1')!.textContent).toBe('Own print');
+    });
+    await printDoc(doc('# Own print\n'), { pdfHint: false });
+    expect(print).toHaveBeenCalledOnce();
+    afterBrowserPrint();
+    expect(document.querySelector('.print-root h1')!.textContent).toBe('Own print');
+  });
+
+  it('stops listening when stopped', () => {
+    active = doc('# Active\n');
+    window.dispatchEvent(new Event('afterprint'));
+    const stop = listenBrowserPrint(() => active);
+    stop();
+    // The beforeEach listener is still on; the stopped one must add nothing more.
+    browserPrint();
+    expect(document.querySelectorAll('.print-root')).toHaveLength(1);
   });
 });

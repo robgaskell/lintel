@@ -36,7 +36,8 @@ built. Mark each line pass or fail, and note what happened on a fail.
 
 ## Printing (M7.1)
 
-- [ ] Windows, before any File > Print since Lintel started: open a document and press Ctrl+P. As docs/known-issues.md says, Ctrl+P prints a blank page; use File > Print. Note whether it prints a blank page, the document, or something else. Then, with the cursor in the editor, press Ctrl+F and note whether WebView2's own find bar shows as well as Lintel's find panel (v0.2 Ruling 62).
+- [ ] Windows/Linux: Ctrl+P opens one print dialog showing the active document, not a blank page, also before any File > Print since Lintel started.
+- [ ] Windows: with the cursor in the editor, press Ctrl+F and note whether WebView2's own find bar shows as well as Lintel's find panel (v0.2 Ruling 62).
 - [ ] Windows and Linux: File > Print opens a dialog and prints a page. Note any failure in docs/known-issues.md.
 - [ ] Windows and Linux: File > Export as PDF shows a hint, then the print dialog. The hint names the dialog's PDF option (Windows: "Microsoft Print to PDF"; Linux: "Print to File", then PDF), and choosing it saves a PDF. Note any other wording.
 - [ ] Windows: if a printed page shows `tauri.localhost`, check that turning off headers and footers removes it.
