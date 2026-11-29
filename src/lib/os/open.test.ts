@@ -8,7 +8,7 @@ import { claimPath, frontendReady, normalizePath, pathsExist, readTextFile, rele
 import { createDoc, docs, isDirty, untitledCounter, type DocState } from '../docs/store.svelte';
 import { closeFollower, followDoc } from '../editor/docState';
 import { editorExtensions, runHistoryCommand } from '../editor/setup';
-import { registerView, setEditorsLocked } from '../editor/views';
+import { registerView, setActiveDocSource, setEditorsLocked } from '../editor/views';
 import { settings } from '../settings/settings.svelte';
 import {
   dropPointInPage,
@@ -562,7 +562,7 @@ describe('listenForDrops (Ruling 232)', () => {
     expect(MAX_DROPPED_FILES).toBe(100);
     expect(docs.size).toBe(100);
     expect(read).not.toHaveBeenCalledWith('/f100.md');
-    expect(messageDialog).toHaveBeenCalledWith('Lintel opened the first 100 of the 105 files dropped.', {
+    expect(messageDialog).toHaveBeenCalledWith('Lintel used the first 100 of the 105 files dropped.', {
       title: 'Lintel',
       kind: 'info',
     });
@@ -589,6 +589,13 @@ describe('dropPointInPage (Rulings 44 a, 47)', () => {
   it('takes macOS points from the frame top, so the title bar comes off y only', () => {
     // The probe: a click at client 355,668 dropped at 355,700.
     expect(dropPointInPage({ x: 355, y: 700 }, 'macos', frame)).toEqual({ x: 355, y: 668 });
+  });
+
+  it('takes the measured title bar off at scale 1, whatever its height', () => {
+    expect(dropPointInPage({ x: 40, y: 700 }, 'macos', { scale: 1, outerHeight: 900, innerHeight: 872 })).toEqual({
+      x: 40,
+      y: 672,
+    });
   });
 
   it('takes nothing off on macOS in full screen, where there is no title bar', () => {
@@ -619,6 +626,7 @@ describe('image drops (spec item 3; Ruling 44)', () => {
 
   afterEach(() => {
     setEditorsLocked(false);
+    setActiveDocSource(null);
     for (const forget of forgets.splice(0)) forget();
     for (const view of open.splice(0)) closeFollower(view);
     document.body.replaceChildren();
@@ -719,28 +727,97 @@ describe('image drops (spec item 3; Ruling 44)', () => {
     await vi.waitFor(() => expect(doc.text).toBe('![my photo](/Users/me/my%20photo.png)'));
   });
 
-  it.each([
-    ['on an empty window', false],
-    ['while an update installs', true],
-  ])('inserts nothing %s, opens no image, and says why', async (_, locked) => {
+  it("inserts at the active view's cursor when dropped outside every pane", async () => {
     const { a, b, paneB } = twoDocs();
-    if (locked) {
-      setEditorsLocked(true);
-      under = paneB.editor;
-    } else {
-      under = document.body;
-    }
+    paneB.view.dispatch({ selection: { anchor: 2 } });
+    setActiveDocSource({ activePanelId: () => `${b.id}~2` });
+    under = document.body;
 
-    await dropFiles(['/private/tmp/n/p.png', '/private/tmp/n/logo.svg']);
+    await dropFiles(['/private/tmp/n/p.png']);
 
-    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    await vi.waitFor(() => expect(b.text).toBe('B1\n![p](p.png)\nB2'));
+    expect(a.text).toBe('A1\nA2');
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  function expectRefused() {
     expect(messageDialog).toHaveBeenCalledWith(
       `Could not open /private/tmp/n/p.png: ${UTF8}\n\nCould not open /private/tmp/n/logo.svg: ${UTF8}`,
       { title: 'Lintel', kind: 'error' },
     );
-    expect([a.text, b.text]).toEqual(['A1\nA2', 'B1\nB2']);
     expect(read).not.toHaveBeenCalled();
+  }
+
+  it('inserts nothing on an empty window, opens no image, and says why', async () => {
+    setActiveDocSource({ activePanelId: () => null });
+    under = document.body;
+
+    await dropFiles(['/private/tmp/n/p.png', '/private/tmp/n/logo.svg']);
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expectRefused();
+    expect(docs.size).toBe(0);
+  });
+
+  it.each([
+    ['on its editor', 'editor'],
+    ['outside every pane', 'outside'],
+  ] as const)('inserts nothing while an update installs, dropped %s, and says why', async (_, where) => {
+    const { a, b, paneB } = twoDocs();
+    setActiveDocSource({ activePanelId: () => `${b.id}~2` });
+    setEditorsLocked(true);
+    under = where === 'editor' ? paneB.editor : document.body;
+
+    await dropFiles(['/private/tmp/n/p.png', '/private/tmp/n/logo.svg']);
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expectRefused();
+    expect([a.text, b.text]).toEqual(['A1\nA2', 'B1\nB2']);
     expect(docs.size).toBe(2);
+  });
+
+  it('uses an image path that fails to normalise as it is, and still opens the text files', async () => {
+    const { b, paneB } = twoDocs();
+    vi.spyOn(paneB.view, 'posAtCoords').mockReturnValue(2);
+    normalize.mockImplementation(async (path) => {
+      if (path.endsWith('bad.png')) throw 'gone';
+      return path;
+    });
+    under = paneB.editor;
+
+    await dropFiles(['/private/tmp/n/bad.png', '/x/notes.md']);
+
+    await vi.waitFor(() => expect([...docs.values()].map((d) => d.path)).toContain('/x/notes.md'));
+    expect(b.text).toBe('B1\n![bad](bad.png)\nB2');
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('counts images toward the 100-file cap (Ruling 242)', async () => {
+    const { b, paneB } = twoDocs();
+    vi.spyOn(paneB.view, 'posAtCoords').mockReturnValue(2);
+    under = paneB.editor;
+    const texts = Array.from({ length: 90 }, (_, i) => `/x/f${i}.md`);
+    const images = Array.from({ length: 60 }, (_, i) => `/private/tmp/n/i${i}.png`);
+
+    await dropFiles([...texts, ...images]);
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expect(messageDialog).toHaveBeenCalledWith('Lintel used the first 100 of the 150 files dropped.', {
+      title: 'Lintel',
+      kind: 'info',
+    });
+    expect(b.text.split('\n').filter((line) => line.startsWith('![i'))).toHaveLength(10);
+    expect(b.text).toContain('![i9](i9.png)');
+    expect(b.text).not.toContain('![i10]');
+    expect(docs.size).toBe(2 + 90);
+  });
+
+  it('measures a title bar that is not 32 points high, at scale 1', async () => {
+    const { paneB } = twoDocs();
+    fake.frame = { scale: 1, outer: 900, inner: 872 };
+    under = paneB.editor;
+    await dropFiles(['/private/tmp/n/p.png']);
+    await vi.waitFor(() => expect(elementFromPoint).toHaveBeenCalledWith(355, 672));
   });
 
   it('measures the title bar from the window, so a full-screen drop is not moved', async () => {

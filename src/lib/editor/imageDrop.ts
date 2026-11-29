@@ -14,7 +14,12 @@ export function isImagePath(path: string): boolean {
  */
 export function imageReference(docPath: string | null, imagePath: string, platform: Platform): string {
   const image = splitPath(imagePath, platform);
-  const alt = image.parts.at(-1)!.replace(/\.[^.]*$/, '').replace(/[[\]\\]/g, '\\$&');
+  // A tab or line break would split the reference; `\&` keeps `&amp;` from being an entity.
+  const alt = image.parts
+    .at(-1)!
+    .replace(/\.[^.]*$/, '')
+    .replace(/[\t\r\n]/g, ' ')
+    .replace(/[[\]\\&]/g, '\\$&');
   return `![${alt}](${encodeDestination(linkPath(docPath, image, platform))})`;
 }
 
@@ -38,8 +43,8 @@ export function insertImageReferences(view: EditorView, refs: string[], at: numb
 }
 
 /**
- * Stops CodeMirror inserting a dropped file's text or its file:// URL. Only Windows and
- * Linux let such a drop reach the page; on macOS Tauri takes every drag (Ruling 44 f).
+ * Stops CodeMirror inserting a dropped file's text or its file:// URL. Only Linux lets such
+ * a drop reach the page; on macOS and Windows Tauri takes every drag (Rulings 44 f, 64).
  */
 export const blockFileDrops = Prec.highest(
   EditorView.domEventHandlers({
@@ -55,7 +60,16 @@ function carriesFiles(data: DataTransfer | null): boolean {
   if (!data) return false;
   if (Array.from(data.types).includes('Files')) return true;
   // 'Text' is what CodeMirror's own drop handler reads.
-  return ['text/uri-list', 'Text'].some((type) => /^\s*file:/im.test(data.getData(type)));
+  return ['text/uri-list', 'Text'].some((type) => onlyFileUris(data.getData(type)));
+}
+
+// Lines starting `#` are comments in a URI list. Any other text is the user's, so it inserts.
+function onlyFileUris(text: string): boolean {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+  return lines.length > 0 && lines.every((line) => /^file:\/\/\S*$/i.test(line));
 }
 
 interface SplitPath {
@@ -88,7 +102,8 @@ function linkPath(docPath: string | null, image: SplitPath, platform: Platform):
   return [...folder.slice(shared).map(() => '..'), ...image.parts.slice(shared)].join('/');
 }
 
-// Angle brackets would not fix # ? % < >, so these are percent-encoded (Ruling 44 d).
+// Angle brackets would not fix # ? % < >, so these are percent-encoded (Ruling 44 d). A `\`
+// would escape the next character and `&` start an entity (Ruling 64).
 function encodeDestination(path: string): string {
-  return path.replace(/[ ()<>#?%]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return path.replace(/[ ()<>#?%\\&\t\r\n]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
 }

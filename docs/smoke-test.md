@@ -73,7 +73,8 @@ built. Mark each line pass or fail, and note what happened on a fail.
 
 - [ ] Windows and Linux: open a saved document in Split. Drop a `.png` from Explorer or the file manager onto a line in the middle of the editor. A reference such as `![photo](photo.png)` goes on its own line at that line, not a line or more above or below it (v0.2 Ruling 44: Windows positions are divided by the scale factor, Linux positions are used as they are). On Windows, try this at 100% and at 150% or 200% scaling.
 - [ ] Windows and Linux: drop the image on the preview side instead. The reference goes at the editor's cursor.
-- [ ] Windows and Linux: select a word in the editor and drag it to another line. The word moves. Drag some text from another app into the editor: it is inserted.
+- [ ] Linux: select a word in the editor and drag it to another line. The word moves. Drag some text from another app into the editor: it is inserted.
+- [ ] Windows: select a word in the editor and drag it to another line, then drag some text in from another app. Nothing changes in either case, as docs/known-issues.md says.
 
 ## Tab menu on Windows (v0.2 M5.7)
 
