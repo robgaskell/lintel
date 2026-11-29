@@ -58,18 +58,28 @@ export class Workspace {
   private readonly moveListener: { dispose(): void };
   private readonly overlayListener: { dispose(): void };
   private readonly dropListener: { dispose(): void };
+  private readonly dragListeners: { dispose(): void }[];
   private readonly stopTheme: () => void;
   private readonly detachTabMenu: () => void;
   private readonly onKeydown = (e: KeyboardEvent) => this.closeTabFromKeyboard(e);
   private readonly onClick = (e: MouseEvent) => this.selectTabOnClick(e);
   private readonly onPointerDown = (e: PointerEvent) => this.activateGroupUnderPointer(e);
+  private readonly onDragKey = (e: KeyboardEvent) => this.cancelDragOnEscape(e);
+  private readonly onWindowBlur = () => this.cancelDrag();
+  private readonly onPointerEnd = (e: PointerEvent) => {
+    if (e.pointerId === this.dragPointerId) this.dragPointerId = null;
+  };
   private sorting = false;
   private pointerActivating = false;
+  // The pointer carrying a tab or group drag, until it is released.
+  private dragPointerId: number | null = null;
 
   constructor(private readonly el: HTMLElement) {
     this.api = createDockview(el, {
       theme: dockTheme('light'),
       disableFloatingGroups: true,
+      // On macOS, Tauri's file-drop handler keeps HTML5 drag events from the page.
+      dndStrategy: 'pointer',
       defaultTabComponent: COMPONENT,
       createComponent: () => this.createPane(),
       createTabComponent: () => this.createTab(),
@@ -95,6 +105,14 @@ export class Workspace {
     this.dropListener = this.api.onWillDrop((e) => {
       if (this.dropShowsTwice(e.getData(), e.group, e.kind, e.position)) e.preventDefault();
     });
+    this.dragListeners = [
+      this.api.onWillDragPanel((e) => this.trackDrag(e.nativeEvent)),
+      this.api.onWillDragGroup((e) => this.trackDrag(e.nativeEvent)),
+    ];
+    window.addEventListener('keydown', this.onDragKey, true);
+    window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('pointerup', this.onPointerEnd);
+    window.addEventListener('pointercancel', this.onPointerEnd);
     // Capture phase, so this runs before dockview's own tab-list key handler.
     el.addEventListener('keydown', this.onKeydown, true);
     el.addEventListener('click', this.onClick);
@@ -304,6 +322,11 @@ export class Workspace {
     this.el.removeEventListener('keydown', this.onKeydown, true);
     this.el.removeEventListener('click', this.onClick);
     this.el.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('keydown', this.onDragKey, true);
+    window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('pointerup', this.onPointerEnd);
+    window.removeEventListener('pointercancel', this.onPointerEnd);
+    for (const listener of this.dragListeners) listener.dispose();
     this.detachTabMenu();
     this.focusListener.dispose();
     this.moveListener.dispose();
@@ -448,6 +471,28 @@ export class Workspace {
     // A pinned tab has no close button, so the keys do nothing either (Ruling 48).
     if (docs.get(docIdOfPanel(panelId))?.pinned) return;
     void this.closeView(panelId);
+  }
+
+  private trackDrag(start: DragEvent | PointerEvent): void {
+    if (start instanceof PointerEvent) this.dragPointerId = start.pointerId;
+  }
+
+  /**
+   * Ends a pointer drag with no drop. dockview waits for the pointerup; if the webview loses it,
+   * the next click drops the tab (Ruling 39).
+   */
+  private cancelDrag(): boolean {
+    const pointerId = this.dragPointerId;
+    if (pointerId === null) return false;
+    this.dragPointerId = null;
+    window.dispatchEvent(new PointerEvent('pointercancel', { pointerId }));
+    return true;
+  }
+
+  private cancelDragOnEscape(e: KeyboardEvent): void {
+    if (e.key !== 'Escape' || !this.cancelDrag()) return;
+    e.preventDefault();
+    e.stopPropagation();
   }
 
   // A press on a group's preview moves no focus, so dockview would leave the group inactive.

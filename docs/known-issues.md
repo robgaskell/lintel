@@ -82,12 +82,6 @@ On Windows, Lintel does not read images from network locations, including mapped
 such as `Z:`. A document stored on a network drive shows its images as alt text. Copy the
 document and its images to a local folder to see them.
 
-## Windows: tabs cannot be dragged between groups
-
-On Windows, dragging a tab into another group does not work, because Lintel keeps Windows
-file drop turned on so `.md` files can be dropped on the window. To move a tab, use Split
-Right or Split Down in the tab's menu or the View menu.
-
 ## Open in New Window loses undo history and scroll position
 
 When a tab moves to another window, its text, unsaved changes and cursor line move with it,
