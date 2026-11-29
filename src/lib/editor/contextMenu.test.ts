@@ -202,4 +202,22 @@ describe('editor context menu', () => {
 
     await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledWith(tauri.menus[0].rid));
   });
+
+  it('shows no menu if the window loses focus before the release', async () => {
+    const view = editor('alpha');
+    attachEditorContextMenu(view);
+
+    view.contentDOM.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, buttons: 2 }),
+    );
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalled());
+    window.dispatchEvent(new Event('blur'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    window.dispatchEvent(new MouseEvent('pointerup', { button: 2, buttons: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(tauri.popupMenu).not.toHaveBeenCalled();
+    await rightClick(view);
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce());
+  });
 });
