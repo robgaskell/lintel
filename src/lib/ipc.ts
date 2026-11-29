@@ -169,7 +169,7 @@ export function windowAt(x: number, y: number): Promise<WindowAt> {
 /**
  * Shows the native menu `rid` on this window at a point in its CSS pixels, or at the mouse.
  * Resolves once the menu has closed. Use it, never Menu.popup: Tauri's popup holds a lock
- * that hangs the app on Windows if a menu call lands while the menu is open (Ruling 56).
+ * that hangs the app on Windows if a menu call lands while the menu is open (v0.2 Ruling 56).
  */
 export function popupMenu(rid: number, at: { x: number; y: number } | null = null): Promise<void> {
   return invoke<void>('popup_menu', { rid, x: at?.x ?? null, y: at?.y ?? null });

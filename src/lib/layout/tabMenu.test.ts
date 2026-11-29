@@ -29,7 +29,7 @@ const native = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/menu', () => ({
   Menu: {
     new: vi.fn(async ({ items }: { items: FakeItem[] }) => {
-      // Menu.popup must never be called (Ruling 56).
+      // Menu.popup must never be called (v0.2 Ruling 56).
       const menu = { items, rid: 40 + native.menus.length, popup: vi.fn(async () => {}) };
       native.menus.push(menu);
       return menu;
