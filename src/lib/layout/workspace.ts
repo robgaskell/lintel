@@ -63,16 +63,25 @@ export class Workspace {
   private readonly detachTabMenu: () => void;
   private readonly onKeydown = (e: KeyboardEvent) => this.closeTabFromKeyboard(e);
   private readonly onClick = (e: MouseEvent) => this.selectTabOnClick(e);
-  private readonly onPointerDown = (e: PointerEvent) => this.activateGroupUnderPointer(e);
+  private readonly onPointerDown = (e: PointerEvent) => {
+    this.trackPress(e);
+    this.activateGroupUnderPointer(e);
+  };
   private readonly onDragKey = (e: KeyboardEvent) => this.cancelDragOnEscape(e);
   private readonly onWindowBlur = () => this.cancelDrag();
+  // Ctrl+click on macOS: the native tab menu can take the release.
+  private readonly onContextMenu = () => this.cancelDrag();
+  private readonly onPointerMove = (e: PointerEvent) => {
+    // No button held: the release was lost.
+    if (e.pointerId === this.pressPointerId && e.buttons === 0) this.cancelDrag();
+  };
   private readonly onPointerEnd = (e: PointerEvent) => {
-    if (e.pointerId === this.dragPointerId) this.dragPointerId = null;
+    if (e.pointerId === this.pressPointerId) this.pressPointerId = null;
   };
   private sorting = false;
   private pointerActivating = false;
-  // The pointer carrying a tab or group drag, until it is released.
-  private dragPointerId: number | null = null;
+  // The pointer pressed on a tab or group strip, until released. dockview drags once it moves 5 px.
+  private pressPointerId: number | null = null;
 
   constructor(private readonly el: HTMLElement) {
     this.api = createDockview(el, {
@@ -94,8 +103,9 @@ export class Workspace {
     this.moveListener = this.api.onDidMovePanel((e) => {
       // A drag or a drop into a group can put an unpinned tab left of a pinned one.
       this.sortPinnedFirst(e.panel.group);
-      // The pane left the page during the move, which reset its scroll.
+      // The pane left the page during the move, which reset its scroll and took its focus.
       this.panes.get(e.panel.id)?.querySelector('[data-doc-pane]')?.dispatchEvent(new Event(PANE_MOVED));
+      if (!this.sorting) this.focusShownView(e.panel.id);
     });
     // A group never shows two views of one doc (spec Non-goals). Refusing the overlay keeps the
     // drop zone from lighting up; refusing the drop as well is the backup.
@@ -111,6 +121,8 @@ export class Workspace {
     ];
     window.addEventListener('keydown', this.onDragKey, true);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('contextmenu', this.onContextMenu, true);
+    window.addEventListener('pointermove', this.onPointerMove, true);
     window.addEventListener('pointerup', this.onPointerEnd);
     window.addEventListener('pointercancel', this.onPointerEnd);
     // Capture phase, so this runs before dockview's own tab-list key handler.
@@ -324,6 +336,8 @@ export class Workspace {
     this.el.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('keydown', this.onDragKey, true);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('contextmenu', this.onContextMenu, true);
+    window.removeEventListener('pointermove', this.onPointerMove, true);
     window.removeEventListener('pointerup', this.onPointerEnd);
     window.removeEventListener('pointercancel', this.onPointerEnd);
     for (const listener of this.dragListeners) listener.dispose();
@@ -354,6 +368,8 @@ export class Workspace {
   }
 
   private removePanels(panelIds: string[]): void {
+    // dockview throws if a drag ends after its tab has gone.
+    if (panelIds.length > 0) this.cancelDrag();
     for (const panelId of panelIds) {
       const panel = this.api.getPanel(panelId);
       if (panel) this.api.removePanel(panel);
@@ -473,18 +489,23 @@ export class Workspace {
     void this.closeView(panelId);
   }
 
+  private trackPress(e: PointerEvent): void {
+    const source = e.target instanceof Element ? e.target.closest('.dv-tab, .dv-void-container') : null;
+    if (e.button === 0 && source) this.pressPointerId = e.pointerId;
+  }
+
   private trackDrag(start: DragEvent | PointerEvent): void {
-    if (start instanceof PointerEvent) this.dragPointerId = start.pointerId;
+    if (start instanceof PointerEvent) this.pressPointerId = start.pointerId;
   }
 
   /**
-   * Ends a pointer drag with no drop. dockview waits for the pointerup; if the webview loses it,
+   * Ends a press or pointer drag with no drop. dockview waits for the pointerup; if the webview loses it,
    * the next click drops the tab (Ruling 39).
    */
   private cancelDrag(): boolean {
-    const pointerId = this.dragPointerId;
+    const pointerId = this.pressPointerId;
     if (pointerId === null) return false;
-    this.dragPointerId = null;
+    this.pressPointerId = null;
     window.dispatchEvent(new PointerEvent('pointercancel', { pointerId }));
     return true;
   }
@@ -556,6 +577,15 @@ export class Workspace {
         if (component) unmount(component);
       },
     };
+  }
+
+  // The editor, or in Read the preview (Ruling 108), as DocPane does after a mode change.
+  private focusShownView(panelId: string): void {
+    if (docs.get(docIdOfPanel(panelId))?.mode !== 'read') return this.focusEditor(panelId);
+    setTimeout(() => {
+      if (this.activePanelId() !== panelId) return;
+      this.panes.get(panelId)?.querySelector<HTMLElement>('.preview')?.focus({ preventScroll: true });
+    }, 0);
   }
 
   // Deferred: the editor may not be mounted yet, and a tab click focuses the tab after this runs.
