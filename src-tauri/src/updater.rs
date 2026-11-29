@@ -3,10 +3,7 @@
 
 use std::ffi::OsString;
 use std::future::Future;
-#[cfg(any(target_os = "macos", test))]
-use std::path::Path;
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -30,10 +27,8 @@ const TEST_URL_VAR: &str = "LINTEL_UPDATE_URL";
 
 /// Written in the app data folder just before the relaunch; the new run reads it once.
 /// Its name and folder must stay the same in every release: the old run writes it.
-#[cfg(any(target_os = "macos", test))]
 pub(crate) const RELAUNCH_MARKER: &str = "relaunched-for-update";
 /// An older marker, or one dated after now, is left from a relaunch that never happened.
-#[cfg(any(target_os = "macos", test))]
 const RELAUNCH_MARKER_AGE: Duration = Duration::from_secs(60);
 
 const CHECKS_OFF: &str = "Could not check for updates: update checks are off in development builds.";
@@ -464,6 +459,8 @@ const MAIN_THREAD_WAIT: Duration = Duration::from_secs(5);
 /// What exit would have saved. The session is saved already, by the quit rounds. False if
 /// the main thread did not finish it in time.
 pub fn before_windows_install<R: Runtime>(app: &AppHandle<R>) -> bool {
+    // Its installer relaunches with this run's arguments; the marker drops them.
+    mark_relaunch_in(app);
     let saved = on_main_thread(app, MAIN_THREAD_WAIT, |app| {
         crate::session::save_geometry_now(app);
         // The plugin's own hook, which this one replaces.
@@ -568,40 +565,93 @@ fn start_from_env<R: Runtime>(
     start_with(app, plan, run_schedule, relaunch_in_front)
 }
 
-// tauri relaunches with `open -n -g`, which leaves the new run behind the app in front.
-// The marker tells that run to come forward, and from macOS 14 this run must also yield
-// activation to it first (spec item 4d).
+/// Runs once the update has installed. The marker tells the next run it is the relaunch:
+/// it then opens none of this run's file arguments (the session brings its windows back)
+/// and, on macOS, comes to the front.
 pub(crate) fn relaunch_in_front<R: Runtime>(app: &AppHandle<R>) {
+    mark_relaunch_in(app);
     #[cfg(target_os = "macos")]
-    {
-        if let Some(dir) = relaunch_marker_dir(app) {
-            if let Err(err) = mark_relaunch(&dir) {
-                eprintln!("Could not mark the relaunch: {err}");
-            }
-        }
+    if let Some(asked) = app.try_state::<RelaunchAtExit>() {
         let bundle = app.config().identifier.clone();
         if !on_main_thread(app, MAIN_THREAD_WAIT, move |_| crate::startup::yield_activation_to(&bundle)) {
             eprintln!("Could not let the relaunched app come to the front: the app did not answer");
         }
+        asked.0.store(true, Ordering::SeqCst);
+        app.exit(0);
+        return;
     }
     app.request_restart();
 }
 
-/// Where the relaunch marker lives, for the run that writes it and the run that reads it.
+fn mark_relaunch_in<R: Runtime>(app: &AppHandle<R>) {
+    let Some(dir) = relaunch_marker_dir(app) else {
+        return;
+    };
+    if let Err(err) = mark_relaunch(&dir) {
+        eprintln!("Could not mark the relaunch: {err}");
+    }
+}
+
+/// Set once an update has installed, so the app relaunches itself as it exits (macOS).
 #[cfg(target_os = "macos")]
+#[derive(Default)]
+pub struct RelaunchAtExit(AtomicBool);
+
+/// At RunEvent::Exit, after an update: starts the new run with `open -n` and no arguments.
+/// tauri's own relaunch adds -g, a background launch: the old run then quits, macOS hands
+/// the front to the next app, and the new run's activate is refused (spec item 4d).
+#[cfg(target_os = "macos")]
+pub fn relaunch_at_exit<R: Runtime>(app: &AppHandle<R>) {
+    if !app.try_state::<RelaunchAtExit>().is_some_and(|asked| asked.0.load(Ordering::SeqCst)) {
+        return;
+    }
+    // tauri frees the single-instance lock only after this handler, and the new run would
+    // hand itself to this one and quit.
+    tauri_plugin_single_instance::destroy(app);
+    let binary = tauri::process::current_binary(&app.env());
+    if let Some(mut open) = binary.ok().as_deref().and_then(relaunch_command) {
+        match open.output() {
+            Ok(done) if done.status.success() => return,
+            Ok(done) => eprintln!("Could not relaunch Lintel: {}", String::from_utf8_lossy(&done.stderr).trim()),
+            Err(err) => eprintln!("Could not relaunch Lintel: {err}"),
+        }
+    }
+    // tauri's relaunch, which also finds a renamed binary; the marker drops its arguments.
+    tauri::process::restart(&app.env());
+}
+
+/// `open -n <bundle>`, for a binary inside a .app bundle. No -g, so the new run comes to the
+/// front, and no --args, so it opens no files of its own.
+#[cfg(any(target_os = "macos", test))]
+fn relaunch_command(binary: &Path) -> Option<std::process::Command> {
+    let macos = binary.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" {
+        return None;
+    }
+    let mut open = std::process::Command::new("/usr/bin/open");
+    open.arg("-n").arg(bundle).stdin(std::process::Stdio::null());
+    Some(open)
+}
+
+/// True once, when the last run marked its relaunch for an update within the last minute.
+pub fn take_relaunch_marker<R: Runtime>(app: &AppHandle<R>) -> bool {
+    relaunch_marker_dir(app).is_some_and(|dir| take_relaunch_mark(&dir, SystemTime::now()))
+}
+
+/// Where the relaunch marker lives, for the run that writes it and the run that reads it.
 pub fn relaunch_marker_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok()
 }
 
-#[cfg(any(target_os = "macos", test))]
 pub fn mark_relaunch(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(RELAUNCH_MARKER), b"")
 }
 
 /// True once, when the last run marked its relaunch within the last minute. The marker
-/// goes either way, so a stale one never brings a later launch forward.
-#[cfg(any(target_os = "macos", test))]
+/// goes either way, so a stale one never changes a later launch.
 pub fn take_relaunch_mark(dir: &Path, now: SystemTime) -> bool {
     let marker = dir.join(RELAUNCH_MARKER);
     let Ok(written) = std::fs::metadata(&marker).and_then(|meta| meta.modified()) else {
@@ -625,6 +675,8 @@ where
     S: FnOnce(&AppUpdates<R>, Duration, Duration),
 {
     app.manage(InstallLock::default());
+    #[cfg(target_os = "macos")]
+    app.manage(RelaunchAtExit::default());
     let (publisher, settings, installer) = (app.clone(), app.clone(), app.clone());
     let hooks = Hooks {
         publish: Box::new(move |state| {
@@ -1503,6 +1555,33 @@ mod tests {
         }
 
         #[test]
+        fn the_windows_installer_hook_marks_the_relaunch() {
+            let dir = temp_dir("installer-hook");
+            let app = geometry_app(&dir.join("window-state.json"));
+            before_windows_install(app.handle());
+            assert!(take_relaunch_marker(app.handle()));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn on_macos_the_relaunch_exits_and_asks_to_relaunch_at_exit() {
+            let app = plain_app();
+            let _service = start_from_env(app.handle(), env(&[]));
+            let relaunch = || relaunch_in_front(app.handle());
+            let exited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch));
+            assert!(exited.is_err(), "the mock cannot exit; its panic shows the exit was asked for");
+            assert!(app.state::<RelaunchAtExit>().0.load(Ordering::SeqCst));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn an_ordinary_exit_relaunches_nothing() {
+            let app = plain_app();
+            app.manage(RelaunchAtExit::default());
+            relaunch_at_exit(app.handle());
+        }
+
+        #[test]
         fn the_windows_save_runs_on_the_main_thread_and_is_waited_for() {
             use crate::test_support::{run_app, LOOP_LIMIT};
             let dir = temp_dir("main-thread");
@@ -1659,6 +1738,21 @@ mod tests {
             let result = within(move || run(update.download_bytes()).map(|bytes| bytes.len()));
             assert!(result.is_err(), "{result:?}");
         }
+    }
+
+    #[test]
+    fn the_relaunch_is_an_activating_open_of_the_bundle_with_no_arguments() {
+        let open = relaunch_command(Path::new("/Apps/Lintel.app/Contents/MacOS/lintel")).unwrap();
+        assert_eq!(open.get_program(), "/usr/bin/open");
+        let args: Vec<_> = open.get_args().collect();
+        assert_eq!(args, ["-n", "/Apps/Lintel.app"], "no -g, no --args");
+    }
+
+    #[test]
+    fn a_binary_outside_a_bundle_has_no_open_relaunch() {
+        assert!(relaunch_command(Path::new("/repo/target/debug/lintel")).is_none());
+        assert!(relaunch_command(Path::new("/x/Contents/Other/lintel")).is_none());
+        assert!(relaunch_command(Path::new("lintel")).is_none());
     }
 
     #[test]
