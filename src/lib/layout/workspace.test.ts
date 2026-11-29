@@ -1164,12 +1164,20 @@ describe('pointer tab drag (M5.1)', () => {
     stop.dispose();
   });
 
-  describe('cancel (Ruling 39)', () => {
-    // A lost pointerup must not leave the tab to drop on the next click.
+  describe('cancel (Rulings 39, 43)', () => {
+    // A lost pointerup must not leave the tab to drop on a later click.
     const cancels: [string, () => void][] = [
       ['Escape', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
       ['the window losing focus', () => window.dispatchEvent(new Event('blur'))],
+      // Ctrl+click on macOS: the native tab menu can take the release.
+      ['a context menu', () => document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))],
+      ['a move with no button held', () => window.dispatchEvent(mouse('pointermove', 60, 60, { buttons: 0 }))],
     ];
+    const escape = () => {
+      const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(e);
+      return e;
+    };
     // Whether each overlay shown was refused: one accepted entry means the drag is live.
     let overlays: boolean[];
     let stop: { dispose(): void };
@@ -1188,6 +1196,7 @@ describe('pointer tab drag (M5.1)', () => {
       moveOver(content(right), 50, 50);
       expect(overlays).toEqual([false]);
       cancel();
+      moveOver(content(right), 50, 50);
       click(content(right), 50, 50);
 
       expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
@@ -1204,10 +1213,46 @@ describe('pointer tab drag (M5.1)', () => {
       moveOver(content(groupOf(a.id)), 50, 50);
       expect(overlays).toEqual([false]);
       cancel();
+      moveOver(content(groupOf(a.id)), 50, 50);
       click(content(groupOf(a.id)), 50, 50);
 
       expect(ws.groupCount()).toBe(2);
       expect(ws.panelIdsInOrder()).toEqual([a.id, c.id]);
+    });
+
+    // dockview starts the drag on any later move past 5 px, button held or not; the next move finds the target.
+    const startHover = () => {
+      hit.under(null);
+      window.dispatchEvent(mouse('pointermove', 30, 10));
+    };
+    it.each(cancels)('drops nothing on the next click after %s ends a tab press whose release was lost before the drag began', (_name, cancel) => {
+      const { a, c, second, right } = layout();
+
+      tab(c.id).dispatchEvent(mouse('pointerdown', 10, 10));
+      window.dispatchEvent(mouse('pointermove', 12, 10));
+      cancel();
+      startHover();
+      moveOver(content(right), 50, 50);
+      click(content(right), 50, 50);
+
+      expect(overlays).toEqual([]);
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
+    });
+
+    it.each(cancels)('drops nothing on the next click after %s ends a strip press whose release was lost before the drag began', (_name, cancel) => {
+      const [a, c] = ['a.md', 'c.md'].map(fileDoc);
+      ws.openDoc(a);
+      ws.openDoc(c, { referenceId: a.id, direction: 'right' });
+
+      groupOf(c.id).element.querySelector('.dv-void-container')!.dispatchEvent(mouse('pointerdown', 10, 10));
+      window.dispatchEvent(mouse('pointermove', 12, 10));
+      cancel();
+      startHover();
+      moveOver(content(groupOf(a.id)), 50, 50);
+      click(content(groupOf(a.id)), 50, 50);
+
+      expect(overlays).toEqual([]);
+      expect(ws.groupCount()).toBe(2);
     });
 
     it('drags again normally after a cancel', () => {
@@ -1220,25 +1265,94 @@ describe('pointer tab drag (M5.1)', () => {
       expect(idsIn(right)).toEqual([second, c.id]);
     });
 
-    it('keeps Escape from other handlers only while a drag is under way', () => {
-      const { a, c, left, right } = layout();
+    it('keeps Escape from other handlers, and prevents its default, only while a drag is under way', () => {
+      const { a, c, second, right } = layout();
       const seen = vi.fn();
       document.addEventListener('keydown', seen);
-      const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
-      escape();
+      expect(escape().defaultPrevented).toBe(false);
       dragTo(tab(c.id), tab(a.id), 10, 50);
-      escape();
+      expect(escape().defaultPrevented).toBe(false);
       expect(seen).toHaveBeenCalledTimes(2);
 
       startDrag(tab(c.id));
       moveOver(content(right), 50, 50);
-      escape();
+      expect(escape().defaultPrevented).toBe(true);
+      window.dispatchEvent(mouse('pointerup', 50, 50));
 
       expect(seen).toHaveBeenCalledTimes(2);
-      expect(idsIn(left)).toEqual([c.id, a.id]);
+      expect(idsIn(right)).toEqual([second]);
       document.removeEventListener('keydown', seen);
     });
+
+    it('leaves Escape alone while a right button is held on a tab', () => {
+      const { c } = layout();
+
+      tab(c.id).dispatchEvent(mouse('pointerdown', 10, 10, { button: 2, buttons: 2 }));
+
+      expect(escape().defaultPrevented).toBe(false);
+    });
+
+    it('forgets a drag the browser cancels, so the next Escape reaches other handlers', () => {
+      const { c, right } = layout();
+
+      startDrag(tab(c.id));
+      moveOver(content(right), 50, 50);
+      window.dispatchEvent(mouse('pointercancel', 50, 50));
+
+      expect(escape().defaultPrevented).toBe(false);
+    });
+
+    it('stops listening on the window once disposed', () => {
+      const otherHost = document.createElement('div');
+      document.body.append(otherHost);
+      const other = new Workspace(otherHost);
+      const d = fileDoc('d.md');
+      other.openDoc(d);
+      const otherTab = otherHost.querySelector(`.lintel-tab[data-panel-id="${d.id}"]`)!;
+
+      otherTab.dispatchEvent(mouse('pointerdown', 10, 10));
+      hit.under(null);
+      window.dispatchEvent(mouse('pointermove', 30, 10));
+      other.dispose();
+      otherHost.remove();
+
+      expect(escape().defaultPrevented).toBe(false);
+    });
+
+    it('ends the drag quietly when the dragged tab closes during it', async () => {
+      const { a, c, second, right } = layout();
+      const errors = vi.fn((e: ErrorEvent) => e.preventDefault());
+      window.addEventListener('error', errors);
+
+      startDrag(tab(c.id));
+      moveOver(content(right), 50, 50);
+      await ws.closeView(c.id);
+      window.dispatchEvent(mouse('pointerup', 50, 50));
+      window.removeEventListener('error', errors);
+
+      expect(errors).not.toHaveBeenCalled();
+      expect(ws.panelIdsInOrder()).toEqual([a.id, second]);
+      expect(escape().defaultPrevented).toBe(false);
+    });
+  });
+
+  // The drop takes the pane out of the page, and its focus with it (Ruling 43).
+  it.each([
+    ['split', '.cm-content'],
+    ['read', '.preview'],
+  ] as const)('gives the dropped view keyboard focus in %s mode, so typing goes to it', async (mode, shown) => {
+    const { c, right } = layout();
+    c.mode = mode;
+    ws.activate(c.id);
+    const pane = () => host.querySelector(`[data-doc-pane="${c.id}"]`)!;
+    // Lets the focus that activation gives go first.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    dragTo(tab(c.id), content(right), 50, 50);
+
+    expect(groupOf(c.id)).toBe(right);
+    await vi.waitFor(() => expect(document.activeElement).toBe(pane().querySelector(shown)));
   });
 });
 
