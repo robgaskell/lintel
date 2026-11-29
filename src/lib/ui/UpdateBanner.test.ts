@@ -33,6 +33,15 @@ describe('UpdateBanner (spec item 4a)', () => {
   });
 });
 
+describe('UpdateBanner while restarting', () => {
+  it('turns Restart now off, and leaves Later on', () => {
+    const { getByRole } = render(UpdateBanner, { version: '0.2.1', onRestart: vi.fn(), onLater: vi.fn(), restarting: true });
+
+    expect((getByRole('button', { name: 'Restart now' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((getByRole('button', { name: 'Later' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 describe('UpdateBanner layout', () => {
   // jsdom applies no component CSS, so the rules themselves are checked.
   const css = readFileSync('src/lib/ui/UpdateBanner.svelte', 'utf8');

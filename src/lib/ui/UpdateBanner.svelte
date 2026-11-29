@@ -1,6 +1,10 @@
 <script lang="ts">
-  let { version, onRestart, onLater }: { version: string; onRestart: () => void; onLater: () => void } =
-    $props();
+  let {
+    version,
+    onRestart,
+    onLater,
+    restarting = false,
+  }: { version: string; onRestart: () => void; onLater: () => void; restarting?: boolean } = $props();
 </script>
 
 <!-- Laid out as ConflictBanner, in the colours of the .notice banners: an update is no warning. -->
@@ -8,7 +12,7 @@
   <span class="message">Lintel {version} is ready to install.</span>
   <span class="actions">
     <button type="button" class="later" onclick={onLater}>Later</button>
-    <button type="button" class="restart" onclick={onRestart}>Restart now</button>
+    <button type="button" class="restart" disabled={restarting} onclick={onRestart}>Restart now</button>
   </span>
 </div>
 
@@ -60,6 +64,11 @@
     background: var(--accent);
     color: var(--bg);
     font-weight: 600;
+  }
+
+  .restart:disabled {
+    opacity: 0.6;
+    cursor: default;
   }
 
   button:focus-visible {

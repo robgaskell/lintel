@@ -1,13 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import type { Workspace } from '../layout/workspace';
-import { runQuitRounds } from './quit';
+import { QUIT_ROUND, runQuitRounds, type QuitRoundEvent } from './quit';
 
 // Rust checks, downloads and installs; windows only show its state and ask (Ruling 343).
 export const UPDATE_STATE = 'lintel://update-state';
 /** Settings has no app commands, so it asks by event (Ruling 245). Windows send "later" on it. */
 export const UPDATE_REQUEST = 'lintel://update-request';
-/** Sent by Rust to one document window when Settings asks for the restart. */
+/** Sent by Rust when Settings asks for the restart; `label` names the window that runs it. */
 export const UPDATE_RESTART = 'lintel://update-restart';
 
 // 'installing': from the install request until the relaunch; windows are locked meanwhile.
@@ -29,6 +29,10 @@ export interface UpdateState {
 
 export interface UpdateRequestEvent {
   action: 'state' | 'check' | 'restart' | 'later';
+}
+
+export interface UpdateRestartEvent {
+  label: string;
 }
 
 /** Calls `onState` with the update state now and on every change. Returns a stop function. */
@@ -61,11 +65,26 @@ export async function dismissUpdate(): Promise<void> {
 
 /** Calls `onRestart` when Settings' Restart now picks this window. Returns a stop function. */
 export function listenForRestartRequests(label: string, onRestart: () => void): () => void {
-  const stop = listen(UPDATE_RESTART, () => onRestart(), {
-    // A plain listen would also hear requests sent to other windows.
-    target: { kind: 'WebviewWindow', label },
+  // Every window hears each request; only the one it names runs it.
+  const stop = listen<UpdateRestartEvent>(UPDATE_RESTART, ({ payload }) => {
+    if (payload.label === label) onRestart();
   });
   stop.catch((err) => console.error('Could not listen for restart requests:', err));
+  return () => void stop.then((unlisten) => unlisten()).catch(() => {});
+}
+
+/**
+ * Calls `onRunning` with true while any window runs a quit or update round, and false once
+ * none does. Settings uses it to turn Restart now off. Returns a stop function.
+ */
+export function followQuitRounds(onRunning: (running: boolean) => void): () => void {
+  const running = new Set<string>();
+  const stop = listen<QuitRoundEvent>(QUIT_ROUND, ({ payload }) => {
+    if (payload.running) running.add(payload.label);
+    else running.delete(payload.label);
+    onRunning(running.size > 0);
+  });
+  stop.catch((err) => console.error('Could not follow quit rounds:', err));
   return () => void stop.then((unlisten) => unlisten()).catch(() => {});
 }
 

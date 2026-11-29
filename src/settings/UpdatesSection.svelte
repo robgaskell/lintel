@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     checkForUpdates,
+    followQuitRounds,
     followUpdatesInSettings,
     restartFromSettings,
     type UpdateState,
@@ -17,12 +18,20 @@
     update?.status === 'checking' || update?.status === 'downloading' || update?.status === 'installing',
   );
 
-  onMount(() =>
-    followUpdatesInSettings((state) => {
+  // While a window runs its quit prompts, a second Restart now could install twice.
+  let roundRunning = $state(false);
+
+  onMount(() => {
+    const stopUpdates = followUpdatesInSettings((state) => {
       update = state;
       note = '';
-    }),
-  );
+    });
+    const stopRounds = followQuitRounds((running) => (roundRunning = running));
+    return () => {
+      stopUpdates();
+      stopRounds();
+    };
+  });
 
   async function checkNow() {
     askError = '';
@@ -96,7 +105,13 @@
       Check now
     </button>
     {#if update?.status === 'ready'}
-      <button type="button" class="restart" aria-describedby="update-result" onclick={restartNow}>Restart now</button>
+      <button
+        type="button"
+        class="restart"
+        disabled={roundRunning}
+        aria-describedby="update-result"
+        onclick={restartNow}>Restart now</button
+      >
     {/if}
   </div>
   <p id="update-result" class="hint result" class:failed={update?.status === 'error' || askError !== ''} role="status">{askError || note || (update ? lastResult(update) : '')}</p>
@@ -125,6 +140,10 @@
     color: var(--bg);
     font: inherit;
     font-weight: 600;
+  }
+
+  .restart:disabled {
+    opacity: 0.6;
   }
 
   .result {
