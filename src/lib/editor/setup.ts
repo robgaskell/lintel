@@ -141,7 +141,7 @@ function routed(command: StateCommand): (view: EditorView) => boolean {
   return (view) => runHistoryCommand(view, command);
 }
 
-// history() handled these in each view; without it the browser would undo the view alone.
+// The browser's own undo and redo run the document's history; left alone, Chromium made them plain edits.
 const nativeHistory = EditorView.domEventHandlers({
   beforeinput: (event, view) => {
     const command = event.inputType === 'historyUndo' ? undo : event.inputType === 'historyRedo' ? redo : null;
