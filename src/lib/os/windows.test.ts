@@ -23,8 +23,10 @@ import {
   readTextFile,
   releasePath,
   transferPath,
+  windowAt,
   writeTextFile,
 } from '../ipc';
+import { isMac } from './platform';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { largeFileNotices, openPaths, setWorkspace } from './open';
@@ -35,8 +37,10 @@ import {
   DOC_ADOPTED,
   docWindowLabels,
   listenForAdoption,
+  listenForDragOut,
   listenForReveal,
   openDocInNewWindow,
+  openDocInWindow,
   REVEAL_ANSWER,
   REVEAL_DOC,
   setRestoring,
@@ -54,6 +58,9 @@ const fake = vi.hoisted(() => ({
   announce: true,
   acknowledge: true,
   frame: true,
+  cursor: vi.fn(),
+  monitors: vi.fn(),
+  focused: [] as string[],
   win: {
     label: 'main',
     isMinimized: vi.fn(async () => true),
@@ -88,7 +95,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   emitTo: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
-  WebviewWindow: vi.fn(function (this: Record<string, unknown>, label: string, options: Record<string, unknown>) {
+  WebviewWindow: Object.assign(vi.fn(function (this: Record<string, unknown>, label: string, options: Record<string, unknown>) {
     const destroy = vi.fn(async () => {});
     fake.created.push({ label, options, destroy });
     this.label = label;
@@ -101,6 +108,8 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
         if (fake.announce) setTimeout(() => deliver(WINDOW_READY, { label }), 0);
       }, 0);
     };
+  }), {
+    getByLabel: async (label: string) => ({ label, setFocus: async () => void fake.focused.push(label) }),
   }),
   getCurrentWebviewWindow: () => ({ setBackgroundColor: async () => {} }),
   getAllWebviewWindows: async () => [{ label: 'main' }, { label: 'settings' }, { label: 'w-1' }],
@@ -108,6 +117,12 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => fake.win,
   currentMonitor: () => fake.win.currentMonitor(),
+  cursorPosition: () => fake.cursor(),
+  availableMonitors: () => fake.monitors(),
+}));
+vi.mock('./platform', async (original) => ({
+  ...(await original<typeof import('./platform')>()),
+  isMac: vi.fn(() => true),
 }));
 vi.mock('../ipc', () => ({
   watchPath: vi.fn(async () => {}),
@@ -122,6 +137,7 @@ vi.mock('../ipc', () => ({
   completeHandoff: vi.fn(async () => true),
   cancelHandoff: vi.fn(async () => true),
   setWindowAppearance: vi.fn(async () => {}),
+  windowAt: vi.fn(async () => null),
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
 vi.mock('./recent', () => ({ recordRecent: vi.fn() }));
@@ -150,6 +166,25 @@ function placeThisWindow(x = 100, y = 50) {
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function monitor(x: number, y: number, width: number, height: number, scaleFactor: number, menuBar = 0) {
+  return {
+    name: null,
+    scaleFactor,
+    position: new PhysicalPosition(x, y),
+    size: new PhysicalSize(width, height),
+    workArea: { position: new PhysicalPosition(x, y + menuBar), size: new PhysicalSize(width, height - menuBar) },
+  };
+}
+
+// macOS: a 1440x900 pt Retina screen, menu bar 25 pt, and a 1x 1920x1080 screen to its right.
+// tao gives each in its own pixels: points times that screen's scale.
+const MAC_SCREENS = [monitor(0, 0, 2880, 1800, 2, 50), monitor(1440, 0, 1920, 1080, 1, 25)];
+// Windows: the same screens laid out in physical pixels, with a 40 px task bar on each.
+const PC_SCREENS = [
+  { ...monitor(0, 0, 2880, 1800, 2), workArea: { position: new PhysicalPosition(0, 0), size: new PhysicalSize(2880, 1720) } },
+  { ...monitor(2880, 0, 1920, 1080, 1), workArea: { position: new PhysicalPosition(2880, 0), size: new PhysicalSize(1920, 1040) } },
+];
 
 beforeEach(() => {
   docs.clear();
@@ -186,6 +221,13 @@ beforeEach(() => {
   workspace.closeDoc.mockClear();
   for (const fn of Object.values(fake.win)) if (typeof fn === 'function') fn.mockClear();
   placeThisWindow();
+  fake.cursor.mockReset();
+  fake.monitors.mockReset();
+  fake.monitors.mockResolvedValue(MAC_SCREENS);
+  fake.focused.length = 0;
+  vi.mocked(isMac).mockReturnValue(true);
+  vi.mocked(windowAt).mockReset();
+  vi.mocked(windowAt).mockResolvedValue(null);
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   setWorkspace(workspace as unknown as Workspace);
 });
@@ -570,6 +612,239 @@ describe('openDocInNewWindow', () => {
   });
 });
 
+describe('openDocInWindow (M5.2)', () => {
+  it('hands the doc to an open window without waiting for it to start, and focuses that window', async () => {
+    const doc = fileDoc();
+    doc.text = 'dirty';
+
+    await openDocInWindow(doc.id, { label: 'w-1' });
+
+    expect(fake.created).toHaveLength(0);
+    expect(transferPath).toHaveBeenCalledWith('/notes/a.md', 'w-1');
+    expect(adoptEvent()).toMatchObject({ handoff: 7, doc: { id: doc.id, text: 'dirty' } });
+    expect(vi.mocked(emitTo).mock.calls[0][0]).toBe('w-1');
+    expect(docs.has(doc.id)).toBe(false);
+    expect(workspace.closeDoc).toHaveBeenCalledWith(doc.id);
+    expect(fake.focused).toEqual(['w-1']);
+  });
+
+  it('brings the doc back, claim and all, when the hand-over to an open window fails (Ruling 213)', async () => {
+    const doc = fileDoc();
+    doc.text = 'dirty';
+    vi.mocked(emitTo).mockRejectedValueOnce(new Error('gone'));
+
+    await expect(openDocInWindow(doc.id, { label: 'w-1' })).rejects.toThrow('gone');
+
+    const back = docs.get(doc.id);
+    expect(back).toMatchObject({ text: 'dirty', path: '/notes/a.md' });
+    expect(workspace.openDoc).toHaveBeenCalledWith(back);
+    expect(cancelHandoff).toHaveBeenCalledWith(7);
+    expect(claimPath).toHaveBeenLastCalledWith('/notes/a.md');
+    expect(fake.focused).toEqual([]);
+  });
+
+  it('brings the doc back when the open window never confirms, and closes no window', async () => {
+    vi.useFakeTimers();
+    try {
+      fake.acknowledge = false;
+      const doc = fileDoc();
+      const moving = openDocInWindow(doc.id, { label: 'w-1' });
+      const failed = expect(moving).rejects.toThrow('The other window did not take the document.');
+
+      await vi.advanceTimersByTimeAsync(10_100);
+      await failed;
+
+      expect(docs.has(doc.id)).toBe(true);
+      expect(cancelHandoff).toHaveBeenCalledWith(7);
+      expect(fake.created).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([[{ label: 'w-1' }], [{ at: { x: 200, y: 100 } }]])(
+    'does not move a doc over 10,000,000 bytes to %o (Ruling 187)',
+    async (target) => {
+      const doc = fileDoc();
+      doc.text = 'x'.repeat(10_000_001);
+
+      await openDocInWindow(doc.id, target);
+
+      expect(fake.created).toHaveLength(0);
+      expect(transferPath).not.toHaveBeenCalled();
+      expect(docs.has(doc.id)).toBe(true);
+    },
+  );
+
+  it("opens a new window at this window's size with its top-left at the drop point", async () => {
+    const doc = fileDoc();
+
+    await openDocInWindow(doc.id, { at: { x: 200, y: 100 } });
+
+    expect(fake.created[0].options).toMatchObject({ x: 200, y: 100, width: 1000, height: 700 });
+    expect(transferPath).toHaveBeenCalledWith('/notes/a.md', fake.created[0].label);
+    expect(docs.has(doc.id)).toBe(false);
+  });
+
+  it('moves the new window in so its frame fits the work area of the screen under the point', async () => {
+    // The frame is 1000x728 pt; the work area ends at 1440, 900.
+    await openDocInWindow(fileDoc().id, { at: { x: 900, y: 600 } });
+
+    expect(fake.created[0].options).toMatchObject({ x: 440, y: 172 });
+  });
+
+  it('reads each macOS screen in its own points, so a drop on the 1x screen lands there', async () => {
+    await openDocInWindow(fileDoc().id, { at: { x: 2000, y: 500 } });
+
+    expect(fake.created[0].options).toMatchObject({ x: 2000, y: 352 });
+  });
+
+  it.each([
+    [{ x: 400, y: 300 }, { x: 200, y: 132 }],
+    [{ x: 3000, y: 1000 }, { x: 3000, y: 312 }],
+  ])('off macOS, places a physical drop point %o at %o, in logical pixels of the screen under it', async (at, placed) => {
+    vi.mocked(isMac).mockReturnValue(false);
+    fake.monitors.mockResolvedValue(PC_SCREENS);
+
+    await openDocInWindow(fileDoc().id, { at });
+
+    expect(fake.created[0].options).toMatchObject(placed);
+  });
+
+  it('places the window at the point as it is when no screen holds it', async () => {
+    fake.monitors.mockRejectedValueOnce(new Error('no screens'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await openDocInWindow(fileDoc().id, { at: { x: 200, y: 100 } });
+
+    expect(fake.created[0].options).toMatchObject({ x: 200, y: 100 });
+    logged.mockRestore();
+  });
+});
+
+describe('listenForDragOut (M5.2)', () => {
+  let dragOut: (panelId: string, screen: { x: number; y: number }) => void;
+  const stop = vi.fn();
+  const ws = {
+    onDragOutside: vi.fn((cb: typeof dragOut) => {
+      dragOut = cb;
+      return stop;
+    }),
+  };
+
+  beforeEach(() => {
+    vi.mocked(message).mockResolvedValue(undefined as never);
+    expect(listenForDragOut(ws)).toBe(stop);
+  });
+
+  it('moves a tab dropped on another Lintel window into it, asking Rust with the screen point in points (macOS)', async () => {
+    const doc = fileDoc();
+    vi.mocked(windowAt).mockResolvedValue('w-1');
+
+    dragOut(doc.id, { x: 1500, y: 300 });
+
+    await vi.waitFor(() => expect(docs.has(doc.id)).toBe(false));
+    expect(windowAt).toHaveBeenCalledWith(1500, 300);
+    expect(transferPath).toHaveBeenCalledWith('/notes/a.md', 'w-1');
+    expect(fake.created).toHaveLength(0);
+  });
+
+  it('opens a tab dropped outside every window in a new window at the drop point', async () => {
+    const doc = fileDoc();
+
+    dragOut(doc.id, { x: 200, y: 100 });
+
+    await vi.waitFor(() => expect(docs.has(doc.id)).toBe(false));
+    expect(fake.created[0].options).toMatchObject({ x: 200, y: 100 });
+  });
+
+  it("does nothing for a drop on this window's own frame", async () => {
+    const doc = fileDoc();
+    vi.mocked(windowAt).mockResolvedValue('main');
+
+    dragOut(doc.id, { x: 300, y: 60 });
+    await vi.waitFor(() => expect(windowAt).toHaveBeenCalled());
+    await handoffsSettled();
+
+    expect(docs.has(doc.id)).toBe(true);
+    expect(transferPath).not.toHaveBeenCalled();
+    expect(fake.created).toHaveLength(0);
+  });
+
+  it("moves a later view's doc, found from its panel id", async () => {
+    const doc = fileDoc();
+    vi.mocked(windowAt).mockResolvedValue('w-1');
+
+    dragOut(viewPanelId(doc.id, 2), { x: 1500, y: 300 });
+
+    await vi.waitFor(() => expect(workspace.closeDoc).toHaveBeenCalledWith(doc.id));
+  });
+
+  it('off macOS, finds the window and the place from the OS cursor, in physical pixels', async () => {
+    vi.mocked(isMac).mockReturnValue(false);
+    fake.monitors.mockResolvedValue(PC_SCREENS);
+    fake.cursor.mockResolvedValue(new PhysicalPosition(3000, 1000));
+    const doc = fileDoc();
+
+    dragOut(doc.id, { x: 1500, y: 500 });
+
+    await vi.waitFor(() => expect(docs.has(doc.id)).toBe(false));
+    expect(windowAt).toHaveBeenCalledWith(3000, 1000);
+    expect(fake.created[0].options).toMatchObject({ x: 3000, y: 312 });
+  });
+
+  it('opens the doc as Open in New Window does when the OS gives no cursor position (Wayland, Ruling 42)', async () => {
+    vi.mocked(isMac).mockReturnValue(false);
+    fake.cursor.mockResolvedValue(new PhysicalPosition(0, 0));
+    const doc = fileDoc();
+
+    dragOut(doc.id, { x: 0, y: 0 });
+
+    await vi.waitFor(() => expect(docs.has(doc.id)).toBe(false));
+    expect(windowAt).not.toHaveBeenCalled();
+    expect(fake.created[0].options).toMatchObject({ x: 128, y: 78 });
+  });
+
+  it('says why and keeps the doc when the hand-over fails', async () => {
+    const doc = fileDoc();
+    vi.mocked(windowAt).mockResolvedValue('w-1');
+    vi.mocked(emitTo).mockRejectedValueOnce(new Error('gone'));
+
+    dragOut(doc.id, { x: 1500, y: 300 });
+
+    await vi.waitFor(() => expect(message).toHaveBeenCalledWith('Error: gone', { title: 'Lintel', kind: 'error' }));
+    expect(docs.has(doc.id)).toBe(true);
+  });
+
+  it('leaves a doc over 10,000,000 bytes where it is (Ruling 187)', async () => {
+    const doc = fileDoc();
+    doc.text = 'x'.repeat(10_000_001);
+
+    dragOut(doc.id, { x: 200, y: 100 });
+    await handoffsSettled();
+
+    expect(windowAt).not.toHaveBeenCalled();
+    expect(fake.created).toHaveLength(0);
+    expect(docs.has(doc.id)).toBe(true);
+  });
+
+  it('counts as a hand-over from the drop, so a close meanwhile waits (Ruling 216)', async () => {
+    const doc = fileDoc();
+    let answer: (label: string | null) => void = () => {};
+    vi.mocked(windowAt).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+
+    dragOut(doc.id, { x: 1500, y: 300 });
+    let settled = false;
+    const waiting = handoffsSettled().then(() => (settled = true));
+    await tick();
+    expect(settled).toBe(false);
+
+    answer('w-1');
+    await waiting;
+    expect(docs.has(doc.id)).toBe(false);
+  });
+});
+
 // Before any adoption: a new window that has taken nothing in yet behaves differently.
 describe('listenForReveal', () => {
   async function listening() {
@@ -693,6 +968,43 @@ describe('a doc with two views moving to a new window (M4.3)', () => {
     deliver(ADOPT_DOC, adoptEvent(), 'main');
 
     await vi.waitFor(() => expect(there.panelIdsInOrder()).toEqual([a.id]));
+    there.dispose();
+    thereHost.remove();
+  });
+  it('takes both views out when a later view is dragged onto another window, which shows the doc in its active group', async () => {
+    const a = fileDoc();
+    ws.openDoc(a);
+    const second = ws.split(a.id, 'right')!;
+    let dragOut: (panelId: string, screen: { x: number; y: number }) => void = () => {};
+    vi.spyOn(ws, 'onDragOutside').mockImplementation((cb) => {
+      dragOut = cb;
+      return () => {};
+    });
+    listenForDragOut(ws);
+    vi.mocked(windowAt).mockResolvedValue('w-1');
+
+    dragOut(second, { x: 1500, y: 300 });
+
+    await vi.waitFor(() => expect(docs.has(a.id)).toBe(false));
+    expect(ws.panelIdsInOrder()).toEqual([]);
+    expect(vi.mocked(emitTo).mock.calls[0][0]).toBe('w-1');
+
+    // The other window has two groups, the right one active, and takes the doc in.
+    const thereHost = document.createElement('div');
+    document.body.append(thereHost);
+    const there = new Workspace(thereHost);
+    setWorkspace(there);
+    const c = createDoc({ path: '/notes/c.md', raw: '# c\n', hash: 'h0', mode: 'split' });
+    there.openDoc(c);
+    const right = there.split(c.id, 'right')!;
+    there.activate(right);
+    fake.win.label = 'w-1';
+    listenForAdoption();
+    deliver(ADOPT_DOC, adoptEvent(), 'w-1');
+
+    await vi.waitFor(() => expect(there.panelIdsInOrder()).toEqual([c.id, right, a.id]));
+    expect(there.groupCount()).toBe(2);
+    expect(there.activePanelId()).toBe(a.id);
     there.dispose();
     thereHost.remove();
   });

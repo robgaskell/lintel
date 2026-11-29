@@ -27,6 +27,7 @@
     "allow-complete-handoff",
     "allow-cancel-handoff",
     "allow-handoff-status",
+    "allow-window-at",
     "allow-set-window-appearance",
     "allow-frontend-ready",
     "allow-watch-path",

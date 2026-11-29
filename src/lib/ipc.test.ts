@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { readFileSync } from 'node:fs';
-import { claimPath, FILE_CHANGED, FILE_REMOVED, WATCH_FAILED, writeTextFile } from './ipc';
+import { claimPath, FILE_CHANGED, FILE_REMOVED, WATCH_FAILED, windowAt, writeTextFile } from './ipc';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 
@@ -16,6 +16,13 @@ describe('claimPath', () => {
   it('asks Rust not to reveal it when told so (Ruling 322)', async () => {
     await claimPath('/notes/a.md', { reveal: false });
     expect(invoke).toHaveBeenCalledWith('claim_path', { path: '/notes/a.md', reveal: false });
+  });
+});
+
+describe('windowAt', () => {
+  it('asks Rust for the window under the point', async () => {
+    await windowAt(1500.5, 300);
+    expect(invoke).toHaveBeenCalledWith('window_at', { x: 1500.5, y: 300 });
   });
 });
 

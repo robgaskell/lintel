@@ -1,6 +1,7 @@
 import { emit, emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getAllWebviewWindows, WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
+import { availableMonitors, currentMonitor, cursorPosition, getCurrentWindow } from '@tauri-apps/api/window';
+import { message } from '@tauri-apps/plugin-dialog';
 import { get } from 'svelte/store';
 import { cursorOf, setStartCursor, type Cursor } from '../docs/cursor.svelte';
 import {
@@ -13,13 +14,14 @@ import {
   trackHandoff,
   type DocState,
 } from '../docs/store.svelte';
-import { cancelHandoff, claimPath, completeHandoff, releasePath, transferPath } from '../ipc';
-import { lastFocusedPanel } from '../editor/views';
-import type { Workspace } from '../layout/workspace';
+import { cancelHandoff, claimPath, completeHandoff, releasePath, transferPath, windowAt } from '../ipc';
+import { docIdOfPanel, lastFocusedPanel } from '../editor/views';
+import type { ScreenPoint, Workspace } from '../layout/workspace';
 import { SETTINGS_LABEL } from '../../settings/settingsWindow';
 import { settings } from '../settings/settings.svelte';
 import { resolvedTheme } from '../theme/theme';
 import { largeFileNotices, requireWorkspace, revealAnswered } from './open';
+import { isMac } from './platform';
 
 /** Sent by a document window once its Workspace is mounted and it listens for adoption. */
 export const WINDOW_READY = 'lintel://window-ready';
@@ -39,6 +41,20 @@ export const MOVE_LIMIT_BYTES = 10_000_000;
 const STEP_TIMEOUT_MS = 10_000;
 const DEFAULT_SIZE = { width: 1200, height: 800 };
 const CASCADE_PX = 28;
+
+/** A screen point in the units `windowAt` takes: points on macOS, physical pixels elsewhere (Ruling 42). */
+export interface DropPoint {
+  x: number;
+  y: number;
+}
+
+/** An open document window, or a new one with its top-left at a drop point. */
+export type MoveTarget = { label: string } | { at: DropPoint };
+
+interface Size {
+  width: number;
+  height: number;
+}
 
 export interface WindowReadyEvent {
   label: string;
@@ -85,8 +101,8 @@ const movingPaths = new Set<string>();
  * Opens a document window, hidden and already in the app's theme until its page shows it
  * (Ruling 184), at this window's size and cascaded from it (Ruling 201).
  */
-export async function createAppWindow(label: string): Promise<WebviewWindow> {
-  const geometry = (await cascadeFromThisWindow()) ?? DEFAULT_SIZE;
+export async function createAppWindow(label: string, at?: DropPoint): Promise<WebviewWindow> {
+  const geometry = (await (at === undefined ? cascadeFromThisWindow() : placeAt(at))) ?? DEFAULT_SIZE;
   const win = new WebviewWindow(label, {
     url: '/',
     title: 'Lintel',
@@ -117,21 +133,67 @@ export function tooLargeToMove(doc: DocState): boolean {
  * (Rulings 197, 213).
  */
 export function openDocInNewWindow(docId: string): Promise<void> {
+  return startMove(docId, () => moveToNewWindow(docId));
+}
+
+/**
+ * As openDocInNewWindow, to the open window `label` or to a new window at the point `at`.
+ * A failure never closes a window that was open before.
+ */
+export function openDocInWindow(docId: string, target: MoveTarget): Promise<void> {
+  return startMove(docId, () =>
+    'label' in target ? moveToWindow(docId, target.label) : moveToNewWindow(docId, target.at),
+  );
+}
+
+/**
+ * Moves each tab dragged out of this window into the Lintel window under the release, or into
+ * a new window there. A release over this window's own frame does nothing.
+ */
+export function listenForDragOut(ws: Pick<Workspace, 'onDragOutside'>): () => void {
+  return ws.onDragOutside((panelId, screen) => {
+    const moving = dropOutside(docIdOfPanel(panelId), screen);
+    // Counted from the drop, as the window lookup comes before the move starts (Ruling 216).
+    trackHandoff(moving);
+    moving.catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
+  });
+}
+
+function startMove(docId: string, move: () => Promise<void>): Promise<void> {
   const doc = docs.get(docId);
   if (!doc || tooLargeToMove(doc)) return Promise.resolve();
   // Counted from the start: a close or quit meanwhile waits rather than asking about a doc
   // that is about to leave (Ruling 216).
-  const moving = moveToNewWindow(docId);
+  const moving = move();
   trackHandoff(moving);
   return moving;
 }
 
-async function moveToNewWindow(docId: string): Promise<void> {
+async function dropOutside(docId: string, screen: ScreenPoint): Promise<void> {
+  const doc = docs.get(docId);
+  if (!doc || tooLargeToMove(doc)) return;
+  const at = await dropPoint(screen);
+  // Wayland gives no cursor position, so the doc opens as Open in New Window would (Ruling 42).
+  if (at === null) return openDocInNewWindow(docId);
+  const label = await windowAt(at.x, at.y);
+  if (label === getCurrentWindow().label) return;
+  return openDocInWindow(docId, label === null ? { at } : { label });
+}
+
+// macOS: the pointer's own screen point, already in points. tao's cursor there is scaled by the
+// primary screen's factor, which is wrong on a screen with another. Elsewhere the OS cursor.
+async function dropPoint(screen: ScreenPoint): Promise<DropPoint | null> {
+  if (isMac()) return screen;
+  const { x, y } = await cursorPosition();
+  return x === 0 && y === 0 ? null : { x, y };
+}
+
+async function moveToNewWindow(docId: string, at?: DropPoint): Promise<void> {
   const label = `w-${crypto.randomUUID()}`;
   const ready = await waitFor<WindowReadyEvent>(WINDOW_READY, (e) => e.label === label);
   let win: WebviewWindow | null = null;
   try {
-    win = await createAppWindow(label);
+    win = await createAppWindow(label, at);
     await ready.promise;
     // A save finishing after the hand-over would update a doc that is no longer here.
     await saveSettled(docId);
@@ -147,6 +209,20 @@ async function moveToNewWindow(docId: string): Promise<void> {
     return;
   }
   await handOver(win, label, handover);
+}
+
+// The window is already open and listening for docs, so there is no ready signal to wait for.
+async function moveToWindow(docId: string, label: string): Promise<void> {
+  // A save finishing after the hand-over would update a doc that is no longer here.
+  await saveSettled(docId);
+  const handover = takeOut(docId);
+  if (!handover) return;
+  await handOver(null, label, handover);
+  try {
+    await (await WebviewWindow.getByLabel(label))?.setFocus();
+  } catch (err) {
+    console.error('Could not bring the window forward:', err);
+  }
 }
 
 /**
@@ -216,7 +292,9 @@ function takeOut(docId: string): MovingDoc | null {
   return event;
 }
 
-async function handOver(win: WebviewWindow, label: string, moving: MovingDoc): Promise<void> {
+// `win` is the new window to close on failure; null for a window that was open before, which
+// has docs of its own.
+async function handOver(win: WebviewWindow | null, label: string, moving: MovingDoc): Promise<void> {
   const path = moving.doc.path;
   if (path !== null) movingPaths.add(path);
   let handoff: number | null = null;
@@ -225,6 +303,7 @@ async function handOver(win: WebviewWindow, label: string, moving: MovingDoc): P
     taken = await waitFor<DocAdoptedEvent>(
       DOC_ADOPTED,
       (e) => e.label === label && e.docId === moving.doc.id,
+      win === null ? 'The other window did not take the document.' : undefined,
     );
     handoff = await transferPath(path, label);
     await emitTo(label, ADOPT_DOC, { ...moving, handoff } satisfies AdoptDocEvent);
@@ -233,7 +312,7 @@ async function handOver(win: WebviewWindow, label: string, moving: MovingDoc): P
     taken?.stop();
     // The new window may have taken the doc just now; then it stays there.
     if (handoff !== null && !(await keepHere(handoff))) return;
-    await win.destroy().catch(() => {});
+    await win?.destroy().catch(() => {});
     await bringBack(moving);
     throw err;
   } finally {
@@ -359,6 +438,55 @@ async function cascadeFromThisWindow(): Promise<{
   }
 }
 
+/**
+ * This window's size with the frame's top-left at `at`, moved in to fit the work area of the
+ * screen under it (Ruling 42). Logical pixels.
+ */
+async function placeAt(at: DropPoint): Promise<{ x: number; y: number; width: number; height: number }> {
+  let inner: Size = DEFAULT_SIZE;
+  let outer: Size = DEFAULT_SIZE;
+  try {
+    const win = getCurrentWindow();
+    const scale = await win.scaleFactor();
+    inner = (await win.innerSize()).toLogical(scale);
+    outer = (await win.outerSize()).toLogical(scale);
+  } catch (err) {
+    console.error('Could not read the window frame:', err);
+  }
+  return { ...(await positionAt(at, outer)), width: inner.width, height: inner.height };
+}
+
+async function positionAt(at: DropPoint, outer: Size): Promise<{ x: number; y: number }> {
+  const mac = isMac();
+  let monitors: Awaited<ReturnType<typeof availableMonitors>> = [];
+  try {
+    monitors = await availableMonitors();
+  } catch (err) {
+    console.error('Could not read the screens:', err);
+  }
+  for (const monitor of monitors) {
+    // tao gives each macOS screen in its own pixels, points times its scale. Elsewhere one
+    // logical pixel is `scaleFactor` physical ones on the screen that holds it.
+    const unit = mac ? 1 : monitor.scaleFactor;
+    const toDrop = mac ? 1 / monitor.scaleFactor : 1;
+    const { position, size } = monitor;
+    const left = position.x * toDrop;
+    const top = position.y * toDrop;
+    if (at.x < left || at.y < top || at.x >= left + size.width * toDrop || at.y >= top + size.height * toDrop) {
+      continue;
+    }
+    const area = monitor.workArea;
+    const areaLeft = area.position.x * toDrop;
+    const areaTop = area.position.y * toDrop;
+    const x = Math.max(areaLeft, Math.min(at.x, areaLeft + area.size.width * toDrop - outer.width * unit));
+    const y = Math.max(areaTop, Math.min(at.y, areaTop + area.size.height * toDrop - outer.height * unit));
+    return { x: x / unit, y: y / unit };
+  }
+  // No screen Lintel can read holds the point: the point as it is.
+  const scale = mac ? 1 : await getCurrentWindow().scaleFactor().catch(() => 1);
+  return { x: at.x / scale, y: at.y / scale };
+}
+
 // A plain listen would also hear events sent to other windows; null hears every event.
 function listenHere<T>(
   label: string | null,
@@ -386,6 +514,7 @@ function listenHere<T>(
 async function waitFor<T>(
   event: string,
   matches: (payload: T) => boolean,
+  timeoutMessage = 'The new window did not start.',
 ): Promise<{ promise: Promise<void>; stop: () => void }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done: () => void = () => {};
@@ -401,7 +530,7 @@ async function waitFor<T>(
     clearTimeout(timer);
     unlisten();
   };
-  timer = setTimeout(() => fail(new Error('The new window did not start.')), STEP_TIMEOUT_MS);
+  timer = setTimeout(() => fail(new Error(timeoutMessage)), STEP_TIMEOUT_MS);
   void promise.then(stop, stop);
   return { promise, stop };
 }

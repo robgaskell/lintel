@@ -15,6 +15,7 @@ fn main() {
         "complete_handoff",
         "cancel_handoff",
         "handoff_status",
+        "window_at",
         "set_window_appearance",
         "frontend_ready",
         "watch_path",

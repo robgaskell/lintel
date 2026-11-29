@@ -69,6 +69,7 @@ pub fn run() {
             windows::complete_handoff,
             windows::cancel_handoff,
             windows::handoff_status,
+            windows::window_at,
             appearance::set_window_appearance,
             open_queue::frontend_ready,
             watch::watch_path,

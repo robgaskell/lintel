@@ -150,6 +150,14 @@ export function cancelHandoff(id: number): Promise<boolean> {
   return invoke<boolean>('cancel_handoff', { id });
 }
 
+/**
+ * The label of the document window under a screen point, or null over another app's window,
+ * the desktop or Settings. The point is in points on macOS, physical pixels elsewhere.
+ */
+export function windowAt(x: number, y: number): Promise<string | null> {
+  return invoke<string | null>('window_at', { x, y });
+}
+
 /** Where hand-overs stand app-wide; `since` is the `completed` count from an earlier call. */
 export interface HandoffStatus {
   pending: number;
