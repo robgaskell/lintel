@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Compartment, EditorState, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { cursors, trackCursor } from './cursor.svelte';
+import { cursorOf, cursors, trackCursor } from './cursor.svelte';
 
 const theme = new Compartment();
 let view: EditorView;
@@ -37,5 +37,24 @@ describe('trackCursor', () => {
 
     expect(cursors.get('d2')).toEqual({ line: 1, col: 1 });
     stop();
+  });
+});
+
+describe('cursorOf (M4.1)', () => {
+  it('keeps the cursor of each panel apart, and forgets only the one stopped', () => {
+    const first = editor('ab\ncd');
+    const second = new EditorView({ parent: document.body, state: EditorState.create({ doc: 'ab\ncd' }) });
+    const stopFirst = trackCursor('d', first);
+    const stopSecond = trackCursor('d~2', second);
+
+    second.dispatch({ selection: { anchor: 4 } });
+    expect(cursorOf('d')).toEqual({ line: 1, col: 1 });
+    expect(cursorOf('d~2')).toEqual({ line: 2, col: 2 });
+
+    stopSecond();
+    expect(cursorOf('d~2')).toBeUndefined();
+    expect(cursorOf('d')).toEqual({ line: 1, col: 1 });
+    stopFirst();
+    second.destroy();
   });
 });

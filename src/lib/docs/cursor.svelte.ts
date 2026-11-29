@@ -8,15 +8,19 @@ export interface Cursor {
   col: number;
 }
 
-/** The cursor of each open doc's editor, by doc id, for the status bar. */
+/** The cursor of each view's editor, by panel id, for the status bar. */
 export const cursors: ReadonlyMap<string, Cursor> = new SvelteMap<string, Cursor>();
 
+export function cursorOf(panelId: string): Cursor | undefined {
+  return cursors.get(panelId);
+}
+
 /**
- * Keeps `cursors` up to date for `docId` from `view` (Ruling 109). Returns the undo.
+ * Keeps `cursors` up to date for `panelId` from `view` (Ruling 109). Returns the undo.
  * Trap: `view.setState` or a full `StateEffect.reconfigure` drops the appended listener,
  * and the status bar then freezes. Whatever replaces the state must call this again.
  */
-export function trackCursor(docId: string, view: EditorView): () => void {
+export function trackCursor(panelId: string, view: EditorView): () => void {
   const map = cursors as SvelteMap<string, Cursor>;
   let stopped = false;
   let last: Cursor | null = null;
@@ -25,7 +29,7 @@ export function trackCursor(docId: string, view: EditorView): () => void {
     const head = state.selection.main.head;
     const line = state.doc.lineAt(head);
     last = { line: line.number, col: head - line.from + 1 };
-    map.set(docId, last);
+    map.set(panelId, last);
   };
 
   record(view.state);
@@ -38,12 +42,13 @@ export function trackCursor(docId: string, view: EditorView): () => void {
   });
   return () => {
     stopped = true;
-    // A remounted pane may already track the same doc.
-    if (cursors.get(docId) === last) map.delete(docId);
+    // A remounted pane may already track the same panel.
+    if (cursors.get(panelId) === last) map.delete(panelId);
   };
 }
 
 // Where to put the cursor when a doc's editor first mounts, for docs moved from another window.
+// By doc id: a doc arrives with one view.
 const startCursors = new Map<string, Cursor>();
 
 /** Puts the cursor of the next editor for `docId` at `cursor` (Rulings 186, 201). */
@@ -60,26 +65,26 @@ export function takeStartCursor(docId: string): Cursor | undefined {
 
 const topLines = new Map<string, number>();
 
-/** The first visible source line of each doc's pane, 1-based, for the session (Ruling 208). */
-export function setTopLine(docId: string, line: number): void {
-  topLines.set(docId, Math.max(1, Math.floor(line)));
+/** The first visible source line of each view's pane, by panel id, 1-based, for the session (Ruling 208). */
+export function setTopLine(panelId: string, line: number): void {
+  topLines.set(panelId, Math.max(1, Math.floor(line)));
 }
 
-export function topLineOf(docId: string): number {
-  return topLines.get(docId) ?? 1;
+export function topLineOf(panelId: string): number {
+  return topLines.get(panelId) ?? 1;
 }
 
-// Lines restored from the session, scrolled to the top when each doc's pane first mounts.
+// Lines restored from the session, scrolled to the top when each view's pane first mounts.
 const startTopLines = new Map<string, number>();
 
-export function setStartTopLine(docId: string, line: number): void {
-  startTopLines.set(docId, line);
-  setTopLine(docId, line);
+export function setStartTopLine(panelId: string, line: number): void {
+  startTopLines.set(panelId, line);
+  setTopLine(panelId, line);
 }
 
-/** The line set for `docId`, once. */
-export function takeStartTopLine(docId: string): number | undefined {
-  const line = startTopLines.get(docId);
-  startTopLines.delete(docId);
+/** The line set for `panelId`, once. */
+export function takeStartTopLine(panelId: string): number | undefined {
+  const line = startTopLines.get(panelId);
+  startTopLines.delete(panelId);
   return line;
 }

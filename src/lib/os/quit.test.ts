@@ -94,7 +94,7 @@ vi.mock('./session', () => ({
 }));
 vi.mock('./windows', () => ({ docWindowLabels: vi.fn(async () => ['main']) }));
 vi.mock('./open', () => ({
-  requireWorkspace: () => ({ docIdsInOrder: () => [], activate: () => {} }),
+  requireWorkspace: () => ({ docIdsInOrder: () => [], activateDoc: () => {} }),
 }));
 
 const messageDialog = vi.mocked(message);
@@ -574,12 +574,12 @@ describe('quitApp', () => {
   it('asks in tab order and shows each doc before asking', async () => {
     const a = dirtyDoc('/a.md');
     const b = dirtyDoc('/b.md');
-    const activate = vi.fn();
+    const activateDoc = vi.fn();
     messageDialog.mockResolvedValue("Don't Save");
 
-    await quitApp({ docIdsInOrder: () => [b.id, a.id], activate });
+    await quitApp({ docIdsInOrder: () => [b.id, a.id], activateDoc });
 
-    expect(activate.mock.calls).toEqual([[b.id], [a.id]]);
+    expect(activateDoc.mock.calls).toEqual([[b.id], [a.id]]);
     expect(String(messageDialog.mock.calls[0][0])).toContain('b.md');
   });
 

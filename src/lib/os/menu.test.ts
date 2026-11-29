@@ -365,8 +365,8 @@ describe('menuEntries', () => {
       parent: document.body,
       state: EditorState.create({ doc: 'a', extensions: [history()] }),
     });
-    const forget = registerView(doc.id, view);
-    setActiveDocSource({ activeDocId: () => doc.id });
+    const forget = registerView(doc.id, doc.id, view);
+    setActiveDocSource({ activePanelId: () => doc.id });
     view.dispatch({ changes: { from: 1, insert: 'b' } });
 
     await runHistory('undo');
@@ -403,8 +403,8 @@ describe('menuEntries', () => {
       parent: document.body,
       state: EditorState.create({ doc: 'a', extensions: [history(), search()] }),
     });
-    const forget = registerView(doc.id, view);
-    setActiveDocSource({ activeDocId: () => doc.id });
+    const forget = registerView(doc.id, doc.id, view);
+    setActiveDocSource({ activePanelId: () => doc.id });
     view.dispatch({ changes: { from: 1, insert: 'b' } });
     const entries = menuEntries(handlers(), [], 'macos') as Entry[];
     vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
@@ -431,8 +431,8 @@ describe('menuEntries', () => {
       parent: document.body,
       state: EditorState.create({ doc: 'a', extensions: [history(), search()] }),
     });
-    const forget = registerView(doc.id, view);
-    setActiveDocSource({ activeDocId: () => doc.id });
+    const forget = registerView(doc.id, doc.id, view);
+    setActiveDocSource({ activePanelId: () => doc.id });
     view.dispatch({ changes: { from: 1, insert: 'b' } });
     const entries = menuEntries(handlers(), [], 'macos') as Entry[];
 

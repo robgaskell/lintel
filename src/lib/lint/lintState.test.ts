@@ -105,7 +105,7 @@ describe('followLintSettings', () => {
   it('lints every editor at once when it starts, as the settings may have just loaded', () => {
     const a = editor();
     const b = editor();
-    cleanups.push(registerView('a', a), registerView('b', b));
+    cleanups.push(registerView('a', 'a', a), registerView('b', 'b', b));
 
     cleanups.push(followLintSettings());
 
@@ -115,7 +115,7 @@ describe('followLintSettings', () => {
   it('lints every editor again after a lint change, and not after any other', async () => {
     const a = editor();
     const b = editor();
-    cleanups.push(registerView('a', a), registerView('b', b));
+    cleanups.push(registerView('a', 'a', a), registerView('b', 'b', b));
     const stop = followLintSettings();
     cleanups.push(stop);
     vi.mocked(relint).mockClear();

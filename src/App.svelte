@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
-  import { cursors } from './lib/docs/cursor.svelte';
+  import { cursorOf } from './lib/docs/cursor.svelte';
   import {
     followWorkspace,
     listenForFileEvents,
@@ -13,12 +13,13 @@
   import { docs, setWatchFailureReporter } from './lib/docs/store.svelte';
   import {
     clearPendingGoTos,
+    docIdOfPanel,
     followEditorFont,
     goTo,
     setActiveDocSource,
     setEditorsLocked,
     setPendingGoTo,
-    viewFor,
+    viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot } from './lib/export/print';
   import { outline } from './lib/layout/outline.svelte';
@@ -67,17 +68,20 @@
 
   let host: HTMLElement;
   let handlers = $state<MenuHandlers | null>(null);
-  let activeId = $state<string | null>(null);
+  // The active tab's panel id; its view's cursor, outline and editor are the ones shown and used.
+  let activePanelId = $state<string | null>(null);
+  const activeDocId = $derived(activePanelId === null ? null : docIdOfPanel(activePanelId));
   // Set with View > Split's enabled state, so the toolbar and the menu always agree.
   let canSplit = $state(false);
-  const active = $derived(activeId === null ? undefined : docs.get(activeId));
-  const cursor = $derived(activeId === null ? undefined : cursors.get(activeId));
+  const active = $derived(activeDocId === null ? undefined : docs.get(activeDocId));
+  const cursor = $derived(activePanelId === null ? undefined : cursorOf(activePanelId));
   // null or missing: not linted, so the status bar shows no count.
-  const issues = $derived(activeId === null ? null : (lintIssues.get(activeId) ?? null));
+  const issues = $derived(activeDocId === null ? null : (lintIssues.get(activeDocId) ?? null));
+  const activeEditor = () => (activePanelId === null ? null : viewForPanel(activePanelId));
   const lintConfigStatus = $derived(configStatus(active));
 
   function fixAllActive() {
-    const view = activeId === null ? null : viewFor(activeId);
+    const view = activeEditor();
     const list = issues;
     if (!view || !list) return;
     // Loaded already: there are issues only once markdownlint has run. The config lets a
@@ -105,12 +109,12 @@
     lintListOpen = false;
     if (!active) return;
     // In Read the editor is inert, so the preview takes the keyboard.
-    if (active.mode === 'read') host.querySelector<HTMLElement>(`[data-doc-pane="${active.id}"] .preview`)?.focus();
-    else viewFor(active.id)?.focus();
+    if (active.mode === 'read') host.querySelector<HTMLElement>(`[data-doc-pane="${activePanelId}"] .preview`)?.focus();
+    else activeEditor()?.focus();
   }
 
   function fixIssue(issue: LintIssue) {
-    const view = activeId === null ? null : viewFor(activeId);
+    const view = activeEditor();
     if (!view) return;
     // Loaded already, as for Fix all; a static import would put markdownlint in the startup bundle.
     // The list waits for the next result after a fix, so lint now (Ruling 26).
@@ -122,8 +126,9 @@
 
   function goToIssue(issue: LintIssue) {
     const doc = active;
-    const view = doc ? viewFor(doc.id) : null;
-    if (!doc || !view) return;
+    const panelId = activePanelId;
+    const view = activeEditor();
+    if (!doc || panelId === null || !view) return;
     // Results trail the text by the lint delay. Past the end there is nothing to go to, so lint now.
     if (issue.from > view.state.doc.length) {
       relint(view);
@@ -135,7 +140,7 @@
       return;
     }
     // The pane goes there after its own scroll for the switch (Ruling 23).
-    setPendingGoTo(doc.id, issue.from);
+    setPendingGoTo(panelId, issue.from);
     handlers?.setMode('split');
   }
 
@@ -234,16 +239,16 @@
     const stopDrops = listenForDrops();
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
-    activeId = workspace.activeDocId();
+    activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {
-      activeId = id;
+      activePanelId = id;
       // A go-to from Read belongs to the tab it was chosen in (Ruling 26).
       clearPendingGoTos();
     });
     const stopUpdates = followWorkspace(workspace);
     // View > Split Right and Split Down grey out for a lone tab, as in the tab menu (Ruling 192).
     const syncSplit = () => {
-      const id = workspace.activeDocId();
+      const id = workspace.activePanelId();
       canSplit = id !== null && !workspace.isAloneInGroup(id);
       setSplitEnabled(canSplit).catch((err) => console.error('Could not update View > Split:', err));
     };
@@ -368,7 +373,7 @@
   {/if}
   <div class="work">
     <!-- One column left of every group, full height (spec item 7). -->
-    <WindowOutline docId={activeId} />
+    <WindowOutline panelId={activePanelId} />
     <main class="dock" bind:this={host}></main>
     {#if lintListOpen && issues}
       <LintList

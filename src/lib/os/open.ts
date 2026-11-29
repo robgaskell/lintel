@@ -17,7 +17,7 @@ import type { Workspace } from '../layout/workspace';
 import { settings } from '../settings/settings.svelte';
 import { recordRecent } from './recent';
 
-type DocOpener = Pick<Workspace, 'openDoc' | 'activate' | 'closeDoc'>;
+type DocOpener = Pick<Workspace, 'openDoc' | 'activateDoc' | 'closeDoc'>;
 
 /** Sent by Rust with files opened from Finder, the `lintel` command or launch arguments. */
 export const OPEN_FILES = 'lintel://open-files';
@@ -74,7 +74,7 @@ export function setOpenNoticeShower(show: (notice: OpenNotice) => void): void {
 
 export function setWorkspace(target: Workspace): void {
   workspace = target;
-  setTabShower((id) => target.activate(id));
+  setTabShower((id) => target.activateDoc(id));
 }
 
 /**
@@ -199,7 +199,7 @@ async function openOne(
     path = await normalizePath(given);
     const open = findByPath(path);
     if (open) {
-      target.activate(open.id);
+      target.activateDoc(open.id);
       void recordRecent(path);
       return null;
     }
@@ -219,7 +219,7 @@ async function openOne(
   // Another openPaths call may have opened it while this read was in flight.
   const raced = findByPath(path);
   if (raced) {
-    target.activate(raced.id);
+    target.activateDoc(raced.id);
   } else {
     const { text: raw, hash } = result;
     const large = isLargeFile(raw);

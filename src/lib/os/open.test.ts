@@ -76,7 +76,7 @@ vi.mock('./recent', () => ({ recordRecent: vi.fn() }));
 const read = vi.mocked(readTextFile);
 const normalize = vi.mocked(normalizePath);
 const messageDialog = vi.mocked(message);
-const workspace = { openDoc: vi.fn(), activate: vi.fn(), closeDoc: vi.fn(async () => true) };
+const workspace = { openDoc: vi.fn(), activateDoc: vi.fn(), closeDoc: vi.fn(async () => true) };
 
 beforeEach(() => {
   docs.clear();
@@ -87,7 +87,7 @@ beforeEach(() => {
   read.mockImplementation(async (path) => ({ text: `# ${path}\n`, hash: `hash-${path}` }));
   messageDialog.mockReset();
   workspace.openDoc.mockReset();
-  workspace.activate.mockReset();
+  workspace.activateDoc.mockReset();
   vi.mocked(recordRecent).mockReset();
   settings.defaultMode = 'split';
   largeFileNotices.clear();
@@ -219,7 +219,7 @@ describe('openPaths', () => {
 
     expect(read).not.toHaveBeenCalled();
     expect(workspace.openDoc).not.toHaveBeenCalled();
-    expect(workspace.activate).toHaveBeenCalledWith(doc.id);
+    expect(workspace.activateDoc).toHaveBeenCalledWith(doc.id);
   });
 
   it('opens new docs in split mode with the file text and hash', async () => {
@@ -338,7 +338,7 @@ describe('openPaths with path spellings', () => {
     expect(doc.path).toBe('/x/a.md');
     expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith('/x/a.md');
-    expect(workspace.activate).toHaveBeenCalledWith(doc.id);
+    expect(workspace.activateDoc).toHaveBeenCalledWith(doc.id);
   });
 
   it('reports a path that cannot be normalised and still opens the rest', async () => {

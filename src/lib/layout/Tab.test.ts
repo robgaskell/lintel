@@ -13,7 +13,7 @@ beforeEach(() => docs.clear());
 function tab(external: DocState['external']) {
   const doc = createDoc({ path: '/notes/a.md', raw: '', hash: 'h', mode: 'edit' });
   doc.external = external;
-  return render(Tab, { doc, onClose: vi.fn() });
+  return render(Tab, { doc, panelId: doc.id, onClose: vi.fn() });
 }
 
 describe('Tab', () => {

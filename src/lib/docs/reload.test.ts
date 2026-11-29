@@ -55,7 +55,7 @@ beforeEach(() => {
   notices.length = 0;
   setReloadNoticeShower((text) => notices.push(text));
   active = null;
-  setActiveDocSource({ activeDocId: () => active });
+  setActiveDocSource({ activePanelId: () => active });
 });
 
 afterEach(() => {
@@ -81,7 +81,7 @@ function editorFor(doc: DocState, changes: ChangeSet[] = []): EditorView {
       ],
     }),
   });
-  registerView(doc.id, view);
+  registerView(doc.id, doc.id, view);
   views.push(view);
   return view;
 }

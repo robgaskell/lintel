@@ -13,7 +13,7 @@ import {
   type WatchFailedEvent,
 } from '../ipc';
 import { lockExempt } from '../editor/setup';
-import { activeDocId, viewFor } from '../editor/views';
+import { activeDocId, docIdOfPanel, viewFor } from '../editor/views';
 import { handleConfigFileEvent } from '../lint/config';
 import type { Workspace } from '../layout/workspace';
 import { docs, findByPath, hasUnsavedEdits, type DocState } from './store.svelte';
@@ -149,7 +149,7 @@ export function markSeen(id: string | null): void {
 /** Clears "Updated" on the tab that becomes active, and asks `ws` which docs a group shows. */
 export function followWorkspace(ws: Pick<Workspace, 'onActiveChange' | 'isVisible'>): () => void {
   isShown = (id) => ws.isVisible(id);
-  const stop = ws.onActiveChange(markSeen);
+  const stop = ws.onActiveChange((panelId) => markSeen(panelId === null ? null : docIdOfPanel(panelId)));
   return () => {
     stop();
     isShown = (id) => activeDocId() === id;

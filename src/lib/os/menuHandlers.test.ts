@@ -50,10 +50,12 @@ function deps(): MenuHandlerDeps {
   return {
     workspace: {
       activeDocId: vi.fn(() => 'doc-1'),
+      activePanelId: vi.fn(() => 'doc-1'),
+      panelIdsInOrder: vi.fn(() => ['doc-1']),
       closeDoc: vi.fn(),
       refreshTab: vi.fn(),
       docIdsInOrder: vi.fn(() => []),
-      activate: vi.fn(),
+      activateDoc: vi.fn(),
       nextTab: vi.fn(),
       previousTab: vi.fn(),
       split: vi.fn(),
@@ -161,6 +163,21 @@ describe('makeMenuHandlers', () => {
       expect(saveDocAs).toHaveBeenCalledWith('doc-1');
       expect(d.workspace.refreshTab).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("saves the active view's doc, refreshes each of its tabs, and splits the active view (M4.1)", async () => {
+    const d = deps();
+    vi.mocked(d.workspace.activePanelId).mockReturnValue('doc-1~2');
+    vi.mocked(d.workspace.panelIdsInOrder).mockReturnValue(['doc-1', 'doc-2', 'doc-1~2']);
+    vi.mocked(saveDoc).mockResolvedValue(true);
+    const h = makeMenuHandlers(d);
+
+    h.save();
+    await vi.waitFor(() => expect(vi.mocked(d.workspace.refreshTab).mock.calls).toEqual([['doc-1'], ['doc-1~2']]));
+    expect(saveDoc).toHaveBeenCalledWith('doc-1');
+
+    h.split('right');
+    await vi.waitFor(() => expect(d.workspace.split).toHaveBeenLastCalledWith('doc-1~2', 'right'));
   });
 
   it('opens several Markdown files, with no All files filter on macOS', async () => {
@@ -542,6 +559,7 @@ describe('makeMenuHandlers', () => {
   it('splits nothing when no tab is open', async () => {
     const d = deps();
     vi.mocked(d.workspace.activeDocId).mockReturnValue(null);
+    vi.mocked(d.workspace.activePanelId).mockReturnValue(null);
 
     makeMenuHandlers(d).split('right');
 

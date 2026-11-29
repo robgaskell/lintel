@@ -9,10 +9,10 @@
     shownOutlineWidth,
   } from './outline.svelte';
 
-  // One outline per window, for the active doc in whichever group it is (Ruling 181).
-  let { docId }: { docId: string | null } = $props();
+  // One outline per window, for the active view in whichever group it is (Ruling 181).
+  let { panelId }: { panelId: string | null } = $props();
 
-  const source = $derived(docId === null ? undefined : outlineSources.get(docId));
+  const source = $derived(panelId === null ? undefined : outlineSources.get(panelId));
   let windowWidth = $state(window.innerWidth);
   const width = $derived(shownOutlineWidth(outline.width, windowWidth));
   let column = $state<HTMLElement>();
@@ -112,7 +112,7 @@
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"></path></svg>
       </button>
     {:else}
-      {#key docId}
+      {#key panelId}
         <Outline
           headings={source.headings}
           activeLine={source.activeLine}

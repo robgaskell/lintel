@@ -2,6 +2,7 @@ import { message, open } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { focusedSettingsWindow, openSettingsWindow } from '../../settings/settingsWindow';
 import { docs, saveDoc, saveDocAs, type ViewMode } from '../docs/store.svelte';
+import { docIdOfPanel } from '../editor/views';
 import { exportDocx } from '../export/docx';
 import { exportHtml } from '../export/html';
 import { printDoc } from '../export/print';
@@ -19,10 +20,12 @@ export interface MenuHandlerDeps {
   workspace: Pick<
     Workspace,
     | 'activeDocId'
+    | 'activePanelId'
+    | 'panelIdsInOrder'
     | 'closeDoc'
     | 'refreshTab'
     | 'docIdsInOrder'
-    | 'activate'
+    | 'activateDoc'
     | 'nextTab'
     | 'previousTab'
     | 'split'
@@ -51,7 +54,10 @@ export function makeMenuHandlers({
     const id = workspace.activeDocId();
     if (!id) return;
     const saved = as ? await saveDocAs(id) : await saveDoc(id);
-    if (saved) workspace.refreshTab(id);
+    if (!saved) return;
+    for (const panelId of workspace.panelIdsInOrder()) {
+      if (docIdOfPanel(panelId) === id) workspace.refreshTab(panelId);
+    }
   }
 
   function activeDoc() {
@@ -151,7 +157,7 @@ export function makeMenuHandlers({
     openGithub: guarded(() => openUrl(REPO_URL)),
     split: (direction) =>
       forDoc(() => {
-        const id = workspace.activeDocId();
+        const id = workspace.activePanelId();
         if (id) workspace.split(id, direction);
       })(),
   };

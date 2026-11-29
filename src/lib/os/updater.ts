@@ -50,7 +50,7 @@ export async function checkForUpdates(): Promise<void> {
  * and relaunches. Cancel leaves the update ready.
  */
 export async function restartToUpdate(
-  workspace?: Pick<Workspace, 'docIdsInOrder' | 'activate'>,
+  workspace?: Pick<Workspace, 'docIdsInOrder' | 'activateDoc'>,
 ): Promise<void> {
   await runQuitRounds(workspace, () => invoke('install_update'), 'update');
 }

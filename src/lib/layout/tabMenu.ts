@@ -5,6 +5,7 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { message } from '@tauri-apps/plugin-dialog';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { docs, type DocState } from '../docs/store.svelte';
+import { docIdOfPanel } from '../editor/views';
 import { currentPlatform, type Platform } from '../os/platform';
 import { openDocInNewWindow, tooLargeToMove } from '../os/windows';
 import type { Workspace } from './workspace';
@@ -50,15 +51,16 @@ export function tabMenuItems(doc: DocState, platform: Platform, aloneInGroup: bo
   ];
 }
 
-const ACTIONS: Record<string, (tabs: TabActions, doc: DocState) => unknown> = {
+// `panelId` is the clicked tab; doc-level items use `doc` instead.
+const ACTIONS: Record<string, (tabs: TabActions, doc: DocState, panelId: string) => unknown> = {
   'tab-close': (tabs, doc) => tabs.closeDoc(doc.id),
-  'tab-close-others': (tabs, doc) => tabs.closeOthers(doc.id),
-  'tab-close-all': (tabs, doc) => tabs.closeAll(doc.id),
+  'tab-close-others': (tabs, _, panelId) => tabs.closeOthers(panelId),
+  'tab-close-all': (tabs, _, panelId) => tabs.closeAll(panelId),
   // The live buffer, so unsaved edits are copied too.
   'tab-copy-contents': (_, doc) => writeText(doc.text),
   'tab-copy-path': (_, doc) => doc.path !== null && writeText(doc.path),
-  'tab-split-right': (tabs, doc) => tabs.split(doc.id, 'right'),
-  'tab-split-down': (tabs, doc) => tabs.split(doc.id, 'below'),
+  'tab-split-right': (tabs, _, panelId) => tabs.split(panelId, 'right'),
+  'tab-split-down': (tabs, _, panelId) => tabs.split(panelId, 'below'),
   'tab-new-window': (_, doc) => openDocInNewWindow(doc.id),
   'tab-pin': (tabs, doc) => tabs.setPinned(doc.id, !doc.pinned),
   'tab-reveal': (_, doc) => doc.path !== null && revealItemInDir(doc.path),
@@ -81,6 +83,7 @@ interface SharedMenu {
 // stable within a window and carry its label (Rulings 56, 57, 164, 188).
 let shared: Promise<SharedMenu> | null = null;
 let tabs: TabActions | null = null;
+// The panel id of the tab the menu is for.
 let targetId: string | null = null;
 // True from a right-click until its menu closes; a second right-click meanwhile would
 // relabel the first menu and retarget its actions (Ruling 175).
@@ -90,7 +93,7 @@ let showing = false;
 export function attachTabMenu(el: HTMLElement, workspace: TabActions): () => void {
   tabs = workspace;
   const onContextMenu = (event: MouseEvent) => {
-    const id = tabDocId(event.target);
+    const id = tabPanelId(event.target);
     if (!id) return;
     event.preventDefault();
     showTabMenu(id, event.clientX, event.clientY).catch((err) =>
@@ -105,16 +108,16 @@ export function attachTabMenu(el: HTMLElement, workspace: TabActions): () => voi
 }
 
 /**
- * Shows the tab menu for `docId` at a point in the window's CSS pixels. Resolves once the
- * menu has closed; does nothing while another tab menu is opening or open.
+ * Shows the tab menu for the tab of `panelId` at a point in the window's CSS pixels. Resolves
+ * once the menu has closed; does nothing while another tab menu is opening or open.
  */
-export async function showTabMenu(docId: string, x: number, y: number): Promise<void> {
-  const doc = docs.get(docId);
+export async function showTabMenu(panelId: string, x: number, y: number): Promise<void> {
+  const doc = docs.get(docIdOfPanel(panelId));
   if (!doc || showing) return;
   showing = true;
   try {
-    targetId = docId;
-    const wanted = tabMenuItems(doc, currentPlatform(), tabs?.isAloneInGroup(docId) ?? true);
+    targetId = panelId;
+    const wanted = tabMenuItems(doc, currentPlatform(), tabs?.isAloneInGroup(panelId) ?? true);
     const { menu, items } = await sharedMenu(wanted);
     await Promise.all(
       wanted.map(async ({ id, label, enabled }) => {
@@ -130,10 +133,10 @@ export async function showTabMenu(docId: string, x: number, y: number): Promise<
   }
 }
 
-/** The doc id of the tab that `target` is in, if any. */
-export function tabDocId(target: EventTarget | null): string | undefined {
+/** The panel id of the tab that `target` is in, if any. */
+export function tabPanelId(target: EventTarget | null): string | undefined {
   const tab = target instanceof Element ? target.closest('.dv-tab') : null;
-  return tab?.querySelector<HTMLElement>('.lintel-tab')?.dataset.docId;
+  return tab?.querySelector<HTMLElement>('.lintel-tab')?.dataset.panelId;
 }
 
 function sharedMenu(first: TabMenuItem[]): Promise<SharedMenu> {
@@ -164,11 +167,12 @@ async function buildMenu(first: TabMenuItem[]): Promise<SharedMenu> {
 }
 
 function runAction(id: string): void {
-  const doc = targetId === null ? undefined : docs.get(targetId);
+  const panelId = targetId;
+  const doc = panelId === null ? undefined : docs.get(docIdOfPanel(panelId));
   const action = ACTIONS[id];
-  if (!doc || !tabs || !action) return;
+  if (panelId === null || !doc || !tabs || !action) return;
   const target = tabs;
   Promise.resolve()
-    .then(() => action(target, doc))
+    .then(() => action(target, doc, panelId))
     .catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
 }

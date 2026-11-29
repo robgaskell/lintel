@@ -73,7 +73,7 @@ function open(path: string | null = '/repo/docs/a.md'): DocState {
 function editorFor(doc: DocState): EditorView {
   const view = new EditorView({ state: EditorState.create({ doc: doc.text }) });
   views.push(view);
-  registerView(doc.id, view);
+  registerView(doc.id, doc.id, view);
   return view;
 }
 

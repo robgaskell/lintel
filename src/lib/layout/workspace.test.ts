@@ -9,6 +9,7 @@ import { fakePreviewLayout } from '../../test/layout';
 import { applyTheme } from '../theme/theme';
 import { outline } from './outline.svelte';
 import type { DockviewApi } from 'dockview-core';
+import { viewPanelId } from '../editor/views';
 import { Workspace } from './workspace';
 
 vi.mock('../ipc', () => ({
@@ -889,5 +890,130 @@ describe('empty window (Ruling 2)', () => {
     expect(box).not.toBeNull();
     expect(getComputedStyle(box!).zIndex).toBe('1');
     expect(getComputedStyle(box!).pointerEvents).toBe('none');
+  });
+});
+
+// No command makes a second view before M4.3; a restored layout that names one does.
+describe('Workspace with two views of one doc (M4.1)', () => {
+  // a's first view on the left, then `left`; on the right `right`, then a's second view.
+  function twoViews({ left, right }: { left?: DocState; right?: DocState } = {}) {
+    const a = fileDoc('a.md');
+    const stand = fileDoc('stand-in.md');
+    ws.openDoc(a);
+    if (left) ws.openDoc(left);
+    if (right) {
+      ws.openDoc(right, { referenceId: a.id, direction: 'right' });
+      ws.openDoc(stand, { referenceId: right.id });
+    } else {
+      ws.openDoc(stand, { referenceId: a.id, direction: 'right' });
+    }
+    const panel2 = viewPanelId(a.id, 2);
+    const layout = JSON.parse(JSON.stringify(ws.toJSON()).replaceAll(`"${stand.id}"`, `"${panel2}"`));
+    layout.panels[panel2].params.docId = a.id;
+    docs.delete(stand.id);
+    ws.fromJSON(layout);
+    flushSync();
+    return { a, panel2 };
+  }
+
+  const tabOf = (panelId: string) => host.querySelector<HTMLElement>(`.lintel-tab[data-panel-id="${panelId}"]`);
+
+  it('restores both views, each with its own tab and pane, and lists panels and docs apart', () => {
+    const { a, panel2 } = twoViews();
+
+    expect(ws.panelIdsInOrder()).toEqual([a.id, panel2]);
+    expect(ws.docIdsInOrder()).toEqual([a.id]);
+    expect(tabOf(panel2)?.dataset.docId).toBe(a.id);
+    expect(tabOf(a.id)?.dataset.docId).toBe(a.id);
+    expect(host.querySelector(`[data-doc-pane="${panel2}"] .cm-editor`)).not.toBeNull();
+    expect(host.querySelector(`[data-doc-pane="${a.id}"] .cm-editor`)).not.toBeNull();
+  });
+
+  it('tells the active panel apart from the doc it shows', () => {
+    const { a, panel2 } = twoViews();
+    const seen: (string | null)[] = [];
+    const stop = ws.onActiveChange((id) => seen.push(id));
+
+    ws.activate(panel2);
+    expect(ws.activePanelId()).toBe(panel2);
+    expect(ws.activeDocId()).toBe(a.id);
+    ws.activate(a.id);
+    expect(seen).toEqual([panel2, a.id]);
+    stop();
+  });
+
+  it("activateDoc and openDoc go to the doc's last active view", () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+
+    ws.activate(panel2);
+    ws.activate(c.id);
+    ws.activateDoc(a.id);
+    expect(ws.activePanelId()).toBe(panel2);
+
+    ws.activate(a.id);
+    ws.activate(c.id);
+    ws.openDoc(a);
+    expect(ws.activePanelId()).toBe(a.id);
+    expect(ws.panelIdsInOrder()).toHaveLength(3);
+  });
+
+  it('counts a doc as visible while any of its views is shown', () => {
+    const c = fileDoc('c.md');
+    const d = fileDoc('d.md');
+    const { a, panel2 } = twoViews({ left: c, right: d });
+    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, d.id, panel2]);
+
+    ws.activate(c.id);
+    ws.activate(panel2);
+    expect(ws.isVisible(a.id)).toBe(true);
+    ws.activate(d.id);
+    expect(ws.isVisible(a.id)).toBe(false);
+    ws.activate(a.id);
+    expect(ws.isVisible(a.id)).toBe(true);
+  });
+
+  it('sorts a pinned doc left in the group of each of its views', () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, panel2]);
+
+    ws.setPinned(a.id, true);
+
+    expect(ws.panelIdsInOrder()).toEqual([a.id, panel2, c.id]);
+  });
+
+  it('closes every view of a doc with closeDoc', async () => {
+    const { a } = twoViews();
+
+    expect(await ws.closeDoc(a.id)).toBe(true);
+
+    expect(ws.panelIdsInOrder()).toEqual([]);
+  });
+
+  it('selects the clicked view, and a press in a pane activates that view', async () => {
+    const { a, panel2 } = twoViews();
+    ws.activate(a.id);
+
+    tabOf(panel2)!.click();
+    expect(ws.activePanelId()).toBe(panel2);
+
+    host
+      .querySelector(`[data-doc-pane="${a.id}"] .cm-scroller`)!
+      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+    expect(ws.activePanelId()).toBe(a.id);
+  });
+
+  it('clears the Updated mark when a later view of the doc becomes active', () => {
+    const stop = followWorkspace(ws);
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+    ws.activate(c.id);
+    a.external = 'updated';
+
+    ws.activate(panel2);
+
+    expect(a.external).toBe('none');
+    stop();
   });
 });
