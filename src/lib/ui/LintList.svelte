@@ -43,6 +43,14 @@
     onFixAll();
   }
 
+  // The row last jumped to. Kept by issue, so new results (new objects) clear it.
+  let jumped = $state.raw<LintIssue | null>(null);
+
+  function goTo(issue: LintIssue) {
+    jumped = issue;
+    onGoTo(issue);
+  }
+
   let panel: HTMLElement;
   let list = $state<HTMLElement>();
   // The row holding the list's one tab stop, as in the outline.
@@ -100,7 +108,7 @@
     const index = Number(row.dataset.index);
     if (event.key === 'Enter' && target.classList.contains('go')) {
       event.preventDefault();
-      onGoTo(rows[index]!);
+      goTo(rows[index]!);
       return;
     }
     const next = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1 : null;
@@ -150,7 +158,9 @@
     <ul class="rows" bind:this={list} onpointerdown={onPointerDown}>
       {#each rows as issue, i}
         <li class="row" data-index={i}>
-          <button type="button" class="go" tabindex={i === stop ? 0 : -1} onclick={() => onGoTo(issue)}>
+          <button type="button" class="go" tabindex={i === stop ? 0 : -1}
+            aria-current={issue === jumped ? 'true' : undefined}
+            onclick={() => goTo(issue)}>
             <span class="line">Ln {issue.line}</span>
             <span class="rule">{issue.rule} {issue.alias}</span>
             <span class="message" title={issue.message}>{issue.message}</span>
@@ -245,7 +255,8 @@
     cursor: pointer;
   }
 
-  .go:hover {
+  .go:hover,
+  .go[aria-current='true'] {
     background: var(--toolbar-hover);
   }
 
