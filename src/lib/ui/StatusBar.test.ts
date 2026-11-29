@@ -131,3 +131,32 @@ describe('StatusBar', () => {
     expect(queryByText('Saved')).toBeNull();
   });
 });
+
+// The tsconfig has no Node types, as in theme.test.ts.
+const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
+  readFileSync(path: string, encoding: 'utf8'): string;
+};
+
+describe('StatusBar: the update link is never clipped (spec item 4c)', () => {
+  // jsdom lays nothing out, so the rules are checked. Measured in Chrome at 480 px wide
+  // with a long notice and a long lint config line: the link stays whole.
+  const css = readFileSync('src/lib/ui/StatusBar.svelte', 'utf8');
+
+  it('never shrinks the link', () => {
+    expect(css).toMatch(/\.update \{[^}]*flex: none/);
+  });
+
+  it('lets the notice give way, cut short with an ellipsis', () => {
+    expect(css).toMatch(/\.notice-text \{[^}]*min-width: 0[^}]*overflow: hidden[^}]*text-overflow: ellipsis/);
+  });
+
+  it("keeps the notice out of the right group's minimum, which is then the link", () => {
+    expect(css).toMatch(/\.notice-text \{[^}]*[^-]width: 0;/);
+    expect(css).toMatch(/\.right \{[^}]*min-width: auto/);
+  });
+
+  it('puts the notice and the file type in that cut-short span', () => {
+    expect(bar({ notice: 'a.md reloaded from disk' }).getByRole('status').classList).toContain('notice-text');
+    expect(bar({}).getByText('Markdown · UTF-8').classList).toContain('notice-text');
+  });
+});

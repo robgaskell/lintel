@@ -121,6 +121,13 @@ fn setup_app<R: Runtime>(
 ) {
     #[cfg(target_os = "macos")]
     startup::disable_window_tabbing();
+    // The run that installed an update relaunched this one behind the app in front.
+    #[cfg(target_os = "macos")]
+    if let Ok(dir) = app.path().app_data_dir() {
+        if updater::take_relaunch_mark(&dir, std::time::SystemTime::now()) {
+            startup::activate_app();
+        }
+    }
     if let Some(window) = app.get_webview_window("main") {
         startup::prepare_main_window(&window);
     }
@@ -314,6 +321,19 @@ mod tests {
         ] {
             assert_eq!(source.matches(wiring).count(), 1, "{wiring}");
         }
+    }
+
+    // AppKit cannot run in a test, so the startup wiring is checked as written.
+    #[test]
+    fn only_a_marked_relaunch_brings_the_app_forward() {
+        let source = include_str!("lib.rs");
+        let wiring = concat!(
+            "if updater::take_relaunch_mark(&dir, std::time::SystemTime::now()) {\n",
+            "            startup::",
+            "activate_app();"
+        );
+        assert_eq!(source.matches(wiring).count(), 1);
+        assert_eq!(source.matches(concat!("startup::", "activate_app()")).count(), 1, "nowhere else");
     }
 
     // Their paths are Unix paths.

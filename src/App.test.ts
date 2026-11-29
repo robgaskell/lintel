@@ -52,6 +52,10 @@ const fake = vi.hoisted(() => ({
   workspace: null as unknown,
 }));
 
+// The tsconfig has no Node types, as in theme.test.ts.
+const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
+  readFileSync(path: string, encoding: 'utf8'): string;
+};
 vi.mock('./lib/layout/workspace', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./lib/layout/workspace')>();
   const { docIdOfPanel } = await import('./lib/editor/views');
@@ -462,6 +466,13 @@ describe('App update ready (Ruling 343)', () => {
     await fake.closeHandler!(allowed);
     expect(allowed.preventDefault).not.toHaveBeenCalled();
     expect(handleCloseRequested).toHaveBeenCalledWith(allowed, expect.anything());
+  });
+
+  it("never clips the empty window's link: the notice gives way (spec item 4c)", () => {
+    const { readFileSync } = fs;
+    const css = readFileSync('src/App.svelte', 'utf8');
+    expect(css).toMatch(/\.update \{[^}]*flex: none/);
+    expect(css).toMatch(/\.notice-text \{[^}]*min-width: 0[^}]*overflow: hidden[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/);
   });
 
   it('shows it in the empty window too, which has no status bar', async () => {
@@ -1045,6 +1056,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     flushSync();
 
     expect(container.querySelector('.notice-bar [role="status"]')?.getAttribute('title')).toBe('why');
+    expect(container.querySelector('.notice-bar [role="status"]')?.classList).toContain('notice-text');
   });
 
   it('opens dropped files, and stops listening when the window goes', () => {

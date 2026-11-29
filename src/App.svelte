@@ -457,7 +457,7 @@
   {:else if notice || updateReady}
     <!-- With nothing restored there is no status bar, but the notice still shows (Ruling 235). -->
     <footer class="notice-bar">
-      {#if notice}<span role="status" title={noticeDetails}>{notice}</span>{/if}
+      {#if notice}<span class="notice-text" role="status" title={noticeDetails}>{notice}</span>{/if}
       {#if updateReady}
         <button type="button" class="update" onclick={restartForUpdate}>Update ready: restart</button>
       {/if}
@@ -519,8 +519,16 @@
     font-weight: 600;
   }
 
-  /* As in the status bar. */
+  /* As in the status bar: the notice gives way, the link never shrinks or clips. */
+  .notice-text {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
   .update {
+    flex: none;
     padding: 0;
     border: 0;
     background: none;
