@@ -7,6 +7,7 @@ import { followWorkspace } from '../docs/reload';
 import { createDoc, docs, untitledCounter, type DocState } from '../docs/store.svelte';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.svelte';
 import { fakePreviewLayout } from '../../test/layout';
+import { fakeHitTest, mouse } from '../../test/pointerDrag';
 import { applyTheme } from '../theme/theme';
 import { outline } from './outline.svelte';
 import {
@@ -1034,6 +1035,210 @@ describe('a second view of a doc in one group', () => {
 
     expect(overlayRefused(api, group, 'tab', 'center')).toBe(false);
     expect(overlayRefused(api, group, 'header_space', 'center')).toBe(false);
+  });
+});
+
+// Real pointer drags through dockview, with jsdom's missing hit-testing faked (Ruling 39).
+describe('pointer tab drag (M5.1)', () => {
+  let hit: ReturnType<typeof fakeHitTest>;
+  const apiOf = () => (ws as unknown as { api: DockviewApi }).api;
+  const tab = (panelId: string) => host.querySelector(`.lintel-tab[data-panel-id="${CSS.escape(panelId)}"]`)!;
+  const content = (group: DockviewGroupPanel) => group.element.querySelector('.dv-content-container')!;
+  const groupOf = (panelId: string) => apiOf().getPanel(panelId)!.group;
+  const idsIn = (group: DockviewGroupPanel) => group.panels.map((p) => p.id);
+
+  // Press, then move past dockview's 5 px threshold with nothing under the pointer.
+  function startDrag(source: Element): void {
+    source.dispatchEvent(mouse('pointerdown', 10, 10));
+    hit.under(null);
+    window.dispatchEvent(mouse('pointermove', 30, 10));
+  }
+
+  function moveOver(target: Element, x: number, y: number): void {
+    hit.under(target);
+    window.dispatchEvent(mouse('pointermove', x, y));
+  }
+
+  // Every element is a 100 px square: x 10 is a tab's left half, 50,50 a group's centre, 97 its right edge.
+  function dragTo(source: Element, target: Element, x: number, y: number): void {
+    startDrag(source);
+    moveOver(target, x, y);
+    window.dispatchEvent(mouse('pointerup', x, y));
+    hit.under(null);
+  }
+
+  function click(target: Element, x: number, y: number): void {
+    hit.under(target);
+    target.dispatchEvent(mouse('pointerdown', x, y));
+    window.dispatchEvent(mouse('pointerup', x, y));
+    hit.under(null);
+  }
+
+  // a and c on the left; a's second view on the right.
+  function layout() {
+    const [a, c] = ['a.md', 'c.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(c);
+    const second = ws.split(a.id, 'right')!;
+    return { a, c, second, left: groupOf(a.id), right: groupOf(second) };
+  }
+
+  beforeEach(() => {
+    hit = fakeHitTest();
+  });
+
+  afterEach(() => {
+    hit.under(null);
+    // A drag a test left open would leak into the next.
+    window.dispatchEvent(mouse('pointercancel', 0, 0));
+    hit.undo();
+  });
+
+  it('makes dockview drag tabs with pointer events, not HTML5 drag (spec: Drag implementation)', () => {
+    ws.openDoc(fileDoc('a.md'));
+
+    expect(apiOf().dndCapabilities).toEqual({ html5: false, pointer: true, pointerHandlesMouse: true });
+    expect(host.querySelector<HTMLElement>('.dv-tab')!.draggable).toBe(false);
+  });
+
+  it('reorders a tab within its strip', () => {
+    const { a, c, left } = layout();
+
+    dragTo(tab(c.id), tab(a.id), 10, 50);
+
+    expect(idsIn(left)).toEqual([c.id, a.id]);
+  });
+
+  it("moves a tab to another group's centre", () => {
+    const { c, second, right } = layout();
+
+    dragTo(tab(c.id), content(right), 50, 50);
+
+    expect(idsIn(right)).toEqual([second, c.id]);
+    expect(ws.groupCount()).toBe(2);
+  });
+
+  it("drops a tab on a group's split edge as a new group", () => {
+    const { a, c, second, right } = layout();
+
+    dragTo(tab(c.id), content(right), 97, 50);
+
+    expect(ws.groupCount()).toBe(3);
+    expect(idsIn(groupOf(c.id))).toEqual([c.id]);
+    expect(ws.panelIdsInOrder()).toEqual([a.id, second, c.id]);
+  });
+
+  it('keeps pinned tabs first after a tab is dragged in front of them', () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    for (const doc of [a, b, c]) ws.openDoc(doc);
+    ws.setPinned(a.id, true);
+
+    // Dropped left of a, c is sorted back behind it, still in front of b.
+    dragTo(tab(c.id), tab(a.id), 10, 50);
+
+    expect(ws.docIdsInOrder()).toEqual([a.id, c.id, b.id]);
+  });
+
+  it('tells the moved pane to restore its scroll', () => {
+    const { c, right } = layout();
+    const moved = vi.fn();
+    host.querySelector(`[data-doc-pane="${c.id}"]`)!.addEventListener(PANE_MOVED, moved);
+
+    dragTo(tab(c.id), content(right), 50, 50);
+
+    expect(moved).toHaveBeenCalled();
+  });
+
+  it('refuses a second view of a doc dragged onto the group showing its first view, on the content or a tab', () => {
+    const { a, c, second, left } = layout();
+    const refused: boolean[] = [];
+    const stop = apiOf().onWillShowOverlay((e) => refused.push(e.defaultPrevented));
+
+    dragTo(tab(second), content(left), 50, 50);
+    dragTo(tab(second), tab(a.id), 10, 50);
+
+    expect(refused.length).toBeGreaterThanOrEqual(2);
+    expect(refused.every(Boolean)).toBe(true);
+    expect(host.querySelector('.dv-drop-target-dropzone')).toBeNull();
+    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
+    stop.dispose();
+  });
+
+  describe('cancel (Ruling 39)', () => {
+    // A lost pointerup must not leave the tab to drop on the next click.
+    const cancels: [string, () => void][] = [
+      ['Escape', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+      ['the window losing focus', () => window.dispatchEvent(new Event('blur'))],
+    ];
+    // Whether each overlay shown was refused: one accepted entry means the drag is live.
+    let overlays: boolean[];
+    let stop: { dispose(): void };
+
+    beforeEach(() => {
+      overlays = [];
+      stop = apiOf().onWillShowOverlay((e) => overlays.push(e.defaultPrevented));
+    });
+
+    afterEach(() => stop.dispose());
+
+    it.each(cancels)('drops nothing on the next click after %s cancels a tab drag', (_name, cancel) => {
+      const { a, c, second, right } = layout();
+
+      startDrag(tab(c.id));
+      moveOver(content(right), 50, 50);
+      expect(overlays).toEqual([false]);
+      cancel();
+      click(content(right), 50, 50);
+
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
+      expect(host.querySelector('.dv-drop-target-dropzone')).toBeNull();
+    });
+
+    it.each(cancels)('drops nothing on the next click after %s cancels a group drag', (_name, cancel) => {
+      const [a, c] = ['a.md', 'c.md'].map(fileDoc);
+      ws.openDoc(a);
+      ws.openDoc(c, { referenceId: a.id, direction: 'right' });
+      const strip = groupOf(c.id).element.querySelector('.dv-void-container')!;
+
+      startDrag(strip);
+      moveOver(content(groupOf(a.id)), 50, 50);
+      expect(overlays).toEqual([false]);
+      cancel();
+      click(content(groupOf(a.id)), 50, 50);
+
+      expect(ws.groupCount()).toBe(2);
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id]);
+    });
+
+    it('drags again normally after a cancel', () => {
+      const { c, second, right } = layout();
+
+      startDrag(tab(c.id));
+      window.dispatchEvent(new Event('blur'));
+      dragTo(tab(c.id), content(right), 50, 50);
+
+      expect(idsIn(right)).toEqual([second, c.id]);
+    });
+
+    it('keeps Escape from other handlers only while a drag is under way', () => {
+      const { a, c, left, right } = layout();
+      const seen = vi.fn();
+      document.addEventListener('keydown', seen);
+      const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+      escape();
+      dragTo(tab(c.id), tab(a.id), 10, 50);
+      escape();
+      expect(seen).toHaveBeenCalledTimes(2);
+
+      startDrag(tab(c.id));
+      moveOver(content(right), 50, 50);
+      escape();
+
+      expect(seen).toHaveBeenCalledTimes(2);
+      expect(idsIn(left)).toEqual([c.id, a.id]);
+      document.removeEventListener('keydown', seen);
+    });
   });
 });
 
