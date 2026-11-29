@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setTopLine } from '../docs/cursor.svelte';
+import { setTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, untitledCounter } from '../docs/store.svelte';
 import { claimPath, pathsExist, readTextFile } from '../ipc';
 import { outline } from '../layout/outline.svelte';
@@ -338,6 +338,25 @@ describe('a real Workspace round trip', () => {
   afterEach(() => {
     ws.dispose();
     host.remove();
+  });
+
+  it('gives a saved tab whose id holds "~" a new doc id, so the tab closes like any other (M4.1)', async () => {
+    store().data.set('version', 1);
+    store().data.set(
+      'window:w-12',
+      session({ 'x~2': { path: '/x.md', pinned: false, mode: 'edit', topLine: 4 } }, { label: 'w-12', layout: { grid: 'broken' } }),
+    );
+
+    await restoreWindow('w-12');
+
+    expect(docs.has('x~2')).toBe(false);
+    const [doc] = [...docs.values()];
+    expect(doc).toMatchObject({ path: '/x.md' });
+    expect(doc.id).not.toContain('~');
+    expect(ws.panelIdsInOrder()).toEqual([doc.id]);
+    expect(topLineOf(doc.id)).toBe(4);
+    expect(await ws.closeDoc(doc.id)).toBe(true);
+    expect(ws.panelIdsInOrder()).toEqual([]);
   });
 
   it('brings back every tab and split, untitled left out', async () => {
