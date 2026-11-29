@@ -263,15 +263,14 @@ interface SavedDoc {
 }
 
 /**
- * The saved tabs grouped by doc, so each file is read, and counted when gone, once. A tab with
- * `docId` is a later view of that doc; a `~` key without one (hand-edited) gets a new doc id,
- * as a doc id never holds a `~`.
+ * The saved tabs grouped by doc, so each file is read, and counted when gone, once. A `~` key
+ * whose `docId` names its doc is a later view of that doc; any other `~` key (hand-edited) gets
+ * a new doc id, as a doc id never holds a `~`.
  */
 function savedDocs(tabs: Record<string, PersistedTab>): SavedDoc[] {
   const byId = new Map<string, SavedDoc>();
   for (const [key, tab] of Object.entries(tabs)) {
-    const later = docIdOfPanel(key) === tab.docId && key !== tab.docId;
-    const panelId = later || !key.includes('~') ? key : crypto.randomUUID();
+    const panelId = !key.includes('~') || docIdOfPanel(key) === tab.docId ? key : crypto.randomUUID();
     const id = docIdOfPanel(panelId);
     const doc = byId.get(id) ?? { id, tab, views: [] };
     doc.views.push([panelId, tab.topLine]);

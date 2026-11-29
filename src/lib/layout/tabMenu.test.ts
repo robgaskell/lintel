@@ -644,10 +644,24 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
     expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, panel2, viewPanelId(a.id, 3)]);
   });
 
+  it('Split on a view that closed while its menu was open does nothing, with no error (Ruling 40)', async () => {
+    const a = fileDoc('a.md');
+    open(a);
+    const second = ws.split(a.id, 'right')!;
+
+    await showTabMenu(second, 0, 0);
+    await ws.closeView(second);
+    choose(idOf('Split Right'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(messageDialog).not.toHaveBeenCalled();
+    expect(ws.panelIdsInOrder()).toEqual([a.id]);
+  });
+
   it('Open in New Window on a view made by Split moves its doc (M4.3)', async () => {
     const a = fileDoc('a.md');
     open(a);
-    const second = ws.split(a.id, 'right');
+    const second = ws.split(a.id, 'right')!;
 
     await showTabMenu(second, 0, 0);
     choose(idOf('Open in New Window'));
