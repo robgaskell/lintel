@@ -541,7 +541,7 @@
   }
 
   :global(.lintel-dock .dv-groupview.dv-active-group .dv-tab.dv-active-tab) {
-    box-shadow: inset 0 2px 0 var(--accent);
+    box-shadow: inset 0 1.5px 0 var(--accent);
   }
 
   :global(.lintel-dock .dv-tab:focus-visible::after) {

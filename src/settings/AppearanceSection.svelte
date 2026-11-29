@@ -168,11 +168,11 @@
     style:background={palette.background}
     style:color={palette.text}
   >
-    <div class="preview-title">Release checklist</div>
+    <div class="preview-title">Field notes</div>
     <div>
-      Steps Claude prepared for <strong>v0.4</strong>. See the
-      <span class="preview-link" style:color={palette.link}>build notes</span> and run
-      <code style:background={palette.codeBackground}>pnpm build</code>.
+      Spotted <strong>three herons</strong> by the river this morning. Photos are in the
+      <span class="preview-link" style:color={palette.link}>trip album</span>, filed under
+      <code style:background={palette.codeBackground}>2026-11</code>.
     </div>
   </div>
 </div>
