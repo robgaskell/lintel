@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { history } from '@codemirror/commands';
+import { history, historyKeymap } from '@codemirror/commands';
 import {
   forceLinting,
   forEachDiagnostic,
@@ -7,7 +7,7 @@ import {
   setDiagnosticsEffect,
   type Diagnostic,
 } from '@codemirror/lint';
-import { EditorState, StateEffect, type Extension, type RangeSet } from '@codemirror/state';
+import { EditorState, StateEffect, Transaction, type Extension, type RangeSet } from '@codemirror/state';
 import {
   EditorView,
   activateHover,
@@ -30,6 +30,7 @@ import {
   cardActions,
 } from './lintExtension';
 import { formattingKeymap } from '../editor/commands';
+import { listenTabSwitchKeys } from '../os/menuHandlers';
 import { editorExtensions, lockCompartment, lockExtension } from '../editor/setup';
 
 vi.mock('./ruleSettings', () => ({ disableRule: vi.fn(async () => {}) }));
@@ -758,8 +759,8 @@ describe('keyboard card edge cases (Ruling 24)', () => {
   describe('while waiting for a fresh lint (Ruling 25)', () => {
     // An edit above the issue makes the shown problems stale; the cursor maps to 11, on "* b".
     // The forced lint lands in microtasks, so a test acts before its next await.
-    async function staleEditor(): Promise<{ v: EditorView; results: () => number }> {
-      const v = await keyboardEditor(ONE, 10);
+    async function staleEditor(base: Extension = []): Promise<{ v: EditorView; results: () => number }> {
+      const v = await keyboardEditor(ONE, 10, base);
       let count = 0;
       v.dispatch({
         effects: StateEffect.appendConfig.of(
@@ -768,7 +769,8 @@ describe('keyboard card edge cases (Ruling 24)', () => {
           }),
         ),
       });
-      v.dispatch({ changes: { from: 3, insert: 'x' } });
+      // Kept out of history, so there is nothing to undo.
+      v.dispatch({ changes: { from: 3, insert: 'x' }, annotations: Transaction.addToHistory.of(false) });
       expect(v.state.selection.main.head).toBe(11);
       vi.mocked(forceLinting).mockClear();
       return { v, results: () => count };
@@ -845,6 +847,80 @@ describe('keyboard card edge cases (Ruling 24)', () => {
       await afterLint(results);
       expect(issuesAt(v.state, 12, -1)).not.toBeNull();
       expect(card()).toBeNull();
+    });
+
+    it('a key an earlier handler takes still cancels, as undo with nothing to undo (Ruling 27)', async () => {
+      const { v, results } = await staleEditor(keymap.of(historyKeymap));
+      startWaiting(v);
+
+      // Mod is Ctrl here: jsdom does not report a Mac.
+      const undo = press(v.contentDOM, { key: 'z', keyCode: 90, ctrlKey: true });
+
+      expect(undo.defaultPrevented).toBe(true);
+      expect(v.state.doc.toString()).toBe('# Tx\n\n- a\n\n* b\n');
+      await afterLint(results);
+      expect(card()).toBeNull();
+    });
+
+    it('focus leaving and coming back while waiting still cancels the open', async () => {
+      const { v, results } = await staleEditor();
+      const outside = document.body.appendChild(document.createElement('button'));
+      try {
+        startWaiting(v);
+        outside.focus();
+        v.focus();
+
+        await afterLint(results);
+        expect(card()).toBeNull();
+      } finally {
+        outside.remove();
+      }
+    });
+
+    it('opens no card if the window lost focus with no blur before the lint landed', async () => {
+      const { v, results } = await staleEditor();
+      startWaiting(v);
+      const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+      try {
+        await afterLint(results);
+        expect(card()).toBeNull();
+      } finally {
+        hasFocus.mockRestore();
+      }
+    });
+
+    it('opens no card in a detached pane, even where the engine still reports it focused', async () => {
+      const { v, results } = await staleEditor();
+      const pane = v.dom.parentElement!;
+      startWaiting(v);
+      Object.defineProperty(v, 'hasFocus', { get: () => true, configurable: true });
+      pane.removeChild(v.dom);
+
+      await afterLint(results);
+      pane.append(v.dom);
+
+      expect(v.state.facet(showTooltip).filter((t) => t !== null)).toEqual([]);
+    });
+
+    it('a tab switch while waiting opens no card later, though the window takes the key (Ruling 27)', async () => {
+      const { v, results } = await staleEditor();
+      const pane = v.dom.parentElement!;
+      // As the app's tab switch: the window takes Ctrl+Tab first, and the old tab's pane leaves
+      // the page with no blur (jsdom fires none on removal, nor does every engine).
+      const stop = listenTabSwitchKeys({ nextTab: () => pane.removeChild(v.dom), previousTab: () => {} }, 'macos');
+      try {
+        startWaiting(v);
+        press(v.contentDOM, { key: 'Tab', keyCode: 9, ctrlKey: true });
+        expect(v.dom.isConnected).toBe(false);
+
+        await afterLint(results);
+        pane.append(v.dom);
+
+        expect(v.state.facet(showTooltip).filter((t) => t !== null)).toEqual([]);
+        expect(v.dom.querySelector('.cm-lintCard-keyboard')).toBeNull();
+      } finally {
+        stop();
+      }
     });
   });
 
