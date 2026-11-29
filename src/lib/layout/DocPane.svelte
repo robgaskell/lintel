@@ -1,14 +1,21 @@
 <script lang="ts" module>
+  import type { Transaction, TransactionSpec } from '@codemirror/state';
+  import { EditorView } from '@codemirror/view';
+
   /** Sent to a pane's root after dockview moves its panel, within or between groups. */
   export const PANE_MOVED = 'lintel-pane-moved';
   // How the user scrolls a pane; a scroll with none of these first came from the layout.
   const USER_SCROLLS = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+  // CodeMirror does not export the scrollIntoView effect's type; its value's class tells it apart.
+  const ScrollTarget = (EditorView.scrollIntoView(0).value as object).constructor as abstract new () => object;
+
+  function setsSelectionOrScroll(tr: Transaction): boolean {
+    return tr.selection !== undefined || tr.scrollIntoView || tr.effects.some((e) => e.value instanceof ScrollTarget);
+  }
 </script>
 
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import type { EditorState } from '@codemirror/state';
-  import { EditorView } from '@codemirror/view';
   import Editor from '../editor/Editor.svelte';
   import Preview from '../ui/Preview.svelte';
   import Toolbar from '../ui/Toolbar.svelte';
@@ -42,7 +49,8 @@
   // The pane can still change size after the start line is applied, and a scroll clamped
   // or kept in place by that would replace the line. Until the user acts, it is put back.
   let holdingStart = startPending;
-  let heldState: EditorState | null = null;
+  // True while this pane dispatches its own scroll, which must not end the hold.
+  let ownDispatch = false;
   // First visible source line, from whichever side the user scrolled last.
   let topLine = $state(startLine ?? 1);
   $effect(() => setTopLine(panelId, topLine));
@@ -58,12 +66,11 @@
     const start = takeStartCursor(doc.id);
     if (start !== undefined) {
       const at = cursorAt(editor, start.line, start.col);
-      editor.dispatch({
+      dispatchOwn(editor, {
         selection: { anchor: at },
         effects: EditorView.scrollIntoView(at, { y: 'center' }),
       });
     }
-    heldState = editor.state;
     editor.scrollDOM.addEventListener('scroll', onEditorScroll, { passive: true });
     if (startPending && pane?.clientHeight > 0) showStartLine();
     cleanups.push(
@@ -79,7 +86,7 @@
     startPending = false;
     if (!view || doc.mode === 'read') return;
     view.requestMeasure();
-    scrollEditorTo(topLine);
+    putEditorBack(topLine);
   }
 
   // A new preview starts at its own line 1; it shows the pane's line instead.
@@ -88,22 +95,29 @@
     if (shown) untrack(() => shown.scrollToLine(topLine));
   });
 
-  // A go-to, a find or an edit moves the selection or the text; that ends the hold too.
-  function stillHolding(): boolean {
-    if (holdingStart && view && heldState) {
-      holdingStart = view.state.selection.eq(heldState.selection) && view.state.doc === heldState.doc;
-    }
-    return holdingStart;
-  }
+  // Ends the hold on any transaction, but this pane's own, that sets a selection or asks to
+  // scroll. Comparing selections would miss a go-to to where the cursor already is.
+  const endHoldOnMove = EditorView.updateListener.of((update) => {
+    if (holdingStart && !ownDispatch && update.transactions.some(setsSelectionOrScroll)) releaseStart();
+  });
 
   function releaseStart() {
     holdingStart = false;
   }
 
+  function dispatchOwn(editor: EditorView, spec: TransactionSpec) {
+    ownDispatch = true;
+    try {
+      editor.dispatch(spec);
+    } finally {
+      ownDispatch = false;
+    }
+  }
+
   function onEditorScroll() {
     if (!view || paneHidden || editorLock.skip()) return;
-    if (stillHolding()) {
-      scrollEditorTo(topLine);
+    if (holdingStart) {
+      putEditorBack(topLine);
       return;
     }
     topLine = editorTopLine(view);
@@ -113,7 +127,7 @@
 
   function onPreviewLine(line: number) {
     if (paneHidden) return;
-    if (stillHolding()) {
+    if (holdingStart) {
       preview?.scrollToLine(topLine);
       return;
     }
@@ -140,9 +154,21 @@
     if (!view) return;
     editorLock.hold();
     // yMargin 0: the default 5 px would leave the line short of the top (Ruling 83).
-    view.dispatch({
+    dispatchOwn(view, {
       effects: EditorView.scrollIntoView(lineStart(view, line), { y: 'start', yMargin: 0 }),
     });
+  }
+
+  // For putting a pane's line back. scrollIntoView lines up line 1's text, which sits below
+  // the content padding, so line 1 goes to the very top instead.
+  function putEditorBack(line: number) {
+    if (!view) return;
+    if (line >= 2) {
+      scrollEditorTo(line);
+    } else if (view.scrollDOM.scrollTop !== 0) {
+      editorLock.hold();
+      view.scrollDOM.scrollTop = 0;
+    }
   }
 
   function cursorAt(editor: EditorView, line: number, col: number): number {
@@ -270,7 +296,7 @@
     if (!pane.isConnected) return;
     if (view && doc.mode !== 'read') {
       view.requestMeasure();
-      scrollEditorTo(topLine);
+      putEditorBack(topLine);
     }
     if (doc.mode !== 'edit') preview?.scrollToLine(topLine);
   }
@@ -280,10 +306,10 @@
     const observer = new ResizeObserver(([entry]) => {
       const hidden = !entry || entry.contentRect.height === 0;
       if (startPending && !hidden && view) showStartLine();
-      else if (!hidden && stillHolding()) restoreScroll();
+      else if (!hidden && holdingStart) restoreScroll();
       else if (paneHidden && !hidden && view && doc.mode !== 'read') {
         view.requestMeasure();
-        scrollEditorTo(topLine);
+        putEditorBack(topLine);
       }
       paneHidden = hidden;
     });
@@ -330,7 +356,7 @@
       <div class="doc-row">
         <!-- Inert in Read, so keys never edit a hidden document. -->
         <div class="editor-host" inert={doc.mode === 'read'}>
-          <Editor {doc} {onReady} />
+          <Editor {doc} {onReady} extensions={endHoldOnMove} />
         </div>
         <div class="preview-host">
           {#if renderError}

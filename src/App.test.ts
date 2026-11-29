@@ -18,6 +18,8 @@ import { outline, outlineSources, type OutlineSource } from './lib/layout/outlin
 import type { Workspace } from './lib/layout/workspace';
 import { menuShortcuts, setOutlineChecked, setSplitEnabled, takeAppMenu } from './lib/os/menu';
 import { listenMenuKeys } from './lib/os/menuKeys';
+import { keepUnhandledEscape } from './lib/os/escapeKey';
+import { currentPlatform } from './lib/os/platform';
 import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
@@ -42,6 +44,7 @@ const fake = vi.hoisted(() => ({
   stopDrops: (() => {}) as () => void,
   stopDragOut: (() => {}) as () => void,
   stopMenuKeys: (() => {}) as () => void,
+  stopEscape: (() => {}) as () => void,
   fileEventsReady: Promise.resolve(),
   stopFileEvents: (() => {}) as () => void,
   realWorkspace: false,
@@ -109,6 +112,7 @@ vi.mock('./lib/os/menu', () => ({
 // Settings changes arrive as Rust's app-wide event, as another window's save sends it.
 vi.mock('@tauri-apps/api/event', () => import('./test/fakes').then((f) => f.eventModule));
 vi.mock('./lib/os/menuKeys', () => ({ listenMenuKeys: vi.fn(() => fake.stopMenuKeys) }));
+vi.mock('./lib/os/escapeKey', () => ({ keepUnhandledEscape: vi.fn(() => fake.stopEscape) }));
 vi.mock('./lib/os/windows', () => ({
   listenForAdoption: vi.fn(() => () => {}),
   listenForDragOut: vi.fn(() => fake.stopDragOut),
@@ -508,6 +512,15 @@ describe('App with several windows (M4.3)', () => {
 
     unmount();
     expect(fake.stopMenuKeys).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an unhandled Escape from leaving full screen, and stops when the window goes (Ruling 73)', () => {
+    fake.stopEscape = vi.fn();
+    const { unmount } = render(App);
+    expect(keepUnhandledEscape).toHaveBeenCalledExactlyOnceWith(currentPlatform());
+
+    unmount();
+    expect(fake.stopEscape).toHaveBeenCalledOnce();
   });
 
   it('takes the app menu when the window gains focus, not when it loses it (Ruling 188)', async () => {
