@@ -1,0 +1,406 @@
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { menuEntries, menuShortcuts, type MenuHandlers, type MenuShortcut } from './menu';
+import { listenMenuKeys, PAIR_MS, parseAccelerator } from './menuKeys';
+import type { Platform } from './platform';
+
+vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
+
+type Entry = { id?: string; accelerator?: string; items?: Entry[]; action?: (id: string) => void };
+
+function flatten(entries: Entry[]): Entry[] {
+  return entries.flatMap((e) => [e, ...flatten(e.items ?? [])]);
+}
+
+function handlers(): MenuHandlers {
+  return {
+    quit: vi.fn(),
+    newDoc: vi.fn(),
+    open: vi.fn(),
+    openRecent: vi.fn(),
+    clearRecent: vi.fn(),
+    save: vi.fn(),
+    saveAs: vi.fn(),
+    closeTab: vi.fn(),
+    setMode: vi.fn(),
+    toggleOutline: vi.fn(),
+    toggleToolbar: vi.fn(),
+    print: vi.fn(),
+    exportPdf: vi.fn(),
+    exportHtml: vi.fn(),
+    exportDocx: vi.fn(),
+    openSettings: vi.fn(),
+    nextTab: vi.fn(),
+    previousTab: vi.fn(),
+    split: vi.fn(),
+    openNotices: vi.fn(),
+    openGithub: vi.fn(),
+  };
+}
+
+// Built apart from the parser, so a key it cannot read fails here.
+const KEY_CODES: Record<string, string> = {
+  ',': 'Comma',
+  '\\': 'Backslash',
+  '[': 'BracketLeft',
+  ']': 'BracketRight',
+  Tab: 'Tab',
+};
+
+/** The keydown a US keyboard sends for a menu accelerator off macOS. */
+function chordEvent(accelerator: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const tokens = accelerator.split('+');
+  const k = tokens.pop() ?? '';
+  const mods = new Set(tokens.map((t) => t.toLowerCase()));
+  const shiftKey = mods.has('shift');
+  let key = k;
+  let code = KEY_CODES[k];
+  if (/^[a-z]$/i.test(k)) {
+    key = shiftKey ? k.toUpperCase() : k.toLowerCase();
+    code = `Key${k.toUpperCase()}`;
+  } else if (/^[0-9]$/.test(k)) {
+    code = `Digit${k}`;
+  }
+  if (!code) throw new Error(`chordEvent cannot press ${accelerator}`);
+  return keydown(key, code, {
+    ctrlKey: mods.has('cmdorctrl') || mods.has('ctrl'),
+    shiftKey,
+    altKey: mods.has('alt'),
+    ...init,
+  });
+}
+
+function keydown(key: string, code: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  return new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true, ...init });
+}
+
+function listen(shortcuts: MenuShortcut[], platform: Platform) {
+  const stop = listenMenuKeys(shortcuts, platform);
+  onTestFinished(stop);
+  return stop;
+}
+
+/** Real shortcuts with each action swapped for a spy, keyed by item id. */
+function spiedShortcuts(platform: Platform) {
+  const spies = new Map<string, ReturnType<typeof vi.fn>>();
+  const shortcuts = menuShortcuts(handlers(), platform).map((s) => {
+    const action = vi.fn();
+    spies.set(s.id, action);
+    return { ...s, action };
+  });
+  return { shortcuts, spies };
+}
+
+function editorElement() {
+  const editor = document.createElement('div');
+  editor.className = 'cm-editor';
+  const content = document.createElement('div');
+  content.className = 'cm-content';
+  editor.append(content);
+  document.body.append(editor);
+  onTestFinished(() => editor.remove());
+  const saw = vi.fn();
+  content.addEventListener('keydown', saw);
+  return { content, saw };
+}
+
+let now = Date.UTC(2026, 10, 29);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  // Leaves any earlier test's unpaired runs well outside the pairing window.
+  now += 100 * PAIR_MS;
+  vi.setSystemTime(now);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('the menu shortcut table (v0.2 Ruling 58)', () => {
+  it.each(['windows', 'linux'] as const)('holds every menu item with an accelerator on %s', (platform) => {
+    const h = handlers();
+    const accelerated = flatten(menuEntries(h, [], platform) as Entry[])
+      .filter((e) => e.accelerator)
+      .map((e) => [e.id, e.accelerator]);
+    expect(accelerated.length).toBeGreaterThanOrEqual(17);
+    expect(menuShortcuts(h, platform).map((s) => [s.id, s.accelerator])).toEqual(accelerated);
+  });
+
+  it.each(['windows', 'linux'] as const)("runs each item's action, and only it, on its chord on %s", (platform) => {
+    const { shortcuts, spies } = spiedShortcuts(platform);
+    listen(shortcuts, platform);
+    for (const { id, accelerator } of shortcuts) {
+      const press = chordEvent(accelerator);
+      document.body.dispatchEvent(press);
+      expect(press.defaultPrevented, accelerator).toBe(true);
+      for (const [other, spy] of spies) {
+        expect(spy, `${accelerator} ran ${other}`).toHaveBeenCalledTimes(other === id ? 1 : 0);
+      }
+      for (const spy of spies.values()) spy.mockClear();
+    }
+  });
+
+  it.each([
+    ['CmdOrCtrl+N', 'newDoc', []],
+    ['CmdOrCtrl+O', 'open', []],
+    ['CmdOrCtrl+Shift+S', 'saveAs', []],
+    ['CmdOrCtrl+,', 'openSettings', []],
+    ['CmdOrCtrl+1', 'setMode', ['edit']],
+    ['CmdOrCtrl+2', 'setMode', ['split']],
+    ['CmdOrCtrl+3', 'setMode', ['read']],
+    ['CmdOrCtrl+\\', 'split', ['right']],
+    ['Ctrl+Tab', 'nextTab', []],
+    ['Ctrl+Shift+Tab', 'previousTab', []],
+    ['CmdOrCtrl+P', 'print', []],
+    ['CmdOrCtrl+S', 'save', []],
+    ['CmdOrCtrl+W', 'closeTab', []],
+    ['CmdOrCtrl+Q', 'quit', []],
+  ] as const)('runs %s as the menu item does', (accelerator, handler, args) => {
+    const h = handlers();
+    listen(menuShortcuts(h, 'windows'), 'windows');
+    document.body.dispatchEvent(chordEvent(accelerator));
+    expect(h[handler]).toHaveBeenCalledOnce();
+    expect(h[handler]).toHaveBeenCalledWith(...args);
+  });
+
+  it('does nothing on macOS, where the menu accelerators fire', () => {
+    const { shortcuts, spies } = spiedShortcuts('macos');
+    listen(shortcuts, 'macos');
+    for (const { accelerator } of shortcuts) {
+      document.body.dispatchEvent(chordEvent(accelerator));
+      document.body.dispatchEvent(chordEvent(accelerator, { ctrlKey: false, metaKey: true }));
+    }
+    for (const spy of spies.values()) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('runs before the editor sees the key, until stopped', () => {
+    const h = handlers();
+    const stop = listen(menuShortcuts(h, 'windows'), 'windows');
+    const { content, saw } = editorElement();
+    const one = chordEvent('CmdOrCtrl+1');
+    content.dispatchEvent(one);
+    expect(h.setMode).toHaveBeenCalledWith('edit');
+    expect(one.defaultPrevented).toBe(true);
+    expect(saw).not.toHaveBeenCalled();
+
+    stop();
+    content.dispatchEvent(chordEvent('CmdOrCtrl+2'));
+    expect(h.setMode).toHaveBeenCalledOnce();
+    expect(saw).toHaveBeenCalledOnce();
+  });
+});
+
+describe('matching a key press to a chord', () => {
+  function listenWindows() {
+    const h = handlers();
+    listen(menuShortcuts(h, 'windows'), 'windows');
+    return h;
+  }
+
+  it('needs the exact modifiers', () => {
+    const h = listenWindows();
+    for (const press of [
+      keydown('s', 'KeyS'),
+      keydown('s', 'KeyS', { ctrlKey: true, altKey: true }),
+      keydown('s', 'KeyS', { ctrlKey: true, metaKey: true }),
+      keydown('S', 'KeyS', { shiftKey: true }),
+      keydown('Tab', 'Tab', { ctrlKey: true, altKey: true }),
+    ]) {
+      document.body.dispatchEvent(press);
+      expect(press.defaultPrevented, `${press.key} ctrl=${press.ctrlKey}`).toBe(false);
+    }
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.saveAs).not.toHaveBeenCalled();
+    expect(h.nextTab).not.toHaveBeenCalled();
+
+    document.body.dispatchEvent(keydown('S', 'KeyS', { ctrlKey: true, shiftKey: true }));
+    expect(h.saveAs).toHaveBeenCalledOnce();
+    expect(h.save).not.toHaveBeenCalled();
+  });
+
+  it.each(['shiftKey', 'altKey', 'metaKey'] as const)('does nothing for Ctrl+1 with %s held too', (mod) => {
+    const h = listenWindows();
+    const press = keydown('1', 'Digit1', { ctrlKey: true, [mod]: true });
+    document.body.dispatchEvent(press);
+    expect(h.setMode).not.toHaveBeenCalled();
+    expect(press.defaultPrevented).toBe(false);
+  });
+
+  it('does nothing without Ctrl, or for a digit no item uses', () => {
+    const h = listenWindows();
+    document.body.dispatchEvent(keydown('1', 'Digit1'));
+    document.body.dispatchEvent(keydown('4', 'Digit4', { ctrlKey: true }));
+    expect(h.setMode).not.toHaveBeenCalled();
+  });
+
+  it('reads digits and punctuation by key position, so AZERTY Ctrl+& is Ctrl+1', () => {
+    const h = listenWindows();
+    document.body.dispatchEvent(keydown('&', 'Digit1', { ctrlKey: true }));
+    document.body.dispatchEvent(keydown('ù', 'Backslash', { ctrlKey: true }));
+    document.body.dispatchEvent(keydown(';', 'Comma', { ctrlKey: true }));
+    expect(h.setMode).toHaveBeenCalledWith('edit');
+    expect(h.split).toHaveBeenCalledWith('right');
+    expect(h.openSettings).toHaveBeenCalledOnce();
+  });
+
+  it("reads letters by the character typed, so AZERTY's Ctrl+A on the Q key does not quit", () => {
+    const h = listenWindows();
+    const selectAll = keydown('a', 'KeyQ', { ctrlKey: true });
+    document.body.dispatchEvent(selectAll);
+    expect(h.quit).not.toHaveBeenCalled();
+    expect(selectAll.defaultPrevented).toBe(false);
+
+    document.body.dispatchEvent(keydown('q', 'KeyA', { ctrlKey: true }));
+    expect(h.quit).toHaveBeenCalledOnce();
+  });
+
+  it('reads a letter by key position when the layout types a non-Latin letter', () => {
+    const h = listenWindows();
+    document.body.dispatchEvent(keydown('ы', 'KeyS', { ctrlKey: true }));
+    expect(h.save).toHaveBeenCalledOnce();
+    // An ASCII character on that key is what the layout types there, not a letter.
+    const bracket = keydown('[', 'KeyF', { ctrlKey: true, altKey: true });
+    document.body.dispatchEvent(bracket);
+    expect(bracket.defaultPrevented).toBe(false);
+  });
+
+  it('leaves AltGr alone, which Windows sends as Ctrl+Alt', () => {
+    listenWindows();
+    const altGr = keydown('đ', 'KeyF', { ctrlKey: true, altKey: true, modifierAltGraph: true } as KeyboardEventInit);
+    document.body.dispatchEvent(altGr);
+    expect(altGr.defaultPrevented).toBe(false);
+  });
+
+  it('skips an accelerator it cannot read, and says so', () => {
+    expect(parseAccelerator('CmdOrCtrl+F5')).toBeNull();
+    expect(parseAccelerator('Hyper+S')).toBeNull();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const odd = vi.fn();
+    const save = vi.fn();
+    listen(
+      [
+        { id: 'odd', accelerator: 'CmdOrCtrl+F5', action: odd },
+        { id: 'save', accelerator: 'CmdOrCtrl+S', action: save },
+      ],
+      'windows',
+    );
+    expect(error).toHaveBeenCalledWith('No key handler for the accelerator CmdOrCtrl+F5');
+    document.body.dispatchEvent(keydown('s', 'KeyS', { ctrlKey: true }));
+    expect(save).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Edit items the editor runs itself', () => {
+  const editorKeys = [
+    ['undo', 'CmdOrCtrl+Z'],
+    ['redo', 'Shift+CmdOrCtrl+Z'],
+    ['find', 'CmdOrCtrl+F'],
+    ['find-replace', 'CmdOrCtrl+Alt+F'],
+  ] as const;
+
+  it('leaves Undo, Redo, Find and Find and Replace to the editor when it has focus', () => {
+    const { shortcuts, spies } = spiedShortcuts('windows');
+    listen(shortcuts, 'windows');
+    const { content, saw } = editorElement();
+    for (const [id, accelerator] of editorKeys) {
+      expect(shortcuts.find((s) => s.id === id)?.accelerator).toBe(accelerator);
+      const press = chordEvent(accelerator);
+      content.dispatchEvent(press);
+      expect(press.defaultPrevented, id).toBe(false);
+    }
+    expect(saw).toHaveBeenCalledTimes(editorKeys.length);
+    for (const spy of spies.values()) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('runs them as the menu does with focus outside the editor', () => {
+    const { shortcuts, spies } = spiedShortcuts('windows');
+    listen(shortcuts, 'windows');
+    for (const [id, accelerator] of editorKeys) {
+      document.body.dispatchEvent(chordEvent(accelerator));
+      expect(spies.get(id), id).toHaveBeenCalledOnce();
+    }
+  });
+});
+
+describe('one run per key press (v0.2 Ruling 58)', () => {
+  // The native accelerator reaches the page as the menu item's action.
+  function setup(platform: Platform = 'windows') {
+    const h = handlers();
+    const entries = flatten(menuEntries(h, [], platform) as Entry[]);
+    listen(menuShortcuts(h, platform), platform);
+    return {
+      h,
+      menuFires: (id: string) => entries.find((e) => e.id === id)?.action?.(id),
+      keyPress: (accelerator: string) => document.body.dispatchEvent(chordEvent(accelerator)),
+    };
+  }
+
+  const items = [
+    ['save', 'CmdOrCtrl+S', 'save'],
+    ['split-right', 'CmdOrCtrl+\\', 'split'],
+    ['new', 'CmdOrCtrl+N', 'newDoc'],
+  ] as const;
+
+  it.each(items)('runs %s once when the key handler comes first', (id, accelerator, handler) => {
+    const { h, menuFires, keyPress } = setup();
+    keyPress(accelerator);
+    menuFires(id);
+    expect(h[handler]).toHaveBeenCalledOnce();
+  });
+
+  it.each(items)('runs %s once when the native accelerator comes first', (id, accelerator, handler) => {
+    const { h, menuFires, keyPress } = setup();
+    menuFires(id);
+    keyPress(accelerator);
+    expect(h[handler]).toHaveBeenCalledOnce();
+  });
+
+  it('pairs runs on Linux too', () => {
+    const { h, menuFires, keyPress } = setup('linux');
+    menuFires('save');
+    keyPress('CmdOrCtrl+S');
+    expect(h.save).toHaveBeenCalledOnce();
+  });
+
+  it('runs twice for two presses, whichever source sees each', () => {
+    const { h, menuFires, keyPress } = setup();
+    keyPress('CmdOrCtrl+S');
+    keyPress('CmdOrCtrl+S');
+    menuFires('save');
+    menuFires('save');
+    expect(h.save).toHaveBeenCalledTimes(2);
+
+    keyPress('CmdOrCtrl+N');
+    menuFires('new');
+    menuFires('new');
+    keyPress('CmdOrCtrl+N');
+    expect(h.newDoc).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs each press when only one source sees the keys', () => {
+    const { h, menuFires, keyPress } = setup();
+    keyPress('CmdOrCtrl+\\');
+    keyPress('CmdOrCtrl+\\');
+    menuFires('save');
+    menuFires('save');
+    expect(h.split).toHaveBeenCalledTimes(2);
+    expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
+  it('pairs only within PAIR_MS, so a later menu click runs', () => {
+    const { h, menuFires, keyPress } = setup();
+    keyPress('CmdOrCtrl+S');
+    vi.setSystemTime(now + PAIR_MS);
+    menuFires('save');
+    expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
+  it('pairs runs of the same item only', () => {
+    const { h, menuFires, keyPress } = setup();
+    keyPress('CmdOrCtrl+S');
+    menuFires('save-as');
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.saveAs).toHaveBeenCalledOnce();
+  });
+});
