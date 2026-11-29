@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
-import { setPendingGoTo } from '../editor/views';
+import { setPendingGoTo, takePendingGoTo } from '../editor/views';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
@@ -342,6 +342,28 @@ describe('DocPane scroll sync', () => {
     flushSync();
     expect(view.state.selection.main.head).toBe(at);
     expect(dispatch.mock.calls).toHaveLength(1);
+  });
+
+  it('keeps a pending go-to inside a text that has since got shorter', () => {
+    const { doc, q } = pane('read', src);
+    const view = EditorView.findFromDOM(q('.cm-editor') as HTMLElement)!;
+    setPendingGoTo(doc.id, view.state.doc.length + 50);
+
+    doc.mode = 'edit';
+    flushSync();
+
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+  });
+
+  it("drops a pending go-to once the doc's next mode switch is done, whatever it is (Ruling 26)", () => {
+    const { doc, q } = pane('edit', src);
+    const view = EditorView.findFromDOM(q('.cm-editor') as HTMLElement)!;
+    setPendingGoTo(doc.id, view.state.doc.line(7).from);
+
+    doc.mode = 'split';
+    flushSync();
+    expect(takePendingGoTo(doc.id)).toBeUndefined();
+    expect(view.state.selection.main.head).toBe(0);
   });
 
   it('publishes the first visible line as a whole number, for the session (Ruling 208)', () => {

@@ -58,6 +58,11 @@ export function takePendingGoTo(docId: string): number | undefined {
   return pos;
 }
 
+/** Drops every pending go-to, as when the active tab changes before the switch happens. */
+export function clearPendingGoTos(): void {
+  pendingGoTos.clear();
+}
+
 /**
  * Puts the editor font and size into every editor now, then after each change to either
  * in any window (Ruling 170). Returns a stop function.

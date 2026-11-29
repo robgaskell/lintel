@@ -9,8 +9,10 @@ import LintList from './LintList.svelte';
 const TEXT = '# Title\n\nTrailing \n\n### Skipped\n\n- one\n- two\n* three\n';
 const CONFIG = { default: true };
 
-function list(issues: LintIssue[], handlers: Partial<Record<'onFix' | 'onFixAll' | 'onGoTo' | 'onClose', () => void>> = {}) {
-  const props = { issues, onFix: vi.fn(), onFixAll: vi.fn(), onGoTo: vi.fn(), onClose: vi.fn(), ...handlers };
+type Extra = Partial<Record<'onFix' | 'onFixAll' | 'onGoTo' | 'onClose', () => void> & { locked: boolean }>;
+
+function list(issues: LintIssue[], extra: Extra = {}) {
+  const props = { issues, onFix: vi.fn(), onFixAll: vi.fn(), onGoTo: vi.fn(), onClose: vi.fn(), ...extra };
   const view = render(LintList, props);
   const rows = () => [...view.container.querySelectorAll<HTMLElement>('.row')];
   const go = (i: number) => rows()[i]!.querySelector<HTMLButtonElement>('.go')!;
@@ -50,12 +52,13 @@ describe('LintList (spec item 9a)', () => {
 
   it("calls onFix with the row's issue, and onFixAll from the header", async () => {
     const issues = lintText(TEXT, CONFIG);
-    const { props, fix, getByRole } = list(issues);
+    const { props, fix, getByRole, rerender } = list(issues);
 
     await fireEvent.click(fix(0)!);
     expect(props.onFix).toHaveBeenCalledExactlyOnceWith(issues[2]);
     expect(props.onGoTo).not.toHaveBeenCalled();
 
+    await rerender({ issues: lintText(TEXT, CONFIG) }); // the next result
     await fireEvent.click(getByRole('button', { name: 'Fix all' }));
     expect(props.onFixAll).toHaveBeenCalledOnce();
   });
@@ -131,6 +134,17 @@ describe('LintList (spec item 9a)', () => {
     toggle.remove();
   });
 
+  it('closes on Escape only from inside the list, so an Escape for find or the lint card leaves it (Ruling 26)', async () => {
+    const field = document.body.appendChild(document.createElement('input'));
+    const { props } = list(lintText(TEXT, CONFIG));
+    field.focus();
+
+    await fireEvent.keyDown(field, { key: 'Escape' });
+
+    expect(props.onClose).not.toHaveBeenCalled();
+    field.remove();
+  });
+
   it('follows new issues while open, and says "No lint warnings" when there are none', async () => {
     const issues = lintText(TEXT, CONFIG);
     const { field, getByText, rerender } = list(issues);
@@ -156,6 +170,90 @@ describe('LintList (spec item 9a)', () => {
 
     await rerender({ issues: [] });
     expect(document.activeElement).toBe(panel());
+  });
+
+  it("keeps the pressed row's place when the rows rebuild, though a click does not focus it, as in WebKit (Ruling 26)", async () => {
+    const text = `# T\n\n${'a \n'.repeat(300)}`;
+    const { go, fix, rows, rerender } = list(lintText(text, CONFIG));
+    expect(document.activeElement).toBe(go(0));
+
+    // jsdom, like WebKit, does not focus a clicked button.
+    await fireEvent.pointerDown(fix(200)!);
+    await fireEvent.click(fix(200)!);
+    expect(document.activeElement).toBe(go(0));
+    await rerender({ issues: lintText(text, CONFIG) });
+
+    expect(rows()[200]!.contains(document.activeElement)).toBe(true);
+    expect(go(200).tabIndex).toBe(0);
+  });
+
+  it('marks every Fix and Fix all as waiting after a Fix, until the next result (Ruling 26)', async () => {
+    const issues = lintText(TEXT, CONFIG);
+    const { props, fix, getByRole, rerender } = list(issues);
+    const fixAll = () => getByRole('button', { name: 'Fix all' });
+
+    await fireEvent.click(fix(0)!);
+    expect(fix(3)!.getAttribute('aria-disabled')).toBe('true');
+    expect(fixAll().getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(fix(3)!);
+    await fireEvent.click(fixAll());
+    expect(props.onFix).toHaveBeenCalledOnce();
+    expect(props.onFixAll).not.toHaveBeenCalled();
+
+    await rerender({ issues: lintText(TEXT, CONFIG) });
+    expect(fix(3)!.getAttribute('aria-disabled')).toBe('false');
+    await fireEvent.click(fixAll());
+    expect(props.onFixAll).toHaveBeenCalledOnce();
+    await fireEvent.click(fix(3)!);
+    expect(props.onFix).toHaveBeenCalledOnce();
+  });
+
+  it('marks Fix and Fix all as unavailable while the editors are locked for an update', async () => {
+    const { props, fix, getByRole } = list(lintText(TEXT, CONFIG), { locked: true });
+
+    expect(fix(0)!.getAttribute('aria-disabled')).toBe('true');
+    expect(getByRole('button', { name: 'Fix all' }).getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(fix(0)!);
+    await fireEvent.click(getByRole('button', { name: 'Fix all' }));
+    expect(props.onFix).not.toHaveBeenCalled();
+    expect(props.onFixAll).not.toHaveBeenCalled();
+  });
+
+  it('names each Fix by its rule and line', () => {
+    const { fix } = list(lintText(TEXT, CONFIG));
+    expect(fix(0)!.getAttribute('aria-label')).toBe('Fix MD009 on line 3');
+    expect(fix(3)!.getAttribute('aria-label')).toBe('Fix MD004 on line 9');
+  });
+
+  it('does not take focus back once the keyboard has left, as when typing in the editor', async () => {
+    const field = document.body.appendChild(document.createElement('input'));
+    const { rerender } = list(lintText(TEXT, CONFIG));
+    field.focus();
+
+    await rerender({ issues: lintText(TEXT, CONFIG) });
+
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
+  it('keeps focus on a row entered by Tab when its Fix goes', async () => {
+    const issues = lintText(TEXT, CONFIG);
+    const { fix, go, rerender } = list(issues);
+    fix(3)!.focus();
+
+    await rerender({ issues: issues.map((issue) => ({ ...issue, fixable: issue.fixable && issue.rule !== 'MD004' })) });
+
+    expect(fix(3)).toBeNull();
+    expect(document.activeElement).toBe(go(3));
+  });
+
+  it('shows exactly 500 rows with no "more" line', () => {
+    const issues = lintText(`# T\n\n${'a \n'.repeat(500)}`, CONFIG);
+    expect(issues).toHaveLength(500);
+    const { rows, container } = list(issues);
+
+    expect(rows()).toHaveLength(500);
+    expect(container.querySelector('.more')).toBeNull();
   });
 
   it('shows at most 500 rows, then "and N more"', () => {

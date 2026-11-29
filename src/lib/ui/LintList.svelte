@@ -10,12 +10,14 @@
     onFixAll,
     onGoTo,
     onClose,
+    locked = false,
   }: {
     issues: LintIssue[];
     onFix: (issue: LintIssue) => void;
     onFixAll: () => void;
     onGoTo: (issue: LintIssue) => void;
     onClose: () => void;
+    locked?: boolean; // editors are read-only while an update installs
   } = $props();
 
   // A copy: Fix all hands markdownlint the stored order, which decides which overlapping fixes survive.
@@ -24,6 +26,22 @@
   const fixable = $derived(issues.filter((issue) => issue.fixable).length);
 
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+  // After a Fix, every row points at the old text until the next result, so no fix would apply (Ruling 26).
+  let fixedIn = $state.raw<LintIssue[] | null>(null);
+  const waiting = $derived(locked || fixedIn === issues);
+
+  function fix(issue: LintIssue) {
+    if (waiting) return;
+    fixedIn = issues;
+    onFix(issue);
+  }
+
+  function fixAll() {
+    if (waiting) return;
+    fixedIn = issues;
+    onFixAll();
+  }
 
   let panel: HTMLElement;
   let list = $state<HTMLElement>();
@@ -52,14 +70,30 @@
     if (next && !panel.contains(next)) focusInside = false;
   }
 
+  // WebKit does not focus a clicked button, so a press is what says which row is in use.
+  function onPointerDown(event: PointerEvent) {
+    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
+    if (row) current = Number(row.dataset.index);
+  }
+
+  // New results reuse the rows by position; focus goes back to the row in use if it left it.
   $effect(() => {
     void rows;
     untrack(() => {
-      if (focusInside && !panel.contains(document.activeElement)) focusRow(Math.max(stop, 0));
+      if (!focusInside) return;
+      const active = document.activeElement;
+      const onRow = list?.querySelector(`[data-index="${stop}"]`)?.contains(active) ?? false;
+      const onHeader = active !== panel && panel.contains(active) && !list?.contains(active);
+      if (!onRow && !onHeader) focusRow(Math.max(stop, 0));
     });
   });
 
+  // On the panel, not the window: an Escape for find or the lint card is theirs (Ruling 26).
   function onKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      onClose();
+      return;
+    }
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>('[data-index]');
     if (!row) return;
@@ -77,19 +111,14 @@
 
   onMount(() => {
     focusRow(0);
-    const onWindowKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
     // The status text's own click closes the list, so its press is not outside.
     const onPress = (event: PointerEvent) => {
       const target = event.target as Element;
       if (panel.contains(target) || target.closest?.('[aria-controls="lint-list"]')) return;
       onClose();
     };
-    window.addEventListener('keydown', onWindowKey);
     window.addEventListener('pointerdown', onPress, true);
     return () => {
-      window.removeEventListener('keydown', onWindowKey);
       window.removeEventListener('pointerdown', onPress, true);
     };
   });
@@ -104,6 +133,7 @@
   bind:this={panel}
   onfocusin={onFocusIn}
   onfocusout={onFocusOut}
+  onkeydown={onKeydown}
 >
   <div class="header">
     {#if issues.length === 0}
@@ -111,14 +141,14 @@
     {:else}
       <span>{plural(issues.length, 'warning', 'warnings')}, {fixable} fixable</span>
       {#if fixable > 0}
-        <button type="button" class="fix" onclick={onFixAll}>Fix all</button>
+        <button type="button" class="fix" aria-disabled={waiting} onclick={fixAll}>Fix all</button>
       {/if}
     {/if}
   </div>
   {#if rows.length > 0}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <ul class="rows" bind:this={list} onkeydown={onKeydown}>
-      {#each rows as issue, i (issue)}
+    <ul class="rows" bind:this={list} onpointerdown={onPointerDown}>
+      {#each rows as issue, i}
         <li class="row" data-index={i}>
           <button type="button" class="go" tabindex={i === stop ? 0 : -1} onclick={() => onGoTo(issue)}>
             <span class="line">Ln {issue.line}</span>
@@ -126,7 +156,14 @@
             <span class="message" title={issue.message}>{issue.message}</span>
           </button>
           {#if issue.fixable}
-            <button type="button" class="fix" tabindex={i === stop ? 0 : -1} onclick={() => onFix(issue)}>Fix</button>
+            <button
+              type="button"
+              class="fix"
+              tabindex={i === stop ? 0 : -1}
+              aria-label="Fix {issue.rule} on line {issue.line}"
+              aria-disabled={waiting}
+              onclick={() => fix(issue)}>Fix</button
+            >
           {/if}
         </li>
       {/each}
@@ -248,6 +285,11 @@
     font: inherit;
     font-weight: 600;
     cursor: pointer;
+  }
+
+  .fix[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
   }
 
   .fix:focus-visible {
