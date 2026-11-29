@@ -4,7 +4,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { TAURI_UTILS_VERSION, unknownWindowOptions, WINDOW_CONFIG_KEYS } from './tauriWindowConfig';
 
-const lock = readFileSync(join(__dirname, '../../src-tauri/Cargo.lock'), 'utf8');
+// Git may check files out with CRLF line endings, as on Windows CI.
+const read = (file: string) => readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+const lock = read(join(__dirname, '../../src-tauri/Cargo.lock'));
 
 // The tauri-utils source cargo has unpacked, if this machine has built the app.
 function configSource(): string | null {
@@ -12,7 +14,7 @@ function configSource(): string | null {
   if (!existsSync(registry)) return null;
   for (const index of readdirSync(registry)) {
     const file = join(registry, index, `tauri-utils-${TAURI_UTILS_VERSION}`, 'src', 'config.rs');
-    if (existsSync(file)) return readFileSync(file, 'utf8');
+    if (existsSync(file)) return read(file);
   }
   return null;
 }
