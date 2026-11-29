@@ -119,7 +119,7 @@ afterEach(() => {
 
 describe('tabMenuItems', () => {
   it('lists the ten items in order, ending with Reveal in Finder on macOS', () => {
-    expect(tabMenuItems(fileDoc('a.md'), 'macos', false).map((item) => item.label)).toEqual([
+    expect(tabMenuItems(fileDoc('a.md'), 'macos').map((item) => item.label)).toEqual([
       'Close',
       'Close Others',
       'Close All',
@@ -135,38 +135,38 @@ describe('tabMenuItems', () => {
 
   it('names the reveal item for each platform', () => {
     const doc = fileDoc('a.md');
-    expect(tabMenuItems(doc, 'windows', false).at(-1)?.label).toBe('Show in Explorer');
-    expect(tabMenuItems(doc, 'linux', false).at(-1)?.label).toBe('Show in Folder');
+    expect(tabMenuItems(doc, 'windows').at(-1)?.label).toBe('Show in Explorer');
+    expect(tabMenuItems(doc, 'linux').at(-1)?.label).toBe('Show in Folder');
   });
 
   it('reads Unpin Tab on a pinned tab', () => {
     const doc = fileDoc('a.md');
     doc.pinned = true;
-    expect(tabMenuItems(doc, 'macos', false).map((item) => item.label)).toContain('Unpin Tab');
-    expect(tabMenuItems(doc, 'macos', false).map((item) => item.label)).not.toContain('Pin Tab');
+    expect(tabMenuItems(doc, 'macos').map((item) => item.label)).toContain('Unpin Tab');
+    expect(tabMenuItems(doc, 'macos').map((item) => item.label)).not.toContain('Pin Tab');
   });
 
   it('disables Copy Path and Reveal for an untitled doc', () => {
     const enabled = (doc: DocState) =>
-      Object.fromEntries(tabMenuItems(doc, 'macos', false).map((item) => [item.label, item.enabled]));
+      Object.fromEntries(tabMenuItems(doc, 'macos').map((item) => [item.label, item.enabled]));
 
     expect(enabled(untitled())).toMatchObject({ 'Copy Path': false, 'Reveal in Finder': false });
     expect(enabled(fileDoc('a.md'))).toMatchObject({ 'Copy Path': true, 'Reveal in Finder': true });
   });
 
   it('enables every item, Open in New Window included, on a file in a shared group (Ruling 189)', () => {
-    const items = tabMenuItems(fileDoc('a.md'), 'macos', false);
+    const items = tabMenuItems(fileDoc('a.md'), 'macos');
     for (const item of items) expect(item.enabled).toBe(true);
   });
 
-  it('enables Open in New Window for an untitled doc and a lone tab', () => {
-    const item = tabMenuItems(untitled(), 'macos', true).find((i) => i.id === 'tab-new-window');
+  it('enables Open in New Window for an untitled doc', () => {
+    const item = tabMenuItems(untitled(), 'macos').find((i) => i.id === 'tab-new-window');
     expect(item?.enabled).toBe(true);
   });
 
   it('disables Open in New Window above 10,000,000 bytes, saying why in its label (Rulings 187, 196)', () => {
     const doc = untitled();
-    const item = () => tabMenuItems(doc, 'macos', false).find((i) => i.id === 'tab-new-window');
+    const item = () => tabMenuItems(doc, 'macos').find((i) => i.id === 'tab-new-window');
 
     doc.text = 'x'.repeat(10_000_000);
     expect(item()).toMatchObject({ enabled: true, label: 'Open in New Window' });
@@ -176,11 +176,15 @@ describe('tabMenuItems', () => {
     expect(item()).toMatchObject({ enabled: false, label: 'Open in New Window (too large)' });
   });
 
-  it('disables Split Right and Split Down on a tab alone in its group', () => {
-    const enabled = Object.fromEntries(
-      tabMenuItems(fileDoc('a.md'), 'macos', true).map((item) => [item.label, item.enabled]),
-    );
-    expect(enabled).toMatchObject({ 'Split Right': false, 'Split Down': false, Close: true });
+  it('enables Split Right and Split Down on a tab alone in its group (spec item 11)', async () => {
+    const a = fileDoc('a.md');
+    open(a);
+
+    await showTabMenu(a.id, 0, 0);
+
+    expect(native.items.get(idOf('Split Right'))?.enabled).toBe(true);
+    expect(native.items.get(idOf('Split Down'))?.enabled).toBe(true);
+    expect(native.items.get(idOf('Close'))?.enabled).toBe(true);
   });
 });
 
@@ -470,20 +474,19 @@ describe('showTabMenu', () => {
     await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([a1.id]));
   });
 
-  it('splits the doc right-clicked into a new group on the right or below (Ruling 178)', async () => {
+  it('keeps the tab right-clicked in its group and adds a view of its doc on the right or below (spec item 11)', async () => {
     const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
     open(a, b, c);
 
     await showTabMenu(a.id, 0, 0);
     choose(idOf('Split Right'));
     await vi.waitFor(() => expect(ws.groupCount()).toBe(2));
-    expect(ws.isAloneInGroup(a.id)).toBe(true);
-    expect(ws.docIdsInOrder()).toEqual([b.id, c.id, a.id]);
+    expect(ws.panelIdsInOrder()).toEqual([a.id, b.id, c.id, viewPanelId(a.id, 2)]);
 
     await showTabMenu(b.id, 0, 0);
     choose(idOf('Split Down'));
     await vi.waitFor(() => expect(ws.groupCount()).toBe(3));
-    expect(ws.isAloneInGroup(b.id)).toBe(true);
+    expect(ws.panelIdsInOrder()).toEqual([a.id, b.id, c.id, viewPanelId(b.id, 2), viewPanelId(a.id, 2)]);
   });
 
   it("gives each item an id of this window's own (Ruling 188)", async () => {
@@ -506,30 +509,29 @@ describe('showTabMenu', () => {
     await vi.waitFor(() => expect(openDocInNewWindow).toHaveBeenCalledWith(a.id));
   });
 
-  it('greys out the splits for a tab alone in its group', async () => {
+  it('keeps the splits enabled as the tab gains a neighbour and is left alone again', async () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
-    open(a);
+    open(a, b);
+    const splitsEnabled = () => [idOf('Split Right'), idOf('Split Down')].map((id) => native.items.get(id)?.enabled);
 
     await showTabMenu(a.id, 0, 0);
-    expect(native.items.get(idOf('Split Right'))?.enabled).toBe(false);
-    expect(native.items.get(idOf('Split Down'))?.enabled).toBe(false);
+    expect(splitsEnabled()).toEqual([true, true]);
 
-    open(b);
+    await ws.closeDoc(b.id);
     await showTabMenu(a.id, 0, 0);
-    expect(native.items.get(idOf('Split Right'))?.enabled).toBe(true);
-    expect(native.items.get(idOf('Split Down'))?.enabled).toBe(true);
+    expect(splitsEnabled()).toEqual([true, true]);
   });
 
-  it('greys out the splits when no workspace is attached to ask', async () => {
+  it('enables the splits with no workspace attached to ask, as the other items are', async () => {
     const a = fileDoc('a.md');
-    open(a, fileDoc('b.md'));
+    open(a);
     const otherHost = document.createElement('div');
     new Workspace(otherHost).dispose(); // the last one attached, now gone
 
     await showTabMenu(a.id, 0, 0);
 
-    expect(native.items.get(idOf('Split Right'))?.enabled).toBe(false);
-    expect(native.items.get(idOf('Split Down'))?.enabled).toBe(false);
+    expect(native.items.get(idOf('Split Right'))?.enabled).toBe(true);
+    expect(native.items.get(idOf('Split Down'))?.enabled).toBe(true);
   });
 
   it('ignores a second right-click until the first menu has closed (Ruling 175)', async () => {
@@ -584,7 +586,7 @@ describe('showTabMenu', () => {
   });
 });
 
-// No command makes a second view before M4.3; a restored layout that names one does.
+// Built from a restored layout that names a second view, as a relaunch does.
 describe('the tab menu on a later view of a doc (M4.1)', () => {
   // a on the left; c, then a's second view, on the right.
   function twoViews() {
@@ -631,7 +633,7 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
     expect(docs.has(a.id)).toBe(true);
   });
 
-  it('splits the view right-clicked', async () => {
+  it('splits the view right-clicked, adding a third view beside its group', async () => {
     const { a, c, panel2 } = twoViews();
     ws.activate(c.id);
 
@@ -639,8 +641,18 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
     choose(idOf('Split Right'));
 
     await vi.waitFor(() => expect(ws.groupCount()).toBe(3));
-    expect(ws.isAloneInGroup(panel2)).toBe(true);
-    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, panel2]);
+    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, panel2, viewPanelId(a.id, 3)]);
+  });
+
+  it('Open in New Window on a view made by Split moves its doc (M4.3)', async () => {
+    const a = fileDoc('a.md');
+    open(a);
+    const second = ws.split(a.id, 'right');
+
+    await showTabMenu(second, 0, 0);
+    choose(idOf('Open in New Window'));
+
+    await vi.waitFor(() => expect(openDocInNewWindow).toHaveBeenCalledWith(a.id));
   });
 });
 

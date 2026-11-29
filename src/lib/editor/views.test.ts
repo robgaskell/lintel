@@ -9,6 +9,7 @@ import {
   activeView,
   docIdOfPanel,
   followEditorFont,
+  nextViewPanelId,
   registerView,
   setActiveDocSource,
   setEditorsLocked,
@@ -77,6 +78,14 @@ describe('views of one doc under two panel ids (M4.1)', () => {
     expect(docIdOfPanel('d')).toBe('d');
     expect(docIdOfPanel('d~2')).toBe('d');
     expect(docIdOfPanel(viewPanelId('d', 12))).toBe('d');
+  });
+
+  it("gives a new view the smallest free ~n from 2, never the doc id itself (M4.3)", () => {
+    expect(nextViewPanelId('d', [])).toBe('d~2');
+    expect(nextViewPanelId('d', ['d'])).toBe('d~2');
+    expect(nextViewPanelId('d', ['d', 'd~2', 'd~4'])).toBe('d~3');
+    expect(nextViewPanelId('d', ['d~2', 'd~3'])).toBe('d~4');
+    expect(nextViewPanelId('d', ['e~2', 'dd~2'])).toBe('d~2');
   });
 
   it("finds each view by panel and by doc; the doc's view is the one focused last", () => {

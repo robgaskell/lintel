@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setTopLine, topLineOf } from '../docs/cursor.svelte';
+import { flushSync } from 'svelte';
+import { setTopLine, takeStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, untitledCounter } from '../docs/store.svelte';
 import { claimPath, pathsExist, readTextFile } from '../ipc';
 import { outline } from '../layout/outline.svelte';
+import { viewPanelId } from '../editor/views';
 import { Workspace } from '../layout/workspace';
 import { calls, eventModule, fakeStore, resetFakes } from '../../test/fakes';
 import { largeFileNotices } from './open';
@@ -55,6 +57,7 @@ const workspace = {
   toJSON: vi.fn(() => fakeLayout),
   fromJSON: vi.fn(),
   docIdsInOrder: vi.fn(() => [...docs.keys()]),
+  panelIdsInOrder: vi.fn(() => [...docs.keys()]),
 };
 
 function fileDoc(path: string) {
@@ -114,6 +117,33 @@ describe('toWindowSession', () => {
     const a = fileDoc('/notes/a.md');
     setTopLine(a.id, 7.6);
     expect(toWindowSession(workspace, outline, 'main').tabs[a.id].topLine).toBe(7);
+  });
+
+  it('saves each view under its panel id with its own line, a later view naming its doc (M4.3)', () => {
+    const a = fileDoc('/notes/a.md');
+    const b = fileDoc('/notes/b.md');
+    const second = viewPanelId(a.id, 2);
+    workspace.panelIdsInOrder.mockReturnValueOnce([a.id, b.id, second]);
+    setTopLine(a.id, 3);
+    setTopLine(second, 40);
+
+    expect(toWindowSession(workspace, outline, 'main').tabs).toEqual({
+      [a.id]: { path: '/notes/a.md', pinned: false, mode: 'split', topLine: 3 },
+      [b.id]: { path: '/notes/b.md', pinned: false, mode: 'split', topLine: 1 },
+      [second]: { path: '/notes/a.md', pinned: false, mode: 'split', topLine: 40, docId: a.id },
+    });
+  });
+
+  it('saves only the later view of a doc whose first view has closed (M4.3)', () => {
+    const a = fileDoc('/notes/a.md');
+    const second = viewPanelId(a.id, 2);
+    workspace.panelIdsInOrder.mockReturnValueOnce([second]);
+    setTopLine(a.id, 3);
+    setTopLine(second, 40);
+
+    expect(toWindowSession(workspace, outline, 'main').tabs).toEqual({
+      [second]: { path: '/notes/a.md', pinned: false, mode: 'split', topLine: 40, docId: a.id },
+    });
   });
 });
 
@@ -272,6 +302,55 @@ describe('restoreWindow', () => {
     expect(readTextFile).not.toHaveBeenCalledWith('/gone.md');
   });
 
+  it('restores a later view as a view of its doc with its own line, reading the file once (M4.3)', async () => {
+    store().data.set('version', 1);
+    store().data.set(
+      'window:w-13',
+      session({
+        v1: { path: '/v1.md', pinned: true, mode: 'read', topLine: 4 },
+        'v1~2': { path: '/v1.md', pinned: true, mode: 'read', topLine: 30, docId: 'v1' },
+      }),
+    );
+
+    const result = await restoreWindow('w-13');
+
+    expect(result).toEqual({ restored: 1, missing: [] });
+    expect([...docs.keys()]).toEqual(['v1']);
+    expect(docs.get('v1')).toMatchObject({ path: '/v1.md', pinned: true, mode: 'read' });
+    expect(readTextFile).toHaveBeenCalledTimes(1);
+    expect(takeStartTopLine('v1')).toBe(4);
+    expect(takeStartTopLine('v1~2')).toBe(30);
+  });
+
+  it('restores a doc whose first view had closed from its later view alone (M4.3)', async () => {
+    store().data.set('version', 1);
+    store().data.set(
+      'window:w-14',
+      session({ 'v2~2': { path: '/v2.md', pinned: false, mode: 'edit', topLine: 30, docId: 'v2' } }),
+    );
+
+    expect(await restoreWindow('w-14')).toEqual({ restored: 1, missing: [] });
+    expect([...docs.keys()]).toEqual(['v2']);
+    expect(takeStartTopLine('v2~2')).toBe(30);
+    expect(takeStartTopLine('v2')).toBeUndefined();
+  });
+
+  it('counts a gone file once however many views it had (M4.3)', async () => {
+    store().data.set('version', 1);
+    store().data.set(
+      'window:w-15',
+      session({
+        v3: { path: '/gone.md', pinned: false, mode: 'split', topLine: 1 },
+        'v3~2': { path: '/gone.md', pinned: false, mode: 'split', topLine: 9, docId: 'v3' },
+        'v3~3': { path: '/gone.md', pinned: false, mode: 'split', topLine: 2, docId: 'v3' },
+      }),
+    );
+    vi.mocked(pathsExist).mockImplementation(async (paths) => paths.map((p) => p !== '/gone.md'));
+
+    expect(await restoreWindow('w-15')).toEqual({ restored: 0, missing: ['/gone.md'] });
+    expect(docs.size).toBe(0);
+  });
+
   it('ignores a store with version 2 (fresh start) without throwing', async () => {
     store().data.set('version', 2);
     store().data.set('window:w-8', session({ 'id-a': { path: '/a.md', pinned: false, mode: 'split', topLine: 1 } }));
@@ -357,6 +436,49 @@ describe('a real Workspace round trip', () => {
     expect(topLineOf(doc.id)).toBe(4);
     expect(await ws.closeDoc(doc.id)).toBe(true);
     expect(ws.panelIdsInOrder()).toEqual([]);
+  });
+
+  it('brings back both views of a doc in their groups with their own lines, also once only the later one is left (M4.3)', async () => {
+    const relaunch = async () => {
+      ws.dispose();
+      docs.clear();
+      ws = new Workspace(host);
+      setWorkspace(ws);
+      await restoreWindow('w-16');
+      flushSync();
+    };
+    const a = fileDoc('/a.md');
+    const b = fileDoc('/b.md');
+    ws.openDoc(a);
+    ws.openDoc(b);
+    const second = ws.split(a.id, 'right');
+    flushSync();
+    setTopLine(a.id, 3);
+    setTopLine(second, 7);
+    await restoreWindow('w-16');
+    await saveWindowSession('w-16');
+    const panels = ws.panelIdsInOrder();
+    setTopLine(a.id, 1);
+    setTopLine(second, 1);
+
+    await relaunch();
+
+    expect(panels).toEqual([a.id, b.id, second]);
+    expect(ws.panelIdsInOrder()).toEqual(panels);
+    expect(ws.groupCount()).toBe(2);
+    expect([...docs.keys()].sort()).toEqual([a.id, b.id].sort());
+    expect(topLineOf(a.id)).toBe(3);
+    expect(topLineOf(second)).toBe(7);
+
+    await ws.closeView(a.id);
+    await saveWindowSession('w-16');
+    setTopLine(second, 1);
+    await relaunch();
+
+    expect(ws.panelIdsInOrder()).toEqual([b.id, second]);
+    expect(ws.groupCount()).toBe(2);
+    expect(docs.has(a.id)).toBe(true);
+    expect(topLineOf(second)).toBe(7);
   });
 
   it('brings back every tab and split, untitled left out', async () => {

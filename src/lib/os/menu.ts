@@ -87,7 +87,7 @@ const SPLIT_IDS = ['split-right', 'split-down'];
 let splitItems: MenuItem[] = [];
 let splitEnabled = true;
 
-/** Enables View > Split Right and Split Down, or greys them out for a lone tab (Ruling 192). */
+/** Enables View > Split Right and Split Down, or greys them out with no tab open. */
 export async function setSplitEnabled(enabled: boolean): Promise<void> {
   splitEnabled = enabled;
   await Promise.all(splitItems.map((item) => item.setEnabled(enabled)));

@@ -16,10 +16,7 @@ export interface TabMenuItem {
   enabled: boolean;
 }
 
-type TabActions = Pick<
-  Workspace,
-  'closeView' | 'closeOthers' | 'closeAll' | 'setPinned' | 'split' | 'isAloneInGroup'
->;
+type TabActions = Pick<Workspace, 'closeView' | 'closeOthers' | 'closeAll' | 'setPinned' | 'split'>;
 
 const REVEAL_LABEL: Record<Platform, string> = {
   macos: 'Reveal in Finder',
@@ -28,7 +25,7 @@ const REVEAL_LABEL: Record<Platform, string> = {
 };
 
 /** The tab menu's items for `doc`, in order. Separators exist only in the native menu. */
-export function tabMenuItems(doc: DocState, platform: Platform, aloneInGroup: boolean): TabMenuItem[] {
+export function tabMenuItems(doc: DocState, platform: Platform): TabMenuItem[] {
   const onDisk = doc.path !== null;
   const tooLarge = tooLargeToMove(doc);
   return [
@@ -37,9 +34,9 @@ export function tabMenuItems(doc: DocState, platform: Platform, aloneInGroup: bo
     { id: 'tab-close-all', label: 'Close All', enabled: true },
     { id: 'tab-copy-contents', label: 'Copy Contents', enabled: true },
     { id: 'tab-copy-path', label: 'Copy Path', enabled: onDisk },
-    // Off for a lone tab, as a doc is never shown in two places (spec: Split on a lone tab).
-    { id: 'tab-split-right', label: 'Split Right', enabled: !aloneInGroup },
-    { id: 'tab-split-down', label: 'Split Down', enabled: !aloneInGroup },
+    // On for a lone tab too: Split opens a second view of the doc (spec item 11).
+    { id: 'tab-split-right', label: 'Split Right', enabled: true },
+    { id: 'tab-split-down', label: 'Split Down', enabled: true },
     // Native menus show no tooltips, so the label gives the reason (Ruling 196).
     {
       id: 'tab-new-window',
@@ -117,7 +114,7 @@ export async function showTabMenu(panelId: string, x: number, y: number): Promis
   showing = true;
   try {
     targetId = panelId;
-    const wanted = tabMenuItems(doc, currentPlatform(), tabs?.isAloneInGroup(panelId) ?? true);
+    const wanted = tabMenuItems(doc, currentPlatform());
     const { menu, items } = await sharedMenu(wanted);
     await Promise.all(
       wanted.map(async ({ id, label, enabled }) => {

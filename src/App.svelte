@@ -246,10 +246,9 @@
       clearPendingGoTos();
     });
     const stopUpdates = followWorkspace(workspace);
-    // View > Split Right and Split Down grey out for a lone tab, as in the tab menu (Ruling 192).
+    // View > Split Right and Split Down grey out only with no tab; a lone tab splits too (spec item 11).
     const syncSplit = () => {
-      const id = workspace.activePanelId();
-      canSplit = id !== null && !workspace.isAloneInGroup(id);
+      canSplit = workspace.activePanelId() !== null;
       setSplitEnabled(canSplit).catch((err) => console.error('Could not update View > Split:', err));
     };
     syncSplit();

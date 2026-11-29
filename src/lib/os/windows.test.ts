@@ -1,11 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PhysicalPosition, PhysicalSize } from '@tauri-apps/api/dpi';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { message } from '@tauri-apps/plugin-dialog';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { takeStartCursor, trackCursor } from '../docs/cursor.svelte';
-import { registerView, viewPanelId } from '../editor/views';
+import { docIdOfPanel, registerView, viewPanelId } from '../editor/views';
 import {
   createDoc,
   docs,
@@ -28,7 +28,7 @@ import {
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { largeFileNotices, openPaths, setWorkspace } from './open';
-import type { Workspace } from '../layout/workspace';
+import { Workspace } from '../layout/workspace';
 import {
   ADOPT_DOC,
   createAppWindow,
@@ -649,6 +649,52 @@ describe('listenForReveal', () => {
 
     expect(claimPath).toHaveBeenCalledTimes(2);
     expect(workspace.openDoc).toHaveBeenCalledOnce();
+  });
+});
+
+// Criterion 3 of M4.3 held before Split could make the second view (Ruling 34): a guard.
+describe('a doc with two views moving to a new window (M4.3)', () => {
+  let host: HTMLElement;
+  let ws: Workspace;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    document.body.append(host);
+    ws = new Workspace(host);
+    setWorkspace(ws);
+  });
+
+  afterEach(() => {
+    ws.dispose();
+    host.remove();
+  });
+
+  it.each(['first', 'second'])('takes both views out from the %s view, and the new window shows one', async (which) => {
+    const a = fileDoc();
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h0', mode: 'split' });
+    ws.openDoc(a);
+    ws.openDoc(b);
+    const second = ws.split(a.id, 'right');
+    const from = which === 'first' ? a.id : second;
+    ws.activate(from);
+
+    await openDocInNewWindow(docIdOfPanel(from));
+
+    expect(ws.panelIdsInOrder()).toEqual([b.id]);
+    expect(docs.has(a.id)).toBe(false);
+
+    // The new window takes the doc in.
+    const thereHost = document.createElement('div');
+    document.body.append(thereHost);
+    const there = new Workspace(thereHost);
+    setWorkspace(there);
+    listenForAdoption();
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledWith(WINDOW_READY, { label: 'main' }));
+    deliver(ADOPT_DOC, adoptEvent(), 'main');
+
+    await vi.waitFor(() => expect(there.panelIdsInOrder()).toEqual([a.id]));
+    there.dispose();
+    thereHost.remove();
   });
 });
 

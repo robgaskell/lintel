@@ -2,13 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
+import { topLineOf } from '../docs/cursor.svelte';
 import { followWorkspace } from '../docs/reload';
 import { createDoc, docs, untitledCounter, type DocState } from '../docs/store.svelte';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.svelte';
 import { fakePreviewLayout } from '../../test/layout';
 import { applyTheme } from '../theme/theme';
 import { outline } from './outline.svelte';
-import type { DockviewApi } from 'dockview-core';
+import {
+  DockviewWillShowOverlayLocationEvent,
+  getPanelData,
+  LocalSelectionTransfer,
+  PanelTransfer,
+  type DockviewApi,
+  type DockviewGroupPanel,
+} from 'dockview-core';
 import { viewPanelId } from '../editor/views';
 import { Workspace } from './workspace';
 
@@ -639,7 +647,7 @@ describe('Workspace tab switching (Ruling 167)', () => {
   });
 });
 
-describe('Workspace split (Ruling 178)', () => {
+describe('Workspace split (spec item 11)', () => {
   type Node = { type: 'leaf'; data: { views: string[] } } | { type: 'branch'; data: Node[] };
   type Shape = string[] | Shape[];
   // Branches alternate direction under a HORIZONTAL root: a row of columns of rows.
@@ -647,66 +655,91 @@ describe('Workspace split (Ruling 178)', () => {
     node.type === 'leaf' ? node.data.views : (node.data.map(shapeOf) as Shape);
   const grid = () => (ws.toJSON() as { grid: { root: Node; orientation: string } }).grid;
   const editorOf = (id: string) => host.querySelector(`[data-doc-pane="${id}"] .cm-editor`);
+  const viewOf = (id: string) => EditorView.findFromDOM(editorOf(id) as HTMLElement)!;
 
-  it("moves a tab into a new group on the right, leaving the rest in the first", () => {
+  it('keeps the tab in its group and adds a view of the doc in a new group on the right', () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
     ws.openDoc(a);
     ws.openDoc(b);
 
-    ws.split(a.id, 'right');
+    const added = ws.split(a.id, 'right');
 
+    expect(added).toBe(viewPanelId(a.id, 2));
     expect(ws.groupCount()).toBe(2);
     expect(grid().orientation).toBe('HORIZONTAL');
-    expect(shapeOf(grid().root)).toEqual([[b.id], [a.id]]);
-    expect(ws.isAloneInGroup(a.id)).toBe(true);
-    expect(ws.isAloneInGroup(b.id)).toBe(true);
-    expect(ws.activeDocId()).toBe(a.id);
+    expect(shapeOf(grid().root)).toEqual([[a.id, b.id], [added]]);
+    expect(ws.activePanelId()).toBe(added);
+    expect(ws.docIdsInOrder()).toEqual([a.id, b.id]);
   });
 
-  it('moves a tab into a new group below', () => {
+  it('adds the view in a new group below', () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
     ws.openDoc(a);
     ws.openDoc(b);
 
-    ws.split(b.id, 'below');
+    const added = ws.split(b.id, 'below');
 
     expect(ws.groupCount()).toBe(2);
     expect(grid().orientation).toBe('HORIZONTAL');
-    expect(shapeOf(grid().root)).toEqual([[[a.id], [b.id]]]);
+    expect(shapeOf(grid().root)).toEqual([[[a.id, b.id], [added]]]);
   });
 
-  it('never makes a second panel for the same doc, and keeps its editor', () => {
+  it("keeps the first view's editor, and both views edit one document", () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
     ws.openDoc(b);
     ws.openDoc(a);
     flushSync();
     const editor = editorOf(a.id);
-    EditorView.findFromDOM(editor as HTMLElement)!.dispatch({ changes: { from: 0, insert: 'kept ' } });
+    viewOf(a.id).dispatch({ changes: { from: 0, insert: 'kept ' }, userEvent: 'input.type' });
 
-    ws.split(a.id, 'right');
+    const added = ws.split(a.id, 'right');
     flushSync();
 
-    expect(host.querySelectorAll(`.lintel-tab[data-doc-id="${a.id}"]`)).toHaveLength(1);
-    expect(host.querySelectorAll(`[data-doc-pane="${a.id}"]`)).toHaveLength(1);
     expect(editorOf(a.id)).toBe(editor);
-    expect(a.text).toBe('kept # a.md\n');
+    expect(host.querySelectorAll(`.lintel-tab[data-doc-id="${a.id}"]`)).toHaveLength(2);
+    expect(viewOf(added).state.doc.toString()).toBe('kept # a.md\n');
+    viewOf(added).dispatch({ changes: { from: 0, insert: 'both ' }, userEvent: 'input.type' });
+    expect(viewOf(a.id).state.doc.toString()).toBe('both kept # a.md\n');
+    expect(a.text).toBe('both kept # a.md\n');
   });
 
-  it('leaves a tab that is alone in its group where it is', () => {
-    const [a, b] = ['a.md', 'b.md'].map(fileDoc);
+  it('works on a lone tab, right and below', () => {
+    const a = fileDoc('a.md');
     ws.openDoc(a);
-    const api = (ws as unknown as { api: DockviewApi }).api;
-    const moveTo = vi.spyOn(api.getPanel(a.id)!.api, 'moveTo');
-    ws.split(a.id, 'right');
-    ws.split(a.id, 'below');
-    expect(moveTo).not.toHaveBeenCalled();
-    expect(ws.groupCount()).toBe(1);
 
-    ws.openDoc(b);
-    ws.split(b.id, 'below');
-    ws.split(b.id, 'right');
-    ws.split(a.id, 'below');
-    expect(ws.groupCount()).toBe(2);
+    const right = ws.split(a.id, 'right');
+    expect(shapeOf(grid().root)).toEqual([[a.id], [right]]);
+
+    const below = ws.split(a.id, 'below');
+    expect(below).toBe(viewPanelId(a.id, 3));
+    expect(shapeOf(grid().root)).toEqual([[[a.id], [below]], [right]]);
+    expect(ws.groupCount()).toBe(3);
+  });
+
+  it('never reuses an open view id: Split, Split the new view, close ~2, Split again gives ~2', async () => {
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+
+    const second = ws.split(a.id, 'right');
+    const third = ws.split(second, 'below');
+    expect([second, third]).toEqual([viewPanelId(a.id, 2), viewPanelId(a.id, 3)]);
+    await ws.closeView(second);
+
+    expect(ws.split(a.id, 'right')).toBe(viewPanelId(a.id, 2));
+    expect(ws.panelIdsInOrder()).toHaveLength(3);
+  });
+
+  it('after the first view closes, gives the smallest free ~n and never the doc id', async () => {
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    const second = ws.split(a.id, 'right');
+    const third = ws.split(a.id, 'below');
+    await ws.closeView(a.id);
+
+    expect(ws.split(third, 'right')).toBe(viewPanelId(a.id, 4));
+    await ws.closeView(second);
+    expect(ws.split(third, 'right')).toBe(viewPanelId(a.id, 2));
+    expect(ws.panelIdsInOrder()).not.toContain(a.id);
   });
 
   it('removes a group when its last tab closes', async () => {
@@ -721,16 +754,7 @@ describe('Workspace split (Ruling 178)', () => {
     expect(ws.docIdsInOrder()).toEqual([a.id, b.id]);
   });
 
-  it('says whether a tab is alone in its group, and false for an unknown id', () => {
-    const [a, b] = ['a.md', 'b.md'].map(fileDoc);
-    ws.openDoc(a);
-    expect(ws.isAloneInGroup(a.id)).toBe(true);
-    ws.openDoc(b);
-    expect(ws.isAloneInGroup(a.id)).toBe(false);
-    expect(ws.isAloneInGroup('nope')).toBe(false);
-  });
-
-  it('gives the moved tab the keyboard focus, even when it was already active', async () => {
+  it('gives the new view the keyboard focus', async () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
     ws.openDoc(a);
     ws.openDoc(b);
@@ -739,14 +763,33 @@ describe('Workspace split (Ruling 178)', () => {
     document.body.append(elsewhere);
     elsewhere.focus();
 
-    ws.split(b.id, 'right');
+    const added = ws.split(b.id, 'right');
 
+    expect(added).toBe(viewPanelId(b.id, 2));
     const focusedPane = () => document.activeElement?.closest('[data-doc-pane]')?.getAttribute('data-doc-pane');
-    await vi.waitFor(() => expect(focusedPane()).toBe(b.id));
+    await vi.waitFor(() => expect(focusedPane()).toBe(added));
     elsewhere.remove();
   });
 
-  it('brings the moved editor and preview back to their line, as a move out of the page resets scroll', async () => {
+  it('opens the new view at the line the tab it was split from shows', async () => {
+    const restoreLayout = fakePreviewLayout();
+    const a = createDoc({ path: '/notes/a.md', raw: '# A\n\nb\n\n## C\n\nd\n\n### E\n\nf\n', hash: 'h', mode: 'split' });
+    ws.openDoc(a);
+    flushSync();
+    const preview = (id: string) => host.querySelector<HTMLElement>(`[data-doc-pane="${id}"] .preview`);
+    // With the fake layout, 200 px down the preview is line 5 (## C).
+    preview(a.id)!.scrollTop = 200;
+    preview(a.id)!.dispatchEvent(new Event('scroll'));
+    await vi.waitFor(() => expect(topLineOf(a.id)).toBe(5));
+
+    const added = ws.split(a.id, 'right');
+
+    await vi.waitFor(() => expect(preview(added)?.scrollTop).toBe(200));
+    expect(topLineOf(added)).toBe(5);
+    restoreLayout();
+  });
+
+  it('brings a moved editor and preview back to their line, as a move out of the page resets scroll', async () => {
     const restoreLayout = fakePreviewLayout();
     const a = createDoc({ path: '/notes/a.md', raw: '# A\n\nb\n\n## C\n\nd\n\n### E\n\nf\n', hash: 'h', mode: 'split' });
     const b = fileDoc('b.md');
@@ -754,14 +797,16 @@ describe('Workspace split (Ruling 178)', () => {
     ws.openDoc(a);
     flushSync();
     const preview = host.querySelector(`[data-doc-pane="${a.id}"] .preview`) as HTMLElement;
-    const view = EditorView.findFromDOM(editorOf(a.id) as HTMLElement)!;
+    const view = viewOf(a.id);
     // With the fake layout, 200 px down the preview is line 5 (## C).
     preview.scrollTop = 200;
     preview.dispatchEvent(new Event('scroll'));
     preview.scrollTop = 0; // what leaving the page does
     const dispatch = vi.spyOn(view, 'dispatch');
 
-    ws.split(a.id, 'right');
+    // A drag into a new group moves the panel as this does.
+    const panel = (ws as unknown as { api: DockviewApi }).api.getPanel(a.id)!;
+    panel.api.moveTo({ group: panel.group, position: 'right' });
 
     // scrollIntoView's target is not public; its range says where the editor is sent.
     const target = (spec: unknown) =>
@@ -769,6 +814,134 @@ describe('Workspace split (Ruling 178)', () => {
     await vi.waitFor(() => expect(dispatch.mock.calls.map(([spec]) => target(spec))).toContain(view.state.doc.line(5).from));
     expect(preview.scrollTop).toBe(200);
     restoreLayout();
+  });
+
+  it('counts a doc visible while only its new view is shown (Ruling 30)', async () => {
+    const [a, b] = ['a.md', 'b.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(b);
+    const added = ws.split(a.id, 'right');
+
+    ws.activate(b.id);
+    expect(ws.isVisible(a.id)).toBe(true);
+
+    await ws.closeView(added);
+    expect(ws.isVisible(a.id)).toBe(false);
+  });
+});
+
+// Spec Non-goals; Rulings 1 and 34. dockview's moveTo fires no drop event, so Lintel's own move checks too.
+describe('a second view of a doc in one group', () => {
+  type Kind = 'tab' | 'header_space' | 'content' | 'edge';
+  type Place = 'center' | 'left' | 'right' | 'top' | 'bottom';
+
+  // a and c on the left; a's second view on the right.
+  function layout() {
+    const [a, c] = ['a.md', 'c.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(c);
+    const second = ws.split(a.id, 'right');
+    const api = (ws as unknown as { api: DockviewApi }).api;
+    const left = api.getPanel(a.id)!.group;
+    const right = api.getPanel(second)!.group;
+    return { a, c, second, api, left, right };
+  }
+
+  // What a tab or group drag puts in dockview's transfer while it is under way.
+  function drag(api: DockviewApi, from: DockviewGroupPanel, panelId: string | null): void {
+    LocalSelectionTransfer.getInstance<PanelTransfer>().setData(
+      [new PanelTransfer(api.id, from.id, panelId)],
+      PanelTransfer.prototype,
+    );
+  }
+
+  // Fires the event a drop target raises before it lights up; true when it was prevented.
+  function overlayRefused(api: DockviewApi, on: DockviewGroupPanel, kind: Kind, position: Place): boolean {
+    let prevented = false;
+    const raw = {
+      position,
+      edge: false,
+      get defaultPrevented() {
+        return prevented;
+      },
+      preventDefault: () => (prevented = true),
+    };
+    const event = new DockviewWillShowOverlayLocationEvent(raw as never, {
+      kind,
+      panel: undefined,
+      api,
+      group: kind === 'edge' ? undefined : on,
+      getData: getPanelData,
+    });
+    (on.model as unknown as { _onWillShowOverlay: { fire(e: unknown): void } })._onWillShowOverlay.fire(event);
+    return prevented;
+  }
+
+  const order = () => ws.panelIdsInOrder();
+
+  afterEach(() => LocalSelectionTransfer.getInstance<PanelTransfer>().clearData(PanelTransfer.prototype));
+
+  it("shows no accepting overlay for a view dragged into a group that shows its doc, on the content or the strip", () => {
+    const { a, second, api, left, right } = layout();
+
+    drag(api, right, second);
+    expect(overlayRefused(api, left, 'content', 'center')).toBe(true);
+    expect(overlayRefused(api, left, 'tab', 'center')).toBe(true);
+    expect(overlayRefused(api, left, 'header_space', 'center')).toBe(true);
+
+    drag(api, left, a.id);
+    expect(overlayRefused(api, right, 'content', 'center')).toBe(true);
+  });
+
+  it('lets a view go beside that group, along its own strip, to the layout edge, and other docs anywhere', () => {
+    const { c, second, api, left, right } = layout();
+
+    drag(api, right, second);
+    expect(overlayRefused(api, left, 'content', 'right')).toBe(false);
+    expect(overlayRefused(api, left, 'content', 'bottom')).toBe(false);
+    expect(overlayRefused(api, right, 'tab', 'center')).toBe(false);
+    expect(overlayRefused(api, left, 'edge', 'left')).toBe(false);
+
+    drag(api, left, c.id);
+    expect(overlayRefused(api, right, 'content', 'center')).toBe(false);
+    expect(overlayRefused(api, right, 'tab', 'center')).toBe(false);
+  });
+
+  it('refuses a whole group whose views would meet another view of their doc', () => {
+    const { api, left, right } = layout();
+
+    drag(api, right, null);
+    expect(overlayRefused(api, left, 'content', 'center')).toBe(true);
+    expect(overlayRefused(api, left, 'content', 'left')).toBe(false);
+  });
+
+  it('prevents the drop too, so the layout stays as it was', () => {
+    const { a, c, second, api, left } = layout();
+    const prevented: boolean[] = [];
+    const stop = api.onWillDrop((e) => prevented.push(e.defaultPrevented));
+    const drop = left.model as unknown as {
+      handleDropEvent(type: 'content' | 'header', e: Event, position: Place, index?: number): void;
+    };
+
+    drag(api, api.getPanel(second)!.group, second);
+    drop.handleDropEvent('content', new Event('drop'), 'center');
+    drop.handleDropEvent('header', new Event('drop'), 'center', 0);
+
+    expect(prevented).toEqual([true, true]);
+    expect(order()).toEqual([a.id, c.id, second]);
+    expect(ws.groupCount()).toBe(2);
+    stop.dispose();
+  });
+
+  it("refuses Lintel's own move of a view into a group that shows its doc", () => {
+    const { a, c, second, api, left, right } = layout();
+    const move = (id: string, to: DockviewGroupPanel) => ws['moveView'](api.getPanel(id)!, to, {});
+
+    expect(move(second, left)).toBe(false);
+    expect(order()).toEqual([a.id, c.id, second]);
+
+    expect(move(c.id, right)).toBe(true);
+    expect(order()).toEqual([a.id, second, c.id]);
   });
 });
 
@@ -819,8 +992,7 @@ describe('Workspace groups under the pointer (Ruling 195)', () => {
     const a = fileDoc('a.md');
     const b = createDoc({ path: '/notes/b.md', raw: '# B\n\ntext\n\n## Two\n', hash: 'h', mode: 'split' });
     ws.openDoc(a);
-    ws.openDoc(b);
-    ws.split(b.id, 'right');
+    ws.openDoc(b, { referenceId: a.id, direction: 'right' });
     await vi.waitFor(() => expect(host.querySelectorAll('[data-doc-pane] .preview')).toHaveLength(2));
     return { a, b };
   }
@@ -893,7 +1065,7 @@ describe('empty window (Ruling 2)', () => {
   });
 });
 
-// No command makes a second view before M4.3; a restored layout that names one does.
+// Built from a restored layout that names a second view, as a relaunch does.
 describe('Workspace with two views of one doc (M4.1)', () => {
   // a's first view on the left, then `left`; on the right `right`, then a's second view.
   // With `sameGroup`, both of a's views are in one group.
@@ -930,6 +1102,23 @@ describe('Workspace with two views of one doc (M4.1)', () => {
     expect(tabOf(a.id)?.dataset.docId).toBe(a.id);
     expect(host.querySelector(`[data-doc-pane="${panel2}"] .cm-editor`)).not.toBeNull();
     expect(host.querySelector(`[data-doc-pane="${a.id}"] .cm-editor`)).not.toBeNull();
+  });
+
+  it('drops a restored view whose saved doc is not the doc its panel id names, so no blank pane is left (Ruling 32)', () => {
+    const a = fileDoc('a.md');
+    const stand = fileDoc('stand-in.md');
+    ws.openDoc(a);
+    ws.openDoc(stand, { referenceId: a.id, direction: 'right' });
+    const panel2 = viewPanelId(a.id, 2);
+    // Its params now name the doc `panel2`, which is not open.
+    const layout = JSON.parse(JSON.stringify(ws.toJSON()).replaceAll(`"${stand.id}"`, `"${panel2}"`));
+    docs.delete(stand.id);
+
+    ws.fromJSON(layout);
+    flushSync();
+
+    expect(ws.panelIdsInOrder()).toEqual([a.id]);
+    expect(tabOf(panel2)).toBeNull();
   });
 
   it('tells the active panel apart from the doc it shows', () => {
