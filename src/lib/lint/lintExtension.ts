@@ -6,6 +6,7 @@ import {
   type Diagnostic,
 } from '@codemirror/lint';
 import {
+  Prec,
   RangeSet,
   StateEffect,
   StateField,
@@ -237,23 +238,31 @@ const openWhenLinted = EditorView.updateListener.of((update) => {
   const linted = update.startState.field(awaitingLint, false) && !update.state.field(awaitingLint);
   if (!linted || update.docChanged || update.selectionSet) return;
   // A view cannot dispatch inside the update that brought the result.
-  queueMicrotask(() => openCard(update.view, false));
+  queueMicrotask(() => {
+    if (stillInUse(update.view)) openCard(update.view, false);
+  });
 });
+
+// A tab switch can hide or detach the editor without a blur, as the window takes Ctrl+Tab
+// before the editor sees it; a card must not open there.
+function stillInUse(view: EditorView): boolean {
+  return view.hasFocus && view.dom.isConnected && view.dom.checkVisibility?.() !== false;
+}
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
 
-// Escape, any other key but a modifier, or focus leaving the text stops a pending card, so it
-// never opens once the user has moved on.
-const cancelWaitOnLeave = EditorView.domEventHandlers({
-  keydown: (event, view) => {
-    if (!MODIFIER_KEYS.has(event.key)) cancelWait(view);
-    return false;
-  },
-  blur: (_event, view) => {
-    cancelWait(view);
-    return false;
-  },
-});
+// Any key but a modifier, or focus leaving the text, stops a pending card. Observers run
+// before every handler and cannot take the key, so this also sees keys a keymap takes, such
+// as undo with nothing to undo. Keys the window takes first, such as Ctrl+Tab, never reach
+// the editor; stillInUse covers those.
+const cancelWaitOnLeave = Prec.highest(
+  EditorView.domEventObservers({
+    keydown: (event, view) => {
+      if (!MODIFIER_KEYS.has(event.key)) cancelWait(view);
+    },
+    blur: (_event, view) => cancelWait(view),
+  }),
+);
 
 function cancelWait(view: EditorView): void {
   if (view.state.field(awaitingLint, false)) view.dispatch({ effects: waitForLint.of(false) });
