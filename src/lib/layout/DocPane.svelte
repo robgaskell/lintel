@@ -1,10 +1,13 @@
 <script lang="ts" module>
   /** Sent to a pane's root after dockview moves its panel, within or between groups. */
   export const PANE_MOVED = 'lintel-pane-moved';
+  // How the user scrolls a pane; a scroll with none of these first came from the layout.
+  const USER_SCROLLS = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
 </script>
 
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import type { EditorState } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
   import Editor from '../editor/Editor.svelte';
   import Preview from '../ui/Preview.svelte';
@@ -36,6 +39,10 @@
   // Restored from the session: scrolled to the top once the pane shows (Ruling 208).
   const startLine = untrack(() => takeStartTopLine(panelId));
   let startPending = startLine !== undefined;
+  // The pane can still change size after the start line is applied, and a scroll clamped
+  // or kept in place by that would replace the line. Until the user acts, it is put back.
+  let holdingStart = startPending;
+  let heldState: EditorState | null = null;
   // First visible source line, from whichever side the user scrolled last.
   let topLine = $state(startLine ?? 1);
   $effect(() => setTopLine(panelId, topLine));
@@ -56,6 +63,7 @@
         effects: EditorView.scrollIntoView(at, { y: 'center' }),
       });
     }
+    heldState = editor.state;
     editor.scrollDOM.addEventListener('scroll', onEditorScroll, { passive: true });
     if (startPending && pane?.clientHeight > 0) showStartLine();
     cleanups.push(
@@ -80,8 +88,24 @@
     if (shown) untrack(() => shown.scrollToLine(topLine));
   });
 
+  // A go-to, a find or an edit moves the selection or the text; that ends the hold too.
+  function stillHolding(): boolean {
+    if (holdingStart && view && heldState) {
+      holdingStart = view.state.selection.eq(heldState.selection) && view.state.doc === heldState.doc;
+    }
+    return holdingStart;
+  }
+
+  function releaseStart() {
+    holdingStart = false;
+  }
+
   function onEditorScroll() {
     if (!view || paneHidden || editorLock.skip()) return;
+    if (stillHolding()) {
+      scrollEditorTo(topLine);
+      return;
+    }
     topLine = editorTopLine(view);
     scrolledToEnd = atEnd(view.scrollDOM);
     if (doc.mode === 'split') preview?.scrollToLine(topLine);
@@ -89,6 +113,10 @@
 
   function onPreviewLine(line: number) {
     if (paneHidden) return;
+    if (stillHolding()) {
+      preview?.scrollToLine(topLine);
+      return;
+    }
     topLine = line;
     scrolledToEnd = atEnd(pane.querySelector('.preview'));
     if (doc.mode === 'split') scrollEditorTo(line);
@@ -252,6 +280,7 @@
     const observer = new ResizeObserver(([entry]) => {
       const hidden = !entry || entry.contentRect.height === 0;
       if (startPending && !hidden && view) showStartLine();
+      else if (!hidden && stillHolding()) restoreScroll();
       else if (paneHidden && !hidden && view && doc.mode !== 'read') {
         view.requestMeasure();
         scrollEditorTo(topLine);
@@ -260,6 +289,7 @@
     });
     observer.observe(pane);
     pane.addEventListener(PANE_MOVED, restoreScroll);
+    for (const type of USER_SCROLLS) pane.addEventListener(type, releaseStart, { capture: true, passive: true });
     outlineSources.set(panelId, {
       get headings() {
         return headings;
@@ -272,6 +302,7 @@
     return () => {
       observer.disconnect();
       pane.removeEventListener(PANE_MOVED, restoreScroll);
+      for (const type of USER_SCROLLS) pane.removeEventListener(type, releaseStart, { capture: true });
       outlineSources.delete(panelId);
     };
   });
