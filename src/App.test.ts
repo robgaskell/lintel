@@ -9,7 +9,7 @@ import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo, viewPa
 import { undo } from '@codemirror/commands';
 import { closeFollower, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
-import { dropStalePrintRoot } from './lib/export/print';
+import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
@@ -45,6 +45,7 @@ const fake = vi.hoisted(() => ({
   stopDragOut: (() => {}) as () => void,
   stopMenuKeys: (() => {}) as () => void,
   stopEscape: (() => {}) as () => void,
+  stopPrint: (() => {}) as () => void,
   fileEventsReady: Promise.resolve(),
   stopFileEvents: (() => {}) as () => void,
   realWorkspace: false,
@@ -174,7 +175,11 @@ vi.mock('./lib/ipc', async (importOriginal) => ({
 }));
 // Fix and Fix all reach markdownlint only through this module; the lint source is stubbed (Rulings 23, 275).
 vi.mock('./lib/lint/lint', () => ({ fixAll: vi.fn(), fixOne: vi.fn() }));
-vi.mock('./lib/export/print', () => ({ printDoc: vi.fn(), dropStalePrintRoot: vi.fn() }));
+vi.mock('./lib/export/print', () => ({
+  printDoc: vi.fn(),
+  dropStalePrintRoot: vi.fn(),
+  listenBrowserPrint: vi.fn(() => fake.stopPrint),
+}));
 vi.mock('./lib/lint/lintExtension', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/lint/lintExtension')>()),
   lintExtension: vi.fn(() => []),
@@ -521,6 +526,16 @@ describe('App with several windows (M4.3)', () => {
 
     unmount();
     expect(fake.stopEscape).toHaveBeenCalledOnce();
+  });
+
+  it("fills browser-started prints with the active doc, and stops when the window goes (v0.2.1 Ruling 10)", () => {
+    fake.stopPrint = vi.fn();
+    const { unmount } = render(App);
+    expect(listenBrowserPrint).toHaveBeenCalledOnce();
+    expect(vi.mocked(listenBrowserPrint).mock.calls[0][0]()).toBeUndefined();
+
+    unmount();
+    expect(fake.stopPrint).toHaveBeenCalledOnce();
   });
 
   it('takes the app menu when the window gains focus, not when it loses it (Ruling 188)', async () => {

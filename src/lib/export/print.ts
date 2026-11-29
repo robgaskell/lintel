@@ -23,6 +23,10 @@ let printing: AbortController | null = null;
 // Ends the hold if the print call never settles.
 const PRINT_HOLD_LIMIT_MS = 60_000;
 let checkAfterPrint: { active: { id: string; text: string } | undefined } | null = null;
+// Above 0 while printDoc renders, before its own print call.
+let rendering = 0;
+// What a print the browser started put in the page.
+let fallback: { root: HTMLElement; preview: ReturnType<typeof mount> } | null = null;
 
 /**
  * Prints the doc as the preview shows it, in the light palette. The root stays in the page
@@ -31,18 +35,18 @@ let checkAfterPrint: { active: { id: string; text: string } | undefined } | null
 export async function printDoc(doc: DocState, opts: { pdfHint: boolean }): Promise<void> {
   if (opts.pdfHint) await message(PDF_HINTS[currentPlatform()], { title: 'Export as PDF', kind: 'info' });
   endPrint();
+  dropFallback();
   dropPrintRoot();
-  const root = document.createElement('div');
-  root.className = 'print-root';
-  for (const [name, value] of Object.entries(cssVariables(settings, 'light'))) root.style.setProperty(name, value);
-  root.style.colorScheme = 'light';
-  document.body.append(root);
+  const root = newPrintRoot();
   shown = { docId: doc.id, text: doc.text, root };
+  rendering += 1;
   try {
     await renderFrozen(doc, root);
   } catch (err) {
     if (shown?.root === root) dropPrintRoot();
     throw err;
+  } finally {
+    rendering -= 1;
   }
   // Replaced by a later print, or dropped as stale.
   if (shown?.root !== root) return;
@@ -63,6 +67,53 @@ export async function printDoc(doc: DocState, opts: { pdfHint: boolean }): Promi
   window.addEventListener('pointerdown', () => endPrint(), options);
   // An element taking focus, such as the editor, is not the window coming back.
   window.addEventListener('focus', (event) => event.target === event.currentTarget && endPrint(), options);
+}
+
+function newPrintRoot(): HTMLElement {
+  const root = document.createElement('div');
+  root.className = 'print-root';
+  for (const [name, value] of Object.entries(cssVariables(settings, 'light'))) root.style.setProperty(name, value);
+  root.style.colorScheme = 'light';
+  document.body.append(root);
+  return root;
+}
+
+/**
+ * Makes a print the browser starts, such as WebView2's own Ctrl+P, print the active doc.
+ * The page cannot wait in beforeprint, so the doc is drawn at once, without diagrams or
+ * images that are still loading. A print printDoc started is left alone.
+ */
+export function listenBrowserPrint(getActive: () => DocState | undefined): () => void {
+  const onBefore = () => {
+    if (rendering > 0 || printing) return;
+    const doc = getActive();
+    dropFallback();
+    if (doc && shown?.docId === doc.id && shown.text === doc.text) return;
+    dropPrintRoot();
+    if (!doc) return;
+    const root = newPrintRoot();
+    const preview = mount(Preview, {
+      target: root,
+      props: { result: renderMarkdown(doc.text), docId: doc.id, docPath: doc.path, reading: true, print: true, printTheme: 'light' },
+    });
+    flushSync();
+    fallback = { root, preview };
+  };
+  window.addEventListener('beforeprint', onBefore);
+  window.addEventListener('afterprint', dropFallback);
+  return () => {
+    window.removeEventListener('beforeprint', onBefore);
+    window.removeEventListener('afterprint', dropFallback);
+    dropFallback();
+  };
+}
+
+function dropFallback() {
+  if (!fallback) return;
+  const { root, preview } = fallback;
+  fallback = null;
+  root.remove();
+  void unmount(preview);
 }
 
 /**
