@@ -276,7 +276,8 @@
     const menuHandlers = handlers;
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());
     const stopMenuKeys = listenMenuKeys(menuShortcuts(menuHandlers, currentPlatform()), currentPlatform());
-    const stopBrowserPrint = listenBrowserPrint(() => active);
+    // Off macOS only: there WebKit's print is Lintel's own path, and a fill would swap out its diagrams.
+    const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) closeLintList();
