@@ -15,7 +15,7 @@ afterEach(() => document.body.replaceChildren());
 describe('find highlights without the Highlight API', () => {
   it('wraps each match in a mark and marks the current one', () => {
     const el = root('<p>one <strong>two</strong> three two</p>');
-    const paint = createFindPaint();
+    const paint = createFindPaint(document.body);
 
     paint.show(findMatches(el, 'two'));
     paint.select(1);
@@ -27,7 +27,7 @@ describe('find highlights without the Highlight API', () => {
 
   it('wraps a match over two text nodes in two marks, both current', () => {
     const el = root('<p>a <em>bold</em> text</p>');
-    const paint = createFindPaint();
+    const paint = createFindPaint(document.body);
 
     paint.show(findMatches(el, 'bold text'));
     paint.select(0);
@@ -40,7 +40,7 @@ describe('find highlights without the Highlight API', () => {
     const el = root('<p>one <strong>two</strong> two three</p><p>two</p>');
     const before = el.innerHTML;
     const nodes = textNodes(el);
-    const paint = createFindPaint();
+    const paint = createFindPaint(document.body);
 
     paint.show(findMatches(el, 'two'));
     paint.select(2);
@@ -56,7 +56,7 @@ describe('find highlights without the Highlight API', () => {
 
   it('moves the current mark on select and clears it with -1', () => {
     const el = root('<p>ab ab</p>');
-    const paint = createFindPaint();
+    const paint = createFindPaint(document.body);
     paint.show(findMatches(el, 'ab'));
 
     paint.select(0);
@@ -69,7 +69,7 @@ describe('find highlights without the Highlight API', () => {
 
   it('paints matches found again after a clear, over the marks of the last search', () => {
     const el = root('<p>Some text, tea.</p>');
-    const paint = createFindPaint();
+    const paint = createFindPaint(document.body);
 
     for (const [query, expected] of [
       ['t', ['t', 't', 't']],
@@ -89,7 +89,7 @@ describe('find highlights with the Highlight API', () => {
   it('puts every piece of a match over inline formatting in the current highlight', () => {
     const api = stubHighlightApi();
     const el = root('<p>a <em>bold</em> text, bold text</p>');
-    const paint = createFindPaint();
+    const paint = createFindPaint(document.body);
 
     paint.show(findMatches(el, 'bold text'));
     paint.select(0);
@@ -104,7 +104,7 @@ describe('find highlights with the Highlight API', () => {
     const api = stubHighlightApi();
     const el = root('<p>one two <em>two</em></p>');
     const before = el.innerHTML;
-    const paint = createFindPaint();
+    const paint = createFindPaint(document.body);
 
     paint.show(findMatches(el, 'two'));
     paint.select(1);
@@ -127,8 +127,8 @@ describe('find highlights with the Highlight API', () => {
     const api = stubHighlightApi();
     const first = root('<p>apple</p>');
     const second = root('<p>pear</p>');
-    const a = createFindPaint();
-    const b = createFindPaint();
+    const a = createFindPaint(document.body);
+    const b = createFindPaint(document.body);
 
     a.show(findMatches(first, 'apple'));
     b.show(findMatches(second, 'pear'));
