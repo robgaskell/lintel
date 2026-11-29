@@ -184,12 +184,12 @@ describe('AppearanceSection', () => {
       codeBackground: '#202020',
     };
     const { getByText } = render(AppearanceSection);
-    const preview = getByText('Release checklist').parentElement!;
+    const preview = getByText('Field notes').parentElement!;
 
     expect(preview.style.background).toBe('rgb(16, 16, 16)');
     expect(preview.style.color).toBe('rgb(240, 240, 240)');
-    expect(getByText('build notes').style.color).toBe('rgb(255, 204, 0)');
-    expect(getByText('pnpm build').style.background).toBe('rgb(32, 32, 32)');
+    expect(getByText('trip album').style.color).toBe('rgb(255, 204, 0)');
+    expect(getByText('2026-11').style.background).toBe('rgb(32, 32, 32)');
   });
 
   it('sets remote images to Ask, Always load or Always block (Ruling 146)', async () => {
