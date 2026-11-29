@@ -14,7 +14,8 @@ const view = EditorView.theme({
     lineHeight: '1.7',
     colorScheme: 'var(--scheme)',
   },
-  '.cm-content': { padding: '18px 0', caretColor: 'var(--accent)' },
+  // The open lint list sets the variable, so the last line can scroll above it.
+  '.cm-content': { padding: '18px 0 calc(18px + var(--lint-list-space, 0px))', caretColor: 'var(--accent)' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
   '.cm-selectionBackground': { backgroundColor: 'var(--selection-unfocused)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection':

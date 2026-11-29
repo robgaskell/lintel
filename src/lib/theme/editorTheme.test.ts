@@ -222,4 +222,18 @@ describe('lint surfaces (Rulings 152, 272)', () => {
 
     expect(getComputedStyle(point, '::after').borderBottomColor).toBe(rgb(TOKENS['--lint-warning']));
   });
+
+  it('adds the lint list height under the last line while the list sets its variable', () => {
+    const v = mount('text');
+    const bottom = () => getComputedStyle(v.contentDOM).paddingBottom;
+    const before = bottom();
+
+    document.documentElement.style.setProperty('--lint-list-space', '240px');
+    const open = bottom();
+    document.documentElement.style.removeProperty('--lint-list-space');
+
+    expect(open).toBe('258px');
+    expect(before).not.toBe(open);
+    expect(bottom()).toBe(before);
+  });
 });

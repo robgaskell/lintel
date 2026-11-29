@@ -1566,6 +1566,23 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(lastScroll(dispatch)).toMatchObject({ y: 'start', yMargin: 120 });
     });
 
+    it('keeps the list height as bottom space while open, so the last issue can go above it', async () => {
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(240);
+      const { view, issues } = await app('edit');
+      const space = () => document.documentElement.style.getPropertyValue('--lint-list-space');
+      expect(space()).toBe('240px');
+      coverBottom(view);
+      const dispatch = vi.spyOn(view, 'dispatch');
+      const last = issues.reduce((a, b) => (b.from > a.from ? b : a));
+
+      await fireEvent.click(row(last.rule));
+
+      expect(view.state.selection.main.head).toBe(last.from);
+      expect(lastScroll(dispatch)).toMatchObject({ y: 'start', yMargin: 120 });
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+      expect(space()).toBe('');
+    });
+
     it('does the same for a jump from Read, after the switch to Split', async () => {
       const { a, view } = await app('read');
       coverBottom(view);
