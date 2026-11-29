@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emitTo } from '@tauri-apps/api/event';
 import { settings } from '../lib/settings/settings.svelte';
 import { focusedSettingsWindow, openSettingsWindow } from './settingsWindow';
+import { unknownWindowOptions } from '../test/tauriWindowConfig';
 
 const tauri = vi.hoisted(() => {
   type Handler = (event: { payload: unknown }) => void;
@@ -121,6 +122,13 @@ describe('openSettingsWindow', () => {
       height: 640,
       resizable: true,
     });
+  });
+
+  // create_webview_window refuses the whole call over one unknown key (Ruling 59).
+  it('sends only option keys Tauri accepts', async () => {
+    await openSettingsWindow('files');
+
+    expect(unknownWindowOptions(tauri.constructed[0].options)).toEqual([]);
   });
 
   it('asks a new window for a section through the query (Ruling 144)', async () => {

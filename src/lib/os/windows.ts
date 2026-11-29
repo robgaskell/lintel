@@ -117,7 +117,8 @@ export async function createAppWindow(label: string, at?: DropPoint): Promise<We
   let geometry: { x?: number; y?: number; width: number; height: number };
   if (placed === null) geometry = (await cascadeFromThisWindow()) ?? DEFAULT_SIZE;
   else if (placed.physical) geometry = { width: placed.width, height: placed.height };
-  else geometry = placed;
+  // Not `placed` itself: create_webview_window refuses any key it does not know (Ruling 59).
+  else geometry = { x: placed.x, y: placed.y, width: placed.width, height: placed.height };
   const win = new WebviewWindow(label, {
     url: '/',
     title: 'Lintel',
