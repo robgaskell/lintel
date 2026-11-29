@@ -211,8 +211,12 @@
   const installing = $derived(update?.status === 'installing');
   $effect(() => setEditorsLocked(installing));
   let workspaceForUpdate: Workspace | undefined;
+  // A second call while the round runs would join it and, if the install failed, install again.
+  let restarting = $state(false);
   function restartForUpdate() {
-    void restartToUpdate(workspaceForUpdate);
+    if (restarting) return;
+    restarting = true;
+    void restartToUpdate(workspaceForUpdate).finally(() => (restarting = false));
   }
   function dismissUpdateBar() {
     dismissUpdate().catch((err) => console.error('Could not hide the update bar:', err));
@@ -402,7 +406,12 @@
     <WindowToolbar {handlers} {canSplit} outlineVisible={outline.visible} />
   {/if}
   {#if updateBar && update?.version}
-    <UpdateBanner version={update.version} onRestart={restartForUpdate} onLater={dismissUpdateBar} />
+    <UpdateBanner
+      version={update.version}
+      {restarting}
+      onRestart={restartForUpdate}
+      onLater={dismissUpdateBar}
+    />
   {/if}
   <div class="work">
     <!-- One column left of every group, full height (spec item 7). -->

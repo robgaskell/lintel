@@ -55,6 +55,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }));
 vi.mock('../lib/os/platform', () => ({ isMac: vi.fn(() => true) }));
 vi.mock('../lib/os/updater', () => ({
   followUpdatesInSettings: vi.fn(() => () => {}),
+  followQuitRounds: vi.fn(() => () => {}),
   checkForUpdates: vi.fn(async () => {}),
 }));
 

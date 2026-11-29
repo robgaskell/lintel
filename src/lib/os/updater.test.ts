@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { calls, eventModule, listenCalls, resetFakes } from '../../test/fakes';
-import { runQuitRounds } from './quit';
+import { QUIT_ROUND, runQuitRounds } from './quit';
 import {
   checkForUpdates,
   dismissUpdate,
+  followQuitRounds,
   followUpdates,
   followUpdatesInSettings,
   listenForRestartRequests,
@@ -37,7 +38,8 @@ vi.mock('@tauri-apps/api/core', () => ({
   }),
 }));
 const rounds = vi.hoisted(() => ({ outcome: 'proceed' as 'proceed' | 'cancelled' }));
-vi.mock('./quit', () => ({
+vi.mock('./quit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./quit')>()),
   runQuitRounds: vi.fn(async (_workspace: unknown, then: () => Promise<unknown>) => {
     if (rounds.outcome === 'proceed') await then();
     return rounds.outcome;
@@ -185,22 +187,40 @@ describe('Restart now and Later (spec item 4)', () => {
     expect(asked).toEqual([{ action: 'later' }]);
   });
 
-  it('hears restart requests sent to this window only, until stopped', async () => {
+  it('runs only the restart requests that name this window, until stopped', async () => {
     const onRestart = vi.fn();
     const stop = listenForRestartRequests('w-2', onRestart);
     await vi.waitFor(() => expect(listenCalls.some((c) => c.event === UPDATE_RESTART)).toBe(true));
 
-    expect(listenCalls.find((c) => c.event === UPDATE_RESTART)?.options).toEqual({
-      target: { kind: 'WebviewWindow', label: 'w-2' },
-    });
-    await eventModule.emit(UPDATE_RESTART);
+    await eventModule.emit(UPDATE_RESTART, { label: 'w-1' });
+    await settle();
+    expect(onRestart).not.toHaveBeenCalled();
+    await eventModule.emit(UPDATE_RESTART, { label: 'w-2' });
     await settle();
     expect(onRestart).toHaveBeenCalledOnce();
 
     stop();
     await settle();
-    await eventModule.emit(UPDATE_RESTART);
+    await eventModule.emit(UPDATE_RESTART, { label: 'w-2' });
     await settle();
     expect(onRestart).toHaveBeenCalledOnce();
+  });
+
+  it('follows quit rounds in any window until none runs', async () => {
+    const seen: boolean[] = [];
+    followQuitRounds((running) => seen.push(running));
+    await vi.waitFor(() => expect(listenCalls.some((c) => c.event === QUIT_ROUND)).toBe(true));
+
+    for (const event of [
+      { label: 'main', running: true },
+      { label: 'w-1', running: true },
+      { label: 'main', running: false },
+      { label: 'w-1', running: false },
+    ]) {
+      await eventModule.emit(QUIT_ROUND, event);
+      await settle();
+    }
+
+    expect(seen).toEqual([true, true, true, false]);
   });
 });

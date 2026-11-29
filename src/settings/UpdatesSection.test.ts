@@ -14,7 +14,7 @@ vi.mock('../lib/settings/settings.svelte', async (importOriginal) => {
   return { ...real, updateSettings: vi.fn(real.updateSettings) };
 });
 // Rust's update service, as Settings hears it.
-const rust = vi.hoisted(() => ({ send: (_state: UpdateState) => {} }));
+const rust = vi.hoisted(() => ({ send: (_state: UpdateState) => {}, rounds: (_running: boolean) => {} }));
 vi.mock('../lib/os/updater', () => ({
   followUpdatesInSettings: vi.fn((onState: (state: UpdateState) => void) => {
     rust.send = onState;
@@ -22,6 +22,10 @@ vi.mock('../lib/os/updater', () => ({
   }),
   checkForUpdates: vi.fn(async () => {}),
   restartFromSettings: vi.fn(async () => {}),
+  followQuitRounds: vi.fn((onRunning: (running: boolean) => void) => {
+    rust.rounds = onRunning;
+    return () => {};
+  }),
 }));
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -125,6 +129,20 @@ describe('UpdatesSection (Ruling 343)', () => {
     expect(checkForUpdates).not.toHaveBeenCalled();
     send({ status: 'installing', version: '0.1.1', revision: 3 });
     expect(queryByRole('button', { name: 'Restart now' })).toBeNull();
+  });
+
+  it('turns Restart now off while a window runs its quit prompts, so it cannot install twice', () => {
+    const { getByRole } = render(UpdatesSection);
+    send({ status: 'ready', version: '0.1.1' });
+    const button = () => getByRole('button', { name: 'Restart now' }) as HTMLButtonElement;
+    expect(button().disabled).toBe(false);
+
+    rust.rounds(true);
+    flushSync();
+    expect(button().disabled).toBe(true);
+    rust.rounds(false);
+    flushSync();
+    expect(button().disabled).toBe(false);
   });
 
   it('says so when the restart request cannot be sent', async () => {
