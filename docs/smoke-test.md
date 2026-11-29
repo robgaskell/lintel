@@ -60,6 +60,14 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] Windows, with the cursor in the editor: Ctrl+S saves, Ctrl+W closes the tab, and Ctrl+Q quits (asking first about unsaved edits).
 - [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab. Dragging a tab into another group does not work, as docs/known-issues.md says; Split Right and Split Down in the tab's menu and the View menu move the tab instead.
 
+## Dragging tabs between windows (v0.2 M5.2)
+
+- [ ] Drag a tab out of the window onto the bare desktop and release: it opens in a new window whose top-left corner is at the pointer, moved in to stay on that screen. The tab is gone from the first window.
+- [ ] With two Lintel windows open, drag a tab from one onto the other and release: the tab moves into the other window's active group, with its unsaved edits.
+- [ ] Drag a tab out and release it over another app's window that covers a Lintel window: it opens in a new window, not in the covered one.
+- [ ] Windows, two screens with different scaling: drag a tab out onto the second screen; the new window opens there, at the pointer.
+- [ ] Linux on X11: drag a tab onto a second window and out to the desktop, as above. On Wayland it opens beside the first window, as docs/known-issues.md says.
+
 ## Updating (M8.3)
 
 Run after v0.1.1 is published, on each system above with v0.1.0 installed (see "Testing

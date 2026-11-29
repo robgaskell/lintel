@@ -17,7 +17,7 @@ import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
 import { setOutlineChecked, setSplitEnabled, takeAppMenu } from './lib/os/menu';
-import { listenForAdoption, listenForReveal } from './lib/os/windows';
+import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
 import { knownRecent, recentMayHaveChanged } from './lib/os/recent';
@@ -39,6 +39,7 @@ const fake = vi.hoisted(() => ({
   label: 'main',
   focused: true,
   stopDrops: (() => {}) as () => void,
+  stopDragOut: (() => {}) as () => void,
   fileEventsReady: Promise.resolve(),
   stopFileEvents: (() => {}) as () => void,
   realWorkspace: false,
@@ -106,6 +107,7 @@ vi.mock('./lib/os/menu', () => ({
 vi.mock('@tauri-apps/api/event', () => import('./test/fakes').then((f) => f.eventModule));
 vi.mock('./lib/os/windows', () => ({
   listenForAdoption: vi.fn(() => () => {}),
+  listenForDragOut: vi.fn(() => fake.stopDragOut),
   listenForReveal: vi.fn(() => () => {}),
 }));
 vi.mock('./lib/os/open', () => ({
@@ -477,6 +479,15 @@ describe('App with several windows (M4.3)', () => {
     expect(listenForAdoption).toHaveBeenCalledOnce();
     expect(listenForReveal).toHaveBeenCalledOnce();
     expect(vi.mocked(listenForReveal).mock.calls[0][0]).toHaveProperty('activeDocId');
+  });
+
+  it('moves tabs dragged out of the window, and stops when the window goes (M5.2)', () => {
+    fake.stopDragOut = vi.fn();
+    const { unmount } = render(App);
+    expect(listenForDragOut).toHaveBeenCalledOnce();
+
+    unmount();
+    expect(fake.stopDragOut).toHaveBeenCalledOnce();
   });
 
   it('takes the app menu when the window gains focus, not when it loses it (Ruling 188)', async () => {

@@ -167,3 +167,15 @@ In Export as HTML and Export as Word, a web address with a `%` that is not follo
 letters or digits of a `%` code, such as `https://example.com/?off=50%`, keeps its text but
 is no longer a link. So does an address with `%25`, the code for `%` itself. Lintel cannot
 be sure where such an address leads, so it leaves it as text.
+
+## Dragging a group out of a window does nothing
+
+Dragging a whole group out of its window, by the empty part of its tab strip, does nothing.
+Drag its tabs out one at a time instead. Each one opens in the window you drop it on, or
+in a new window if you drop it outside every Lintel window.
+
+## Linux (Wayland): a tab dragged out opens in a new window beside this one
+
+On Wayland, Lintel cannot tell where on the screen a dragged tab was released. A tab
+dragged out of its window opens in a new window placed next to it, as **Open in New
+Window** places it, even if you released it over another Lintel window.

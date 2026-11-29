@@ -39,6 +39,15 @@ type GridNode =
 
 const COMPONENT = 'doc';
 
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+function outsideWindow(e: PointerEvent): boolean {
+  return e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight;
+}
+
 function dockTheme(theme: ResolvedTheme) {
   return { name: `lintel-${theme}`, className: `dockview-theme-${theme} lintel-dock` };
 }
@@ -75,13 +84,14 @@ export class Workspace {
     // No button held: the release was lost.
     if (e.pointerId === this.pressPointerId && e.buttons === 0) this.cancelDrag();
   };
-  private readonly onPointerEnd = (e: PointerEvent) => {
-    if (e.pointerId === this.pressPointerId) this.pressPointerId = null;
-  };
+  private readonly onPointerEnd = (e: PointerEvent) => this.endPress(e);
+  private readonly dragOutsideListeners = new Set<(panelId: string, screen: ScreenPoint) => void>();
   private sorting = false;
   private pointerActivating = false;
   // The pointer pressed on a tab or group strip, until released. dockview drags once it moves 5 px.
   private pressPointerId: number | null = null;
+  // The tab dockview is dragging; null for a whole group, which never leaves the window (Ruling 42).
+  private dragPanelId: string | null = null;
 
   constructor(private readonly el: HTMLElement) {
     this.api = createDockview(el, {
@@ -116,8 +126,8 @@ export class Workspace {
       if (this.dropShowsTwice(e.getData(), e.group, e.kind, e.position)) e.preventDefault();
     });
     this.dragListeners = [
-      this.api.onWillDragPanel((e) => this.trackDrag(e.nativeEvent)),
-      this.api.onWillDragGroup((e) => this.trackDrag(e.nativeEvent)),
+      this.api.onWillDragPanel((e) => this.trackDrag(e.nativeEvent, e.panel.id)),
+      this.api.onWillDragGroup((e) => this.trackDrag(e.nativeEvent, null)),
     ];
     window.addEventListener('keydown', this.onDragKey, true);
     window.addEventListener('blur', this.onWindowBlur);
@@ -312,6 +322,15 @@ export class Workspace {
     }
   }
 
+  /**
+   * Calls `cb` when a dragged tab is released outside the window, with the release's screen
+   * point in CSS pixels. Nothing moves here; the caller decides where the doc goes.
+   */
+  onDragOutside(cb: (panelId: string, screen: ScreenPoint) => void): () => void {
+    this.dragOutsideListeners.add(cb);
+    return () => this.dragOutsideListeners.delete(cb);
+  }
+
   /** Calls `cb` with the panel id of each newly active tab. */
   onActiveChange(cb: (panelId: string | null) => void): () => void {
     const listener = this.api.onDidActivePanelChange((e) => cb(e.panel?.id ?? null));
@@ -346,6 +365,7 @@ export class Workspace {
     this.moveListener.dispose();
     this.overlayListener.dispose();
     this.dropListener.dispose();
+    this.dragOutsideListeners.clear();
     this.stopTheme();
     this.api.dispose();
   }
@@ -494,8 +514,23 @@ export class Workspace {
     if (e.button === 0 && source) this.pressPointerId = e.pointerId;
   }
 
-  private trackDrag(start: DragEvent | PointerEvent): void {
-    if (start instanceof PointerEvent) this.pressPointerId = start.pointerId;
+  private trackDrag(start: DragEvent | PointerEvent, panelId: string | null): void {
+    if (!(start instanceof PointerEvent)) return;
+    this.pressPointerId = start.pointerId;
+    this.dragPanelId = panelId;
+  }
+
+  private endPress(e: PointerEvent): void {
+    if (e.pointerId !== this.pressPointerId) return;
+    const panelId = this.dragPanelId;
+    if (e.type === 'pointerup' && panelId !== null && outsideWindow(e)) {
+      // dockview drops on the target it hovered last, which a quick flick out leaves set.
+      this.cancelDrag();
+      for (const cb of [...this.dragOutsideListeners]) cb(panelId, { x: e.screenX, y: e.screenY });
+      return;
+    }
+    this.pressPointerId = null;
+    this.dragPanelId = null;
   }
 
   /**
@@ -506,6 +541,7 @@ export class Workspace {
     const pointerId = this.pressPointerId;
     if (pointerId === null) return false;
     this.pressPointerId = null;
+    this.dragPanelId = null;
     window.dispatchEvent(new PointerEvent('pointercancel', { pointerId }));
     return true;
   }

@@ -51,7 +51,7 @@
   } from './lib/os/session';
   import { followUpdates, restartToUpdate, type UpdateState } from './lib/os/updater';
   import { handleCloseRequested } from './lib/os/window';
-  import { listenForAdoption, listenForReveal } from './lib/os/windows';
+  import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
   import { followTheme } from './lib/theme/theme';
@@ -228,6 +228,7 @@
     setWorkspace(workspace);
     setActiveDocSource(workspace);
     const stopReveal = listenForReveal(workspace);
+    const stopDragOut = listenForDragOut(workspace);
     // Before any doc arrives: watching a file that changed since it was read reports it at once.
     setReloadNoticeShower((text) => showNotice(text));
     setWatchFailureReporter(reportLiveReloadOff);
@@ -354,6 +355,7 @@
       stopForgets();
       stopRecent();
       stopReveal();
+      stopDragOut();
       stopAdoption();
       stopDrops();
       clearTimeout(openFilesDeadline);

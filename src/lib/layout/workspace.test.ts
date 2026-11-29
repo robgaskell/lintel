@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { flushSync } from 'svelte';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
@@ -1320,6 +1320,29 @@ describe('pointer tab drag (M5.1)', () => {
       expect(escape().defaultPrevented).toBe(false);
     });
 
+    // Ruling 45: each of these would end a drag that another, disposed Workspace still tracks.
+    it.each(cancels.slice(1))('stops listening for %s once disposed', (_name, cancel) => {
+      const otherHost = document.createElement('div');
+      document.body.append(otherHost);
+      const other = new Workspace(otherHost);
+      const d = fileDoc('d.md');
+      other.openDoc(d);
+      otherHost
+        .querySelector(`.lintel-tab[data-panel-id="${d.id}"]`)!
+        .dispatchEvent(mouse('pointerdown', 10, 10));
+      hit.under(null);
+      window.dispatchEvent(mouse('pointermove', 30, 10));
+      other.dispose();
+      otherHost.remove();
+      const cancelled = vi.fn();
+      window.addEventListener('pointercancel', cancelled);
+
+      cancel();
+      window.removeEventListener('pointercancel', cancelled);
+
+      expect(cancelled).not.toHaveBeenCalled();
+    });
+
     it('ends the drag quietly when the dragged tab closes during it', async () => {
       const { a, c, second, right } = layout();
       const errors = vi.fn((e: ErrorEvent) => e.preventDefault());
@@ -1334,6 +1357,142 @@ describe('pointer tab drag (M5.1)', () => {
       expect(errors).not.toHaveBeenCalled();
       expect(ws.panelIdsInOrder()).toEqual([a.id, second]);
       expect(escape().defaultPrevented).toBe(false);
+    });
+  });
+
+  describe('drag out of the window (M5.2)', () => {
+    // jsdom's window is 1024x768; x -40 is left of it. The screen point is what the OS reports.
+    const OUT = { x: -40, y: 300 };
+    const SCREEN = { screenX: 960, screenY: 500 };
+    let outside: Mock<(panelId: string, screen: { x: number; y: number }) => void>;
+    let stop: () => void;
+
+    function releaseOutside(): void {
+      hit.under(null);
+      window.dispatchEvent(mouse('pointermove', OUT.x, OUT.y, SCREEN));
+      window.dispatchEvent(mouse('pointerup', OUT.x, OUT.y, SCREEN));
+    }
+
+    beforeEach(() => {
+      outside = vi.fn();
+      stop = ws.onDragOutside(outside);
+    });
+
+    afterEach(() => stop());
+
+    it('reports a tab released outside the window, with its screen point, and moves nothing here', () => {
+      const { a, c, second, right } = layout();
+
+      startDrag(tab(c.id));
+      moveOver(content(right), 50, 50);
+      releaseOutside();
+
+      expect(outside).toHaveBeenCalledExactlyOnceWith(c.id, { x: 960, y: 500 });
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
+    });
+
+    it('drops nothing on the target hovered last when the release comes outside with no move first', () => {
+      const { a, c, second, right } = layout();
+
+      startDrag(tab(c.id));
+      moveOver(content(right), 50, 50);
+      window.dispatchEvent(mouse('pointerup', OUT.x, OUT.y, SCREEN));
+
+      expect(outside).toHaveBeenCalledOnce();
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
+      expect(host.querySelector('.dv-drop-target-dropzone')).toBeNull();
+    });
+
+    it('reports a later view by its own panel id', () => {
+      const { second } = layout();
+
+      startDrag(tab(second));
+      releaseOutside();
+
+      expect(outside).toHaveBeenCalledWith(second, { x: 960, y: 500 });
+    });
+
+    it('reports nothing for a release inside the window but off the dock', () => {
+      const { a, c, second } = layout();
+
+      startDrag(tab(c.id));
+      hit.under(null);
+      window.dispatchEvent(mouse('pointerup', 500, 300, SCREEN));
+
+      expect(outside).not.toHaveBeenCalled();
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
+    });
+
+    it('reports nothing when a whole group is dragged out (Ruling 42)', () => {
+      const [a, c] = ['a.md', 'c.md'].map(fileDoc);
+      ws.openDoc(a);
+      ws.openDoc(c, { referenceId: a.id, direction: 'right' });
+
+      startDrag(groupOf(c.id).element.querySelector('.dv-void-container')!);
+      releaseOutside();
+
+      expect(outside).not.toHaveBeenCalled();
+      expect(ws.groupCount()).toBe(2);
+    });
+
+    it('reports nothing for a press released outside before the drag began', () => {
+      const { c } = layout();
+
+      tab(c.id).dispatchEvent(mouse('pointerdown', 10, 10));
+      window.dispatchEvent(mouse('pointerup', OUT.x, OUT.y, SCREEN));
+
+      expect(outside).not.toHaveBeenCalled();
+    });
+
+    // Ruling 46: a drag from another Lintel window crossing this one sends it a move with the button held.
+    it("starts nothing and reports nothing for another window's drag passing over", () => {
+      const { a, c, second, right } = layout();
+      const overlays: boolean[] = [];
+      const listener = apiOf().onWillShowOverlay((e) => overlays.push(e.defaultPrevented));
+
+      moveOver(content(right), 50, 50);
+      moveOver(content(right), 60, 60);
+      releaseOutside();
+      listener.dispose();
+
+      expect(outside).not.toHaveBeenCalled();
+      expect(overlays).toEqual([]);
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, second]);
+    });
+
+    it('reports a later drag after a cancelled one, and nothing once unlistened', () => {
+      const { c } = layout();
+
+      startDrag(tab(c.id));
+      window.dispatchEvent(new Event('blur'));
+      releaseOutside();
+      expect(outside).not.toHaveBeenCalled();
+
+      startDrag(tab(c.id));
+      releaseOutside();
+      expect(outside).toHaveBeenCalledOnce();
+
+      stop();
+      startDrag(tab(c.id));
+      releaseOutside();
+      expect(outside).toHaveBeenCalledOnce();
+    });
+
+    it('stops reporting once disposed', () => {
+      const otherHost = document.createElement('div');
+      document.body.append(otherHost);
+      const other = new Workspace(otherHost);
+      const d = fileDoc('d.md');
+      other.openDoc(d);
+      const fromOther = vi.fn();
+      other.onDragOutside(fromOther);
+
+      startDrag(otherHost.querySelector(`.lintel-tab[data-panel-id="${d.id}"]`)!);
+      other.dispose();
+      otherHost.remove();
+      window.dispatchEvent(mouse('pointerup', OUT.x, OUT.y, SCREEN));
+
+      expect(fromOther).not.toHaveBeenCalled();
     });
   });
 

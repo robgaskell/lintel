@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
-use tauri::{Emitter, Manager, Runtime, State, Window, WindowEvent};
+use tauri::{Emitter, Manager, Runtime, State, WebviewWindow, Window, WindowEvent};
 
 use crate::open_queue::{self, OpenQueue};
 use crate::watch::Watcher;
@@ -338,9 +338,317 @@ pub fn on_window_event(
     }
 }
 
+/// The label of the document window under a screen point, or None over another app's window,
+/// the desktop, Settings, or a hidden or minimised window (Ruling 42). The point is in
+/// points on macOS and physical pixels elsewhere: the units each OS's hit test takes.
+#[tauri::command]
+pub fn window_at<R: Runtime>(
+    window: Window<R>,
+    focus: State<'_, FocusOrder>,
+    x: f64,
+    y: f64,
+) -> Option<String> {
+    let app = window.app_handle();
+    let windows: Vec<WebviewWindow<R>> = app
+        .webview_windows()
+        .into_values()
+        .filter(|each| each.label() != SETTINGS)
+        .collect();
+    #[cfg(target_os = "macos")]
+    {
+        let _ = focus;
+        macos_window_at(app, windows, x, y)
+    }
+    #[cfg(windows)]
+    {
+        let _ = focus;
+        win32_window_at(&windows, x, y)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = app;
+        linux_window_at(&windows, &focus, x, y)
+    }
+}
+
+/// A document window's outer frame, in the units of the point it is tested against.
+#[derive(Debug, Clone)]
+struct Frame {
+    label: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    shown: bool,
+}
+
+/// A document window with the OS's own id for it.
+#[derive(Debug, Clone)]
+struct NativeWindow {
+    label: String,
+    id: isize,
+    shown: bool,
+}
+
+/// The first of `frames`, topmost first, that holds the point.
+// Used on Linux only; tested on every OS.
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn topmost_at(x: f64, y: f64, frames: &[Frame]) -> Option<String> {
+    frames
+        .iter()
+        .filter(|frame| frame.shown && frame.label != SETTINGS)
+        .find(|f| x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height)
+        .map(|frame| frame.label.clone())
+}
+
+// X11 gives no stacking order, so the window focused last counts as the top one. A window
+// never focused counts below every focused one.
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn stack_by_focus(frames: &mut [Frame], order: &[String]) {
+    frames.sort_by_key(|frame| {
+        order
+            .iter()
+            .position(|label| *label == frame.label)
+            .unwrap_or(usize::MAX)
+    });
+}
+
+/// The document window that is `hit`, the frontmost window of any app at the point.
+// Used on macOS and Windows only; tested on every OS.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn window_with_id(hit: isize, windows: &[NativeWindow]) -> Option<String> {
+    windows
+        .iter()
+        .find(|each| each.id == hit && each.shown && each.label != SETTINGS)
+        .map(|each| each.label.clone())
+}
+
+fn is_shown<R: Runtime>(window: &WebviewWindow<R>) -> bool {
+    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn linux_window_at<R: Runtime>(
+    windows: &[WebviewWindow<R>],
+    focus: &FocusOrder,
+    x: f64,
+    y: f64,
+) -> Option<String> {
+    let mut frames: Vec<Frame> = windows
+        .iter()
+        .filter_map(|each| {
+            let at = each.outer_position().ok()?;
+            let size = each.outer_size().ok()?;
+            Some(Frame {
+                label: each.label().to_owned(),
+                x: f64::from(at.x),
+                y: f64::from(at.y),
+                width: f64::from(size.width),
+                height: f64::from(size.height),
+                shown: is_shown(each),
+            })
+        })
+        .collect();
+    stack_by_focus(&mut frames, &focus.labels());
+    topmost_at(x, y, &frames)
+}
+
+#[cfg(windows)]
+fn win32_window_at<R: Runtime>(windows: &[WebviewWindow<R>], x: f64, y: f64) -> Option<String> {
+    use ::windows::Win32::Foundation::POINT;
+    use ::windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    let point = POINT {
+        x: x.round() as i32,
+        y: y.round() as i32,
+    };
+    // WindowFromPoint finds the deepest child, here the webview; GA_ROOT is its top-level window.
+    // SAFETY: plain Win32 calls that keep no pointer.
+    let hit = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
+    let ours: Vec<NativeWindow> = windows
+        .iter()
+        .filter_map(|each| {
+            Some(NativeWindow {
+                label: each.label().to_owned(),
+                id: each.hwnd().ok()?.0 as isize,
+                shown: is_shown(each),
+            })
+        })
+        .collect();
+    window_with_id(hit.0 as isize, &ours)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_window_at<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    windows: Vec<WebviewWindow<R>>,
+    x: f64,
+    y: f64,
+) -> Option<String> {
+    use objc2_app_kit::{NSScreen, NSWindow};
+    use objc2_foundation::NSPoint;
+    on_main_thread(app, move |mtm| {
+        // Cocoa's screen origin is the primary screen's bottom-left, y up; the point's is its
+        // top-left, y down.
+        let primary = NSScreen::screens(mtm).firstObject()?;
+        let point = NSPoint::new(x, primary.frame().size.height - y);
+        let hit = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(point, 0, mtm);
+        let ours: Vec<NativeWindow> = windows
+            .iter()
+            .filter_map(|each| {
+                let ns_window = each.ns_window().ok()?;
+                if ns_window.is_null() {
+                    return None;
+                }
+                // SAFETY: tauri hands over the live NSWindow, and this runs on the main thread.
+                let id = unsafe { &*(ns_window as *const NSWindow) }.windowNumber();
+                Some(NativeWindow {
+                    label: each.label().to_owned(),
+                    id,
+                    shown: is_shown(each),
+                })
+            })
+            .collect();
+        window_with_id(hit, &ours)
+    })
+    .flatten()
+}
+
+// AppKit's hit test needs the main thread. A sync command already runs there; the
+// hand-off is a fallback.
+#[cfg(target_os = "macos")]
+fn on_main_thread<R: Runtime, T: Send + 'static>(
+    app: &tauri::AppHandle<R>,
+    run: impl FnOnce(objc2::MainThreadMarker) -> T + Send + 'static,
+) -> Option<T> {
+    use objc2::MainThreadMarker;
+    if let Some(mtm) = MainThreadMarker::new() {
+        return Some(run(mtm));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            let _ = tx.send(run(mtm));
+        }
+    })
+    .ok()?;
+    rx.recv_timeout(std::time::Duration::from_secs(1)).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod window_at {
+        use super::*;
+
+        fn frame(label: &str, x: f64, y: f64, width: f64, height: f64) -> Frame {
+            Frame {
+                label: label.to_owned(),
+                x,
+                y,
+                width,
+                height,
+                shown: true,
+            }
+        }
+
+        fn native(label: &str, id: isize) -> NativeWindow {
+            NativeWindow {
+                label: label.to_owned(),
+                id,
+                shown: true,
+            }
+        }
+
+        // main at 0,0 1000x800; w-1 at 1200,0 800x600, with a 200 px gap between them.
+        fn apart() -> Vec<Frame> {
+            vec![
+                frame("main", 0.0, 0.0, 1000.0, 800.0),
+                frame("w-1", 1200.0, 0.0, 800.0, 600.0),
+            ]
+        }
+
+        #[test]
+        fn finds_the_window_a_point_is_inside() {
+            assert_eq!(topmost_at(10.0, 10.0, &apart()), Some("main".to_owned()));
+            assert_eq!(topmost_at(1500.0, 300.0, &apart()), Some("w-1".to_owned()));
+            assert_eq!(topmost_at(999.0, 799.0, &apart()), Some("main".to_owned()));
+        }
+
+        #[test]
+        fn finds_none_between_or_outside_windows() {
+            assert_eq!(topmost_at(1100.0, 300.0, &apart()), None);
+            assert_eq!(topmost_at(1000.0, 10.0, &apart()), None);
+            assert_eq!(topmost_at(1500.0, 700.0, &apart()), None);
+            assert_eq!(topmost_at(-5.0, 10.0, &apart()), None);
+            assert_eq!(topmost_at(3000.0, 3000.0, &apart()), None);
+        }
+
+        #[test]
+        fn takes_the_topmost_of_two_overlapping_windows() {
+            let frames = vec![
+                frame("w-1", 500.0, 400.0, 800.0, 600.0),
+                frame("main", 0.0, 0.0, 1000.0, 800.0),
+            ];
+            assert_eq!(topmost_at(600.0, 500.0, &frames), Some("w-1".to_owned()));
+            assert_eq!(topmost_at(100.0, 100.0, &frames), Some("main".to_owned()));
+        }
+
+        #[test]
+        fn never_finds_settings_but_the_window_under_it() {
+            let frames = vec![
+                frame(SETTINGS, 0.0, 0.0, 600.0, 400.0),
+                frame("main", 0.0, 0.0, 1000.0, 800.0),
+            ];
+            assert_eq!(topmost_at(100.0, 100.0, &frames), Some("main".to_owned()));
+            assert_eq!(topmost_at(100.0, 100.0, &frames[..1]), None);
+        }
+
+        #[test]
+        fn skips_a_hidden_or_minimised_window() {
+            let mut frames = vec![
+                frame("w-1", 0.0, 0.0, 1000.0, 800.0),
+                frame("main", 0.0, 0.0, 1000.0, 800.0),
+            ];
+            frames[0].shown = false;
+            assert_eq!(topmost_at(100.0, 100.0, &frames), Some("main".to_owned()));
+        }
+
+        #[test]
+        fn stacks_the_window_focused_last_on_top_and_never_focused_ones_below() {
+            let mut frames = vec![
+                frame("w-2", 0.0, 0.0, 1000.0, 800.0),
+                frame("main", 0.0, 0.0, 1000.0, 800.0),
+                frame("w-1", 0.0, 0.0, 1000.0, 800.0),
+            ];
+            stack_by_focus(&mut frames, &["w-1".to_owned(), "main".to_owned()]);
+            let labels: Vec<&str> = frames.iter().map(|f| f.label.as_str()).collect();
+            assert_eq!(labels, ["w-1", "main", "w-2"]);
+            assert_eq!(topmost_at(10.0, 10.0, &frames), Some("w-1".to_owned()));
+        }
+
+        #[test]
+        fn names_the_document_window_the_os_hit_test_found() {
+            let ours = [native("main", 11), native("w-1", 12)];
+            assert_eq!(window_with_id(12, &ours), Some("w-1".to_owned()));
+            assert_eq!(window_with_id(11, &ours), Some("main".to_owned()));
+        }
+
+        #[test]
+        fn finds_none_when_another_app_or_settings_is_in_front() {
+            let ours = [native("main", 11), native(SETTINGS, 13)];
+            assert_eq!(window_with_id(99, &ours), None);
+            assert_eq!(window_with_id(0, &ours), None);
+            assert_eq!(window_with_id(13, &ours), None);
+        }
+
+        #[test]
+        fn finds_none_for_a_hit_on_a_hidden_window() {
+            let mut hidden = native("w-1", 12);
+            hidden.shown = false;
+            assert_eq!(window_with_id(12, &[hidden]), None);
+        }
+    }
 
     #[test]
     fn a_second_window_is_told_the_first_owner() {
