@@ -96,7 +96,7 @@
     });
   });
 
-  // On the panel, not the window: an Escape for find or the lint card is theirs (Ruling 26).
+  // Escape here closes at once; App's window listener then finds the list shut and does nothing.
   function onKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       onClose();
