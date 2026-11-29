@@ -5,8 +5,10 @@ import { runQuitRounds } from './quit';
 
 // Rust checks, downloads and installs; windows only show its state and ask (Ruling 343).
 export const UPDATE_STATE = 'lintel://update-state';
-/** Settings has no app commands, so it asks by event (Ruling 245). */
+/** Settings has no app commands, so it asks by event (Ruling 245). Windows send "later" on it. */
 export const UPDATE_REQUEST = 'lintel://update-request';
+/** Sent by Rust to one document window when Settings asks for the restart. */
+export const UPDATE_RESTART = 'lintel://update-restart';
 
 // 'installing': from the install request until the relaunch; windows are locked meanwhile.
 export type UpdateStatus = 'none' | 'checking' | 'downloading' | 'ready' | 'installing' | 'error';
@@ -21,10 +23,12 @@ export interface UpdateState {
   lastChecked: number | null;
   /** Grows with each change, so an older answer never replaces a newer event. */
   revision: number;
+  /** "Later" was chosen for this version in this launch, in any window. */
+  dismissed: boolean;
 }
 
 export interface UpdateRequestEvent {
-  action: 'state' | 'check';
+  action: 'state' | 'check' | 'restart' | 'later';
 }
 
 /** Calls `onState` with the update state now and on every change. Returns a stop function. */
@@ -45,9 +49,29 @@ export async function checkForUpdates(): Promise<void> {
   await emit(UPDATE_REQUEST, { action: 'check' } satisfies UpdateRequestEvent);
 }
 
+/** Settings > Updates' Restart now. Rust asks one document window to run restartToUpdate. */
+export async function restartFromSettings(): Promise<void> {
+  await emit(UPDATE_REQUEST, { action: 'restart' } satisfies UpdateRequestEvent);
+}
+
+/** The update bar's Later: Rust hides the bar in every window until the next launch. */
+export async function dismissUpdate(): Promise<void> {
+  await emit(UPDATE_REQUEST, { action: 'later' } satisfies UpdateRequestEvent);
+}
+
+/** Calls `onRestart` when Settings' Restart now picks this window. Returns a stop function. */
+export function listenForRestartRequests(label: string, onRestart: () => void): () => void {
+  const stop = listen(UPDATE_RESTART, () => onRestart(), {
+    // A plain listen would also hear requests sent to other windows.
+    target: { kind: 'WebviewWindow', label },
+  });
+  stop.catch((err) => console.error('Could not listen for restart requests:', err));
+  return () => void stop.then((unlisten) => unlisten()).catch(() => {});
+}
+
 /**
- * "Update ready: restart": the quit prompts run in every window first, then Rust installs
- * and relaunches. Cancel leaves the update ready.
+ * "Update ready: restart" and the update bar's Restart now: the quit prompts run in every
+ * window first, then Rust installs and relaunches. Cancel leaves the update ready.
  */
 export async function restartToUpdate(
   workspace?: Pick<Workspace, 'docIdsInOrder' | 'activateDoc'>,

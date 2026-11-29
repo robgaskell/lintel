@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { calls, eventModule, resetFakes } from '../../test/fakes';
+import { calls, eventModule, listenCalls, resetFakes } from '../../test/fakes';
 import { runQuitRounds } from './quit';
 import {
   checkForUpdates,
+  dismissUpdate,
   followUpdates,
   followUpdatesInSettings,
+  listenForRestartRequests,
+  restartFromSettings,
   restartToUpdate,
   UPDATE_REQUEST,
+  UPDATE_RESTART,
   UPDATE_STATE,
   type UpdateState,
 } from './updater';
@@ -41,7 +45,7 @@ vi.mock('./quit', () => ({
 }));
 
 function state(status: UpdateState['status'], revision: number, version: string | null = null): UpdateState {
-  return { status, version, error: null, appVersion: '0.1.0', lastChecked: null, revision };
+  return { status, version, error: null, appVersion: '0.1.0', lastChecked: null, revision, dismissed: false };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -156,5 +160,47 @@ describe('restartToUpdate (Ruling 343)', () => {
     await restartToUpdate();
 
     expect(invoke).not.toHaveBeenCalledWith('install_update');
+  });
+});
+
+describe('Restart now and Later (spec item 4)', () => {
+  it("Settings' Restart now asks Rust by event, which picks one window", async () => {
+    const asked: unknown[] = [];
+    await eventModule.listen(UPDATE_REQUEST, ({ payload }) => asked.push(payload));
+
+    await restartFromSettings();
+    await settle();
+
+    expect(asked).toEqual([{ action: 'restart' }]);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('Later asks Rust by event, so every window and any opened later hear it', async () => {
+    const asked: unknown[] = [];
+    await eventModule.listen(UPDATE_REQUEST, ({ payload }) => asked.push(payload));
+
+    await dismissUpdate();
+    await settle();
+
+    expect(asked).toEqual([{ action: 'later' }]);
+  });
+
+  it('hears restart requests sent to this window only, until stopped', async () => {
+    const onRestart = vi.fn();
+    const stop = listenForRestartRequests('w-2', onRestart);
+    await vi.waitFor(() => expect(listenCalls.some((c) => c.event === UPDATE_RESTART)).toBe(true));
+
+    expect(listenCalls.find((c) => c.event === UPDATE_RESTART)?.options).toEqual({
+      target: { kind: 'WebviewWindow', label: 'w-2' },
+    });
+    await eventModule.emit(UPDATE_RESTART);
+    await settle();
+    expect(onRestart).toHaveBeenCalledOnce();
+
+    stop();
+    await settle();
+    await eventModule.emit(UPDATE_RESTART);
+    await settle();
+    expect(onRestart).toHaveBeenCalledOnce();
   });
 });

@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { checkForUpdates, followUpdatesInSettings, type UpdateState } from '../lib/os/updater';
+  import {
+    checkForUpdates,
+    followUpdatesInSettings,
+    restartFromSettings,
+    type UpdateState,
+  } from '../lib/os/updater';
   import { settings } from '../lib/settings/settings.svelte';
   import { save } from './save.svelte';
 
@@ -23,7 +28,7 @@
     askError = '';
     // A downloaded update is not checked again (Ruling 349).
     if (update?.status === 'ready') {
-      note = 'An update is ready. Restart to install it.';
+      note = readyText(update.version);
       return;
     }
     try {
@@ -33,6 +38,20 @@
     }
   }
 
+  // A document window runs the quit prompts, then Rust installs (spec item 4b).
+  async function restartNow() {
+    askError = '';
+    try {
+      await restartFromSettings();
+    } catch (err) {
+      askError = `Could not restart Lintel: ${err}`;
+    }
+  }
+
+  function readyText(version: string | null): string {
+    return `Lintel ${version} is ready to install.`;
+  }
+
   function lastResult(state: UpdateState): string {
     switch (state.status) {
       case 'checking':
@@ -40,7 +59,7 @@
       case 'downloading':
         return `Downloading Lintel ${state.version}…`;
       case 'ready':
-        return `Lintel ${state.version} is ready. Choose “Update ready: restart” in a document window to install it.`;
+        return readyText(state.version);
       case 'installing':
         return `Installing Lintel ${state.version}…`;
       case 'error':
@@ -76,6 +95,9 @@
     <button type="button" class="choice" disabled={busy} aria-describedby="update-result" onclick={checkNow}>
       Check now
     </button>
+    {#if update?.status === 'ready'}
+      <button type="button" class="restart" aria-describedby="update-result" onclick={restartNow}>Restart now</button>
+    {/if}
   </div>
   <p id="update-result" class="hint result" class:failed={update?.status === 'error' || askError !== ''} role="status">{askError || note || (update ? lastResult(update) : '')}</p>
 </div>
@@ -90,6 +112,19 @@
   .switch-row input {
     margin: 0;
     accent-color: var(--accent);
+  }
+
+  /* The one primary button, as on the update bar. */
+  .restart {
+    height: 32px;
+    margin-left: 8px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--bg);
+    font: inherit;
+    font-weight: 600;
   }
 
   .result {

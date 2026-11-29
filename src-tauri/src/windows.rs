@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
-use tauri::{Emitter, Manager, Runtime, State, WebviewWindow, Window, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow, Window, WindowEvent};
 
 use crate::open_queue::{self, OpenQueue};
 use crate::watch::Watcher;
@@ -275,6 +275,20 @@ impl FocusOrder {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// The document window that runs a request no window made, such as Settings' Restart now:
+/// the last one focused, else any open one.
+pub fn front_doc_window<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let open: Vec<String> = app
+        .webview_windows()
+        .into_keys()
+        .filter(|label| label != SETTINGS)
+        .collect();
+    let focused = app
+        .try_state::<FocusOrder>()
+        .and_then(|focus| focus.labels().iter().find(|label| open.contains(label)).cloned());
+    focused.or_else(|| open.into_iter().min())
 }
 
 /// The app's window-event hook: keeps the registry, focus order, open queue and file watches

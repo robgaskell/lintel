@@ -117,7 +117,7 @@ describe('SettingsApp', () => {
     history.replaceState(null, '', '/?view=settings&section=updates');
     const { container } = render(SettingsApp);
     const onState = vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0];
-    onState({ status: 'error', version: null, error: 'Could not check for updates: offline', appVersion: '0.1.0', lastChecked: null, revision: 1 });
+    onState({ status: 'error', version: null, error: 'Could not check for updates: offline', appVersion: '0.1.0', lastChecked: null, revision: 1, dismissed: false });
     flushSync();
 
     // Stand-ins for the theme's --muted and --lint-warning, so the two can be told apart.
