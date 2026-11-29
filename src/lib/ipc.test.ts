@@ -36,14 +36,10 @@ describe('windowAt', () => {
 });
 
 describe('popupMenu', () => {
-  it('asks Rust to show the menu at a point in CSS pixels', async () => {
-    await popupMenu(7, { x: 30.5, y: 40 });
-    expect(invoke).toHaveBeenCalledWith('popup_menu', { rid: 7, x: 30.5, y: 40 });
-  });
-
-  it('sends no point when the menu opens at the mouse', async () => {
+  // A page point would be read against the window, not the page (v0.2 Ruling 61).
+  it('asks Rust to show the menu at the mouse, with no point', async () => {
     await popupMenu(7);
-    expect(invoke).toHaveBeenCalledWith('popup_menu', { rid: 7, x: null, y: null });
+    expect(invoke).toHaveBeenCalledWith('popup_menu', { rid: 7 });
   });
 
   it('resolves only once Rust answers, after the menu has closed', async () => {

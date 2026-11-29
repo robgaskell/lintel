@@ -6,6 +6,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { docs, type DocState } from '../docs/store.svelte';
 import { popupMenu } from '../ipc';
 import { docIdOfPanel } from '../editor/views';
+import { untilButtonsReleased } from '../os/buttonRelease';
 import { currentPlatform, type Platform } from '../os/platform';
 import { openDocInNewWindow, tooLargeToMove } from '../os/windows';
 import type { Workspace } from './workspace';
@@ -93,7 +94,7 @@ export function attachTabMenu(el: HTMLElement, workspace: TabActions): () => voi
     const id = tabPanelId(event.target);
     if (!id) return;
     event.preventDefault();
-    showTabMenu(id, event.clientX, event.clientY).catch((err) =>
+    showTabMenu(id, untilButtonsReleased(event)).catch((err) =>
       message(`The tab menu could not open: ${err}`, { title: 'Lintel', kind: 'error' }),
     );
   };
@@ -105,10 +106,11 @@ export function attachTabMenu(el: HTMLElement, workspace: TabActions): () => voi
 }
 
 /**
- * Shows the tab menu for the tab of `panelId` at a point in the window's CSS pixels. Resolves
- * once the menu has closed; does nothing while another tab menu is opening or open.
+ * Shows the tab menu for the tab of `panelId` at the mouse once `released` is true; nothing
+ * when it is false. Resolves once the menu has closed; does nothing while another tab menu
+ * is opening or open.
  */
-export async function showTabMenu(panelId: string, x: number, y: number): Promise<void> {
+export async function showTabMenu(panelId: string, released: Promise<boolean> = Promise.resolve(true)): Promise<void> {
   const doc = docs.get(docIdOfPanel(panelId));
   if (!doc || showing) return;
   showing = true;
@@ -123,8 +125,9 @@ export async function showTabMenu(panelId: string, x: number, y: number): Promis
         await item?.setEnabled(enabled);
       }),
     );
+    if (!(await released)) return;
     // Answers only after the menu closes (macOS and Windows run it modally).
-    await popupMenu(menu.rid, { x, y });
+    await popupMenu(menu.rid);
   } finally {
     showing = false;
   }

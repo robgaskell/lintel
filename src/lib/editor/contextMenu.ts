@@ -2,6 +2,7 @@ import { Menu } from '@tauri-apps/api/menu';
 import { redo, undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
 import { popupMenu } from '../ipc';
+import { untilButtonsReleased } from '../os/buttonRelease';
 import { insertLink, toggleBold, toggleItalic } from './commands';
 import { runHistoryCommand } from './setup';
 
@@ -15,9 +16,11 @@ export function attachEditorContextMenu(view: EditorView): () => void {
   const onContextMenu = (event: MouseEvent) => {
     event.preventDefault();
     target = view;
-    // No position: the menu opens at the mouse.
+    const released = untilButtonsReleased(event);
     void sharedMenu()
-      .then((m) => popupMenu(m.rid))
+      .then(async (m) => {
+        if (await released) await popupMenu(m.rid);
+      })
       .catch((err) => console.error('Context menu failed', err));
   };
 

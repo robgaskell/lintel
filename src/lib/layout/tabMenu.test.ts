@@ -183,7 +183,7 @@ describe('tabMenuItems', () => {
     const a = fileDoc('a.md');
     open(a);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
 
     expect(native.items.get(idOf('Split Right'))?.enabled).toBe(true);
     expect(native.items.get(idOf('Split Down'))?.enabled).toBe(true);
@@ -367,8 +367,8 @@ describe('showTabMenu', () => {
     const b = untitled();
     open(a, b);
 
-    await showTabMenu(a.id, 10, 20);
-    await showTabMenu(b.id, 30, 40);
+    await showTabMenu(a.id);
+    await showTabMenu(b.id);
 
     expect(native.menus).toHaveLength(1);
     const menu = native.menus[0];
@@ -391,7 +391,7 @@ describe('showTabMenu', () => {
     expect(hints).toEqual(['Close', 'Split Right']);
     expect(menu.items.find((item) => item.text === 'Close')?.accelerator).toBe('CmdOrCtrl+W');
     expect(menu.items.find((item) => item.text === 'Split Right')?.accelerator).toBe('CmdOrCtrl+\\');
-    expect(popupMenu).toHaveBeenLastCalledWith(menu.rid, { x: 30, y: 40 });
+    expect(popupMenu).toHaveBeenLastCalledWith(menu.rid);
     expect(menu.popup).not.toHaveBeenCalled();
   });
 
@@ -401,14 +401,14 @@ describe('showTabMenu', () => {
     open(a, b);
     ws.setPinned(a.id, true);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     const pin = [...native.items.values()].find((item) => /pin tab/i.test(item.text))!;
     const copyPath = [...native.items.values()].find((item) => item.text === 'Copy Path')!;
     expect(pin.text).toBe('Unpin Tab');
     expect(copyPath.enabled).toBe(true);
 
     const built = vi.mocked(MenuItem.new).mock.calls.length;
-    await showTabMenu(b.id, 0, 0);
+    await showTabMenu(b.id);
     expect(pin.text).toBe('Pin Tab');
     expect(copyPath.enabled).toBe(false);
     expect(vi.mocked(MenuItem.new).mock.calls.length).toBe(built);
@@ -421,7 +421,7 @@ describe('showTabMenu', () => {
     open(a, b);
     a.text = '# a.md\nnot saved yet\n';
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     choose(idOf('Copy Contents'));
 
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('# a.md\nnot saved yet\n'));
@@ -432,7 +432,7 @@ describe('showTabMenu', () => {
     const b = fileDoc('b.md');
     open(a, b);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     choose(idOf('Copy Path'));
     choose(idOf('Reveal in Finder'));
 
@@ -447,7 +447,7 @@ describe('showTabMenu', () => {
     const b = fileDoc('b.md');
     open(a, b);
 
-    await showTabMenu(b.id, 0, 0);
+    await showTabMenu(b.id);
     choose(idOf('Pin Tab'));
 
     await vi.waitFor(() => expect(b.pinned).toBe(true));
@@ -459,7 +459,7 @@ describe('showTabMenu', () => {
     const b = fileDoc('b.md');
     open(a, b);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     choose(idOf('Close'));
 
     await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id]));
@@ -472,7 +472,7 @@ describe('showTabMenu', () => {
     ws.openDoc(b2, { referenceId: b1.id });
     ws.activate(a1.id);
 
-    await showTabMenu(b1.id, 0, 0);
+    await showTabMenu(b1.id);
     choose(idOf('Close All'));
 
     await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([a1.id]));
@@ -482,12 +482,12 @@ describe('showTabMenu', () => {
     const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
     open(a, b, c);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     choose(idOf('Split Right'));
     await vi.waitFor(() => expect(ws.groupCount()).toBe(2));
     expect(ws.panelIdsInOrder()).toEqual([a.id, b.id, c.id, viewPanelId(a.id, 2)]);
 
-    await showTabMenu(b.id, 0, 0);
+    await showTabMenu(b.id);
     choose(idOf('Split Down'));
     await vi.waitFor(() => expect(ws.groupCount()).toBe(3));
     expect(ws.panelIdsInOrder()).toEqual([a.id, b.id, c.id, viewPanelId(b.id, 2), viewPanelId(a.id, 2)]);
@@ -497,7 +497,7 @@ describe('showTabMenu', () => {
     const a = fileDoc('a.md');
     open(a);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
 
     expect(idOf('Close')).toBe('tab-close@main');
     expect([...native.items.keys()].every((id) => id.endsWith('@main'))).toBe(true);
@@ -507,7 +507,7 @@ describe('showTabMenu', () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
     open(a, b);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     choose(idOf('Open in New Window'));
 
     await vi.waitFor(() => expect(openDocInNewWindow).toHaveBeenCalledWith(a.id));
@@ -518,11 +518,11 @@ describe('showTabMenu', () => {
     open(a, b);
     const splitsEnabled = () => [idOf('Split Right'), idOf('Split Down')].map((id) => native.items.get(id)?.enabled);
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     expect(splitsEnabled()).toEqual([true, true]);
 
     await ws.closeDoc(b.id);
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     expect(splitsEnabled()).toEqual([true, true]);
   });
 
@@ -532,7 +532,7 @@ describe('showTabMenu', () => {
     const otherHost = document.createElement('div');
     new Workspace(otherHost).dispose(); // the last one attached, now gone
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
 
     expect(native.items.get(idOf('Split Right'))?.enabled).toBe(true);
     expect(native.items.get(idOf('Split Down'))?.enabled).toBe(true);
@@ -543,15 +543,15 @@ describe('showTabMenu', () => {
     const b = fileDoc('b.md');
     open(a, b);
     ws.setPinned(a.id, true);
-    await showTabMenu(b.id, 0, 0);
+    await showTabMenu(b.id);
     const popup = vi.mocked(popupMenu);
     popup.mockClear();
     let closeMenu: () => void = () => {};
     popup.mockImplementationOnce(() => new Promise<void>((resolve) => (closeMenu = resolve)));
 
-    const first = showTabMenu(a.id, 0, 0);
+    const first = showTabMenu(a.id);
     await vi.waitFor(() => expect(popup).toHaveBeenCalledOnce());
-    await showTabMenu(b.id, 0, 0);
+    await showTabMenu(b.id);
     expect(popup).toHaveBeenCalledOnce();
     expect(native.items.get(idOf('Unpin Tab'))).toBeDefined();
     choose(idOf('Close'));
@@ -559,14 +559,14 @@ describe('showTabMenu', () => {
     await first;
 
     await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id]));
-    await showTabMenu(b.id, 0, 0);
+    await showTabMenu(b.id);
     expect(popup).toHaveBeenCalledTimes(2);
   });
 
   it('shows an error when the menu cannot open (Ruling 175)', async () => {
     const a = fileDoc('a.md');
     open(a);
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     vi.mocked(popupMenu).mockRejectedValueOnce(new Error('popup refused'));
 
     host
@@ -574,7 +574,7 @@ describe('showTabMenu', () => {
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
 
     await vi.waitFor(() => expect(String(messageDialog.mock.calls[0]?.[0])).toContain('popup refused'));
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     expect(popupMenu).toHaveBeenCalled();
   });
 
@@ -583,7 +583,7 @@ describe('showTabMenu', () => {
     open(a);
     vi.mocked(writeText).mockRejectedValueOnce(new Error('clipboard busy'));
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     choose(idOf('Copy Contents'));
 
     await vi.waitFor(() => expect(String(messageDialog.mock.calls[0]?.[0])).toContain('clipboard busy'));
@@ -610,7 +610,7 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
   it("shows the doc's items, and Close Others keeps that doc's views", async () => {
     const { a, panel2 } = twoViews();
 
-    await showTabMenu(panel2, 0, 0);
+    await showTabMenu(panel2);
     expect(native.items.get(idOf('Pin Tab'))).toBeDefined();
     choose(idOf('Close Others'));
 
@@ -620,7 +620,7 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
   it('Close closes only the view right-clicked and keeps the doc (M4.2)', async () => {
     const { a, c, panel2 } = twoViews();
 
-    await showTabMenu(panel2, 0, 0);
+    await showTabMenu(panel2);
     choose(idOf('Close'));
 
     await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([a.id, c.id]));
@@ -630,7 +630,7 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
   it('Close on the first view closes only it while the doc has another (M4.2)', async () => {
     const { a, c, panel2 } = twoViews();
 
-    await showTabMenu(a.id, 0, 0);
+    await showTabMenu(a.id);
     choose(idOf('Close'));
 
     await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([c.id, panel2]));
@@ -641,7 +641,7 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
     const { a, c, panel2 } = twoViews();
     ws.activate(c.id);
 
-    await showTabMenu(panel2, 0, 0);
+    await showTabMenu(panel2);
     choose(idOf('Split Right'));
 
     await vi.waitFor(() => expect(ws.groupCount()).toBe(3));
@@ -653,7 +653,7 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
     open(a);
     const second = ws.split(a.id, 'right')!;
 
-    await showTabMenu(second, 0, 0);
+    await showTabMenu(second);
     await ws.closeView(second);
     choose(idOf('Split Right'));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -667,7 +667,7 @@ describe('the tab menu on a later view of a doc (M4.1)', () => {
     open(a);
     const second = ws.split(a.id, 'right')!;
 
-    await showTabMenu(second, 0, 0);
+    await showTabMenu(second);
     choose(idOf('Open in New Window'));
 
     await vi.waitFor(() => expect(openDocInNewWindow).toHaveBeenCalledWith(a.id));
@@ -685,10 +685,44 @@ describe('right-clicking a tab', () => {
     name.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(true);
-    await vi.waitFor(() => expect(popupMenu).toHaveBeenCalledWith(native.menus[0].rid, { x: 5, y: 6 }));
+    await vi.waitFor(() => expect(popupMenu).toHaveBeenCalledWith(native.menus[0].rid));
     expect(native.menus[0].popup).not.toHaveBeenCalled();
     choose(idOf('Close'));
     await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id]));
+  });
+
+  // The menu would take the release, and WebKit would lose the next click (v0.2 Ruling 61).
+  it('opens the menu only once the right button is released', async () => {
+    const a = fileDoc('a.md');
+    open(a);
+    await showTabMenu(a.id);
+    vi.mocked(popupMenu).mockClear();
+    const tab = host.querySelector(`.lintel-tab[data-doc-id="${a.id}"]`)!;
+
+    tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, buttons: 2 }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(popupMenu).not.toHaveBeenCalled();
+    window.dispatchEvent(new MouseEvent('pointerup', { button: 2, buttons: 0 }));
+
+    await vi.waitFor(() => expect(popupMenu).toHaveBeenCalledOnce());
+  });
+
+  it('shows no menu if the window loses focus before the release', async () => {
+    const a = fileDoc('a.md');
+    open(a);
+    await showTabMenu(a.id);
+    vi.mocked(popupMenu).mockClear();
+    const tab = host.querySelector(`.lintel-tab[data-doc-id="${a.id}"]`)!;
+
+    tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, buttons: 2 }));
+    window.dispatchEvent(new Event('blur'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    window.dispatchEvent(new MouseEvent('pointerup', { button: 2, buttons: 0 }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(popupMenu).not.toHaveBeenCalled();
+    await showTabMenu(a.id);
+    expect(popupMenu).toHaveBeenCalledOnce();
   });
 });
 
