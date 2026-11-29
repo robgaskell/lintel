@@ -9,6 +9,7 @@ import type { Platform } from './platform';
 export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): () => void {
   if (platform === 'macos') return () => {};
   const table = shortcuts.flatMap((shortcut) => {
+    if (LEFT_TO_WEBVIEW.has(shortcut.id)) return [];
     const chord = parseAccelerator(shortcut.accelerator);
     if (!chord) console.error(`No key handler for the accelerator ${shortcut.accelerator}`);
     return chord ? [{ ...shortcut, chord }] : [];
@@ -25,6 +26,10 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   window.addEventListener('keydown', onKeydown, true);
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
+
+// WebView2 runs its own print for Ctrl+P before the page sees the key (its documented key
+// order), so taking the key as well would print twice (v0.2 Ruling 58).
+const LEFT_TO_WEBVIEW = new Set(['print']);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
 const EDITOR_OWNED = new Set(['undo', 'redo', 'find', 'find-replace']);
