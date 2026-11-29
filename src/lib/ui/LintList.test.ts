@@ -88,6 +88,26 @@ describe('LintList (spec item 9a)', () => {
     expect(props.onGoTo).toHaveBeenCalledTimes(2);
   });
 
+  it('marks the row last jumped to as current, apart from the tab stop, until new results', async () => {
+    const issues = lintText(TEXT, CONFIG);
+    const { go, rerender } = list(issues);
+    const marked = () => [0, 1, 2, 3, 4].filter((i) => go(i).getAttribute('aria-current') === 'true');
+    expect(marked()).toEqual([]);
+
+    await fireEvent.click(go(2));
+    expect(marked()).toEqual([2]);
+
+    await fireEvent.keyDown(go(2), { key: 'ArrowDown' });
+    expect(go(3).tabIndex).toBe(0);
+    expect(marked()).toEqual([2]);
+
+    await fireEvent.keyDown(go(3), { key: 'Enter' });
+    expect(marked()).toEqual([3]);
+
+    await rerender({ issues: lintText(TEXT, CONFIG) });
+    expect(marked()).toEqual([]);
+  });
+
   it('focuses the first row on open, and Up and Down move between rows', async () => {
     const { go, fix } = list(lintText(TEXT, CONFIG));
     expect(document.activeElement).toBe(go(0));

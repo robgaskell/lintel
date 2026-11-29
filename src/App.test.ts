@@ -1355,7 +1355,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(relint).toHaveBeenCalledWith(view);
     });
 
-    it('moves the cursor to a clicked row, scrolls it into view, closes and focuses the editor', async () => {
+    it('moves the cursor to a clicked row, scrolls it into view, stays open and focuses the editor', async () => {
       const { view, issues } = await app('edit');
       const dispatch = vi.spyOn(view, 'dispatch');
       const md004 = issues.find((issue) => issue.rule === 'MD004')!;
@@ -1364,8 +1364,34 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
 
       expect(view.state.selection.main.head).toBe(md004.from);
       expect(scrollTargets(dispatch).at(-1)).toBe(md004.from);
+      expect(panel()).not.toBeNull();
+      expect(row('MD004').getAttribute('aria-current')).toBe('true');
+      expect(row('MD009').getAttribute('aria-current')).toBeNull();
+      expect(document.activeElement).toBe(view.contentDOM);
+    });
+
+    it('closes an open list on an Escape in the editor that nothing else used', async () => {
+      const { view } = await app('edit');
+      await fireEvent.click(row('MD004'));
+      expect(panel()).not.toBeNull();
+      expect(document.activeElement).toBe(view.contentDOM);
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
       expect(panel()).toBeNull();
       expect(document.activeElement).toBe(view.contentDOM);
+    });
+
+    it('keeps the list open for an Escape another handler used, or one that ends a composition', async () => {
+      const { view } = await app('edit');
+      await fireEvent.click(row('MD004'));
+
+      const used = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      used.preventDefault();
+      view.contentDOM.dispatchEvent(used);
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape', isComposing: true });
+
+      expect(panel()).not.toBeNull();
     });
 
     it("in Read, switches to Split first and jumps after the switch's own scroll", async () => {
@@ -1374,13 +1400,14 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       const md004 = issues.find((issue) => issue.rule === 'MD004')!;
 
       await fireEvent.keyDown(row('MD004'), { key: 'Enter' });
-      expect(panel()).toBeNull();
+      expect(panel()).not.toBeNull();
 
       await vi.waitFor(() => expect(a.mode).toBe('split'));
       await vi.waitFor(() => expect(document.activeElement).toBe(view.contentDOM));
       // The switch scrolls to the line being read (1) first; the jump comes after.
       expect(scrollTargets(dispatch)).toEqual([0, md004.from]);
       expect(view.state.selection.main.head).toBe(md004.from);
+      expect(panel()).not.toBeNull();
     });
 
     it('does not use a Read go-to whose Split was skipped on a later, unrelated switch (Ruling 28)', async () => {

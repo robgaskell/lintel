@@ -137,7 +137,6 @@
       relint(view);
       return;
     }
-    lintListOpen = false;
     if (doc.mode !== 'read') {
       goTo(view, issue.from);
       return;
@@ -277,6 +276,11 @@
     const menuHandlers = handlers;
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());
     const stopMenuKeys = listenMenuKeys(menuShortcuts(menuHandlers, currentPlatform()), currentPlatform());
+    // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) closeLintList();
+    };
+    window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());
     const showError = (err: unknown) => message(String(err), { title: 'Lintel', kind: 'error' });
     let disposed = false;
@@ -348,6 +352,7 @@
       stopTabKeys();
       stopMenuKeys();
       stopEscape();
+      window.removeEventListener('keydown', onEscape);
       stopMenu();
       stopTheme();
       stopEditorFont();
