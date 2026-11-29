@@ -23,7 +23,7 @@
   import { setTopLine, takeStartCursor, takeStartTopLine, trackCursor } from '../docs/cursor.svelte';
   import { keepMine, loadDisk } from '../docs/reload';
   import { attachEditorContextMenu } from '../editor/contextMenu';
-  import { goTo, registerView, takePendingGoTo } from '../editor/views';
+  import { goTo, registerFind, registerView, takePendingGoTo } from '../editor/views';
   import { attachLint } from '../lint/lintState.svelte';
   import { settings } from '../settings/settings.svelte';
   import { largeFileNotices } from '../os/open';
@@ -271,6 +271,7 @@
     // The notice goes once the user asks for a preview (Ruling 79).
     if (mode !== 'edit') largeFileNotices.delete(doc.id);
     if (previous === null || previous === mode) return;
+    if (mode !== 'read') preview?.closeFind();
     // Any switch uses it up; one set over 1000 ms ago is dropped as stale (Rulings 26, 28).
     const pending = takePendingGoTo(panelId);
     if (previous === 'read' && view) {
@@ -325,7 +326,9 @@
       },
       pick: pickHeading,
     });
+    const forgetFind = registerFind(panelId, () => preview?.openFind());
     return () => {
+      forgetFind();
       observer.disconnect();
       pane.removeEventListener(PANE_MOVED, restoreScroll);
       for (const type of USER_SCROLLS) pane.removeEventListener(type, releaseStart, { capture: true });

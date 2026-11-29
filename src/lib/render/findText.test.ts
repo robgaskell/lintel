@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { findMatches, type Match } from './findText';
+import { renderMarkdown } from './markdown';
+
+function root(html: string): HTMLElement {
+  const el = document.createElement('div');
+  el.innerHTML = html;
+  return el;
+}
+
+const text = (match: Match) => match.map((p) => p.node.data.slice(p.from, p.to)).join('');
+
+describe('findMatches', () => {
+  it('finds "bold text" across the bold in `**bold** text`, as one match over two text nodes', () => {
+    const el = root(renderMarkdown('Some **bold** text.\n').html);
+
+    const matches = findMatches(el, 'bold text');
+
+    expect(matches).toHaveLength(1);
+    expect(matches[0].map((p) => [p.node.data, p.from, p.to])).toEqual([
+      ['bold', 0, 4],
+      [' text.', 0, 5],
+    ]);
+  });
+
+  it('ignores case', () => {
+    const el = root('<p>Bold BOLD bold bOLD</p>');
+
+    expect(findMatches(el, 'bold').map(text)).toEqual(['Bold', 'BOLD', 'bold', 'bOLD']);
+    expect(findMatches(el, 'BOLD')).toHaveLength(4);
+  });
+
+  it('never matches across two blocks', () => {
+    expect(findMatches(root('<p>one</p><p>two</p>'), 'one two')).toEqual([]);
+    expect(findMatches(root('<p>one</p><p>two</p>'), 'onetwo')).toEqual([]);
+    expect(findMatches(root('<h1>one</h1>two'), 'onetwo')).toEqual([]);
+    expect(findMatches(root('<table><tr><td>one</td><td>two</td></tr></table>'), 'onetwo')).toEqual([]);
+  });
+
+  it('keeps an item before a nested list apart from the text after it', () => {
+    const el = root('<ul><li>one<ul><li>two</li></ul>three</li></ul>');
+
+    expect(findMatches(el, 'onethree')).toEqual([]);
+    expect(findMatches(el, 'onetwo')).toEqual([]);
+    expect(findMatches(el, 'three').map(text)).toEqual(['three']);
+  });
+
+  it('does not match across a line break', () => {
+    expect(findMatches(root('<p>one<br>two</p>'), 'onetwo')).toEqual([]);
+  });
+
+  it('matches a space in the query to a soft line break or a run of spaces in the text', () => {
+    const el = root(renderMarkdown('one\ntwo   three\n').html);
+
+    expect(findMatches(el, 'one two').map(text)).toEqual(['one\ntwo']);
+    expect(findMatches(el, 'two three').map(text)).toEqual(['two   three']);
+  });
+
+  it('reads the query as plain text, not a pattern', () => {
+    const el = root('<p>a.b axb (x) a*</p>');
+
+    expect(findMatches(el, 'a.b').map(text)).toEqual(['a.b']);
+    expect(findMatches(el, '(x)').map(text)).toEqual(['(x)']);
+    expect(findMatches(el, 'a*').map(text)).toEqual(['a*']);
+  });
+
+  it('returns matches in document order without overlaps', () => {
+    const el = root('<p>aaaa</p><p>xa<em>a</em></p>');
+
+    expect(findMatches(el, 'aa').map((m) => m.map((p) => [p.node.data, p.from, p.to]))).toEqual([
+      [['aaaa', 0, 2]],
+      [['aaaa', 2, 4]],
+      [
+        ['xa', 1, 2],
+        ['a', 0, 1],
+      ],
+    ]);
+  });
+
+  it('finds nothing for an empty query', () => {
+    expect(findMatches(root('<p>text</p>'), '')).toEqual([]);
+  });
+
+  it('skips diagrams and their source, where a mark would not show', () => {
+    const el = root(
+      '<pre class="mermaid-src">graph TD; word</pre>' +
+        '<div class="mermaid-diagram"><svg><text>word</text></svg></div>' +
+        '<p>word</p>',
+    );
+
+    expect(findMatches(el, 'word').map((m) => m[0].node.parentElement?.localName)).toEqual(['p']);
+  });
+});

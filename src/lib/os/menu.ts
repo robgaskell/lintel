@@ -18,7 +18,7 @@ import type { ViewMode } from '../docs/store.svelte';
 import { openFindReplace } from '../editor/commands';
 import { runHistoryCommand } from '../editor/setup';
 import { docs } from '../docs/store.svelte';
-import { activeDocId, activeView } from '../editor/views';
+import { activeDocId, activeFind, activeView } from '../editor/views';
 import { outline } from '../layout/outline.svelte';
 import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
@@ -452,7 +452,7 @@ function menuItems(
       { item: 'Paste' },
       { item: 'SelectAll' },
       separator,
-      { id: 'find', text: 'Find…', accelerator: 'CmdOrCtrl+F', action: () => void onActive(openSearchPanel) },
+      { id: 'find', text: 'Find…', accelerator: 'CmdOrCtrl+F', action: () => void find() },
       {
         id: 'find-replace',
         text: 'Find and Replace…',
@@ -601,11 +601,22 @@ async function onActive(command: (view: EditorView) => boolean): Promise<void> {
 }
 
 function onActiveNow(command: (view: EditorView) => boolean): void {
-  const id = activeDocId();
   // Read hides the editor, so an undo or a find panel there would be unseen (Ruling 97).
-  if (id && docs.get(id)?.mode === 'read') return;
+  if (activeIsRead()) return;
   const view = activeView();
   if (view) command(view);
+}
+
+function activeIsRead(): boolean {
+  const id = activeDocId();
+  return id !== null && docs.get(id)?.mode === 'read';
+}
+
+// In Read the preview has a find bar of its own (v0.2.1 Ruling 11).
+async function find(): Promise<void> {
+  if (await focusedSettingsWindow()) return;
+  if (activeIsRead()) activeFind()?.();
+  else onActiveNow(openSearchPanel);
 }
 
 /** Edit > Undo and Redo, which the window toolbar's buttons share. */

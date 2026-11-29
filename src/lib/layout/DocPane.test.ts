@@ -6,7 +6,16 @@ import { EditorView, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
-import { goTo, setPendingGoTo, takePendingGoTo, viewPanelId } from '../editor/views';
+import {
+  activeFind,
+  goTo,
+  setActiveDocSource,
+  setPendingGoTo,
+  takePendingGoTo,
+  viewPanelId,
+} from '../editor/views';
+import { menuEntries, menuShortcuts, type MenuHandlers } from '../os/menu';
+import { listenMenuKeys, PAIR_MS } from '../os/menuKeys';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
@@ -17,6 +26,7 @@ import { outline, outlineSources } from './outline.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
+vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
 // Load disk version reads the file again (Ruling 263).
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
@@ -795,3 +805,139 @@ describe('two panes of one doc (M4.1)', () => {
     expect(one.state.selection.main.head).toBe(0);
   });
 });
+
+describe('find in Read (v0.2.1 M1.3)', () => {
+  let restoreLayout: () => void;
+  beforeEach(() => (restoreLayout = fakePreviewLayout()));
+  afterEach(() => {
+    restoreLayout();
+    setActiveDocSource(null);
+  });
+
+  // Edit commands first ask which window is focused.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  function typeInto(input: HTMLInputElement, text: string) {
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  }
+
+  const handlers = () =>
+    Object.fromEntries(
+      ['quit', 'newDoc', 'open', 'openRecent', 'clearRecent', 'save', 'saveAs', 'closeTab', 'setMode']
+        .concat(['toggleOutline', 'toggleToolbar', 'print', 'exportPdf', 'exportHtml', 'exportDocx'])
+        .concat(['openSettings', 'nextTab', 'previousTab', 'split', 'openNotices', 'openGithub'])
+        .map((name) => [name, vi.fn()]),
+    ) as unknown as MenuHandlers;
+
+  it("opens the pane's find bar from its panel's find, with the field focused, and closes it when the pane leaves Read", () => {
+    const { doc, q } = pane('read', 'Some **bold** text.\n');
+    setActiveDocSource({ activePanelId: () => doc.id });
+
+    activeFind()!();
+    flushSync();
+    const input = q('.find-bar input') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    typeInto(input, 'bold text');
+    expect(q('.find-bar .count')?.textContent?.trim()).toBe('1 of 1');
+
+    doc.mode = 'edit';
+    flushSync();
+    expect(q('.find-bar')).toBeNull();
+    expect(q('mark')).toBeNull();
+  });
+
+  it("opens the find bar on Ctrl+F in Read off macOS; in Split Ctrl+F opens CodeMirror's find and editor keys never reach a find bar", async () => {
+    const stop = listenMenuKeys(menuShortcuts(handlers(), 'windows'), 'windows');
+    try {
+      const { doc, q } = pane('read', 'Some text.\n');
+      setActiveDocSource({ activePanelId: () => doc.id });
+      const ctrlF = (target: Element) =>
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', ctrlKey: true, bubbles: true, cancelable: true }),
+        );
+
+      (q('.preview') as HTMLElement).focus();
+      ctrlF(q('.preview')!);
+      await settle();
+      flushSync();
+      expect(document.activeElement).toBe(q('.find-bar input'));
+      expect(q('.cm-search')).toBeNull();
+
+      doc.mode = 'split';
+      flushSync();
+      expect(q('.find-bar')).toBeNull();
+      const content = q('.cm-content') as HTMLElement;
+      content.focus();
+      ctrlF(content);
+      await settle();
+      flushSync();
+      expect(q('.cm-search')).not.toBeNull();
+      expect(q('.find-bar')).toBeNull();
+
+      for (const key of ['a', 'Enter', 'Escape']) {
+        content.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      }
+      flushSync();
+      expect(q('.find-bar')).toBeNull();
+    } finally {
+      stop();
+    }
+  });
+
+  it("opens CodeMirror's find, not a find bar, from Edit > Find in Split and Edit, as macOS runs it", async () => {
+    // Past the pairing window, so a key press in an earlier test does not swallow this run.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 100 * PAIR_MS);
+    for (const mode of ['split', 'edit'] as const) {
+      const { doc, q, unmount } = pane(mode, 'Some text.\n');
+      setActiveDocSource({ activePanelId: () => doc.id });
+
+      byId(menuEntries(handlers(), [], 'macos'), 'find').action!();
+      await settle();
+      flushSync();
+
+      expect(q('.cm-search')).not.toBeNull();
+      expect(q('.find-bar')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('gives each Read view of one doc its own find bar and state', () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'apple pear apple\n', hash: 'h', mode: 'read' });
+    const second = viewPanelId(doc.id, 2);
+    const one = render(DocPane, { doc, panelId: doc.id });
+    const two = render(DocPane, { doc, panelId: second });
+    let active = second;
+    setActiveDocSource({ activePanelId: () => active });
+
+    activeFind()!();
+    flushSync();
+    expect(one.container.querySelector('.find-bar')).toBeNull();
+    typeInto(two.container.querySelector('.find-bar input')!, 'apple');
+
+    active = doc.id;
+    activeFind()!();
+    flushSync();
+    typeInto(one.container.querySelector('.find-bar input')!, 'pear');
+
+    const count = (view: typeof one) => view.container.querySelector('.find-bar .count')?.textContent?.trim();
+    expect([count(one), count(two)]).toEqual(['1 of 1', '1 of 2']);
+
+    (one.container.querySelector('button[aria-label="Close find bar"]') as HTMLButtonElement).click();
+    flushSync();
+    expect(one.container.querySelector('.find-bar')).toBeNull();
+    expect(count(two)).toBe('1 of 2');
+    expect(two.container.querySelectorAll('mark')).toHaveLength(2);
+  });
+});
+
+type MenuEntry = { id?: string; items?: MenuEntry[]; action?: () => void };
+
+function byId(entries: unknown[], id: string): MenuEntry {
+  const flat = (list: MenuEntry[]): MenuEntry[] => list.flatMap((e) => [e, ...flat(e.items ?? [])]);
+  const found = flat(entries as MenuEntry[]).find((e) => e.id === id);
+  if (!found) throw new Error(`no menu item ${id}`);
+  return found;
+}

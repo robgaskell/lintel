@@ -1,0 +1,118 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createFindPaint } from './findPaint';
+import { findMatches } from './findText';
+import { stubHighlightApi } from '../../test/highlight';
+
+function root(html: string): HTMLElement {
+  const el = document.createElement('div');
+  el.innerHTML = html;
+  document.body.append(el);
+  return el;
+}
+
+afterEach(() => document.body.replaceChildren());
+
+describe('find highlights without the Highlight API', () => {
+  it('wraps each match in a mark and marks the current one', () => {
+    const el = root('<p>one <strong>two</strong> three two</p>');
+    const paint = createFindPaint();
+
+    paint.show(findMatches(el, 'two'));
+    paint.select(1);
+
+    expect(el.innerHTML).toBe(
+      '<p>one <strong><mark class="lintel-find">two</mark></strong> three <mark class="lintel-find current">two</mark></p>',
+    );
+  });
+
+  it('wraps a match over two text nodes in two marks, both current', () => {
+    const el = root('<p>a <em>bold</em> text</p>');
+    const paint = createFindPaint();
+
+    paint.show(findMatches(el, 'bold text'));
+    paint.select(0);
+
+    expect([...el.querySelectorAll('mark.current')].map((m) => m.textContent)).toEqual(['bold', ' text']);
+    expect(paint.currentRange()?.toString()).toBe('bold text');
+  });
+
+  it('puts back the same text nodes on clear, so the DOM is exactly as before', () => {
+    const el = root('<p>one <strong>two</strong> two three</p><p>two</p>');
+    const before = el.innerHTML;
+    const nodes = textNodes(el);
+    const paint = createFindPaint();
+
+    paint.show(findMatches(el, 'two'));
+    paint.select(2);
+    paint.show(findMatches(el, 'o'));
+    paint.clear();
+
+    expect(el.innerHTML).toBe(before);
+    expect(textNodes(el)).toEqual(nodes);
+    expect(textNodes(el).every((n, i) => n === nodes[i])).toBe(true);
+  });
+
+  it('moves the current mark on select and clears it with -1', () => {
+    const el = root('<p>ab ab</p>');
+    const paint = createFindPaint();
+    paint.show(findMatches(el, 'ab'));
+
+    paint.select(0);
+    paint.select(1);
+    expect([...el.querySelectorAll('mark')].map((m) => m.classList.contains('current'))).toEqual([false, true]);
+    paint.select(-1);
+    expect(el.querySelectorAll('mark.current')).toHaveLength(0);
+    expect(paint.currentRange()).toBeNull();
+  });
+});
+
+describe('find highlights with the Highlight API', () => {
+  it('registers the matches and the current one as two highlights and leaves the DOM alone', () => {
+    const api = stubHighlightApi();
+    const el = root('<p>one two <em>two</em></p>');
+    const before = el.innerHTML;
+    const paint = createFindPaint();
+
+    paint.show(findMatches(el, 'two'));
+    paint.select(1);
+
+    expect(el.innerHTML).toBe(before);
+    expect(api.texts('lintel-find')).toEqual(['two']);
+    expect(api.texts('lintel-find-current')).toEqual(['two']);
+    expect(paint.currentRange()?.startContainer.parentElement?.localName).toBe('em');
+
+    paint.select(0);
+    expect(api.ranges('lintel-find-current')[0].startContainer.parentElement?.localName).toBe('p');
+
+    paint.clear();
+    expect(api.texts('lintel-find')).toEqual([]);
+    expect(api.texts('lintel-find-current')).toEqual([]);
+    api.restore();
+  });
+
+  it("keeps another bar's highlights when one bar changes or clears", () => {
+    const api = stubHighlightApi();
+    const first = root('<p>apple</p>');
+    const second = root('<p>pear</p>');
+    const a = createFindPaint();
+    const b = createFindPaint();
+
+    a.show(findMatches(first, 'apple'));
+    b.show(findMatches(second, 'pear'));
+    b.select(0);
+    expect(api.texts('lintel-find')).toEqual(['apple']);
+    expect(api.texts('lintel-find-current')).toEqual(['pear']);
+
+    b.clear();
+    expect(api.texts('lintel-find')).toEqual(['apple']);
+    expect(api.texts('lintel-find-current')).toEqual([]);
+    api.restore();
+  });
+});
+
+function textNodes(el: Node): Text[] {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const out: Text[] = [];
+  while (walker.nextNode()) out.push(walker.currentNode as Text);
+  return out;
+}

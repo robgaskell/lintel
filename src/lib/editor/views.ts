@@ -116,6 +116,23 @@ export function activeView(): EditorView | null {
   return panelId === null ? null : viewForPanel(panelId);
 }
 
+// Read hides the editor, so Edit > Find opens the preview's own find bar (v0.2.1 Ruling 11).
+const finds = new Map<string, () => void>();
+
+/** Records how to open the Read find bar of panel `panelId`; the returned function forgets it. */
+export function registerFind(panelId: string, open: () => void): () => void {
+  finds.set(panelId, open);
+  return () => {
+    if (finds.get(panelId) === open) finds.delete(panelId);
+  };
+}
+
+/** Opens the active tab's Read find bar, or null when it has none. */
+export function activeFind(): (() => void) | null {
+  const panelId = activePanelId();
+  return (panelId !== null && finds.get(panelId)) || null;
+}
+
 /** Puts the cursor at `pos`, scrolls it into view and focuses the editor. */
 export function goTo(view: EditorView, pos: number): void {
   view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
