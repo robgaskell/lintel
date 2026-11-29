@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { menuEntries, menuShortcuts, type MenuHandlers, type MenuShortcut } from './menu';
 import { listenMenuKeys, PAIR_MS, parseAccelerator } from './menuKeys';
 import type { Platform } from './platform';
+import { openSearchPanel, search } from '@codemirror/search';
+import { EditorView } from '@codemirror/view';
 
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
 
@@ -242,14 +244,46 @@ describe('matching a key press to a chord', () => {
     expect(h.setMode).not.toHaveBeenCalled();
   });
 
-  it('reads digits and punctuation by key position, so AZERTY Ctrl+& is Ctrl+1', () => {
+  it('reads digits by key position, so AZERTY Ctrl+& is Ctrl+1', () => {
     const h = listenWindows();
     document.body.dispatchEvent(keydown('&', 'Digit1', { ctrlKey: true }));
-    document.body.dispatchEvent(keydown('ù', 'Backslash', { ctrlKey: true }));
-    document.body.dispatchEvent(keydown(';', 'Comma', { ctrlKey: true }));
     expect(h.setMode).toHaveBeenCalledWith('edit');
-    expect(h.split).toHaveBeenCalledWith('right');
+  });
+
+  it('reads punctuation by the character typed, so the UK backslash key splits and Ctrl+# does not', () => {
+    const h = listenWindows();
+    const hash = keydown('#', 'Backslash', { ctrlKey: true });
+    document.body.dispatchEvent(hash);
+    expect(h.split).not.toHaveBeenCalled();
+    expect(hash.defaultPrevented).toBe(false);
+
+    document.body.dispatchEvent(keydown('\\', 'IntlBackslash', { ctrlKey: true }));
+    expect(h.split).toHaveBeenCalledExactlyOnceWith('right');
+  });
+
+  it('opens Settings on AZERTY Ctrl+, (the M key), not on Ctrl+; (the comma key)', () => {
+    const h = listenWindows();
+    const semicolon = keydown(';', 'Comma', { ctrlKey: true });
+    document.body.dispatchEvent(semicolon);
+    expect(h.openSettings).not.toHaveBeenCalled();
+    expect(semicolon.defaultPrevented).toBe(false);
+
+    document.body.dispatchEvent(keydown(',', 'KeyM', { ctrlKey: true }));
     expect(h.openSettings).toHaveBeenCalledOnce();
+  });
+
+  it('reads punctuation by key position when the layout types a non-ASCII character there', () => {
+    const h = listenWindows();
+    document.body.dispatchEvent(keydown('б', 'Comma', { ctrlKey: true }));
+    expect(h.openSettings).toHaveBeenCalledOnce();
+  });
+
+  it('skips a key pressed while an input method is composing', () => {
+    const h = listenWindows();
+    const press = keydown('2', 'Digit2', { ctrlKey: true, isComposing: true });
+    document.body.dispatchEvent(press);
+    expect(h.setMode).not.toHaveBeenCalled();
+    expect(press.defaultPrevented).toBe(false);
   });
 
   it("reads letters by the character typed, so AZERTY's Ctrl+A on the Q key does not quit", () => {
@@ -308,18 +342,48 @@ describe('Edit items the editor runs itself', () => {
     ['find-replace', 'CmdOrCtrl+Alt+F'],
   ] as const;
 
-  it('leaves Undo, Redo, Find and Find and Replace to the editor when it has focus', () => {
+  const leftToEditor = editorKeys.slice(0, 3);
+
+  it('leaves Undo, Redo and Find to the editor when it has focus', () => {
     const { shortcuts, spies } = spiedShortcuts('windows');
     listen(shortcuts, 'windows');
     const { content, saw } = editorElement();
-    for (const [id, accelerator] of editorKeys) {
+    for (const [id, accelerator] of leftToEditor) {
       expect(shortcuts.find((s) => s.id === id)?.accelerator).toBe(accelerator);
       const press = chordEvent(accelerator);
       content.dispatchEvent(press);
       expect(press.defaultPrevented, id).toBe(false);
     }
-    expect(saw).toHaveBeenCalledTimes(editorKeys.length);
+    expect(saw).toHaveBeenCalledTimes(leftToEditor.length);
     for (const spy of spies.values()) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("leaves them to the editor's find field too, which sits outside the text", () => {
+    const { shortcuts, spies } = spiedShortcuts('windows');
+    listen(shortcuts, 'windows');
+    const view = new EditorView({ extensions: [search()], parent: document.body });
+    onTestFinished(() => view.destroy());
+    openSearchPanel(view);
+    const field = view.dom.querySelector<HTMLInputElement>('.cm-search input[name=search]');
+    expect(field).not.toBeNull();
+    expect(view.contentDOM.contains(field)).toBe(false);
+    for (const [id, accelerator] of leftToEditor) {
+      const press = chordEvent(accelerator);
+      field!.dispatchEvent(press);
+      expect(press.defaultPrevented, id).toBe(false);
+    }
+    for (const spy of spies.values()) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('runs Find and Replace from the page in the editor too, which opens it once', () => {
+    const { shortcuts, spies } = spiedShortcuts('windows');
+    listen(shortcuts, 'windows');
+    const { content, saw } = editorElement();
+    const press = chordEvent('CmdOrCtrl+Alt+F');
+    content.dispatchEvent(press);
+    expect(spies.get('find-replace')).toHaveBeenCalledOnce();
+    expect(press.defaultPrevented).toBe(true);
+    expect(saw).not.toHaveBeenCalled();
   });
 
   it('runs them as the menu does with focus outside the editor', () => {
@@ -403,6 +467,23 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     vi.setSystemTime(now + PAIR_MS);
     menuFires('save');
     expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels at most one run: a key run seen by both, then a menu-only press, runs twice', () => {
+    const { h, menuFires, keyPress } = setup();
+    keyPress('CmdOrCtrl+S');
+    menuFires('save');
+    menuFires('save');
+    expect(h.save).toHaveBeenCalledTimes(2);
+  });
+
+  it('pairs within PAIR_MS, which is 1 s', () => {
+    expect(PAIR_MS).toBe(1000);
+    const { h, menuFires, keyPress } = setup();
+    keyPress('CmdOrCtrl+S');
+    vi.setSystemTime(now + PAIR_MS - 1);
+    menuFires('save');
+    expect(h.save).toHaveBeenCalledOnce();
   });
 
   it('pairs runs of the same item only', () => {

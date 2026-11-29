@@ -15,6 +15,7 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
     return chord ? [{ ...shortcut, chord }] : [];
   });
   const onKeydown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
     // AltGr arrives as Ctrl+Alt on Windows, and types characters on many layouts.
     if (e.getModifierState('AltGraph')) return;
     const hit = table.find((entry) => matches(entry.chord, e));
@@ -27,12 +28,13 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
 
-// WebView2 runs its own print for Ctrl+P before the page sees the key (its documented key
-// order), so taking the key as well would print twice (v0.2 Ruling 58).
+// A judgement, not checked on Windows: WebView2's documented key order runs its own print
+// before the page sees Ctrl+P, so taking the key as well could print twice (v0.2 Ruling 58).
 const LEFT_TO_WEBVIEW = new Set(['print']);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
-const EDITOR_OWNED = new Set(['undo', 'redo', 'find', 'find-replace']);
+// Find and Replace is not here: opening it twice is harmless (v0.2 Ruling 62).
+const EDITOR_OWNED = new Set(['undo', 'redo', 'find']);
 
 function inEditor(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('.cm-editor') !== null;
@@ -68,11 +70,12 @@ interface Chord {
   shift: boolean;
   alt: boolean;
   meta: boolean;
-  key: { letter: string } | { code: string };
+  key: { char: string; code: string } | { code: string };
 }
 
-// Physical keys (e.code), so AZERTY's Ctrl+& is still Ctrl+1.
-const KEY_CODES: Record<string, string> = {
+// The key each character has on a US keyboard, used only when the layout types a
+// non-ASCII character there.
+const PUNCTUATION_CODES: Record<string, string> = {
   ',': 'Comma',
   '.': 'Period',
   '/': 'Slash',
@@ -84,7 +87,6 @@ const KEY_CODES: Record<string, string> = {
   ']': 'BracketRight',
   '-': 'Minus',
   '=': 'Equal',
-  tab: 'Tab',
 };
 
 /** Reads a menu accelerator as Windows and Linux do: CmdOrCtrl is Ctrl. Null if unknown. */
@@ -100,21 +102,23 @@ export function parseAccelerator(accelerator: string): Chord | null {
     else if (['cmd', 'command', 'super', 'meta'].includes(modifier)) chord.meta = true;
     else return null;
   }
-  if (/^[a-z]$/i.test(keyToken)) return { ...chord, key: { letter: keyToken.toLowerCase() } };
+  if (/^[a-z]$/i.test(keyToken)) {
+    return { ...chord, key: { char: keyToken.toLowerCase(), code: `Key${keyToken.toUpperCase()}` } };
+  }
+  // Digits by position, so AZERTY's Ctrl+& is still Ctrl+1.
   if (/^[0-9]$/.test(keyToken)) return { ...chord, key: { code: `Digit${keyToken}` } };
-  const code = KEY_CODES[keyToken.toLowerCase()];
-  return code ? { ...chord, key: { code } } : null;
+  if (keyToken.toLowerCase() === 'tab') return { ...chord, key: { code: 'Tab' } };
+  const code = PUNCTUATION_CODES[keyToken];
+  return code ? { ...chord, key: { char: keyToken, code } } : null;
 }
 
 function matches(chord: Chord, e: KeyboardEvent): boolean {
   if (e.ctrlKey !== chord.ctrl || e.shiftKey !== chord.shift) return false;
   if (e.altKey !== chord.alt || e.metaKey !== chord.meta) return false;
-  if ('code' in chord.key) return e.code === chord.key.code;
-  // Letters by the character typed, as the native menus read them, so AZERTY's Ctrl+A
-  // (on QWERTY's Q key) never quits.
-  const typed = e.key.toLowerCase();
-  if (/^[a-z]$/.test(typed)) return typed === chord.key.letter;
-  // A non-Latin layout types another letter; Windows then reads the key's position.
-  const nonLatin = e.key.length === 1 && e.key.charCodeAt(0) > 127;
-  return nonLatin && e.code === `Key${chord.key.letter.toUpperCase()}`;
+  if (!('char' in chord.key)) return e.code === chord.key.code;
+  // Letters and punctuation by the character typed, as the native menus read them: AZERTY's
+  // Ctrl+A (on QWERTY's Q key) never quits, and the UK backslash key still splits.
+  // A layout that types a non-ASCII character there falls back to the key's position.
+  if (/^[^\x00-\x7f]$/u.test(e.key)) return e.code === chord.key.code;
+  return e.key.toLowerCase() === chord.key.char;
 }

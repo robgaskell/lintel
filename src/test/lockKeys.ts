@@ -6,7 +6,7 @@ import { routedHistoryKeymap } from '../lib/editor/setup';
 const SELECTION_HISTORY = new Set<unknown>([
   undoSelection,
   redoSelection,
-  ...routedHistoryKeymap.filter((_, i) => [undoSelection, redoSelection].some((c) => c === historyKeymap[i].run)).map((b) => b.run),
+  ...routedHistoryKeymap.filter((_, i) => [undoSelection, redoSelection].some((c) => c === historyKeymap[i]?.run)).map((b) => b.run),
 ]);
 
 /** Every key name the editor's keymaps bind to selection undo or redo, on any platform. */

@@ -86,6 +86,14 @@ describe('one document, many views (spec item 11)', () => {
     expect(undoDepth(mainStateFor(doc.id))).toBe(1);
   });
 
+  it('redoes with Ctrl+Shift+Z on Windows, which the page leaves to the editor (v0.2 Ruling 62)', () => {
+    const { doc, a, b } = twoViews('ab');
+    type(a, 2, 'c');
+    expect(key(b, CTRL_Z)).toBe(true);
+    expect(key(b, { key: 'Z', keyCode: 90, ctrlKey: true, shiftKey: true })).toBe(true);
+    expect([text(a), text(b), doc.text]).toEqual(['abc', 'abc', 'abc']);
+  });
+
   it("puts the acting view's own cursor back on Undo, not another view's (Ruling 31 a)", () => {
     const { a, b } = twoViews('0123456789');
     b.dispatch({ selection: { anchor: 2 } });

@@ -364,7 +364,7 @@ function pairWithKeyPresses(entries: MenuEntry[]): MenuEntry[] {
 }
 
 /**
- * The menu bar's contents.
+ * The items menuEntries pairs with key presses.
  * There is no predefined Close Window: its Cmd+W would bypass Close Tab (Ruling 37).
  */
 function menuItems(

@@ -14,6 +14,7 @@ import { loadSettings, settings, updateSettings } from '../settings/settings.sve
 import {
   buildAppMenu,
   menuEntries,
+  menuShortcuts,
   runHistory,
   setOutlineChecked,
   setSplitEnabled,
@@ -22,6 +23,7 @@ import {
   takeAppMenu,
   type MenuHandlers,
 } from './menu';
+import { listenMenuKeys, PAIR_MS } from './menuKeys';
 import { getRecent, knownRecent } from './recent';
 import { focusedSettingsWindow } from '../../settings/settingsWindow';
 
@@ -573,6 +575,25 @@ describe('buildAppMenu', () => {
     const ids = [...tauri.channels.keys()];
     expect(ids.length).toBeGreaterThan(10);
     for (const id of ids) expect(id).toMatch(/^[a-z-]+#main#\d+$/);
+  });
+
+  it("pairs a built item's run with the page's key run, though Tauri calls it by its stamped id (v0.2 Ruling 62)", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 100 * PAIR_MS);
+    onTestFinished(() => void vi.useRealTimers());
+    const h = handlers();
+    await buildAppMenu(h, []);
+    onTestFinished(listenMenuKeys(menuShortcuts(h, 'windows'), 'windows'));
+    const press = (key: string, code: string) =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true }));
+
+    press('s', 'KeyS');
+    click('save');
+    expect(h.save).toHaveBeenCalledOnce();
+
+    click('split-right');
+    press('\\', 'Backslash');
+    expect(h.split).toHaveBeenCalledOnce();
   });
 
   it("puts the app's own version in the About item", async () => {
