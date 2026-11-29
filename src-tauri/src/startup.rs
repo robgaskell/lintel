@@ -80,6 +80,18 @@ pub fn disable_window_tabbing() {
     }
 }
 
+/// Brings Lintel in front of the app that was in front. Only after an update's relaunch:
+/// a launch from Finder or `open -g` must not take focus (lib.rs).
+#[cfg(target_os = "macos")]
+pub fn activate_app() {
+    match objc2::MainThreadMarker::new() {
+        // Not set_focus: it does nothing to the main window, which is still hidden here.
+        #[allow(deprecated)]
+        Some(mtm) => objc2_app_kit::NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true),
+        None => eprintln!("Could not bring Lintel to the front: not on the main thread"),
+    }
+}
+
 /// AppKit's own window restoration stays off: the session brings Lintel's windows back,
 /// and nothing else, such as the Colors panel, reopens at launch (Ruling 218).
 #[cfg(any(target_os = "macos", test))]

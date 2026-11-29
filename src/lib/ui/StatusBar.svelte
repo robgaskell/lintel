@@ -78,9 +78,9 @@
   </span>
   <span class="group right">
     {#if notice}
-      <span role="status" title={noticeDetails}>{notice}</span>
+      <span class="notice-text" role="status" title={noticeDetails}>{notice}</span>
     {:else}
-      <span>Markdown · UTF-8</span>
+      <span class="notice-text">Markdown · UTF-8</span>
     {/if}
     {#if update === 'ready'}
       <button type="button" class="link update" onclick={onUpdate}>Update ready: restart</button>
@@ -114,8 +114,22 @@
     min-width: 0;
   }
 
+  /* The link never shrinks or clips: the notice gives way first, then the left group.
+     Its width: 0 keeps the notice out of this group's minimum, which is then the link. */
   .right {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    min-width: auto;
     gap: 12px;
+  }
+
+  .notice-text {
+    flex: 1 1 auto;
+    width: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: right;
   }
 
   .facts {
@@ -145,6 +159,7 @@
   }
 
   .update {
+    flex: none;
     font-weight: 600;
   }
 

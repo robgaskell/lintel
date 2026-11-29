@@ -3,6 +3,8 @@
 
 use std::ffi::OsString;
 use std::future::Future;
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -23,6 +25,13 @@ pub const UPDATE_RESTART: &str = "lintel://update-restart";
 const TEST_VAR: &str = "LINTEL_UPDATE_TEST";
 /// With TEST_VAR, a debug build checks this URL instead, such as a local stub.
 const TEST_URL_VAR: &str = "LINTEL_UPDATE_URL";
+
+/// Written in the app data folder just before the relaunch; the new run reads it once.
+#[cfg(any(target_os = "macos", test))]
+const RELAUNCH_MARKER: &str = "relaunched-for-update";
+/// An older marker is left from a relaunch that never happened, and is ignored.
+#[cfg(any(target_os = "macos", test))]
+const RELAUNCH_MARKER_AGE: Duration = Duration::from_secs(60);
 
 const CHECKS_OFF: &str = "Could not check for updates: update checks are off in development builds.";
 const NOT_READY: &str = "No update is ready to install.";
@@ -553,7 +562,41 @@ fn start_from_env<R: Runtime>(
     env: impl Fn(&str) -> Option<OsString>,
 ) -> AppUpdates<R> {
     let plan = Plan::for_this_build(env);
-    start_with(app, plan, run_schedule, AppHandle::request_restart)
+    start_with(app, plan, run_schedule, relaunch_in_front)
+}
+
+// tauri relaunches with `open -n -g`, which leaves the new run behind the app in front.
+// The marker tells that run to come forward (spec item 4d).
+fn relaunch_in_front<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    if let Ok(dir) = app.path().app_data_dir() {
+        if let Err(err) = mark_relaunch(&dir) {
+            eprintln!("Could not mark the relaunch: {err}");
+        }
+    }
+    app.request_restart();
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn mark_relaunch(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(RELAUNCH_MARKER), b"")
+}
+
+/// True once, when the last run marked its relaunch within the last minute. The marker
+/// goes either way, so a stale one never brings a later launch forward.
+#[cfg(any(target_os = "macos", test))]
+pub fn take_relaunch_mark(dir: &Path, now: SystemTime) -> bool {
+    let marker = dir.join(RELAUNCH_MARKER);
+    let Ok(written) = std::fs::metadata(&marker).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    if std::fs::remove_file(&marker).is_err() {
+        return false;
+    }
+    // Dated after now: the clock was set back since, so it counts as fresh.
+    now.duration_since(written)
+        .map_or(true, |age| age <= RELAUNCH_MARKER_AGE)
 }
 
 fn start_with<R, S>(
@@ -1434,6 +1477,16 @@ mod tests {
             assert!(message.contains("not implemented"), "{message}");
         }
 
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn on_macos_the_relaunch_marks_itself_before_asking_tauri() {
+            let app = plain_app();
+            let dir = app.path().app_data_dir().unwrap();
+            let relaunch = || relaunch_in_front(app.handle());
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch)).is_err());
+            assert!(take_relaunch_mark(&dir, SystemTime::now()));
+        }
+
         #[test]
         fn the_windows_save_runs_on_the_main_thread_and_is_waited_for() {
             use crate::test_support::{run_app, LOOP_LIMIT};
@@ -1591,6 +1644,48 @@ mod tests {
             let result = within(move || run(update.download_bytes()).map(|bytes| bytes.len()));
             assert!(result.is_err(), "{result:?}");
         }
+    }
+
+    #[test]
+    fn a_marked_relaunch_is_taken_once() {
+        let dir = crate::test_support::temp_dir("relaunch-once");
+        mark_relaunch(&dir).unwrap();
+
+        assert!(take_relaunch_mark(&dir, SystemTime::now()));
+        assert!(!dir.join(RELAUNCH_MARKER).exists());
+        assert!(!take_relaunch_mark(&dir, SystemTime::now()), "once only");
+    }
+
+    #[test]
+    fn with_no_marker_the_launch_is_not_brought_forward() {
+        let dir = crate::test_support::temp_dir("relaunch-none");
+        assert!(!take_relaunch_mark(&dir, SystemTime::now()));
+        assert!(!take_relaunch_mark(&dir.join("missing"), SystemTime::now()));
+    }
+
+    #[test]
+    fn the_marker_folder_is_made_if_missing() {
+        let dir = crate::test_support::temp_dir("relaunch-folder").join("Lintel");
+        mark_relaunch(&dir).unwrap();
+        assert!(dir.join(RELAUNCH_MARKER).exists());
+    }
+
+    #[test]
+    fn a_marker_older_than_a_minute_is_removed_and_ignored() {
+        let dir = crate::test_support::temp_dir("relaunch-old");
+        mark_relaunch(&dir).unwrap();
+        let later = SystemTime::now() + RELAUNCH_MARKER_AGE + Duration::from_secs(5);
+
+        assert!(!take_relaunch_mark(&dir, later));
+        assert!(!dir.join(RELAUNCH_MARKER).exists());
+    }
+
+    #[test]
+    fn a_marker_dated_after_now_counts_as_fresh() {
+        let dir = crate::test_support::temp_dir("relaunch-future");
+        mark_relaunch(&dir).unwrap();
+        let earlier = SystemTime::now() - Duration::from_secs(5);
+        assert!(take_relaunch_mark(&dir, earlier));
     }
 
     #[test]
