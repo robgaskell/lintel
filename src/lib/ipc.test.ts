@@ -60,12 +60,17 @@ describe('popupMenu', () => {
   });
 
   // Tauri's Menu.popup holds a lock that hangs Windows when a menu call lands meanwhile.
-  it('is the only way the app opens a menu (Ruling 56)', () => {
+  it('is the only way the app opens a menu (v0.2 Ruling 56)', () => {
     const sources = (readdirSync('src', { recursive: true }) as string[])
       .filter((file) => /\.(ts|js|svelte)$/.test(file) && !/\.test\.ts$/.test(file))
       .filter((file) => !file.split(/[\\/]/).includes('test'));
     expect(sources).toContain(join('lib', 'ipc.ts'));
-    const callers = sources.filter((file) => readFileSync(join('src', file), 'utf8').includes('.popup('));
+    // Menu.popup by name or by index, or its command invoked directly.
+    const calls = ['.popup(', "['popup']", '["popup"]', 'plugin:menu|popup'];
+    const callers = sources.filter((file) => {
+      const text = readFileSync(join('src', file), 'utf8');
+      return calls.some((call) => text.includes(call));
+    });
     expect(callers).toEqual([]);
   });
 });

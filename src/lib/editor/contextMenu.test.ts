@@ -23,7 +23,7 @@ vi.mock('@tauri-apps/api/menu', () => ({
       }
       const menu = {
         rid: 70 + tauri.menus.length,
-        // Must never be called (Ruling 56).
+        // Must never be called (v0.2 Ruling 56).
         popup: vi.fn(async () => {}),
         close: vi.fn(async () => {
           for (const item of items) if (item.id) tauri.channels.delete(item.id);
@@ -177,7 +177,7 @@ describe('editor context menu', () => {
     expect(Menu.new).toHaveBeenCalledOnce();
   });
 
-  it('opens the menu at the mouse through popup_menu, never Menu.popup (Ruling 56)', async () => {
+  it('opens the menu at the mouse through popup_menu, never Menu.popup (v0.2 Ruling 56)', async () => {
     attachEditorContextMenu(editor('alpha'));
 
     await rightClick(views[0]);

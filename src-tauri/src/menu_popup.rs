@@ -1,4 +1,4 @@
-//! Shows a native menu without holding the webview's resources lock (Ruling 56).
+//! Shows a native menu without holding the webview's resources lock (v0.2 Ruling 56).
 //!
 //! Tauri 2.12.7's own `plugin:menu|popup` holds that lock until the menu closes. A
 //! setText, setEnabled or setChecked sent meanwhile then blocks the main thread inside
@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use tauri::menu::{ContextMenu, Menu};
-use tauri::{LogicalPosition, Manager, Resource, ResourceId, Runtime, Webview, Window};
+use tauri::{LogicalPosition, Manager, Position, Resource, ResourceId, Runtime, Webview, Window};
 
 /// Shows menu `rid` on the calling window at `x`, `y` in its CSS pixels, or at the mouse
 /// when either is missing. Returns once the menu has closed.
@@ -19,15 +19,21 @@ pub async fn popup_menu<R: Runtime>(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Result<(), String> {
-    // Trap: menu commands now run re-entrantly inside the menu loop, where Tauri's own
-    // popup would have blocked them; an app-menu rebuild there is untested on Windows.
+    // Menu calls now run while the menu is open. Never append, insert or remove items on
+    // an open menu: muda keeps a RefCell borrow of it across the menu loop, so that panics.
+    let at = point(x, y);
     with_resource(&webview, rid, |menu: Arc<Menu<R>>| {
-        match x.zip(y) {
-            Some((x, y)) => menu.popup_at(window, LogicalPosition::new(x, y)),
+        match at {
+            Some(at) => menu.popup_at(window, at),
             None => menu.popup(window),
         }
         .map_err(|err| err.to_string())
     })
+}
+
+/// The page's point, in CSS pixels, as Tauri's logical position; none opens at the mouse.
+fn point(x: Option<f64>, y: Option<f64>) -> Option<Position> {
+    x.zip(y).map(|(x, y)| LogicalPosition::new(x, y).into())
 }
 
 /// Runs `show` on resource `rid` of `owner` with the resources table unlocked.
@@ -86,11 +92,37 @@ mod tests {
     }
 
     #[test]
-    fn the_command_reaches_the_table_only_through_with_resource() {
-        let source = include_str!("menu_popup.rs");
+    fn reads_the_point_as_logical_css_pixels() {
+        assert_eq!(
+            point(Some(30.5), Some(40.0)),
+            Some(Position::Logical(LogicalPosition::new(30.5, 40.0)))
+        );
+    }
+
+    #[test]
+    fn opens_at_the_mouse_without_a_whole_point() {
+        assert_eq!(point(None, None), None);
+        assert_eq!(point(Some(30.5), None), None);
+        assert_eq!(point(None, Some(40.0)), None);
+    }
+
+    // The command needs a window, which the mock runtime cannot pop a menu on, so its
+    // wiring is checked as written.
+    #[test]
+    fn the_command_is_async_shows_at_the_point_and_locks_only_in_with_resource() {
+        // Git may check the file out with CRLF line endings, as on Windows CI.
+        let source = include_str!("menu_popup.rs").replace("\r\n", "\n");
         let code = &source[..source.find("#[cfg(test)]").unwrap()];
-        assert_eq!(code.matches(".resources_table()").count(), 1);
-        assert!(code.contains("with_resource(&webview, rid,"));
+        let start = code.find("pub async fn popup_menu<").expect("popup_menu must be async");
+        let command = &code[start..start + code[start..].find("\n}\n").unwrap()];
+        assert!(command.contains("let at = point(x, y);"));
+        assert!(command.contains("Some(at) => menu.popup_at(window, at),"));
+        assert!(command.contains("with_resource(&webview, rid,"));
+        assert!(!command.contains("resources_table"), "{command}");
+        // The one lock, inside with_resource.
+        assert_eq!(code.matches("resources_table").count(), 1);
+        let helper = &code[code.find("fn with_resource<").unwrap()..];
+        assert!(helper.contains("owner.resources_table()"));
     }
 
     #[test]

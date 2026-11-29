@@ -60,7 +60,6 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] Windows, with the cursor in the editor: Ctrl+S saves, Ctrl+W closes the tab, and Ctrl+Q quits (asking first about unsaved edits).
 - [ ] Windows: Ctrl+1, Ctrl+2 and Ctrl+3 switch to Edit, Split and Read.
 - [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab.
-- [ ] Windows (Ruling 56): open README.md, drag CLAUDE.md in from Explorer, choose Split Right from the tab menu, close CLAUDE.md, drag CLAUDE.md in again, then right-click README.md's tab. The menu works and Lintel does not hang.
 
 ## Dragging tabs between windows (v0.2 M5.2)
 
@@ -69,6 +68,10 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] macOS and Windows only: drag a tab out and release it over another app's window that covers a Lintel window: it opens in a new window, not in the covered one. On Linux it can move into the covered window, as docs/known-issues.md says.
 - [ ] Windows, two screens with different scaling (say 100% and 200%): drag a tab out onto each screen in turn; the new window opens on that screen, near the pointer.
 - [ ] Linux on X11: drag a tab onto a second window and out to the desktop, as above. On Wayland it opens in a new window wherever the system puts it, as docs/known-issues.md says.
+
+## Tab menu on Windows (v0.2 M5.7)
+
+- [ ] Windows (v0.2 Ruling 56): open README.md, drag CLAUDE.md in from Explorer, choose Split Right from the tab menu, close CLAUDE.md, drag CLAUDE.md in again, then right-click README.md's tab. The menu works and Lintel does not hang.
 
 ## Updating (M8.3)
 
