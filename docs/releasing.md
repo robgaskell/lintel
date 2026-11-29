@@ -30,11 +30,13 @@ gh run watch "$(gh run list --workflow ci.yml --limit 1 --json databaseId --jq '
 
 ## 2. Tag it
 
-The tag must be `v` followed by the `version` in `src-tauri/tauri.conf.json`:
+The tag must be `v` followed by the `version` in `src-tauri/tauri.conf.json`. Set `new` to
+that version once, such as `0.2.0`, and use it in steps 2 to 4:
 
 ```sh
-git tag v0.1.0 "$sha"
-git push origin v0.1.0
+new=0.2.0
+git tag "v$new" "$sha"
+git push origin "v$new"
 ```
 
 ## 3. Check the run
@@ -53,7 +55,7 @@ To see the draft from a terminal:
 
 ```sh
 gh release list
-gh release view v0.1.0
+gh release view "v$new"
 ```
 
 `gh release view` should find a draft by its tag. If it says the release is not found,
@@ -65,7 +67,7 @@ The signed files are kept with the run for 3 days. Within that time, fix the cau
 any draft the failed job left, and re-run only the failed job:
 
 ```sh
-gh release delete v0.1.0 --yes    # only if a draft for the tag exists
+gh release delete "v$new" --yes    # only for the failed draft of the version being released
 gh run rerun <run-id> --failed
 ```
 
@@ -74,7 +76,7 @@ After 3 days the files are gone. Re-run the whole workflow instead
 
 ## 4. Smoke test, then publish
 
-Download the draft's builds (`gh release download v0.1.0`, or from the Releases page) and
+Download the draft's builds (`gh release download "v$new"`, or from the Releases page) and
 run `docs/smoke-test.md` with them.
 
 Then check the draft's notes and publish it on the Releases page. Only then do the
