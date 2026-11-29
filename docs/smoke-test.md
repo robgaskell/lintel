@@ -36,7 +36,7 @@ built. Mark each line pass or fail, and note what happened on a fail.
 
 ## Printing (M7.1)
 
-- [ ] Windows, before any File > Print since Lintel started: open a document and press Ctrl+P. As docs/known-issues.md says, Ctrl+P prints a blank page; use File > Print. Note whether it prints a blank page, the document, or something else.
+- [ ] Windows, before any File > Print since Lintel started: open a document and press Ctrl+P. Lintel's print dialog opens with the document, as for File > Print (v0.2 Ruling 58). If it prints a blank page or something else, note it in docs/known-issues.md's Ctrl+P entry.
 - [ ] Windows and Linux: File > Print opens a dialog and prints a page. Note any failure in docs/known-issues.md.
 - [ ] Windows and Linux: File > Export as PDF shows a hint, then the print dialog. The hint names the dialog's PDF option (Windows: "Microsoft Print to PDF"; Linux: "Print to File", then PDF), and choosing it saves a PDF. Note any other wording.
 - [ ] Windows: if a printed page shows `tauri.localhost`, check that turning off headers and footers removes it.
@@ -58,7 +58,7 @@ built. Mark each line pass or fail, and note what happened on a fail.
 
 - [ ] Windows, with the cursor in the editor: type a word, wait two seconds, type a second word, then press Ctrl+Z once. Only the second word goes, not both. Ctrl+Shift+Z once brings back only that word.
 - [ ] Windows, with the cursor in the editor: Ctrl+S saves, Ctrl+W closes the tab, and Ctrl+Q quits (asking first about unsaved edits).
-- [ ] Windows: Ctrl+1, Ctrl+2 and Ctrl+3 switch to Edit, Split and Read.
+- [ ] Windows (v0.2 Ruling 58), with the cursor in the editor: Ctrl+N, Ctrl+O, Ctrl+Shift+S, Ctrl+, , Ctrl+1/2/3, Ctrl+\\, Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+P each work once: one new document, one Open dialog, one Save As dialog, Settings, Edit/Split/Read, one new view on the right, the next and the previous tab, and Lintel's print dialog.
 - [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab.
 
 ## Dragging tabs between windows (v0.2 M5.2)

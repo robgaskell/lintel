@@ -16,7 +16,8 @@ import { relint } from './lib/lint/lintExtension';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
-import { setOutlineChecked, setSplitEnabled, takeAppMenu } from './lib/os/menu';
+import { menuShortcuts, setOutlineChecked, setSplitEnabled, takeAppMenu } from './lib/os/menu';
+import { listenMenuKeys } from './lib/os/menuKeys';
 import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
@@ -40,6 +41,7 @@ const fake = vi.hoisted(() => ({
   focused: true,
   stopDrops: (() => {}) as () => void,
   stopDragOut: (() => {}) as () => void,
+  stopMenuKeys: (() => {}) as () => void,
   fileEventsReady: Promise.resolve(),
   stopFileEvents: (() => {}) as () => void,
   realWorkspace: false,
@@ -96,6 +98,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 vi.mock('./lib/os/menu', () => ({
+  menuShortcuts: vi.fn(() => []),
   syncAppMenu: vi.fn(() => () => {}),
   setOutlineChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
@@ -105,6 +108,7 @@ vi.mock('./lib/os/menu', () => ({
 }));
 // Settings changes arrive as Rust's app-wide event, as another window's save sends it.
 vi.mock('@tauri-apps/api/event', () => import('./test/fakes').then((f) => f.eventModule));
+vi.mock('./lib/os/menuKeys', () => ({ listenMenuKeys: vi.fn(() => fake.stopMenuKeys) }));
 vi.mock('./lib/os/windows', () => ({
   listenForAdoption: vi.fn(() => () => {}),
   listenForDragOut: vi.fn(() => fake.stopDragOut),
@@ -488,6 +492,22 @@ describe('App with several windows (M4.3)', () => {
 
     unmount();
     expect(fake.stopDragOut).toHaveBeenCalledOnce();
+  });
+
+  it("reads the menu's shortcuts from the page, and stops when the window goes (v0.2 Ruling 58)", () => {
+    const table = [{ id: 'save', accelerator: 'CmdOrCtrl+S', action: () => {} }];
+    vi.mocked(menuShortcuts).mockReturnValueOnce(table);
+    fake.stopMenuKeys = vi.fn();
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64)');
+    onTestFinished(() => agent.mockRestore());
+    const { unmount } = render(App);
+    const [handlers, platform] = vi.mocked(menuShortcuts).mock.calls[0];
+    expect(handlers).toHaveProperty('save');
+    expect(platform).toBe('linux');
+    expect(listenMenuKeys).toHaveBeenCalledExactlyOnceWith(table, 'linux');
+
+    unmount();
+    expect(fake.stopMenuKeys).toHaveBeenCalledOnce();
   });
 
   it('takes the app menu when the window gains focus, not when it loses it (Ruling 188)', async () => {

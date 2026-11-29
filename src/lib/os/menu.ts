@@ -22,6 +22,7 @@ import { activeDocId, activeView } from '../editor/views';
 import { outline } from '../layout/outline.svelte';
 import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
+import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
 import { getRecent, knownRecent, onRecentChanged } from './recent';
 
@@ -312,11 +313,61 @@ function aboutMetadata(mac: boolean, version: string | undefined): AboutMetadata
     : { name: 'Lintel', version, website: REPO_URL };
 }
 
+/** The menu bar's contents. Each shortcut runs once per press, even if the page's key handler sees it too. */
+export function menuEntries(
+  h: MenuHandlers,
+  recent: string[] | null,
+  platform: Platform,
+  version?: string,
+): MenuEntry[] {
+  return pairWithKeyPresses(menuItems(h, recent, platform, version));
+}
+
+export interface MenuShortcut {
+  id: string;
+  accelerator: string;
+  action: () => void;
+}
+
+/** Every menu item with an accelerator, for the key handler (listenMenuKeys). */
+export function menuShortcuts(h: MenuHandlers, platform: Platform): MenuShortcut[] {
+  return shortcutItems(menuItems(h, [], platform)).map(({ id, accelerator, action }) => ({
+    id,
+    accelerator,
+    action: () => action(id),
+  }));
+}
+
+type ShortcutItem = MenuItemOptions & { id: string; accelerator: string; action: (id: string) => void };
+
+function isShortcut(entry: MenuEntry): entry is ShortcutItem {
+  const item = entry as MenuItemOptions;
+  return !!item.id && !!item.accelerator && !!item.action;
+}
+
+function shortcutItems(entries: MenuEntry[]): ShortcutItem[] {
+  return entries.flatMap((entry) => {
+    if ('items' in entry && entry.items) return shortcutItems(entry.items as MenuEntry[]);
+    return isShortcut(entry) ? [entry] : [];
+  });
+}
+
+function pairWithKeyPresses(entries: MenuEntry[]): MenuEntry[] {
+  return entries.map((entry) => {
+    if ('items' in entry && entry.items) {
+      return { ...entry, items: pairWithKeyPresses(entry.items as MenuEntry[]) } as SubmenuOptions;
+    }
+    if (!isShortcut(entry)) return entry;
+    const { id, action } = entry;
+    return { ...entry, action: (itemId: string) => runOncePerPress(id, 'menu', () => action(itemId)) };
+  });
+}
+
 /**
  * The menu bar's contents.
  * There is no predefined Close Window: its Cmd+W would bypass Close Tab (Ruling 37).
  */
-export function menuEntries(
+function menuItems(
   h: MenuHandlers,
   recent: string[] | null,
   platform: Platform,
