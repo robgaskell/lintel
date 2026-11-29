@@ -132,9 +132,10 @@ describe('the menu shortcut table (v0.2 Ruling 58)', () => {
     for (const { id, accelerator } of shortcuts) {
       const press = chordEvent(accelerator);
       document.body.dispatchEvent(press);
-      expect(press.defaultPrevented, accelerator).toBe(true);
+      const runs = id !== 'print';
+      expect(press.defaultPrevented, accelerator).toBe(runs);
       for (const [other, spy] of spies) {
-        expect(spy, `${accelerator} ran ${other}`).toHaveBeenCalledTimes(other === id ? 1 : 0);
+        expect(spy, `${accelerator} ran ${other}`).toHaveBeenCalledTimes(other === id && runs ? 1 : 0);
       }
       for (const spy of spies.values()) spy.mockClear();
     }
@@ -151,7 +152,6 @@ describe('the menu shortcut table (v0.2 Ruling 58)', () => {
     ['CmdOrCtrl+\\', 'split', ['right']],
     ['Ctrl+Tab', 'nextTab', []],
     ['Ctrl+Shift+Tab', 'previousTab', []],
-    ['CmdOrCtrl+P', 'print', []],
     ['CmdOrCtrl+S', 'save', []],
     ['CmdOrCtrl+W', 'closeTab', []],
     ['CmdOrCtrl+Q', 'quit', []],
@@ -161,6 +161,15 @@ describe('the menu shortcut table (v0.2 Ruling 58)', () => {
     document.body.dispatchEvent(chordEvent(accelerator));
     expect(h[handler]).toHaveBeenCalledOnce();
     expect(h[handler]).toHaveBeenCalledWith(...args);
+  });
+
+  it("leaves Ctrl+P to WebView2's own print, which the page cannot stop", () => {
+    const h = handlers();
+    listen(menuShortcuts(h, 'windows'), 'windows');
+    const press = chordEvent('CmdOrCtrl+P');
+    document.body.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false);
+    expect(h.print).not.toHaveBeenCalled();
   });
 
   it('does nothing on macOS, where the menu accelerators fire', () => {
