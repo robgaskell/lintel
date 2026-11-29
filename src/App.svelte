@@ -52,7 +52,13 @@
     restoreWindow,
     scheduleWindowSave,
   } from './lib/os/session';
-  import { followUpdates, restartToUpdate, type UpdateState } from './lib/os/updater';
+  import {
+    dismissUpdate,
+    followUpdates,
+    listenForRestartRequests,
+    restartToUpdate,
+    type UpdateState,
+  } from './lib/os/updater';
   import { handleCloseRequested } from './lib/os/window';
   import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
@@ -61,6 +67,7 @@
   import EmptyState from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
   import StatusBar from './lib/ui/StatusBar.svelte';
+  import UpdateBanner from './lib/ui/UpdateBanner.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
 
   const RECENT_SHOWN = 5;
@@ -198,12 +205,17 @@
   // Shown in the status bar, or in the notice bar when no doc is open (Ruling 343).
   let update = $state<UpdateState | null>(null);
   const updateReady = $derived(update?.status === 'ready');
+  // Later hides only the bar; the link stays (spec item 4a).
+  const updateBar = $derived(updateReady && !update?.dismissed);
   // Until the relaunch, or a failed install unlocks it (Ruling 349).
   const installing = $derived(update?.status === 'installing');
   $effect(() => setEditorsLocked(installing));
   let workspaceForUpdate: Workspace | undefined;
   function restartForUpdate() {
     void restartToUpdate(workspaceForUpdate);
+  }
+  function dismissUpdateBar() {
+    dismissUpdate().catch((err) => console.error('Could not hide the update bar:', err));
   }
 
   // Open Recent's first entries for the empty window; the stored list first, then the checked one.
@@ -262,6 +274,7 @@
     const stopQuit = listenForQuitRequests();
     const stopUpdateState = followUpdates((state) => (update = state));
     workspaceForUpdate = workspace;
+    const stopRestartRequests = listenForRestartRequests(label, restartForUpdate);
     const stopForgets = listenForForgets(label);
     const stopRecent = onRecentChanged(() => {
       if (docs.size === 0) loadRecent();
@@ -367,6 +380,7 @@
       stopLayout();
       stopQuit();
       stopUpdateState();
+      stopRestartRequests();
       stopForgets();
       stopRecent();
       stopReveal();
@@ -386,6 +400,9 @@
 <div class="app">
   {#if settings.showToolbar && handlers}
     <WindowToolbar {handlers} {canSplit} outlineVisible={outline.visible} />
+  {/if}
+  {#if updateBar && update?.version}
+    <UpdateBanner version={update.version} onRestart={restartForUpdate} onLater={dismissUpdateBar} />
   {/if}
   <div class="work">
     <!-- One column left of every group, full height (spec item 7). -->

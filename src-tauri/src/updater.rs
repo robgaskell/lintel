@@ -13,8 +13,11 @@ use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
 
 /// Sent to every window whenever the state changes.
 pub const UPDATE_STATE: &str = "lintel://update-state";
-/// Settings has no app commands, so it asks by event: `{ action: "state" | "check" }` (Ruling 245).
+/// Settings has no app commands, so it asks by event: `{ action: "state" | "check" | "restart" }`
+/// (Ruling 245). Document windows send `{ action: "later" }` on it too.
 pub const UPDATE_REQUEST: &str = "lintel://update-request";
+/// Sent to one document window when Settings asks for the restart; that window runs it.
+pub const UPDATE_RESTART: &str = "lintel://update-restart";
 
 /// Debug builds check only with this set to 1, so dev runs make no network calls.
 const TEST_VAR: &str = "LINTEL_UPDATE_TEST";
@@ -24,7 +27,7 @@ const TEST_URL_VAR: &str = "LINTEL_UPDATE_URL";
 const CHECKS_OFF: &str = "Could not check for updates: update checks are off in development builds.";
 const NOT_READY: &str = "No update is ready to install.";
 
-#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     None,
@@ -38,7 +41,7 @@ pub enum Status {
 
 /// What every window shows. `revision` grows with each change, so a window can drop an
 /// answer older than an event it already has.
-#[derive(Serialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateState {
     pub status: Status,
@@ -49,6 +52,10 @@ pub struct UpdateState {
     /// Milliseconds since 1970 when the last check ended.
     pub last_checked: Option<u64>,
     pub revision: u64,
+    /// "Later" was chosen for this version in this launch. Not saved; a state sent by 0.2.0
+    /// has no such field.
+    #[serde(default)]
+    pub dismissed: bool,
 }
 
 /// When checks run. Wall-clock time decides, so a night of system sleep counts (Ruling 349).
@@ -172,6 +179,8 @@ struct Inner<U> {
     /// When the last scheduled check ran, and how long until the next.
     last_check: Option<(SystemTime, Duration)>,
     failures: u32,
+    /// The version "Later" was chosen for; a different one shows the bar again.
+    dismissed_version: Option<String>,
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -205,10 +214,12 @@ impl<F: Feed> Service<F> {
                     app_version,
                     last_checked: None,
                     revision: 0,
+                    dismissed: false,
                 },
                 ready: None,
                 last_check: None,
                 failures: 0,
+                dismissed_version: None,
             }),
             scheduled: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -217,6 +228,16 @@ impl<F: Feed> Service<F> {
 
     pub fn state(&self) -> UpdateState {
         self.lock().state.clone()
+    }
+
+    /// "Later": hides the ready update's bar in every window until the next launch.
+    pub fn dismiss(&self) {
+        let mut inner = self.lock();
+        if inner.state.status != Status::Ready || inner.state.dismissed {
+            return;
+        }
+        inner.dismissed_version = inner.state.version.clone();
+        self.apply(&mut inner, |_| {});
     }
 
     /// The scheduled check, at wall-clock time `now`: runs when due and auto-check is on.
@@ -353,6 +374,8 @@ impl<F: Feed> Service<F> {
     // Published under the lock, so windows hear changes in the order they were made.
     fn apply(&self, inner: &mut Inner<F::Found>, edit: impl FnOnce(&mut UpdateState)) {
         edit(&mut inner.state);
+        let state = &mut inner.state;
+        state.dismissed = state.version.is_some() && state.version == inner.dismissed_version;
         inner.state.revision += 1;
         (self.hooks.publish)(&inner.state);
     }
@@ -568,7 +591,7 @@ where
     let version = app.package_info().version.to_string();
     let service = Arc::new(Service::new(feed, version, plan.enabled, plan.schedule, hooks));
     app.manage(Arc::clone(&service));
-    answer_settings(app, Arc::clone(&service));
+    answer_requests(app, Arc::clone(&service));
     if plan.enabled {
         schedule(&service, plan.schedule.first, plan.schedule.tick);
     }
@@ -626,7 +649,8 @@ struct UpdateRequest {
     action: String,
 }
 
-fn answer_settings<R: Runtime, F: Feed>(app: &AppHandle<R>, service: Arc<Service<F>>) {
+// From Settings, and "later" from document windows.
+fn answer_requests<R: Runtime, F: Feed>(app: &AppHandle<R>, service: Arc<Service<F>>) {
     let handle = app.clone();
     app.listen(UPDATE_REQUEST, move |event| {
         let Ok(request) = serde_json::from_str::<UpdateRequest>(event.payload()) else {
@@ -643,9 +667,23 @@ fn answer_settings<R: Runtime, F: Feed>(app: &AppHandle<R>, service: Arc<Service
                 let service = Arc::clone(&service);
                 tauri::async_runtime::spawn(async move { service.check().await });
             }
+            "later" => service.dismiss(),
+            "restart" => ask_one_window_to_restart(&handle),
             other => eprintln!("Ignored the update request {other}"),
         }
     });
+}
+
+// Only a document window can run the quit prompts. Asking every one would start a round
+// in each before any heard of the others'.
+fn ask_one_window_to_restart<R: Runtime>(app: &AppHandle<R>) {
+    let Some(label) = crate::windows::front_doc_window(app) else {
+        eprintln!("No document window to restart the app from");
+        return;
+    };
+    if let Err(err) = app.emit_to(label.as_str(), UPDATE_RESTART, ()) {
+        eprintln!("Could not ask {label} to restart the app: {err}");
+    }
 }
 
 /// The state now, for a window that has just opened.
@@ -796,6 +834,55 @@ mod tests {
         );
         let heard = probe.heard.lock().unwrap();
         assert_eq!(heard.iter().map(|s| s.revision).collect::<Vec<_>>(), [1, 2, 3]);
+    }
+
+    fn dismissed(probe: &Probe) -> Vec<bool> {
+        probe.heard.lock().unwrap().iter().map(|s| s.dismissed).collect()
+    }
+
+    #[test]
+    fn later_hides_the_ready_update_and_tells_every_window() {
+        let (service, probe) = service_with(&[Ok(Some("0.1.1"))], true, true);
+        run(service.tick_at(t0()));
+        assert!(!service.state().dismissed);
+
+        service.dismiss();
+
+        let state = service.state();
+        assert!(state.dismissed);
+        assert_eq!(state.status, Status::Ready, "still ready: the status-bar link stays");
+        assert_eq!(dismissed(&probe), [false, false, false, true], "sent with a new revision");
+        service.dismiss();
+        assert_eq!(dismissed(&probe).len(), 4, "a second Later sends nothing");
+    }
+
+    #[test]
+    fn later_with_no_update_ready_does_nothing() {
+        let (service, probe) = service_with(&[], true, true);
+        service.dismiss();
+        assert!(!service.state().dismissed);
+        assert!(probe.heard.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_install_keeps_later() {
+        let (service, _) = service_with(&[Ok(Some("0.1.1"))], true, true);
+        run(service.tick_at(t0()));
+        service.dismiss();
+        *service.feed.install_fails.lock().unwrap() = true;
+        assert!(service.install().is_err());
+        assert!(service.state().dismissed);
+    }
+
+    #[test]
+    fn a_different_version_shows_the_bar_again() {
+        let (service, _) = service_with(&[Ok(Some("0.1.1"))], true, true);
+        run(service.tick_at(t0()));
+        service.dismiss();
+
+        service.change(|state| state.version = Some("0.1.2".to_owned()));
+
+        assert!(!service.state().dismissed);
     }
 
     #[test]
@@ -1131,7 +1218,7 @@ mod tests {
         fn app_with(service: Arc<Service<Stub>>) -> tauri::App<MockRuntime> {
             let app = mock_builder().build(crate::test_support::mock_context()).unwrap();
             app.manage(Arc::clone(&service));
-            answer_settings(app.handle(), service);
+            answer_requests(app.handle(), service);
             app
         }
 
@@ -1178,6 +1265,103 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert_eq!(probe.checks(), 1);
+        }
+
+        #[test]
+        fn later_by_event_hides_the_bar_for_this_launch() {
+            let (service, probe) = service_with(&[Ok(Some("0.1.1"))], true, true);
+            let service = Arc::new(service);
+            run(service.check());
+            let app = app_with(Arc::clone(&service));
+
+            app.emit(UPDATE_REQUEST, serde_json::json!({ "action": "later" }))
+                .unwrap();
+
+            assert!(service.state().dismissed, "a window opened later reads it from update_state");
+            assert_eq!(dismissed(&probe).last(), Some(&true), "open windows hear it");
+        }
+
+        fn two_windows(app: &tauri::App<MockRuntime>) -> [Shared<Vec<String>>; 2] {
+            use tauri::{WebviewUrl, WebviewWindowBuilder};
+            app.manage(crate::windows::FocusOrder::default());
+            ["main", "w-1"].map(|label| {
+                WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+                    .build()
+                    .unwrap();
+                let heard = Shared::<Vec<String>>::default();
+                let log = heard.clone();
+                app.get_webview_window(label)
+                    .unwrap()
+                    .listen(UPDATE_RESTART, move |e| log.lock().unwrap().push(e.payload().to_owned()));
+                heard
+            })
+        }
+
+        fn focus(app: &tauri::App<MockRuntime>, label: &str) {
+            crate::windows::on_window_event(
+                &crate::windows::PathRegistry::default(),
+                &app.state::<crate::windows::FocusOrder>(),
+                label,
+                &tauri::WindowEvent::Focused(true),
+                Vec::new,
+            );
+        }
+
+        #[test]
+        fn restart_now_in_settings_asks_for_one_restart_and_installs_nothing_itself() {
+            let (service, _) = service_with(&[Ok(Some("0.1.1"))], true, true);
+            let service = Arc::new(service);
+            run(service.check());
+            let app = app_with(Arc::clone(&service));
+            let [_, _] = two_windows(&app);
+            let asked = Shared::<usize>::default();
+            let count = asked.clone();
+            app.listen_any(UPDATE_RESTART, move |_| *count.lock().unwrap() += 1);
+
+            app.emit(UPDATE_REQUEST, serde_json::json!({ "action": "restart" }))
+                .unwrap();
+
+            assert_eq!(*asked.lock().unwrap(), 1);
+            assert_eq!(service.state().status, Status::Ready, "the window installs, after its prompts");
+        }
+
+        // Called directly: from inside a listener, tauri drops emit_to's target for Rust
+        // listeners (webview listeners keep it), so every window here would hear it.
+        #[test]
+        fn the_restart_goes_to_the_last_focused_window_only() {
+            let app = plain_app();
+            let [in_main, in_w1] = two_windows(&app);
+            focus(&app, "main");
+            focus(&app, "w-1");
+            focus(&app, crate::SETTINGS);
+
+            ask_one_window_to_restart(app.handle());
+
+            assert_eq!(in_w1.lock().unwrap().len(), 1, "one restart round, in w-1");
+            assert!(in_main.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn with_no_window_focused_yet_the_restart_still_goes_to_exactly_one() {
+            let app = plain_app();
+            let [in_main, in_w1] = two_windows(&app);
+
+            ask_one_window_to_restart(app.handle());
+
+            assert_eq!(in_main.lock().unwrap().len(), 1, "main, the first label");
+            assert!(in_w1.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn a_closed_window_left_in_the_focus_order_is_skipped() {
+            let app = plain_app();
+            let [_, in_w1] = two_windows(&app);
+            focus(&app, "w-1");
+            focus(&app, "w-2");
+
+            ask_one_window_to_restart(app.handle());
+
+            assert_eq!(in_w1.lock().unwrap().len(), 1);
         }
 
         fn plain_app() -> tauri::App<MockRuntime> {
@@ -1430,8 +1614,18 @@ mod tests {
     fn windows_and_settings_use_the_same_event_names() {
         assert_eq!(UPDATE_STATE, "lintel://update-state");
         assert_eq!(UPDATE_REQUEST, "lintel://update-request");
+        assert_eq!(UPDATE_RESTART, "lintel://update-restart");
         let updater = include_str!("../../src/lib/os/updater.ts");
         assert!(updater.contains("export const UPDATE_STATE = 'lintel://update-state';"));
         assert!(updater.contains("export const UPDATE_REQUEST = 'lintel://update-request';"));
+        assert!(updater.contains("export const UPDATE_RESTART = 'lintel://update-restart';"));
+    }
+
+    #[test]
+    fn a_state_from_0_2_0_without_dismissed_still_reads() {
+        let old = r#"{"status":"ready","version":"0.2.0","error":null,"appVersion":"0.1.0","lastChecked":1,"revision":3}"#;
+        let state: UpdateState = serde_json::from_str(old).unwrap();
+        assert_eq!(state.status, Status::Ready);
+        assert!(!state.dismissed);
     }
 }

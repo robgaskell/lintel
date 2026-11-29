@@ -3,7 +3,7 @@ import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { resetFakes } from '../test/fakes';
 import { DEFAULT_SETTINGS, settings, updateSettings } from '../lib/settings/settings.svelte';
-import { checkForUpdates, type UpdateState } from '../lib/os/updater';
+import { checkForUpdates, restartFromSettings, type UpdateState } from '../lib/os/updater';
 import UpdatesSection from './UpdatesSection.svelte';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../test/fakes').then((f) => f.storeModule));
@@ -21,6 +21,7 @@ vi.mock('../lib/os/updater', () => ({
     return () => {};
   }),
   checkForUpdates: vi.fn(async () => {}),
+  restartFromSettings: vi.fn(async () => {}),
 }));
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -33,6 +34,7 @@ function send(state: Partial<UpdateState>) {
     appVersion: '0.1.0',
     lastChecked: null,
     revision: 1,
+    dismissed: false,
     ...state,
   });
   flushSync();
@@ -45,6 +47,7 @@ beforeEach(() => {
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   vi.mocked(updateSettings).mockClear();
   vi.mocked(checkForUpdates).mockClear();
+  vi.mocked(restartFromSettings).mockClear();
 });
 
 describe('UpdatesSection (Ruling 343)', () => {
@@ -90,7 +93,7 @@ describe('UpdatesSection (Ruling 343)', () => {
     send({ status: 'downloading', version: '0.1.1' });
     expect(result(container)).toBe('Downloading Lintel 0.1.1…');
     send({ status: 'ready', version: '0.1.1' });
-    expect(result(container)).toContain('Lintel 0.1.1 is ready.');
+    expect(result(container)).toBe('Lintel 0.1.1 is ready to install.');
     send({ status: 'installing', version: '0.1.1' });
     expect(result(container)).toBe('Installing Lintel 0.1.1…');
     send({ status: 'error', error: 'Could not download the update: offline' });
@@ -103,9 +106,35 @@ describe('UpdatesSection (Ruling 343)', () => {
 
     await fireEvent.click(getByRole('button', { name: 'Check now' }));
 
-    expect(result(container)).toBe('An update is ready. Restart to install it.');
+    expect(result(container)).toBe('Lintel 0.1.1 is ready to install.');
+    expect(container.textContent).not.toContain('Restart to install it');
     expect(checkForUpdates).not.toHaveBeenCalled();
     send({ status: 'ready', version: '0.1.1', revision: 2 });
-    expect(result(container)).toContain('Lintel 0.1.1 is ready.');
+    expect(result(container)).toBe('Lintel 0.1.1 is ready to install.');
+  });
+
+  it('shows Restart now only when an update is ready, and it asks Rust to restart (spec item 4b)', async () => {
+    const { queryByRole, getByRole } = render(UpdatesSection);
+    send({ status: 'downloading', version: '0.1.1' });
+    expect(queryByRole('button', { name: 'Restart now' })).toBeNull();
+
+    send({ status: 'ready', version: '0.1.1', revision: 2 });
+    await fireEvent.click(getByRole('button', { name: 'Restart now' }));
+
+    expect(restartFromSettings).toHaveBeenCalledOnce();
+    expect(checkForUpdates).not.toHaveBeenCalled();
+    send({ status: 'installing', version: '0.1.1', revision: 3 });
+    expect(queryByRole('button', { name: 'Restart now' })).toBeNull();
+  });
+
+  it('says so when the restart request cannot be sent', async () => {
+    vi.mocked(restartFromSettings).mockRejectedValueOnce('no core');
+    const { container, getByRole } = render(UpdatesSection);
+    send({ status: 'ready', version: '0.1.1' });
+
+    await fireEvent.click(getByRole('button', { name: 'Restart now' }));
+    await settle();
+
+    expect(result(container)).toBe('Could not restart Lintel: no core');
   });
 });

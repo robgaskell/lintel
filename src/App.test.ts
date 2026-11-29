@@ -25,7 +25,7 @@ import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } fr
 import { listenForQuitRequests } from './lib/os/quit';
 import { knownRecent, recentMayHaveChanged } from './lib/os/recent';
 import { restoreAllWindows, restoreWindow, scheduleWindowSave } from './lib/os/session';
-import { restartToUpdate, type UpdateState } from './lib/os/updater';
+import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule } from './test/fakes';
@@ -144,13 +144,19 @@ vi.mock('./lib/editor/views', async (importOriginal) => ({
   setEditorsLocked: vi.fn(),
 }));
 // Rust's update service, as the window hears it.
-const updates = vi.hoisted(() => ({ send: (_state: UpdateState) => {} }));
+const updates = vi.hoisted(() => ({ send: (_state: UpdateState) => {}, restartRequest: () => {} }));
 vi.mock('./lib/os/updater', () => ({
   followUpdates: vi.fn((onState: (state: UpdateState) => void) => {
     updates.send = onState;
     return () => {};
   }),
+  // Resolves with the update still ready, as after Cancel in a quit prompt.
   restartToUpdate: vi.fn(async () => {}),
+  dismissUpdate: vi.fn(async () => {}),
+  listenForRestartRequests: vi.fn((_label: string, onRestart: () => void) => {
+    updates.restartRequest = onRestart;
+    return () => {};
+  }),
 }));
 vi.mock('./lib/os/session', async (importOriginal) => ({
   missingNotice: (await importOriginal<typeof import('./lib/os/session')>()).missingNotice,
@@ -403,6 +409,7 @@ describe('App update ready (Ruling 343)', () => {
     appVersion: '0.1.0',
     lastChecked: 1,
     revision: 3,
+    dismissed: false,
   };
 
   it('shows "Update ready: restart" in the status bar, which restarts through the quit prompts', async () => {
@@ -468,6 +475,108 @@ describe('App update ready (Ruling 343)', () => {
     await fireEvent.click(button);
 
     expect(restartToUpdate).toHaveBeenCalledOnce();
+  });
+});
+
+describe('App update bar (spec item 4)', () => {
+  const ready: UpdateState = {
+    status: 'ready',
+    version: '0.2.1',
+    error: null,
+    appVersion: '0.2.0',
+    lastChecked: 1,
+    revision: 3,
+    dismissed: false,
+  };
+  const bar = (container: HTMLElement) => container.querySelector('.update-banner');
+  const link = { name: 'Update ready: restart' };
+
+  function docWindow() {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    return render(App);
+  }
+
+  beforeEach(() => {
+    vi.mocked(restartToUpdate).mockClear();
+    vi.mocked(dismissUpdate).mockClear();
+  });
+
+  it('shows the version above the work area once the update is ready', () => {
+    const { container } = docWindow();
+    updates.send({ ...ready, status: 'downloading' });
+    flushSync();
+    expect(bar(container)).toBeNull();
+
+    updates.send({ ...ready, revision: 4 });
+    flushSync();
+
+    expect(bar(container)?.textContent).toContain('Lintel 0.2.1 is ready to install.');
+    expect(bar(container)?.nextElementSibling?.classList.contains('work')).toBe(true);
+  });
+
+  it('Restart now runs the same path as the status-bar link, and Cancel leaves both', async () => {
+    const { container, getByRole } = docWindow();
+    updates.send(ready);
+    flushSync();
+
+    await fireEvent.click(getByRole('button', { name: 'Restart now' }));
+    await fireEvent.click(getByRole('button', link));
+
+    expect(restartToUpdate).toHaveBeenCalledTimes(2);
+    const [fromBar, fromLink] = vi.mocked(restartToUpdate).mock.calls;
+    expect(fromBar[0]).toBeDefined();
+    expect(fromBar).toEqual(fromLink);
+    // The round was cancelled: the state stays ready, so the bar and link stay.
+    expect(bar(container)).not.toBeNull();
+    expect(getByRole('button', link)).toBeTruthy();
+  });
+
+  it('Later asks Rust to hide the bar; once it says so the bar goes and the link stays', async () => {
+    const { container, getByRole } = docWindow();
+    updates.send(ready);
+    flushSync();
+
+    await fireEvent.click(getByRole('button', { name: 'Later' }));
+    expect(dismissUpdate).toHaveBeenCalledOnce();
+    expect(restartToUpdate).not.toHaveBeenCalled();
+    updates.send({ ...ready, dismissed: true, revision: 4 });
+    flushSync();
+
+    expect(bar(container)).toBeNull();
+    expect(getByRole('button', link)).toBeTruthy();
+  });
+
+  it('a window opened after Later shows no bar, only the link', () => {
+    const { container, getByRole } = docWindow();
+
+    updates.send({ ...ready, dismissed: true });
+    flushSync();
+
+    expect(bar(container)).toBeNull();
+    expect(getByRole('button', link)).toBeTruthy();
+  });
+
+  it('shows the bar in the empty window too, above its notice-bar link', async () => {
+    const { container, getByRole } = render(App);
+
+    updates.send(ready);
+    flushSync();
+    await fireEvent.click(getByRole('button', { name: 'Restart now' }));
+
+    expect(bar(container)).not.toBeNull();
+    expect(getByRole('button', link).closest('footer')?.classList.contains('notice-bar')).toBe(true);
+    expect(restartToUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("runs the restart when Settings' Restart now picks this window", () => {
+    docWindow();
+    expect(listenForRestartRequests).toHaveBeenCalledWith('main', expect.any(Function));
+
+    updates.restartRequest();
+
+    expect(restartToUpdate).toHaveBeenCalledOnce();
+    expect(vi.mocked(restartToUpdate).mock.calls[0][0]).toBeDefined();
   });
 });
 
@@ -1208,7 +1317,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       const fixes = () => within(panel()!).getAllByRole('button', { name: /^Fix/ });
       expect(fixes().every((b) => b.getAttribute('aria-disabled') === 'false')).toBe(true);
 
-      updates.send({ status: 'installing', version: '0.1.1', error: null, appVersion: '0.1.0', lastChecked: 1, revision: 1 });
+      updates.send({ status: 'installing', version: '0.1.1', error: null, appVersion: '0.1.0', lastChecked: 1, revision: 1, dismissed: false });
       flushSync();
 
       expect(fixes().length).toBe(5);
