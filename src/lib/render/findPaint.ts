@@ -14,8 +14,8 @@ export interface FindPaint {
 }
 
 /** Uses the CSS Custom Highlight API where the webview has it, else <mark> elements. */
-export function createFindPaint(): FindPaint {
-  return hasHighlightApi() ? new HighlightPaint() : new MarkPaint();
+export function createFindPaint(root: HTMLElement): FindPaint {
+  return hasHighlightApi() ? new HighlightPaint(root) : new MarkPaint();
 }
 
 export const MATCH_HIGHLIGHT = 'lintel-find';
@@ -41,6 +41,8 @@ class HighlightPaint implements FindPaint {
   private pieces: Range[][] = [];
   private current = -1;
 
+  constructor(private root: HTMLElement) {}
+
   show(matches: Match[]): void {
     this.clear();
     this.matches = matches;
@@ -51,6 +53,7 @@ class HighlightPaint implements FindPaint {
 
   select(index: number): void {
     const { all, current } = sharedHighlights();
+    const moved = [...(this.pieces[this.current] ?? []), ...(this.pieces[index] ?? [])];
     for (const range of this.pieces[this.current] ?? []) {
       current.delete(range);
       all.add(range);
@@ -60,6 +63,7 @@ class HighlightPaint implements FindPaint {
       all.delete(range);
       current.add(range);
     }
+    if (moved.length > 0) repaint(this.root);
   }
 
   currentRange(): Range | null {
@@ -68,6 +72,7 @@ class HighlightPaint implements FindPaint {
   }
 
   clear(): void {
+    if (this.pieces.length === 0) return;
     const { all, current } = sharedHighlights();
     for (const ranges of this.pieces) {
       for (const range of ranges) {
@@ -78,7 +83,26 @@ class HighlightPaint implements FindPaint {
     this.matches = [];
     this.pieces = [];
     this.current = -1;
+    repaint(this.root);
   }
+}
+
+const repainting = new WeakMap<HTMLElement, number>();
+
+// WebKit repaints only the text when a range leaves a highlight, so the part the highlight
+// drew in the gap between lines stayed on screen (v0.2.1 Ruling 25). A frame at an opacity
+// just under 1 repaints all of `el`.
+function repaint(el: HTMLElement): void {
+  const run = (repainting.get(el) ?? 0) + 1;
+  repainting.set(el, run);
+  el.style.opacity = '0.999';
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (repainting.get(el) !== run) return;
+      el.style.removeProperty('opacity');
+      if (el.getAttribute('style') === '') el.removeAttribute('style');
+    }),
+  );
 }
 
 class MarkPaint implements FindPaint {

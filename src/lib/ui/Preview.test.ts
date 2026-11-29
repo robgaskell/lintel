@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { render } from '@testing-library/svelte';
+import { cleanup, render } from '@testing-library/svelte';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
 import { ImageLoader } from '../render/imageLoader';
 import { openPaths } from '../os/open';
+import { findMatches } from '../render/findText';
 import { renderMarkdown } from '../render/markdown';
 import { renderMermaidIn } from '../render/mermaid';
 import { DEFAULT_SETTINGS, settings, updateSettings, type Settings } from '../settings/settings.svelte';
@@ -871,6 +872,113 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => /\.count\b/.test(m[1]) && /min-width/.test(m[2]));
 
     expect(rule?.[2]).toMatch(/min-width:\s*[1-9]/);
+  });
+
+  describe('on the Highlight API path (v0.2.1 Ruling 25)', () => {
+    let api: ReturnType<typeof stubHighlightApi>;
+    beforeEach(() => (api = stubHighlightApi()));
+    // Unmounted first: a bar clears its highlights as it goes.
+    afterEach(() => {
+      cleanup();
+      api.restore();
+    });
+
+    const expected = (view: ReturnType<typeof show>, query: string) =>
+      findMatches(view.container.querySelector('.content')!, query).flatMap((match) =>
+        match.map((p) => p.node.data.slice(p.from, p.to)),
+      );
+    const registered = (view: ReturnType<typeof show>) => api.rangesIn(view.container).map(([, text]) => text);
+
+    it('keeps only the latest search registered, and nothing of this preview once the bar closes', () => {
+      const view = show('A **bold** bolt, then **bold** text.\n');
+      const { type, key } = openFind(view);
+
+      for (const query of ['b', 'bo', 'bol', 'bold', 'bold ', 'bold t', 'bold text']) {
+        type(query);
+        expect(registered(view).sort()).toEqual(expected(view, query).sort());
+      }
+      key('Enter');
+      key('Enter', { shiftKey: true });
+      expect(registered(view).sort()).toEqual(expected(view, 'bold text').sort());
+
+      key('Escape');
+      expect(registered(view)).toEqual([]);
+      expect([...api.calls.filter((c) => c.op === 'set').map((c) => c.name)].sort()).toEqual([
+        'lintel-find',
+        'lintel-find-current',
+      ]);
+    });
+
+    it('leaves nothing registered after a close by Escape in the preview, by the x button and after reopening', () => {
+      const view = show('A **bold** bolt.\n');
+      let find = openFind(view);
+      find.type('bold');
+      view.container.querySelector('.content p')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      flushSync();
+      expect(registered(view)).toEqual([]);
+
+      find = openFind(view);
+      expect(registered(view)).toEqual(['bold']);
+      find.type('bo');
+      find.button('Close find bar').click();
+      flushSync();
+      expect(registered(view)).toEqual([]);
+    });
+
+    it("never removes another preview's highlights", () => {
+      const one = show('A **bold** bolt.\n');
+      const two = show('More **bold** here.\n');
+      const findOne = openFind(one);
+      findOne.type('bold');
+      const findTwo = openFind(two);
+      findTwo.type('bo');
+      findTwo.type('bold');
+
+      findOne.key('Escape');
+      expect(registered(one)).toEqual([]);
+      expect(registered(two)).toEqual(['bold']);
+      findTwo.key('Escape');
+      expect(registered(two)).toEqual([]);
+    });
+
+    it('repaints the searched text for a frame after highlights go, on a new search, a step and a close', () => {
+      const frames: FrameRequestCallback[] = [];
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+      const runFrames = () => frames.splice(0).forEach((cb) => cb(0));
+      try {
+        const view = show('A **bold** bolt, **bold**.\n');
+        const content = view.container.querySelector<HTMLElement>('.content')!;
+        const { type, key } = openFind(view);
+
+        type('bo');
+        runFrames();
+        runFrames();
+        expect(content.style.opacity).toBe('');
+
+        type('bol');
+        expect(content.style.opacity).toBe('0.999');
+        runFrames();
+        expect(content.style.opacity).toBe('0.999');
+        runFrames();
+        expect(content.style.opacity).toBe('');
+
+        key('Enter');
+        expect(content.style.opacity).toBe('0.999');
+        runFrames();
+        runFrames();
+
+        key('Escape');
+        expect(content.style.opacity).toBe('0.999');
+        runFrames();
+        runFrames();
+        expect(content.style.opacity).toBe('');
+        expect(content.getAttribute('style')).toBeNull();
+      } finally {
+        raf.mockRestore();
+      }
+    });
   });
 
   it('uses the Highlight API when there is one: no marks, and the highlights go on close', () => {

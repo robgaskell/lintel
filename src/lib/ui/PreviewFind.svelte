@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { createFindPaint } from '../render/findPaint';
   import { findMatches, rangeOf, type Match } from '../render/findText';
 
@@ -20,7 +20,8 @@
   let input: HTMLInputElement;
   let count = $state(0);
   let current = $state(-1);
-  const paint = createFindPaint();
+  // The preview passes the same root for the bar's whole life.
+  const paint = untrack(() => createFindPaint(root));
 
   const status = $derived(!/\S/u.test(query) ? '' : count === 0 ? 'No results' : `${current + 1} of ${count}`);
 
