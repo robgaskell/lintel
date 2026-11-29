@@ -26,6 +26,7 @@ import { settings, type Settings } from '../settings/settings.svelte';
 import { editorFont } from '../theme/theme';
 import { editorTheme } from '../theme/editorTheme';
 import { formattingKeymap } from './commands';
+import { blockFileDrops } from './imageDrop';
 
 /**
  * Holds the editor font and size. Reconfiguring it makes CodeMirror re-measure every line;
@@ -156,6 +157,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     keymap.of([...defaultKeymap, ...routedHistoryKeymap]),
     nativeHistory,
+    blockFileDrops,
     // Above minimalSetup, whose Mod-i (select parent syntax) would otherwise beat italic.
     Prec.high(keymap.of(formattingKeymap)),
     search(),

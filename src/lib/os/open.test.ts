@@ -1,11 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { undo } from '@codemirror/commands';
+import type { EditorView } from '@codemirror/view';
 import { listen } from '@tauri-apps/api/event';
 import { Window } from '@tauri-apps/api/window';
 import { message } from '@tauri-apps/plugin-dialog';
 import { claimPath, frontendReady, normalizePath, pathsExist, readTextFile, releasePath } from '../ipc';
-import { docs, untitledCounter } from '../docs/store.svelte';
+import { createDoc, docs, isDirty, untitledCounter, type DocState } from '../docs/store.svelte';
+import { closeFollower, followDoc } from '../editor/docState';
+import { editorExtensions, runHistoryCommand } from '../editor/setup';
+import { registerView, setEditorsLocked } from '../editor/views';
 import { settings } from '../settings/settings.svelte';
 import {
+  dropPointInPage,
   largeFileNotices,
   listenForDrops,
   listenForOpenFiles,
@@ -19,6 +25,7 @@ import {
   setWorkspace,
 } from './open';
 import type { Workspace } from '../layout/workspace';
+import { currentPlatform } from './platform';
 import { recordRecent } from './recent';
 
 type Handler = (e: { payload: unknown }) => void;
@@ -26,6 +33,8 @@ type Handler = (e: { payload: unknown }) => void;
 const fake = vi.hoisted(() => ({
   listeners: new Map<string, Handler>(),
   drop: null as Handler | null,
+  // Logical points: a 1080-point window whose webview is 1048 high, on a 2x screen.
+  frame: { scale: 2, outer: 1080, inner: 1048 },
   owner: {
     isMinimized: vi.fn(async () => false),
     isVisible: vi.fn(async () => true),
@@ -56,7 +65,12 @@ vi.mock('@tauri-apps/api/event', () => ({
   }),
 }));
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({ label: 'main' }),
+  getCurrentWindow: () => ({
+    label: 'main',
+    scaleFactor: async () => fake.frame.scale,
+    outerSize: async () => ({ width: 1720, height: fake.frame.outer * fake.frame.scale }),
+    innerSize: async () => ({ width: 1720, height: fake.frame.inner * fake.frame.scale }),
+  }),
   Window: { getByLabel: vi.fn(async () => fake.owner) },
 }));
 vi.mock('@tauri-apps/api/webview', () => ({
@@ -72,6 +86,10 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: vi.fn(),
 }));
 vi.mock('./recent', () => ({ recordRecent: vi.fn() }));
+vi.mock('./platform', async (original) => ({
+  ...(await original<typeof import('./platform')>()),
+  currentPlatform: vi.fn(() => 'macos'),
+}));
 
 const read = vi.mocked(readTextFile);
 const normalize = vi.mocked(normalizePath);
@@ -105,6 +123,8 @@ beforeEach(() => {
   fake.owner.isVisible.mockResolvedValue(true);
   fake.listeners.clear();
   fake.drop = null;
+  fake.frame = { scale: 2, outer: 1080, inner: 1048 };
+  vi.mocked(currentPlatform).mockReturnValue('macos');
   setWorkspace(workspace as unknown as Workspace);
 });
 
@@ -522,11 +542,11 @@ describe('listenForDrops (Ruling 232)', () => {
     listenForDrops();
     await vi.waitFor(() => expect(fake.drop).not.toBeNull());
 
-    drop({ type: 'drop', paths: ['/one.png', '/good.md', '/two.bin'], position: { x: 0, y: 0 } });
+    drop({ type: 'drop', paths: ['/one.dat', '/good.md', '/two.bin'], position: { x: 0, y: 0 } });
 
     await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
     expect(messageDialog).toHaveBeenCalledOnce();
-    expect(messageDialog.mock.calls[0][0]).toContain('one.png');
+    expect(messageDialog.mock.calls[0][0]).toContain('one.dat');
     expect(messageDialog.mock.calls[0][0]).toContain('two.bin');
     expect(docs.size).toBe(1);
   });
@@ -560,6 +580,191 @@ describe('listenForDrops (Ruling 232)', () => {
 
     expect(pathsExist).not.toHaveBeenCalled();
     expect(docs.size).toBe(0);
+  });
+});
+
+describe('dropPointInPage (Rulings 44 a, 47)', () => {
+  const frame = { scale: 2, outerHeight: 1080, innerHeight: 1048 };
+
+  it('takes macOS points from the frame top, so the title bar comes off y only', () => {
+    // The probe: a click at client 355,668 dropped at 355,700.
+    expect(dropPointInPage({ x: 355, y: 700 }, 'macos', frame)).toEqual({ x: 355, y: 668 });
+  });
+
+  it('takes nothing off on macOS in full screen, where there is no title bar', () => {
+    expect(dropPointInPage({ x: 355, y: 700 }, 'macos', { ...frame, outerHeight: 1048 })).toEqual({ x: 355, y: 700 });
+  });
+
+  it('divides Windows physical pixels by the scale factor', () => {
+    expect(dropPointInPage({ x: 710, y: 1336 }, 'windows', frame)).toEqual({ x: 355, y: 668 });
+  });
+
+  it('leaves Linux logical pixels as they are', () => {
+    expect(dropPointInPage({ x: 355, y: 668 }, 'linux', frame)).toEqual({ x: 355, y: 668 });
+  });
+});
+
+describe('image drops (spec item 3; Ruling 44)', () => {
+  const UTF8 = 'Lintel opens UTF-8 text files only.';
+  const open: EditorView[] = [];
+  const forgets: (() => void)[] = [];
+  let under: Element | null = null;
+  const elementFromPoint = vi.fn((_x: number, _y: number) => under);
+
+  beforeEach(() => {
+    under = null;
+    elementFromPoint.mockClear();
+    document.elementFromPoint = elementFromPoint;
+  });
+
+  afterEach(() => {
+    setEditorsLocked(false);
+    for (const forget of forgets.splice(0)) forget();
+    for (const view of open.splice(0)) closeFollower(view);
+    document.body.replaceChildren();
+    delete (document as unknown as Record<string, unknown>).elementFromPoint;
+  });
+
+  // A pane as DocPane draws it: toolbar, then the editor and preview sides.
+  function pane(panelId: string, doc: DocState) {
+    const root = document.createElement('div');
+    root.dataset.docPane = panelId;
+    root.innerHTML = '<div class="toolbar"></div><div class="editor-host"></div><div class="preview-host"><p>x</p></div>';
+    document.body.append(root);
+    const view = followDoc(doc, root.querySelector<HTMLElement>('.editor-host')!, editorExtensions());
+    open.push(view);
+    forgets.push(registerView(panelId, doc.id, view));
+    return {
+      view,
+      editor: view.contentDOM,
+      preview: root.querySelector('.preview-host p')!,
+      toolbar: root.querySelector('.toolbar')!,
+    };
+  }
+
+  function twoDocs() {
+    const a = createDoc({ path: '/private/tmp/n/a.md', raw: 'A1\nA2', hash: '', mode: 'split' });
+    const b = createDoc({ path: '/private/tmp/n/b.md', raw: 'B1\nB2', hash: '', mode: 'split' });
+    return { a, b, paneA: pane(a.id, a), paneB: pane(`${b.id}~2`, b) };
+  }
+
+  async function dropFiles(paths: string[], position = { x: 355, y: 700 }) {
+    listenForDrops();
+    await vi.waitFor(() => expect(fake.drop).not.toBeNull());
+    fake.drop!({ payload: { type: 'drop', paths, position } });
+  }
+
+  it("inserts at the drop point in the editor of the pane under it, not the active one", async () => {
+    const { a, b, paneB } = twoDocs();
+    const posAtCoords = vi.spyOn(paneB.view, 'posAtCoords').mockReturnValue(2);
+    // Dragged from /tmp, which normalises to the doc's /private/tmp (Ruling 44 c).
+    normalize.mockImplementation(async (path) => path.replace(/^\/tmp\//, '/private/tmp/'));
+    under = paneB.editor;
+
+    await dropFiles(['/tmp/n/images/photo.png']);
+
+    await vi.waitFor(() => expect(b.text).toBe('B1\n![photo](images/photo.png)\nB2'));
+    expect(elementFromPoint).toHaveBeenCalledWith(355, 668);
+    expect(posAtCoords).toHaveBeenCalledWith({ x: 355, y: 668 }, false);
+    expect(a.text).toBe('A1\nA2');
+    expect(isDirty(b)).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('inserts every image in drop order as one undoable edit, opens text files and reports the rest', async () => {
+    const { b, paneB } = twoDocs();
+    vi.spyOn(paneB.view, 'posAtCoords').mockReturnValue(2);
+    read.mockImplementation(async (path) => {
+      if (path === '/x/data.bin') throw UTF8;
+      return { text: 'text', hash: 'h' };
+    });
+    under = paneB.editor;
+
+    await dropFiles(['/private/tmp/n/one.png', '/x/notes.md', '/private/tmp/n/logo.SVG', '/x/data.bin']);
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expect(b.text).toBe('B1\n![one](one.png)\n![logo](logo.SVG)\nB2');
+    expect([...docs.values()].map((d) => d.path)).toContain('/x/notes.md');
+    expect(read).not.toHaveBeenCalledWith('/private/tmp/n/one.png');
+    expect(read).not.toHaveBeenCalledWith('/private/tmp/n/logo.SVG');
+    expect(messageDialog).toHaveBeenCalledWith(`Could not open /x/data.bin: ${UTF8}`, { title: 'Lintel', kind: 'error' });
+
+    runHistoryCommand(paneB.view, undo);
+    expect(b.text).toBe('B1\nB2');
+  });
+
+  it.each([
+    ['the preview side', 'preview'],
+    ['the pane toolbar', 'toolbar'],
+  ] as const)("inserts at that view's cursor on %s", async (_, where) => {
+    const { a, b, paneB } = twoDocs();
+    paneB.view.dispatch({ selection: { anchor: 5 } });
+    const posAtCoords = vi.spyOn(paneB.view, 'posAtCoords');
+    under = paneB[where];
+
+    await dropFiles(['/private/tmp/n/p.png']);
+
+    await vi.waitFor(() => expect(b.text).toBe('B1\nB2\n![p](p.png)'));
+    expect(posAtCoords).not.toHaveBeenCalled();
+    expect(a.text).toBe('A1\nA2');
+  });
+
+  it('gives an untitled document an absolute path', async () => {
+    const doc = createDoc({ path: null, raw: '', hash: '', mode: 'read' });
+    under = pane(doc.id, doc).preview;
+
+    await dropFiles(['/Users/me/my photo.png']);
+
+    await vi.waitFor(() => expect(doc.text).toBe('![my photo](/Users/me/my%20photo.png)'));
+  });
+
+  it.each([
+    ['on an empty window', false],
+    ['while an update installs', true],
+  ])('inserts nothing %s, opens no image, and says why', async (_, locked) => {
+    const { a, b, paneB } = twoDocs();
+    if (locked) {
+      setEditorsLocked(true);
+      under = paneB.editor;
+    } else {
+      under = document.body;
+    }
+
+    await dropFiles(['/private/tmp/n/p.png', '/private/tmp/n/logo.svg']);
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expect(messageDialog).toHaveBeenCalledWith(
+      `Could not open /private/tmp/n/p.png: ${UTF8}\n\nCould not open /private/tmp/n/logo.svg: ${UTF8}`,
+      { title: 'Lintel', kind: 'error' },
+    );
+    expect([a.text, b.text]).toEqual(['A1\nA2', 'B1\nB2']);
+    expect(read).not.toHaveBeenCalled();
+    expect(docs.size).toBe(2);
+  });
+
+  it('measures the title bar from the window, so a full-screen drop is not moved', async () => {
+    const { paneB } = twoDocs();
+    fake.frame = { scale: 2, outer: 1048, inner: 1048 };
+    under = paneB.editor;
+    await dropFiles(['/private/tmp/n/p.png']);
+    await vi.waitFor(() => expect(elementFromPoint).toHaveBeenCalledWith(355, 700));
+  });
+
+  it('maps by the platform: Windows divides by the scale factor', async () => {
+    vi.mocked(currentPlatform).mockReturnValue('windows');
+    await dropFiles(['/private/tmp/n/p.png'], { x: 710, y: 1336 });
+    await vi.waitFor(() => expect(elementFromPoint).toHaveBeenCalledWith(355, 668));
+  });
+
+  it('still opens text files when the drop point cannot be found', async () => {
+    elementFromPoint.mockImplementationOnce(() => {
+      throw new Error('no layout');
+    });
+    await dropFiles(['/private/tmp/n/p.png', '/x/notes.md']);
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expect([...docs.values()].map((d) => d.path)).toEqual(['/x/notes.md']);
+    expect(messageDialog.mock.calls[0][0]).toBe(`Could not open /private/tmp/n/p.png: ${UTF8}`);
   });
 });
 

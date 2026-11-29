@@ -76,6 +76,10 @@ Image and link paths that start with a drive letter, such as `C:\pictures\chart.
 supported. The image shows its alt text and the link does nothing. Use a path relative to
 the document instead, such as `pictures/chart.png`.
 
+An image dropped on an untitled document, or from a different drive than the document's,
+gets such a path, such as `D:/pictures/chart.png`. Save the document on the image's drive
+first, then drop the image again.
+
 ## Windows: images on network drives do not show
 
 On Windows, Lintel does not read images from network locations, including mapped drives
@@ -187,3 +191,17 @@ released over another app's window that covers a Lintel window moves into the co
 Lintel window, rather than opening in a new one. So does a tab released where a Lintel
 window on another workspace would be. To open the tab in a new window, release it over
 the bare desktop, or use **Open in New Window** in the tab's menu.
+
+## macOS: dragging text into the editor does nothing
+
+On macOS, Lintel takes every drag onto its window as a possible file drop, so files can
+be dropped anywhere. Text dragged into the editor is not inserted: neither a selection
+dragged to a new place in the same document nor text dragged from another app. Use cut,
+copy and paste instead.
+
+## Dragging an image from a web page does not insert it
+
+Dropping an image file from Finder, Explorer or a file manager inserts a reference to it.
+Dragging an image from a web page is different: the browser sends the image's web address,
+not a file. On macOS this inserts nothing. On Windows and Linux it may insert the address
+as plain text. Save the image to a file first, then drop the file.

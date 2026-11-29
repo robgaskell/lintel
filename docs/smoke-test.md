@@ -69,6 +69,12 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] Windows, two screens with different scaling (say 100% and 200%): drag a tab out onto each screen in turn; the new window opens on that screen, near the pointer.
 - [ ] Linux on X11: drag a tab onto a second window and out to the desktop, as above. On Wayland it opens in a new window wherever the system puts it, as docs/known-issues.md says.
 
+## Image drops (v0.2 M5.3)
+
+- [ ] Windows and Linux: open a saved document in Split. Drop a `.png` from Explorer or the file manager onto a line in the middle of the editor. A reference such as `![photo](photo.png)` goes on its own line at that line, not a line or more above or below it (v0.2 Ruling 44: Windows positions are divided by the scale factor, Linux positions are used as they are). On Windows, try this at 100% and at 150% or 200% scaling.
+- [ ] Windows and Linux: drop the image on the preview side instead. The reference goes at the editor's cursor.
+- [ ] Windows and Linux: select a word in the editor and drag it to another line. The word moves. Drag some text from another app into the editor: it is inserted.
+
 ## Tab menu on Windows (v0.2 M5.7)
 
 - [ ] Windows (v0.2 Ruling 56): open README.md, drag CLAUDE.md in from Explorer, choose Split Right from the tab menu, close CLAUDE.md, drag CLAUDE.md in again, then right-click README.md's tab. The menu works and Lintel does not hang.

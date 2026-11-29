@@ -12,9 +12,13 @@ import {
   releasePath,
   type ReadResult,
 } from '../ipc';
-import { createDoc, findByPath, isLargeFile, opening, setTabShower } from '../docs/store.svelte';
+import { createDoc, docs, findByPath, isLargeFile, opening, setTabShower } from '../docs/store.svelte';
+import { imageReference, insertImageReferences, isImagePath } from '../editor/imageDrop';
+import { editorsLocked } from '../editor/setup';
+import { docIdOfPanel, viewForPanel } from '../editor/views';
 import type { Workspace } from '../layout/workspace';
 import { settings } from '../settings/settings.svelte';
+import { currentPlatform, type Platform } from './platform';
 import { recordRecent } from './recent';
 
 type DocOpener = Pick<Workspace, 'openDoc' | 'activateDoc' | 'closeDoc'>;
@@ -39,6 +43,9 @@ export interface OpenNotice {
   text: string;
   details: string;
 }
+
+// Rust's read_text_file says the same (files.rs); images never reach it (Ruling 44 b).
+const NOT_UTF8 = 'Lintel opens UTF-8 text files only.';
 
 /** Drops of more files open only this many (Ruling 242). */
 export const MAX_DROPPED_FILES = 100;
@@ -156,24 +163,79 @@ export function readyForOpenFilesAgain(): void {
   reportReady?.();
 }
 
-/** Opens files dropped on this window. Returns a function that stops listening. */
+/**
+ * Takes files dropped on this window: images go into the document under the drop, other
+ * files open. Returns a function that stops listening.
+ */
 export function listenForDrops(): () => void {
   const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
-    if (payload.type === 'drop') void openDropped(payload.paths);
+    if (payload.type === 'drop') void takeDrop(payload.paths, payload.position);
   });
   stop.catch((err) => console.error('Could not listen for dropped files:', err));
   return () => void stop.then((unlisten) => unlisten()).catch(() => {});
 }
 
-// Folders are skipped; any other file opens as File > Open's "All files" would, and one
-// dialog reports every failure (Ruling 232).
-async function openDropped(paths: string[]): Promise<void> {
+/** The window's scale factor, and its outer and inner heights in logical pixels. */
+export interface WindowFrame {
+  scale: number;
+  outerHeight: number;
+  innerHeight: number;
+}
+
+/**
+ * A drop position as page (CSS) pixels. macOS gives logical points from the top of the
+ * window frame, title bar included (Ruling 47); Windows gives physical pixels; Linux gives
+ * logical pixels (Ruling 44 a). Windows and Linux are unchecked until the smoke test.
+ */
+export function dropPointInPage(raw: Point, platform: Platform, frame: WindowFrame): Point {
+  if (platform === 'macos') return { x: raw.x, y: raw.y - (frame.outerHeight - frame.innerHeight) };
+  if (platform === 'windows') return { x: raw.x / frame.scale, y: raw.y / frame.scale };
+  return { x: raw.x, y: raw.y };
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** The document pane under a drop; `point` is set when it fell on the pane's editor. */
+interface DropTarget {
+  panelId: string;
+  point: Point | null;
+}
+
+// A full-screen window has no title bar, so the offset is measured, never assumed.
+async function windowFrame(): Promise<WindowFrame> {
+  const win = getCurrentWindow();
+  const [scale, outer, inner] = await Promise.all([win.scaleFactor(), win.outerSize(), win.innerSize()]);
+  return { scale, outerHeight: outer.height / scale, innerHeight: inner.height / scale };
+}
+
+// Read before any dropped file opens, as a new tab changes what is under the point.
+async function dropTarget(position: Point): Promise<DropTarget | null> {
+  const point = dropPointInPage(position, currentPlatform(), await windowFrame());
+  const hit = document.elementFromPoint(point.x, point.y);
+  const panelId = hit?.closest<HTMLElement>('[data-doc-pane]')?.dataset.docPane;
+  if (!hit || !panelId) return null;
+  return { panelId, point: hit.closest('.editor-host') ? point : null };
+}
+
+// Folders are skipped; any file that is not an image opens as File > Open's "All files"
+// would, and one dialog reports every failure (Rulings 232, 44 b).
+async function takeDrop(paths: string[], position: Point): Promise<void> {
   if (paths.length === 0) return;
   try {
+    const target = await dropTarget(position).catch((err) => {
+      console.error('Could not find where the files were dropped:', err);
+      return null;
+    });
     const isFile = await pathsExist(paths);
     const files = paths.filter((_, i) => isFile[i]);
-    const failures = await openEach(files.slice(0, MAX_DROPPED_FILES), false, null);
-    const lines = failures.map(({ text }) => text);
+    const taken = files.slice(0, MAX_DROPPED_FILES);
+    const failures = await insertImages(taken.filter(isImagePath), target);
+    const opened = await openEach(taken.filter((path) => !isImagePath(path)), false, null);
+    failures.push(...opened.map(({ text }) => text));
+    const lines = failures.slice();
     if (files.length > MAX_DROPPED_FILES) {
       lines.push(`Lintel opened the first ${MAX_DROPPED_FILES} of the ${files.length} files dropped.`);
     }
@@ -182,6 +244,26 @@ async function openDropped(paths: string[]): Promise<void> {
   } catch (err) {
     console.error('Could not open the dropped files:', err);
   }
+}
+
+/**
+ * At the drop point in the target pane's editor, else at that view's cursor. Resolves to an
+ * error for each image when no document is under the drop or an update is installing.
+ */
+async function insertImages(images: string[], target: DropTarget | null): Promise<string[]> {
+  if (images.length === 0) return [];
+  // A path that fails to normalise is still the file pathsExist found.
+  const normalised = await Promise.all(images.map((path) => normalizePath(path).catch(() => path)));
+  const view = target && viewForPanel(target.panelId);
+  const doc = target && docs.get(docIdOfPanel(target.panelId));
+  if (!target || !view || !doc || editorsLocked()) {
+    return images.map((path) => `Could not open ${path}: ${NOT_UTF8}`);
+  }
+  const platform = currentPlatform();
+  const refs = normalised.map((path) => imageReference(doc.path, path, platform));
+  const at = target.point ? view.posAtCoords(target.point, false) : view.state.selection.main.head;
+  insertImageReferences(view, refs, at);
+  return [];
 }
 
 // `claiming` names the path before it is claimed, so the claim stays while no tab has it.
