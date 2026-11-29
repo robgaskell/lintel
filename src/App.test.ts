@@ -519,6 +519,18 @@ describe('App with several windows (M4.3)', () => {
     expect(fake.stopMenuKeys).toHaveBeenCalledOnce();
   });
 
+  it("removes the lint list's Escape listener when the window goes", () => {
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const { unmount } = render(App);
+    const keydowns = added.mock.calls.filter(([type]) => type === 'keydown').map(([, fn]) => fn);
+    expect(keydowns.length).toBeGreaterThan(0);
+
+    unmount();
+    const gone = removed.mock.calls.filter(([type]) => type === 'keydown').map(([, fn]) => fn);
+    for (const fn of keydowns) expect(gone).toContain(fn);
+  });
+
   it('keeps an unhandled Escape from leaving full screen, and stops when the window goes (Ruling 73)', () => {
     fake.stopEscape = vi.fn();
     const { unmount } = render(App);
@@ -1395,6 +1407,19 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
 
       expect(panel()).toBeNull();
       expect(document.activeElement).toBe(view.contentDOM);
+    });
+
+    it('closes on an unused Escape in the editor with the real macOS Escape guard installed', async () => {
+      const actual = await vi.importActual<typeof import('./lib/os/escapeKey')>('./lib/os/escapeKey');
+      vi.mocked(keepUnhandledEscape).mockImplementationOnce((_platform, target) =>
+        actual.keepUnhandledEscape('macos', target),
+      );
+      const { view } = await app('edit');
+      await fireEvent.click(row('MD004'));
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
     });
 
     it('keeps the list open for an Escape another handler used, or one that ends a composition', async () => {
