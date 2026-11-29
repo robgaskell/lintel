@@ -4,7 +4,9 @@
 use std::ffi::OsString;
 use std::future::Future;
 #[cfg(any(target_os = "macos", test))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -586,7 +588,7 @@ pub(crate) fn relaunch_in_front<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Where the relaunch marker lives, for the run that writes it and the run that reads it.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub fn relaunch_marker_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok()
 }
