@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { StateField } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
@@ -422,6 +422,116 @@ describe('DocPane scroll sync', () => {
     } finally {
       observers.restore();
     }
+  });
+
+  describe('a restored line while the pane settles (M5.4)', () => {
+    const eighty = Array.from({ length: 80 }, (_, i) => `Line ${i + 1}`).join('\n');
+    let observers: ReturnType<typeof fakeResizeObservers>;
+    beforeEach(() => (observers = fakeResizeObservers()));
+    afterEach(() => {
+      vi.restoreAllMocks();
+      observers.restore();
+    });
+
+    // Scrolled to the end, the view saved line 65 at its top (GUI batch 3, item 15).
+    function restored(mode: ViewMode) {
+      const doc = createDoc({ path: '/notes/lint.md', raw: eighty, hash: 'h', mode });
+      setStartTopLine(doc.id, 65);
+      const { container } = render(DocPane, { doc, panelId: doc.id });
+      const view = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!;
+      const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+      const toLine = (line: number) => [view.state.doc.line(line).from, { y: 'start', yMargin: 0 }];
+      return { doc, view, scroll, toLine, q: (s: string) => container.querySelector(s)! };
+    }
+
+    // What the browser does to the editor: no input, just a scroll event with `line` at the top.
+    // jsdom has no layout, so the line under the top edge is faked.
+    function editorShows(view: EditorView, line: number) {
+      const from = view.state.doc.line(line).from;
+      vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue({ from, top: 0, height: 0 } as BlockInfo);
+      view.scrollDOM.dispatchEvent(new Event('scroll'));
+    }
+
+    it('puts the line back when the pane changes size, as a scroll clamped in a taller pane loses it', () => {
+      const { doc, view, scroll, toLine } = restored('edit');
+      observers.resize(500); // shown before the pane has its final size
+      expect(scroll).toHaveBeenLastCalledWith(...toLine(65));
+      editorShows(view, 57); // the end of the doc is reached with line 57 at the top
+      scroll.mockClear();
+
+      observers.resize(300); // shrinking keeps scrollTop, so no scroll event follows
+
+      flushSync();
+      expect(scroll).toHaveBeenLastCalledWith(...toLine(65));
+      expect(topLineOf(doc.id)).toBe(65);
+    });
+
+    it('puts the line back when the editor moves with no input, as when lines rewrap', () => {
+      const { doc, view, scroll, toLine } = restored('edit');
+      observers.resize(300);
+      editorShows(view, 65); // the restore's own scroll
+      scroll.mockClear();
+
+      editorShows(view, 57);
+
+      flushSync();
+      expect(topLineOf(doc.id)).toBe(65);
+      expect(scroll).toHaveBeenCalledWith(...toLine(65));
+    });
+
+    it("keeps the preview's line too, so a clamped preview never moves the editor in Split", () => {
+      const restoreLayout = fakePreviewLayout();
+      try {
+        const { doc, scroll, q } = restored('split');
+        observers.resize(300);
+        const preview = q('.preview');
+        const at65 = preview.scrollTop;
+        scroll.mockClear();
+
+        preview.scrollTop = 1000; // clamped at the preview's end
+        preview.dispatchEvent(new Event('scroll'));
+
+        flushSync();
+        expect(topLineOf(doc.id)).toBe(65);
+        expect(scroll).not.toHaveBeenCalled();
+        expect(preview.scrollTop).toBe(at65);
+      } finally {
+        restoreLayout();
+      }
+    });
+
+    it.each(['wheel', 'pointerdown', 'keydown', 'touchstart'])('lets the user scroll away after a %s', (type) => {
+      const { doc, view, scroll } = restored('edit');
+      observers.resize(300);
+      editorShows(view, 65);
+      scroll.mockClear();
+
+      view.scrollDOM.dispatchEvent(new Event(type, { bubbles: true }));
+      editorShows(view, 40);
+      observers.resize(250);
+
+      flushSync();
+      expect(scroll).not.toHaveBeenCalled();
+      expect(topLineOf(doc.id)).toBe(40);
+    });
+
+    it('lets a go-to or an edit move the view, with no input in the pane', () => {
+      const moved = restored('edit');
+      observers.resize(300);
+      editorShows(moved.view, 65);
+      moved.view.dispatch({ selection: { anchor: moved.view.state.doc.line(20).from } });
+      editorShows(moved.view, 20);
+      flushSync();
+      expect(topLineOf(moved.doc.id)).toBe(20);
+
+      const edited = restored('edit');
+      observers.resize(300);
+      editorShows(edited.view, 65);
+      edited.view.dispatch({ changes: { from: edited.view.state.doc.length, insert: '\nmore' } });
+      editorShows(edited.view, 30);
+      flushSync();
+      expect(topLineOf(edited.doc.id)).toBe(30);
+    });
   });
 });
 
