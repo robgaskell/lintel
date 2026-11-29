@@ -39,7 +39,7 @@ const CARRIED: AnnotationType<unknown>[] = [
   lockExempt,
 ] as AnnotationType<unknown>[];
 
-/** The document's main state, made from `doc.text` if it has none yet. */
+/** The document's main state, made from `doc.text` if it has none yet. Throws for a doc not open here. */
 export function mainStateFor(docId: string): EditorState {
   return entry(docId).main;
 }
@@ -80,35 +80,44 @@ export function closeFollower(view: EditorView): void {
  * unless marked lockExempt, as the file's own text is.
  */
 export function dispatchToDoc(docId: string, spec: TransactionSpec, from?: EditorView): void {
-  const found = entry(docId);
+  let found: Shared;
+  try {
+    found = entry(docId);
+  } catch (err) {
+    console.error(err);
+    return;
+  }
   if (from && found.views.has(from)) syncSelection(found, from.state);
   const tr = found.main.update(spec);
-  if (tr.docChanged && editorsLocked() && !tr.annotation(lockExempt)) return;
-  apply(found, tr, from);
+  if (tr.docChanged) apply(found, tr, from);
 }
 
 function entry(docId: string, doc = docs.get(docId)): Shared {
   let found = shared.get(docId);
-  if (!found) {
-    found = { doc, main: mainState(doc?.text ?? ''), views: new Set() };
-    shared.set(docId, found);
-  }
+  if (found) return found;
+  // An empty document here would take edits meant for one that has gone.
+  if (!doc) throw new Error(`Document ${docId} is not open in this window`);
+  found = { doc, main: mainState(doc.text), views: new Set() };
+  shared.set(docId, found);
   return found;
 }
 
 function mainState(text: string): EditorState {
-  // drawSelection lets views have several cursors; Undo should put them all back.
-  return EditorState.create({ doc: text, extensions: [history(), EditorState.allowMultipleSelections.of(true)] });
+  return EditorState.create({ doc: text, extensions: [history(), lockFilter] });
 }
+
+// The update lock covers the document as well as its views (Ruling 31 d).
+const lockFilter = EditorState.transactionFilter.of((tr) =>
+  tr.docChanged && editorsLocked() && !tr.annotation(lockExempt) ? [] : tr,
+);
 
 function receive(found: Shared, trs: readonly Transaction[], view: EditorView): void {
   view.update(trs);
   let changed = false;
   for (const tr of trs) {
     if (tr.annotation(fromDoc) || (!tr.docChanged && !tr.selection)) continue;
-    // A locked view's filter has already dropped any change it refuses.
     if (tr.docChanged) syncSelection(found, tr.startState);
-    found.main = found.main.update({
+    const next = found.main.update({
       changes: tr.changes,
       // The view's own selection, so Undo puts back this view's cursor (Ruling 31 a).
       selection: tr.newSelection,
@@ -116,7 +125,13 @@ function receive(found: Shared, trs: readonly Transaction[], view: EditorView): 
         const value = tr.annotation(type);
         return value === undefined ? [] : [type.of(value)];
       }),
-    }).state;
+    });
+    if (tr.docChanged && !next.docChanged) {
+      // Past the view's filter with filter: false while locked: the view gives it back.
+      view.dispatch({ changes: tr.changes.invert(tr.startState.doc), annotations: fromDoc.of(true), filter: false });
+      continue;
+    }
+    found.main = next.state;
     if (!tr.docChanged) continue;
     changed = true;
     sendChanges(found, tr.changes, view);
@@ -133,7 +148,7 @@ function syncSelection(found: Shared, state: EditorState): void {
 
 function sendChanges(found: Shared, changes: ChangeSet, except: EditorView): void {
   for (const view of found.views) {
-    // filter: false, so a view locked for an update still keeps in step (Ruling 31 c).
+    // filter: false, so a locked view keeps in step with the file's own text (Ruling 31 c).
     if (view !== except) view.dispatch({ changes, annotations: fromDoc.of(true), filter: false });
   }
 }

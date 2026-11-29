@@ -1,4 +1,4 @@
-import { defaultKeymap, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, historyKeymap, redo, undo } from '@codemirror/commands';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import {
   Annotation,
@@ -133,6 +133,17 @@ function routed(command: StateCommand): (view: EditorView) => boolean {
   return (view) => runHistoryCommand(view, command);
 }
 
+// history() handled these in each view; without it the browser would undo the view alone.
+const nativeHistory = EditorView.domEventHandlers({
+  beforeinput: (event, view) => {
+    const command = event.inputType === 'historyUndo' ? undo : event.inputType === 'historyRedo' ? redo : null;
+    if (!command) return false;
+    event.preventDefault();
+    runHistoryCommand(view, command);
+    return true;
+  },
+});
+
 /**
  * Extensions for one markdown editor; `onChange` gets the full text after each edit. The
  * history itself is not here: docState keeps it in the document's main state.
@@ -144,6 +155,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     drawSelection(),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     keymap.of([...defaultKeymap, ...routedHistoryKeymap]),
+    nativeHistory,
     // Above minimalSetup, whose Mod-i (select parent syntax) would otherwise beat italic.
     Prec.high(keymap.of(formattingKeymap)),
     search(),
