@@ -1205,7 +1205,7 @@ describe('Workspace views of one buffer (M4.2)', () => {
 
   it('Close Others from one view closes the other view of its doc in the same group, with no prompt', async () => {
     const { a, panel2 } = twoViews({ sameGroup: true });
-    // A group mounts the pane of its shown tab only.
+    // A group keeps only its shown tab's pane in the page.
     ws.activate(a.id);
     type(editorOf(a.id), 'edit');
 
@@ -1214,6 +1214,24 @@ describe('Workspace views of one buffer (M4.2)', () => {
     expect(ws.panelIdsInOrder()).toEqual([panel2]);
     expect(docs.has(a.id)).toBe(true);
     expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it("forgets a closed view as its doc's last active one, so a later view with its id is not preferred", async () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+    ws.activate(c.id);
+    const layout = ws.toJSON();
+    ws.activate(panel2);
+    ws.activate(c.id);
+    await ws.closeView(panel2);
+
+    // The same layout again, with c still the shown tab of its group: a~2 is back but never chosen.
+    ws.fromJSON(layout);
+    flushSync();
+    ws.activate(c.id);
+    ws.activateDoc(a.id);
+
+    expect(ws.activePanelId()).toBe(a.id);
   });
 
   it('Close All on a group holding every view of a doc closes the doc, prompting once', async () => {
