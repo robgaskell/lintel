@@ -2,39 +2,108 @@ import { EditorView } from '@codemirror/view';
 import { fontCompartment, fontTheme, lockCompartment, lockExtension, setNewEditorsLocked } from './setup';
 import { onSettingsChanged, settings, type Settings } from '../settings/settings.svelte';
 
-const views = new Map<string, EditorView>();
-let activeSource: { activeDocId(): string | null } | null = null;
+/** The panel id of a doc's `n`th view: the doc id for the first, so v0.1.0 sessions restore. */
+export function viewPanelId(docId: string, n: number): string {
+  return n === 1 ? docId : `${docId}~${n}`;
+}
 
-/** Records the editor of `docId`; the returned function forgets it. */
-export function registerView(docId: string, view: EditorView): () => void {
-  views.set(docId, view);
+// Doc ids are UUIDs, which never hold a `~`.
+export function docIdOfPanel(panelId: string): string {
+  const cut = panelId.indexOf('~');
+  return cut === -1 ? panelId : panelId.slice(0, cut);
+}
+
+/** A view is one tab showing a document; a document has one or more in a window (spec). */
+export interface DocView {
+  panelId: string;
+  docId: string;
+}
+
+interface Registered extends DocView {
+  view: EditorView;
+  // Bumped on registration and on focus; the highest is the doc's view in use.
+  used: number;
+}
+
+const views = new Map<string, Registered>();
+let useCount = 0;
+let activeSource: { activePanelId(): string | null } | null = null;
+let watchingFocus = false;
+
+/** Records the editor of panel `panelId`, which shows `docId`; the returned function forgets it. */
+export function registerView(panelId: string, docId: string, view: EditorView): () => void {
+  watchFocus();
+  views.set(panelId, { panelId, docId, view, used: ++useCount });
   return () => {
-    // A remount may already have registered a newer view for the same doc.
-    if (views.get(docId) === view) views.delete(docId);
+    // A remount may already have registered a newer view for the same panel.
+    if (views.get(panelId)?.view === view) views.delete(panelId);
   };
 }
 
+// One document listener, so registering needs nothing from the view (tests pass stand-ins).
+function watchFocus(): void {
+  if (watchingFocus) return;
+  watchingFocus = true;
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      const editor = event.target instanceof Element ? event.target.closest<HTMLElement>('.cm-editor') : null;
+      const view = editor && EditorView.findFromDOM(editor);
+      for (const entry of views.values()) if (entry.view === view) entry.used = ++useCount;
+    },
+    true,
+  );
+}
+
+export function viewForPanel(panelId: string): EditorView | null {
+  return views.get(panelId)?.view ?? null;
+}
+
+/** Every open editor of `docId`, in the order they were registered. */
+export function viewsOf(docId: string): EditorView[] {
+  return [...views.values()].filter((entry) => entry.docId === docId).map((entry) => entry.view);
+}
+
+/** The doc's most recently focused editor, for work on the document rather than one view. */
 export function viewFor(docId: string): EditorView | null {
-  return views.get(docId) ?? null;
+  return lastUsed(docId)?.view ?? null;
+}
+
+/** The panel of `viewFor(docId)`. */
+export function lastFocusedPanel(docId: string): string | null {
+  return lastUsed(docId)?.panelId ?? null;
+}
+
+function lastUsed(docId: string): Registered | undefined {
+  let found: Registered | undefined;
+  for (const entry of views.values()) {
+    if (entry.docId === docId && (!found || entry.used > found.used)) found = entry;
+  }
+  return found;
 }
 
 /** Every open editor in this window. */
 export function allViews(): EditorView[] {
-  return [...views.values()];
+  return [...views.values()].map((entry) => entry.view);
 }
 
-export function setActiveDocSource(source: { activeDocId(): string | null } | null): void {
+export function setActiveDocSource(source: { activePanelId(): string | null } | null): void {
   activeSource = source;
 }
 
+export function activePanelId(): string | null {
+  return activeSource?.activePanelId() ?? null;
+}
+
 export function activeDocId(): string | null {
-  return activeSource?.activeDocId() ?? null;
+  const panelId = activePanelId();
+  return panelId === null ? null : docIdOfPanel(panelId);
 }
 
 /** The editor of the active tab, for menu items that act on "the current document". */
 export function activeView(): EditorView | null {
-  const id = activeDocId();
-  return id ? viewFor(id) : null;
+  const panelId = activePanelId();
+  return panelId === null ? null : viewForPanel(panelId);
 }
 
 /** Puts the cursor at `pos`, scrolls it into view and focuses the editor. */
@@ -43,22 +112,22 @@ export function goTo(view: EditorView, pos: number): void {
   view.focus();
 }
 
-// Where to put the cursor once a doc leaves Read; its pane applies it after its own scroll.
+// Where to put the cursor once a doc leaves Read, by panel; that pane applies it after its own scroll.
 const pendingGoTos = new Map<string, { pos: number; at: number }>();
 
 // The switch to Split is one IPC check away. Later than this, it was skipped (Settings had
 // focus), and the next switch is the user's own (Ruling 28).
 const PENDING_GO_TO_MS = 1000;
 
-/** Makes `docId`'s pane go to `pos` on its next switch out of Read (Ruling 23). */
-export function setPendingGoTo(docId: string, pos: number): void {
-  pendingGoTos.set(docId, { pos, at: Date.now() });
+/** Makes the pane of `panelId` go to `pos` on its next switch out of Read (Rulings 23, 30). */
+export function setPendingGoTo(panelId: string, pos: number): void {
+  pendingGoTos.set(panelId, { pos, at: Date.now() });
 }
 
-/** The position set for `docId`, once, if it was set no more than 1000 ms ago. */
-export function takePendingGoTo(docId: string): number | undefined {
-  const pending = pendingGoTos.get(docId);
-  pendingGoTos.delete(docId);
+/** The position set for `panelId`, once, if it was set no more than 1000 ms ago. */
+export function takePendingGoTo(panelId: string): number | undefined {
+  const pending = pendingGoTos.get(panelId);
+  pendingGoTos.delete(panelId);
   if (!pending || Date.now() - pending.at > PENDING_GO_TO_MS) return undefined;
   return pending.pos;
 }
@@ -74,19 +143,19 @@ export function clearPendingGoTos(): void {
  */
 export function followEditorFont(): () => void {
   let last = fontKey(settings);
-  for (const view of views.values()) setFont(view, settings);
+  for (const view of allViews()) setFont(view, settings);
   return onSettingsChanged((next) => {
     const key = fontKey(next);
     if (key === last) return;
     last = key;
-    for (const view of views.values()) setFont(view, next);
+    for (const view of allViews()) setFont(view, next);
   });
 }
 
 /** Every editor in this window, and any made later, read-only or not (Ruling 349). */
 export function setEditorsLocked(locked: boolean): void {
   setNewEditorsLocked(locked);
-  for (const view of views.values()) {
+  for (const view of allViews()) {
     view.dispatch({ effects: lockCompartment.reconfigure(lockExtension(locked)) });
   }
 }

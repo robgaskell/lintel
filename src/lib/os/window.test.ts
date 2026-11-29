@@ -50,7 +50,7 @@ beforeEach(() => {
   vi.mocked(docWindowLabels).mockResolvedValue(['main']);
 });
 
-const noTabs = { docIdsInOrder: () => [], activate: vi.fn() };
+const noTabs = { docIdsInOrder: () => [], activateDoc: vi.fn() };
 
 describe('the session when a window closes (spec: Session lifetime, Ruling 209)', () => {
   it('closing window w-1 while main is open saves it, then has it forgotten 2 s on (Ruling 220)', async () => {
@@ -80,7 +80,7 @@ describe('the session when a window closes (spec: Session lifetime, Ruling 209)'
     const a = dirtyDoc('/a.md');
     messageDialog.mockResolvedValue('Cancel');
 
-    await handleCloseRequested({ preventDefault: vi.fn() }, { docIdsInOrder: () => [a.id], activate: vi.fn() }, 'w-1');
+    await handleCloseRequested({ preventDefault: vi.fn() }, { docIdsInOrder: () => [a.id], activateDoc: vi.fn() }, 'w-1');
 
     expect(forgetWindowSessionLater).not.toHaveBeenCalled();
     expect(saveWindowSession).not.toHaveBeenCalled();
@@ -118,7 +118,7 @@ describe('handleCloseRequested', () => {
     const event = { preventDefault: vi.fn() };
     messageDialog.mockResolvedValue('Cancel');
 
-    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activate: vi.fn() });
+    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activateDoc: vi.fn() });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const back = dirtyDoc('/back.md');
     settle();
@@ -135,7 +135,7 @@ describe('handleCloseRequested', () => {
     const moving = dirtyDoc('/moving.md');
     const event = { preventDefault: vi.fn() };
 
-    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activate: vi.fn() });
+    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activateDoc: vi.fn() });
     await tick();
     docs.delete(moving.id);
     settle();
@@ -152,7 +152,7 @@ describe('handleCloseRequested', () => {
     messageDialog.mockResolvedValue("Don't Save");
     const event = { preventDefault: vi.fn() };
 
-    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activate: vi.fn() });
+    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activateDoc: vi.fn() });
     await vi.waitFor(() => expect(messageDialog).toHaveBeenCalledOnce());
     let settle: () => void = () => {};
     trackHandoff(new Promise<void>((resolve) => (settle = resolve)));
@@ -178,7 +178,7 @@ describe('handleCloseRequested', () => {
     const event = { preventDefault: vi.fn() };
     const order = [a.id, y.id];
 
-    const closing = handleCloseRequested(event, { docIdsInOrder: () => order, activate: vi.fn() });
+    const closing = handleCloseRequested(event, { docIdsInOrder: () => order, activateDoc: vi.fn() });
     await vi.waitFor(() => expect(messageDialog).toHaveBeenCalledOnce());
     // y leaves on a hand-over while a's prompt is open, which then fails and brings y back.
     let settle: () => void = () => {};
@@ -205,7 +205,7 @@ describe('handleCloseRequested', () => {
     const event = { preventDefault: vi.fn() };
     let closed = false;
 
-    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activate: vi.fn() }).then(
+    const closing = handleCloseRequested(event, { docIdsInOrder: () => [...docs.keys()], activateDoc: vi.fn() }).then(
       () => (closed = true),
     );
     await vi.waitFor(() => expect(messageDialog).toHaveBeenCalledOnce());
@@ -225,18 +225,18 @@ describe('handleCloseRequested', () => {
   it('stops the window closing when the user cancels', async () => {
     const a = dirtyDoc('/a.md');
     const event = { preventDefault: vi.fn() };
-    const workspace = { docIdsInOrder: () => [a.id], activate: vi.fn() };
+    const workspace = { docIdsInOrder: () => [a.id], activateDoc: vi.fn() };
     messageDialog.mockResolvedValue('Cancel');
 
     await handleCloseRequested(event, workspace);
 
     expect(event.preventDefault).toHaveBeenCalled();
-    expect(workspace.activate).toHaveBeenCalledWith(a.id);
+    expect(workspace.activateDoc).toHaveBeenCalledWith(a.id);
   });
 
   it('takes files opened from outside again once the close is cancelled or fails (Ruling 242)', async () => {
     const a = dirtyDoc('/a.md');
-    const workspace = { docIdsInOrder: () => [a.id], activate: vi.fn() };
+    const workspace = { docIdsInOrder: () => [a.id], activateDoc: vi.fn() };
     messageDialog.mockResolvedValueOnce('Cancel');
     await handleCloseRequested({ preventDefault: vi.fn() }, workspace);
     expect(readyForOpenFilesAgain).toHaveBeenCalledOnce();
@@ -256,7 +256,7 @@ describe('handleCloseRequested', () => {
     const event = { preventDefault: vi.fn() };
     messageDialog.mockResolvedValue('Cancel');
 
-    await handleCloseRequested(event, { docIdsInOrder: () => [a.id], activate: vi.fn() });
+    await handleCloseRequested(event, { docIdsInOrder: () => [a.id], activateDoc: vi.fn() });
 
     expect(messageDialog).toHaveBeenCalledOnce();
     expect(event.preventDefault).toHaveBeenCalled();
@@ -268,7 +268,7 @@ describe('handleCloseRequested', () => {
     const event = { preventDefault: vi.fn() };
     messageDialog.mockResolvedValue("Don't Save");
 
-    await handleCloseRequested(event, { docIdsInOrder: () => [a.id, b.id], activate: vi.fn() });
+    await handleCloseRequested(event, { docIdsInOrder: () => [a.id, b.id], activateDoc: vi.fn() });
 
     expect(messageDialog).toHaveBeenCalledTimes(2);
     expect(event.preventDefault).not.toHaveBeenCalled();
@@ -279,7 +279,7 @@ describe('handleCloseRequested', () => {
     const event = { preventDefault: vi.fn() };
     messageDialog.mockRejectedValueOnce(new Error('dialog broke')).mockResolvedValue('Ok');
 
-    await handleCloseRequested(event, { docIdsInOrder: () => [a.id], activate: vi.fn() });
+    await handleCloseRequested(event, { docIdsInOrder: () => [a.id], activateDoc: vi.fn() });
 
     expect(event.preventDefault).toHaveBeenCalled();
     expect(String(messageDialog.mock.calls.at(-1)?.[0])).toContain('dialog broke');

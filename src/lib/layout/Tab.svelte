@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isDirty, type DocState } from '../docs/store.svelte';
 
-  let { doc, onClose }: { doc: DocState; onClose: () => void } = $props();
+  let { doc, panelId, onClose }: { doc: DocState; panelId: string; onClose: () => void } = $props();
 
   const dirty = $derived(isDirty(doc));
 
@@ -10,7 +10,7 @@
   let closedByPointer = false;
 </script>
 
-<div class="lintel-tab" class:is-dirty={dirty} data-doc-id={doc.id} title={doc.path ?? doc.title}>
+<div class="lintel-tab" class:is-dirty={dirty} data-panel-id={panelId} data-doc-id={doc.id} title={doc.path ?? doc.title}>
   {#if doc.pinned}
     <svg class="pin" aria-label="Pinned" role="img" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 17v5" /><path d="M9 10.76V6h6v4.76l2 3.24H7z" /><path d="M8 3h8" />

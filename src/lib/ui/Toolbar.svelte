@@ -10,21 +10,22 @@
     toggleItalic,
     toggleTaskList,
   } from '../editor/commands';
-  import { viewFor } from '../editor/views';
+  import { viewForPanel } from '../editor/views';
   import type { ViewMode } from '../docs/store.svelte';
   import ModeSwitch from './ModeSwitch.svelte';
 
   // `formatting` false is View > Show Toolbar off; the mode switch stays (Ruling 5).
   let {
-    docId,
+    panelId,
     mode,
     formatting,
     onModeChange,
-  }: { docId: string; mode: ViewMode; formatting: boolean; onModeChange: (m: ViewMode) => void } = $props();
+  }: { panelId: string; mode: ViewMode; formatting: boolean; onModeChange: (m: ViewMode) => void } = $props();
   const showFormatting = $derived(formatting && mode !== 'read');
 
   function run(command: (view: EditorView) => boolean) {
-    const view = viewFor(docId);
+    // This pane's own editor, not the doc's last focused one.
+    const view = viewForPanel(panelId);
     if (!view) return;
     command(view);
     view.focus();

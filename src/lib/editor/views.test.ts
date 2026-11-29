@@ -3,7 +3,20 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { editorExtensions, fontCompartment } from './setup';
-import { activeView, followEditorFont, registerView, setActiveDocSource, setEditorsLocked, viewFor } from './views';
+import {
+  activeDocId,
+  activePanelId,
+  activeView,
+  docIdOfPanel,
+  followEditorFont,
+  registerView,
+  setActiveDocSource,
+  setEditorsLocked,
+  viewFor,
+  viewForPanel,
+  viewPanelId,
+  viewsOf,
+} from './views';
 
 const changed = vi.hoisted(() => ({ cb: null as ((s: Settings) => void) | null }));
 vi.mock('../settings/settings.svelte', async (importOriginal) => ({
@@ -22,9 +35,9 @@ describe('editor view registry', () => {
   it('returns the view of the active doc', () => {
     const a = fakeView('a');
     const b = fakeView('b');
-    const forgetA = registerView('doc-a', a);
-    const forgetB = registerView('doc-b', b);
-    setActiveDocSource({ activeDocId: () => 'doc-b' });
+    const forgetA = registerView('doc-a', 'doc-a', a);
+    const forgetB = registerView('doc-b', 'doc-b', b);
+    setActiveDocSource({ activePanelId: () => 'doc-b' });
 
     expect(activeView()).toBe(b);
 
@@ -35,8 +48,8 @@ describe('editor view registry', () => {
   it('forgets a view, but not a newer one registered for the same doc', () => {
     const first = fakeView('first');
     const second = fakeView('second');
-    const forgetFirst = registerView('doc', first);
-    const forgetSecond = registerView('doc', second);
+    const forgetFirst = registerView('doc', 'doc', first);
+    const forgetSecond = registerView('doc', 'doc', second);
 
     forgetFirst();
     expect(viewFor('doc')).toBe(second);
@@ -46,11 +59,62 @@ describe('editor view registry', () => {
   });
 
   it('has no active view when no tab is active', () => {
-    const forget = registerView('doc', fakeView('x'));
-    setActiveDocSource({ activeDocId: () => null });
+    const forget = registerView('doc', 'doc', fakeView('x'));
+    setActiveDocSource({ activePanelId: () => null });
 
     expect(activeView()).toBeNull();
     forget();
+  });
+});
+
+describe('views of one doc under two panel ids (M4.1)', () => {
+  const editor = () =>
+    new EditorView({ parent: document.body, state: EditorState.create({ doc: 'a' }) });
+
+  it('makes panel ids from a doc id and finds the doc id again', () => {
+    expect(viewPanelId('d', 1)).toBe('d');
+    expect(viewPanelId('d', 2)).toBe('d~2');
+    expect(docIdOfPanel('d')).toBe('d');
+    expect(docIdOfPanel('d~2')).toBe('d');
+    expect(docIdOfPanel(viewPanelId('d', 12))).toBe('d');
+  });
+
+  it("finds each view by panel and by doc; the doc's view is the one focused last", () => {
+    const a = editor();
+    const b = editor();
+    const other = editor();
+    const forget = [registerView('d', 'd', a), registerView('d~2', 'd', b), registerView('e', 'e', other)];
+    try {
+      expect(viewForPanel('d')).toBe(a);
+      expect(viewForPanel('d~2')).toBe(b);
+      expect(viewForPanel('d~3')).toBeNull();
+      expect(viewsOf('d')).toEqual([a, b]);
+
+      a.focus();
+      expect(viewFor('d')).toBe(a);
+      b.focus();
+      expect(viewFor('d')).toBe(b);
+      a.focus();
+      expect(viewFor('d')).toBe(a);
+
+      forget[0]();
+      expect(viewForPanel('d')).toBeNull();
+      expect(viewsOf('d')).toEqual([b]);
+      expect(viewFor('d')).toBe(b);
+    } finally {
+      forget.forEach((f) => f());
+      [a, b, other].forEach((v) => v.destroy());
+    }
+  });
+
+  it("gives the active panel's view and the doc it shows", () => {
+    const forget = [registerView('d', 'd', fakeView('a')), registerView('d~2', 'd', fakeView('b'))];
+    setActiveDocSource({ activePanelId: () => 'd~2' });
+
+    expect(activePanelId()).toBe('d~2');
+    expect(activeDocId()).toBe('d');
+    expect(activeView()).toBe(viewForPanel('d~2'));
+    forget.forEach((f) => f());
   });
 });
 
@@ -65,7 +129,7 @@ describe('followEditorFont (Ruling 170)', () => {
 
   it('gives editors made before the settings loaded the stored font at once', () => {
     const early = editor();
-    const forget = registerView('doc-early', early);
+    const forget = registerView('doc-early', 'doc-early', early);
     const before = fontCompartment.get(early.state);
     const sizeBefore = getComputedStyle(early.scrollDOM).fontSize;
     settings.fontSize = 22;
@@ -83,7 +147,7 @@ describe('followEditorFont (Ruling 170)', () => {
 
   it("reconfigures each editor's font compartment on an editor font or size change only", () => {
     const views = [editor(), editor()];
-    const forget = views.map((v, i) => registerView(`doc-${i}`, v));
+    const forget = views.map((v, i) => registerView(`doc-${i}`, `doc-${i}`, v));
     const stop = followEditorFont();
     const fonts = () => views.map((v) => fontCompartment.get(v.state));
 
@@ -118,7 +182,7 @@ describe('setEditorsLocked (Ruling 349)', () => {
 
   it('makes every editor read-only, and those made while locked too, until unlocked', () => {
     const open = editor();
-    const forget = registerView('doc-open', open);
+    const forget = registerView('doc-open', 'doc-open', open);
     try {
       setEditorsLocked(true);
       const later = editor();

@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PhysicalPosition, PhysicalSize } from '@tauri-apps/api/dpi';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { message } from '@tauri-apps/plugin-dialog';
-import { takeStartCursor } from '../docs/cursor.svelte';
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { takeStartCursor, trackCursor } from '../docs/cursor.svelte';
+import { registerView, viewPanelId } from '../editor/views';
 import {
   createDoc,
   docs,
@@ -123,7 +126,7 @@ vi.mock('../ipc', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
 vi.mock('./recent', () => ({ recordRecent: vi.fn() }));
 
-const workspace = { openDoc: vi.fn(), activate: vi.fn(), closeDoc: vi.fn(async () => true) };
+const workspace = { openDoc: vi.fn(), activateDoc: vi.fn(), closeDoc: vi.fn(async () => true) };
 
 function fileDoc(text = '# a\n'): DocState {
   return createDoc({ path: '/notes/a.md', raw: text, hash: 'h0', mode: 'split' });
@@ -179,7 +182,7 @@ beforeEach(() => {
   vi.mocked(writeTextFile).mockReset();
   vi.mocked(message).mockReset();
   workspace.openDoc.mockReset();
-  workspace.activate.mockReset();
+  workspace.activateDoc.mockReset();
   workspace.closeDoc.mockClear();
   for (const fn of Object.values(fake.win)) if (typeof fn === 'function') fn.mockClear();
   placeThisWindow();
@@ -334,6 +337,31 @@ describe('openDocInNewWindow', () => {
     await openDocInNewWindow(doc.id);
 
     expect(adoptEvent()).toMatchObject({ largeFileNotice: true, cursor: null });
+  });
+
+  it("carries the cursor of the doc's view focused last (M4.1)", async () => {
+    const doc = fileDoc();
+    const editor = (head: number) => {
+      const view = new EditorView({ parent: document.body, state: EditorState.create({ doc: 'ab\ncd\nef' }) });
+      view.dispatch({ selection: { anchor: head } });
+      return view;
+    };
+    const second = editor(4);
+    const first = editor(1);
+    const panel2 = viewPanelId(doc.id, 2);
+    const stops = [
+      registerView(panel2, doc.id, second),
+      trackCursor(panel2, second),
+      registerView(doc.id, doc.id, first),
+      trackCursor(doc.id, first),
+    ];
+    second.focus();
+
+    await openDocInNewWindow(doc.id);
+
+    expect(adoptEvent()).toMatchObject({ cursor: { line: 2, col: 2 } });
+    stops.forEach((stop) => stop());
+    [first, second].forEach((view) => view.destroy());
   });
 
   it('hands an untitled doc over with no path', async () => {
@@ -562,7 +590,7 @@ describe('listenForReveal', () => {
 
     deliver(REVEAL_DOC, { path: '/notes/a.md' }, 'main');
 
-    expect(workspace.activate).toHaveBeenCalledWith(doc.id);
+    expect(workspace.activateDoc).toHaveBeenCalledWith(doc.id);
     await vi.waitFor(() => expect(answers()).toEqual([{ path: '/notes/a.md', shown: true }]));
     expect(fake.win.setFocus).not.toHaveBeenCalled();
     expect(fake.win.unminimize).not.toHaveBeenCalled();
@@ -580,7 +608,7 @@ describe('listenForReveal', () => {
     expect(vi.mocked(releasePath).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(emit).mock.invocationCallOrder[0],
     );
-    expect(workspace.activate).not.toHaveBeenCalled();
+    expect(workspace.activateDoc).not.toHaveBeenCalled();
     expect(fake.win.setFocus).not.toHaveBeenCalled();
   });
 
@@ -747,7 +775,7 @@ describe('reveal while the session restores (Ruling 205)', () => {
       { path: '/notes/a.md', shown: true },
       { path: '/notes/other.md', shown: true },
     ]);
-    expect(workspace.activate).not.toHaveBeenCalled();
+    expect(workspace.activateDoc).not.toHaveBeenCalled();
     expect(fake.win.show).not.toHaveBeenCalled();
     expect(releasePath).not.toHaveBeenCalled();
     setRestoring(false);

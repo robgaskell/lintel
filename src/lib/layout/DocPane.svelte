@@ -23,7 +23,8 @@
   import type { DocState, ViewMode } from '../docs/store.svelte';
   import { outline, outlineSources } from './outline.svelte';
 
-  let { doc }: { doc: DocState } = $props();
+  // `panelId` names this view's tab; `doc.id` names the document it shows.
+  let { doc, panelId }: { doc: DocState; panelId: string } = $props();
 
   let pane: HTMLDivElement;
   let view: EditorView | null = null;
@@ -33,11 +34,11 @@
   let renderError = $state<string | null>(null);
 
   // Restored from the session: scrolled to the top once the pane shows (Ruling 208).
-  const startLine = untrack(() => takeStartTopLine(doc.id));
+  const startLine = untrack(() => takeStartTopLine(panelId));
   let startPending = startLine !== undefined;
   // First visible source line, from whichever side the user scrolled last.
   let topLine = $state(startLine ?? 1);
-  $effect(() => setTopLine(doc.id, topLine));
+  $effect(() => setTopLine(panelId, topLine));
   // At the end, the last heading is on screen though it never reaches the top (Ruling 122).
   let scrolledToEnd = $state(false);
   // Marks the editor scroll that following the preview causes, so it is not sent back.
@@ -58,8 +59,8 @@
     editor.scrollDOM.addEventListener('scroll', onEditorScroll, { passive: true });
     if (startPending && pane?.clientHeight > 0) showStartLine();
     cleanups.push(
-      registerView(doc.id, editor),
-      trackCursor(doc.id, editor),
+      registerView(panelId, doc.id, editor),
+      trackCursor(panelId, editor),
       attachLint(doc.id, editor),
       attachEditorContextMenu(editor),
       () => editor.scrollDOM.removeEventListener('scroll', onEditorScroll),
@@ -217,7 +218,7 @@
     if (mode !== 'edit') largeFileNotices.delete(doc.id);
     if (previous === null || previous === mode) return;
     // Any switch uses it up; one set over 1000 ms ago is dropped as stale (Rulings 26, 28).
-    const pending = takePendingGoTo(doc.id);
+    const pending = takePendingGoTo(panelId);
     if (previous === 'read' && view) {
       // The editor stays mounted while hidden (Ruling 77), but its layout is stale.
       view.requestMeasure();
@@ -259,7 +260,7 @@
     });
     observer.observe(pane);
     pane.addEventListener(PANE_MOVED, restoreScroll);
-    outlineSources.set(doc.id, {
+    outlineSources.set(panelId, {
       get headings() {
         return headings;
       },
@@ -271,7 +272,7 @@
     return () => {
       observer.disconnect();
       pane.removeEventListener(PANE_MOVED, restoreScroll);
-      outlineSources.delete(doc.id);
+      outlineSources.delete(panelId);
     };
   });
 
@@ -280,9 +281,9 @@
   });
 </script>
 
-<div class="doc-pane" data-doc-pane={doc.id} bind:this={pane}>
+<div class="doc-pane" data-doc-pane={panelId} bind:this={pane}>
   <Toolbar
-    docId={doc.id}
+    {panelId}
     mode={doc.mode}
     formatting={settings.showToolbar}
     onModeChange={(m) => (doc.mode = m)}

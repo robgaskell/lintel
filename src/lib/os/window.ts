@@ -13,7 +13,7 @@ import { docWindowLabels } from './windows';
  */
 export async function handleCloseRequested(
   event: { preventDefault(): void },
-  workspace: Pick<Workspace, 'docIdsInOrder' | 'activate'>,
+  workspace: Pick<Workspace, 'docIdsInOrder' | 'activateDoc'>,
   label: string = getCurrentWindow().label,
 ): Promise<void> {
   try {
@@ -25,7 +25,7 @@ export async function handleCloseRequested(
       const ids = workspace.docIdsInOrder().filter((id) => !asked.has(arrivalKey(id)));
       if (ids.length === 0) break;
       for (const id of ids) asked.add(arrivalKey(id));
-      if (!(await confirmCloseAll(ids, (id) => workspace.activate(id)))) {
+      if (!(await confirmCloseAll(ids, (id) => workspace.activateDoc(id)))) {
         event.preventDefault();
         readyForOpenFilesAgain();
         return;

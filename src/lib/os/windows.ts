@@ -2,7 +2,7 @@ import { emit, emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getAllWebviewWindows, WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
 import { get } from 'svelte/store';
-import { cursors, setStartCursor, type Cursor } from '../docs/cursor.svelte';
+import { cursorOf, setStartCursor, type Cursor } from '../docs/cursor.svelte';
 import {
   adoptDoc,
   docs,
@@ -14,6 +14,7 @@ import {
   type DocState,
 } from '../docs/store.svelte';
 import { cancelHandoff, claimPath, completeHandoff, releasePath, transferPath } from '../ipc';
+import { lastFocusedPanel } from '../editor/views';
 import type { Workspace } from '../layout/workspace';
 import { SETTINGS_LABEL } from '../../settings/settingsWindow';
 import { settings } from '../settings/settings.svelte';
@@ -186,7 +187,7 @@ export async function docWindowLabels(): Promise<string[]> {
  * not brought forward here: an open from outside Lintel must not take focus (Ruling 229).
  * Also passes on other windows' answers to this one's requests.
  */
-export function listenForReveal(ws: Pick<Workspace, 'activate'>): () => void {
+export function listenForReveal(ws: Pick<Workspace, 'activateDoc'>): () => void {
   const label = getCurrentWindow().label;
   const reveals = listenHere<RevealDocEvent>(label, REVEAL_DOC, ({ path }) => void reveal(ws, path));
   const answers = listenHere<RevealAnswerEvent>(null, REVEAL_ANSWER, ({ path, shown }) =>
@@ -202,7 +203,9 @@ export function listenForReveal(ws: Pick<Workspace, 'activate'>): () => void {
 function takeOut(docId: string): MovingDoc | null {
   const doc = docs.get(docId);
   if (!doc) return null;
-  const cursor = cursors.get(docId);
+  // The view the user was in last; a doc moves with one view.
+  const panelId = lastFocusedPanel(docId);
+  const cursor = panelId === null ? undefined : cursorOf(panelId);
   const event: MovingDoc = {
     doc: { ...doc },
     largeFileNotice: largeFileNotices.has(docId),
@@ -296,7 +299,7 @@ function place({ doc: state, largeFileNotice, cursor }: MovingDoc): void {
   requireWorkspace().openDoc(doc);
 }
 
-async function reveal(ws: Pick<Workspace, 'activate'>, path: string): Promise<void> {
+async function reveal(ws: Pick<Workspace, 'activateDoc'>, path: string): Promise<void> {
   // Mid-restore the answer is unknown: the claim stays and the hidden window stays hidden.
   if (restoring) return answer(path, true);
   const doc = findByPath(path);
@@ -313,7 +316,7 @@ async function reveal(ws: Pick<Workspace, 'activate'>, path: string): Promise<vo
     }
     return answer(path, false);
   }
-  ws.activate(doc.id);
+  ws.activateDoc(doc.id);
   await answer(path, true);
 }
 

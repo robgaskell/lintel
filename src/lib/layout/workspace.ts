@@ -16,14 +16,15 @@ import {
   removeDoc,
   type DocState,
 } from '../docs/store.svelte';
+import { docIdOfPanel, viewPanelId } from '../editor/views';
 import { resolvedTheme, type ResolvedTheme } from '../theme/theme';
 import DocPane, { PANE_MOVED } from './DocPane.svelte';
 import Tab from './Tab.svelte';
-import { attachTabMenu, tabDocId } from './tabMenu';
+import { attachTabMenu, tabPanelId } from './tabMenu';
 import './vendor/dockview.css';
 import './workspace.css';
 
-// Only the id goes in params: dockview serialises params into the saved layout.
+// Only the doc id goes in params: dockview serialises params into the saved layout.
 interface PanelParams {
   docId: string;
 }
@@ -38,11 +39,17 @@ function dockTheme(theme: ResolvedTheme) {
   return { name: `lintel-${theme}`, className: `dockview-theme-${theme} lintel-dock` };
 }
 
-/** The tabbed editor groups of one window, one panel per open doc (panel id = doc id). */
+/**
+ * The tabbed editor groups of one window. Each panel is a view of an open doc; a doc's first
+ * view has the doc id as its panel id (see viewPanelId).
+ */
 export class Workspace {
   private readonly api: DockviewApi;
+  // By panel id.
   private readonly panes = new Map<string, HTMLElement>();
+  // By doc id.
   private readonly closing = new Map<string, Promise<boolean>>();
+  private readonly lastActivePanel = new Map<string, string>();
   private readonly focusListener: { dispose(): void };
   private readonly moveListener: { dispose(): void };
   private readonly stopTheme: () => void;
@@ -62,7 +69,9 @@ export class Workspace {
       createTabComponent: () => this.createTab(),
     });
     this.focusListener = this.api.onDidActivePanelChange((e) => {
-      if (e.panel && !this.pointerActivating) this.focusEditor(e.panel.id);
+      if (!e.panel) return;
+      this.lastActivePanel.set(docIdOfPanel(e.panel.id), e.panel.id);
+      if (!this.pointerActivating) this.focusEditor(e.panel.id);
     });
     // Dockview's own overlay colours (drag targets, scrollbars) follow the app theme.
     this.stopTheme = resolvedTheme.subscribe((theme) => this.api.updateOptions({ theme: dockTheme(theme) }));
@@ -79,14 +88,15 @@ export class Workspace {
     this.detachTabMenu = attachTabMenu(el, this);
   }
 
+  /** Adds the doc's first view, or activates the view it has. `referenceId` is a panel id. */
   openDoc(doc: DocState, opts?: { referenceId?: string; direction?: 'right' | 'below' }): void {
-    if (this.api.getPanel(doc.id)) {
-      this.activate(doc.id);
+    if (this.panelIdsOf(doc.id).length > 0) {
+      this.activateDoc(doc.id);
       return;
     }
     const params: PanelParams = { docId: doc.id };
     this.api.addPanel({
-      id: doc.id,
+      id: viewPanelId(doc.id, 1),
       component: COMPONENT,
       title: doc.title,
       params,
@@ -96,54 +106,65 @@ export class Workspace {
     });
   }
 
-  activate(id: string): void {
-    this.api.getPanel(id)?.api.setActive();
+  activate(panelId: string): void {
+    this.api.getPanel(panelId)?.api.setActive();
     // Re-activating the active panel fires no event, but the editor should still get focus.
-    this.focusEditor(id);
+    this.focusEditor(panelId);
   }
 
-  /** False when the user cancels the prompt or the save fails; the tab then stays. */
-  closeDoc(id: string): Promise<boolean> {
-    // A doc already gone, as one handed to another window, leaves its tab at once.
-    if (!docs.has(id)) {
-      this.removePanel(id);
+  /** Activates the doc's most recently active view, for callers that hold a doc id. */
+  activateDoc(docId: string): void {
+    const views = this.panelIdsOf(docId);
+    const last = this.lastActivePanel.get(docId);
+    const panelId = last !== undefined && views.includes(last) ? last : views[0];
+    if (panelId !== undefined) this.activate(panelId);
+  }
+
+  /** Closes every view of the doc. False when the user cancels the prompt or the save fails; the tabs stay. */
+  closeDoc(docId: string): Promise<boolean> {
+    // A doc already gone, as one handed to another window, leaves its tabs at once.
+    if (!docs.has(docId)) {
+      this.removeViews(docId);
       return Promise.resolve(true);
     }
-    const running = this.closing.get(id);
+    const running = this.closing.get(docId);
     if (running) return running;
-    const promise = this.runClose(id).finally(() => this.closing.delete(id));
-    this.closing.set(id, promise);
+    const promise = this.runClose(docId).finally(() => this.closing.delete(docId));
+    this.closing.set(docId, promise);
     return promise;
   }
 
-  /** Pinned tabs sort to the left of their group, keeping their relative order. */
-  setPinned(id: string, pinned: boolean): void {
-    const doc = docs.get(id);
+  /** Pinned tabs sort to the left of their group, keeping their relative order, in each group the doc is in. */
+  setPinned(docId: string, pinned: boolean): void {
+    const doc = docs.get(docId);
     if (!doc) return;
     doc.pinned = pinned;
-    const panel = this.api.getPanel(id);
-    if (panel) this.sortPinnedFirst(panel.group);
+    for (const panelId of this.panelIdsOf(docId)) {
+      const panel = this.api.getPanel(panelId);
+      if (panel) this.sortPinnedFirst(panel.group);
+    }
   }
 
   /**
-   * Closes the other unpinned tabs in the group of `id`, after one round of prompts
-   * (Rulings 166, 172).
+   * Closes the docs of the other unpinned tabs in the group of `panelId`, after one round of
+   * prompts (Rulings 166, 172).
    */
-  closeOthers(id: string): Promise<void> {
-    return this.closeUnpinned(this.groupDocIds(id).filter((other) => other !== id));
+  closeOthers(panelId: string): Promise<void> {
+    const docId = docIdOfPanel(panelId);
+    return this.closeUnpinned(this.groupDocIds(panelId).filter((other) => other !== docId));
   }
 
-  /** Closes the unpinned tabs in the group of `id`, or of the active tab (Rulings 166, 172). */
-  closeAll(id?: string): Promise<void> {
-    return this.closeUnpinned(this.groupDocIds(id));
+  /** Closes the docs of the unpinned tabs in the group of `panelId`, or of the active tab (Rulings 166, 172). */
+  closeAll(panelId?: string): Promise<void> {
+    return this.closeUnpinned(this.groupDocIds(panelId));
   }
 
   /**
    * Moves the tab into a new group on that side of its own. Moving, not copying, keeps a
    * doc in one place (Ruling 178). A tab alone in its group stays put.
    */
-  split(id: string, direction: 'right' | 'below'): void {
-    const panel = this.api.getPanel(id);
+  split(panelId: string, direction: 'right' | 'below'): void {
+    const panel = this.api.getPanel(panelId);
     if (!panel || panel.group.panels.length < 2) return;
     // moveTo takes a Position, which says 'bottom' where addPanel's Direction says 'below'.
     panel.api.moveTo({ group: panel.group, position: direction === 'right' ? 'right' : 'bottom' });
@@ -153,8 +174,8 @@ export class Workspace {
     return this.api.groups.length;
   }
 
-  isAloneInGroup(id: string): boolean {
-    return this.api.getPanel(id)?.group.panels.length === 1;
+  isAloneInGroup(panelId: string): boolean {
+    return this.api.getPanel(panelId)?.group.panels.length === 1;
   }
 
   /** Activates the next tab of the active group in visible order, wrapping at the end. */
@@ -166,20 +187,32 @@ export class Workspace {
     this.stepTab(-1);
   }
 
-  activeDocId(): string | null {
+  activePanelId(): string | null {
     return this.api.activePanel?.id ?? null;
   }
 
-  /** Whether a group shows the doc's tab now, active group or not. */
-  isVisible(id: string): boolean {
-    const panel = this.api.getPanel(id);
-    return panel !== undefined && panel.group.activePanel === panel;
+  activeDocId(): string | null {
+    const panelId = this.activePanelId();
+    return panelId === null ? null : docIdOfPanel(panelId);
+  }
+
+  /** Whether a group shows one of the doc's tabs now, active group or not. */
+  isVisible(docId: string): boolean {
+    return this.panelIdsOf(docId).some((panelId) => {
+      const panel = this.api.getPanel(panelId);
+      return panel !== undefined && panel.group.activePanel === panel;
+    });
   }
 
   /** Left to right and top to bottom across groups, then tab order within each group. */
-  docIdsInOrder(): string[] {
+  panelIdsInOrder(): string[] {
     const root = this.api.toJSON().grid.root as unknown as GridNode;
     return leafViews(root);
+  }
+
+  /** Each doc once, at the place of its first view in panelIdsInOrder. */
+  docIdsInOrder(): string[] {
+    return [...new Set(this.panelIdsInOrder().map(docIdOfPanel))];
   }
 
   toJSON(): unknown {
@@ -195,15 +228,16 @@ export class Workspace {
       this.api.fromJSON(layout as SerializedDockview);
     } finally {
       for (const panel of [...this.api.panels]) {
-        if (!docs.has(panel.id)) this.api.removePanel(panel);
+        if (!docs.has(docIdOfPanel(panel.id))) this.api.removePanel(panel);
       }
       for (const doc of docs.values()) {
-        if (!this.api.getPanel(doc.id)) this.openDoc(doc);
+        if (this.panelIdsOf(doc.id).length === 0) this.openDoc(doc);
       }
     }
   }
 
-  onActiveChange(cb: (id: string | null) => void): () => void {
+  /** Calls `cb` with the panel id of each newly active tab. */
+  onActiveChange(cb: (panelId: string | null) => void): () => void {
     const listener = this.api.onDidActivePanelChange((e) => cb(e.panel?.id ?? null));
     return () => listener.dispose();
   }
@@ -215,9 +249,9 @@ export class Workspace {
   }
 
   /** The tab reads the title live; this keeps the title dockview stores in the layout current. */
-  refreshTab(id: string): void {
-    const doc = docs.get(id);
-    if (doc) this.api.getPanel(id)?.api.setTitle(doc.title);
+  refreshTab(panelId: string): void {
+    const doc = docs.get(docIdOfPanel(panelId));
+    if (doc) this.api.getPanel(panelId)?.api.setTitle(doc.title);
   }
 
   dispose(): void {
@@ -231,36 +265,43 @@ export class Workspace {
     this.api.dispose();
   }
 
-  private async runClose(id: string): Promise<boolean> {
+  private async runClose(docId: string): Promise<boolean> {
     // A tab on its way to another window is never asked about (Ruling 217).
     await handoffsSettled();
-    if (docs.has(id) && !(await closeDocWithPrompt(id))) return false;
-    this.removePanel(id);
+    if (docs.has(docId) && !(await closeDocWithPrompt(docId))) return false;
+    this.removeViews(docId);
     return true;
   }
 
-  private removePanel(id: string): void {
-    const panel = this.api.getPanel(id);
-    if (panel) this.api.removePanel(panel);
+  private panelIdsOf(docId: string): string[] {
+    return this.api.panels.map((panel) => panel.id).filter((panelId) => docIdOfPanel(panelId) === docId);
   }
 
-  // Cancel at any prompt closes nothing, as with Quit (Ruling 32).
-  private async closeUnpinned(ids: string[]): Promise<void> {
-    // As in runClose: a tab on its way to another window is never asked about.
-    await handoffsSettled();
-    const targets = ids.filter((id) => docs.has(id) && !docs.get(id)?.pinned);
-    if (!(await confirmCloseAll(targets, (id) => this.activate(id)))) return;
-    for (const id of targets) {
-      // Already asked: a Don't Save answer leaves the doc dirty, so closeDoc would ask again.
-      removeDoc(id);
-      const panel = this.api.getPanel(id);
+  private removeViews(docId: string): void {
+    this.lastActivePanel.delete(docId);
+    for (const panelId of this.panelIdsOf(docId)) {
+      const panel = this.api.getPanel(panelId);
       if (panel) this.api.removePanel(panel);
     }
   }
 
-  private groupDocIds(id?: string): string[] {
-    const group = id === undefined ? this.api.activeGroup : this.api.getPanel(id)?.group;
-    return group?.panels.map((panel) => panel.id) ?? [];
+  // Cancel at any prompt closes nothing, as with Quit (Ruling 32).
+  private async closeUnpinned(docIds: string[]): Promise<void> {
+    // As in runClose: a tab on its way to another window is never asked about.
+    await handoffsSettled();
+    const targets = docIds.filter((id) => docs.has(id) && !docs.get(id)?.pinned);
+    if (!(await confirmCloseAll(targets, (id) => this.activateDoc(id)))) return;
+    for (const id of targets) {
+      // Already asked: a Don't Save answer leaves the doc dirty, so closeDoc would ask again.
+      removeDoc(id);
+      this.removeViews(id);
+    }
+  }
+
+  // Each doc once, in tab order.
+  private groupDocIds(panelId?: string): string[] {
+    const group = panelId === undefined ? this.api.activeGroup : this.api.getPanel(panelId)?.group;
+    return [...new Set(group?.panels.map((panel) => docIdOfPanel(panel.id)) ?? [])];
   }
 
   private stepTab(step: 1 | -1): void {
@@ -275,7 +316,7 @@ export class Workspace {
   private sortPinnedFirst(group: DockviewGroupPanel): void {
     // Each moveTo below fires onDidMovePanel, which calls back here.
     if (this.sorting) return;
-    const isPinned = (id: string) => docs.get(id)?.pinned === true;
+    const isPinned = (panelId: string) => docs.get(docIdOfPanel(panelId))?.pinned === true;
     const panels = group.panels;
     const order = [...panels.filter((p) => isPinned(p.id)), ...panels.filter((p) => !isPinned(p.id))];
     if (order.every((panel, i) => panel === panels[i])) return;
@@ -299,13 +340,14 @@ export class Workspace {
   // skip the unsaved-changes prompt and leave the doc in `docs` with no tab.
   private closeTabFromKeyboard(e: KeyboardEvent): void {
     if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-    const id = tabDocId(e.target);
-    if (!id) return;
+    const panelId = tabPanelId(e.target);
+    if (!panelId) return;
     e.preventDefault();
     e.stopPropagation();
+    const docId = docIdOfPanel(panelId);
     // A pinned tab has no close button, so the keys do nothing either (Ruling 48).
-    if (docs.get(id)?.pinned) return;
-    void this.closeDoc(id);
+    if (docs.get(docId)?.pinned) return;
+    void this.closeDoc(docId);
   }
 
   // A press on a group's preview moves no focus, so dockview would leave the group inactive.
@@ -325,27 +367,27 @@ export class Workspace {
   // dockview selects on pointerdown only, so a click with no pointer (an accessibility
   // press) would do nothing; the close button stops its own click (Rulings 135, 168).
   private selectTabOnClick(e: MouseEvent): void {
-    const id = tabDocId(e.target);
-    if (id && id !== this.activeDocId()) this.activate(id);
+    const panelId = tabPanelId(e.target);
+    if (panelId && panelId !== this.activePanelId()) this.activate(panelId);
   }
 
   private createPane(): IContentRenderer {
     const element = document.createElement('div');
     element.style.height = '100%';
     let component: ReturnType<typeof mount> | null = null;
-    let docId: string | null = null;
+    let panelId: string | null = null;
     return {
       element,
-      init: ({ params }) => {
-        docId = (params as unknown as PanelParams).docId;
-        const doc = docs.get(docId);
+      init: ({ params, api }) => {
+        const doc = docs.get((params as unknown as PanelParams).docId);
         if (!doc) return;
-        this.panes.set(docId, element);
-        component = mount(DocPane, { target: element, props: { doc } });
+        panelId = api.id;
+        this.panes.set(panelId, element);
+        component = mount(DocPane, { target: element, props: { doc, panelId } });
       },
       dispose: () => {
         if (component) unmount(component);
-        if (docId) this.panes.delete(docId);
+        if (panelId) this.panes.delete(panelId);
       },
     };
   }
@@ -356,13 +398,13 @@ export class Workspace {
     let component: ReturnType<typeof mount> | null = null;
     return {
       element,
-      init: ({ params }) => {
+      init: ({ params, api }) => {
         const docId = (params as unknown as PanelParams).docId;
         const doc = docs.get(docId);
         if (!doc) return;
         component = mount(Tab, {
           target: element,
-          props: { doc, onClose: () => void this.closeDoc(docId) },
+          props: { doc, panelId: api.id, onClose: () => void this.closeDoc(docId) },
         });
       },
       dispose: () => {
@@ -372,10 +414,10 @@ export class Workspace {
   }
 
   // Deferred: the editor may not be mounted yet, and a tab click focuses the tab after this runs.
-  private focusEditor(id: string): void {
+  private focusEditor(panelId: string): void {
     setTimeout(() => {
-      if (this.activeDocId() !== id) return;
-      const editor = this.panes.get(id)?.querySelector<HTMLElement>('.cm-editor');
+      if (this.activePanelId() !== panelId) return;
+      const editor = this.panes.get(panelId)?.querySelector<HTMLElement>('.cm-editor');
       if (editor) EditorView.findFromDOM(editor)?.focus();
     }, 0);
   }

@@ -36,12 +36,12 @@ export function restoreOutlineWidth(saved: unknown): number {
     : DEFAULT_WIDTH;
 }
 
-/** What the window's one outline panel shows for a doc; its pane keeps it current. */
+/** What the window's one outline panel shows for a view; its pane keeps it current. */
 export interface OutlineSource {
   readonly headings: Heading[];
   readonly activeLine: number;
   pick(heading: Heading): void;
 }
 
-/** Keyed by doc id. The outline shows the active doc's entry (Ruling 181). */
+/** Keyed by panel id, so each view has its own. The outline shows the active panel's entry (Ruling 181). */
 export const outlineSources: Map<string, OutlineSource> = new SvelteMap();

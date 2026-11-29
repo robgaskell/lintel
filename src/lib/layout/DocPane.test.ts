@@ -3,9 +3,9 @@ import { flushSync, tick } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
-import { cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
+import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
-import { setPendingGoTo, takePendingGoTo } from '../editor/views';
+import { setPendingGoTo, takePendingGoTo, viewPanelId } from '../editor/views';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
@@ -64,7 +64,7 @@ function fakeResizeObservers() {
 
 function pane(mode: ViewMode, raw = '# Title\n') {
   const doc = createDoc({ path: '/notes/a.md', raw, hash: 'h', mode });
-  const view = render(DocPane, { doc });
+  const view = render(DocPane, { doc, panelId: doc.id });
   const q = (selector: string) => view.container.querySelector(selector);
   return { doc, ...view, q };
 }
@@ -88,7 +88,7 @@ describe('a doc moved from another window', () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'one\ntwo\nthree\nfour\n', hash: 'h', mode: 'edit' });
     setStartCursor(doc.id, { line: 3, col: 4 });
 
-    render(DocPane, { doc });
+    render(DocPane, { doc, panelId: doc.id });
 
     expect(cursors.get(doc.id)).toEqual({ line: 3, col: 4 });
   });
@@ -97,7 +97,7 @@ describe('a doc moved from another window', () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'one\nab\n', hash: 'h', mode: 'edit' });
     setStartCursor(doc.id, { line: 2, col: 9 });
 
-    render(DocPane, { doc });
+    render(DocPane, { doc, panelId: doc.id });
 
     expect(cursors.get(doc.id)).toEqual({ line: 2, col: 3 });
   });
@@ -105,9 +105,9 @@ describe('a doc moved from another window', () => {
   it('uses the line once; the next editor for the doc starts at the top', () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'one\ntwo\nthree\n', hash: 'h', mode: 'edit' });
     setStartCursor(doc.id, { line: 2, col: 1 });
-    render(DocPane, { doc }).unmount();
+    render(DocPane, { doc, panelId: doc.id }).unmount();
 
-    render(DocPane, { doc });
+    render(DocPane, { doc, panelId: doc.id });
 
     expect(cursors.get(doc.id)).toEqual({ line: 1, col: 1 });
   });
@@ -193,7 +193,7 @@ describe('DocPane large-file notice', () => {
   it('shows the notice until Split or Read is chosen, and not again after', () => {
     const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
     largeFileNotices.add(doc.id);
-    const { getByRole, queryByText } = render(DocPane, { doc });
+    const { getByRole, queryByText } = render(DocPane, { doc, panelId: doc.id });
 
     expect(getByRole('status').textContent).toBe(NOTICE);
 
@@ -394,7 +394,7 @@ describe('DocPane scroll sync', () => {
     const doc = createDoc({ path: '/notes/a.md', raw: src, hash: 'h', mode: 'read' });
     setStartTopLine(doc.id, 5);
 
-    const { container } = render(DocPane, { doc });
+    const { container } = render(DocPane, { doc, panelId: doc.id });
 
     expect(container.querySelector('.preview')!.scrollTop).toBe(200);
     expect(topLineOf(doc.id)).toBe(5);
@@ -406,7 +406,7 @@ describe('DocPane scroll sync', () => {
       const scroll = vi.spyOn(EditorView, 'scrollIntoView');
       const doc = createDoc({ path: '/notes/a.md', raw: src, hash: 'h', mode: 'edit' });
       setStartTopLine(doc.id, 5);
-      render(DocPane, { doc });
+      render(DocPane, { doc, panelId: doc.id });
       expect(scroll).not.toHaveBeenCalled();
 
       observers.resize(300);
@@ -494,5 +494,83 @@ describe('DocPane cursor', () => {
     const { doc, unmount } = pane('edit', 'a');
     unmount();
     expect(cursors.has(doc.id)).toBe(false);
+  });
+});
+
+// No app path makes a second view before M4.3, so these mount two panes of one doc directly.
+describe('two panes of one doc (M4.1)', () => {
+  const src = '# A\n\nb\n\n## C\n\nd\n\n### E\n\nf\n';
+  const editorOf = (container: HTMLElement) =>
+    EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!;
+
+  function twoPanes(mode: ViewMode, raw = src) {
+    const doc = createDoc({ path: '/notes/a.md', raw, hash: 'h', mode });
+    // The second view mounts first, so a lookup by doc id alone would find the first.
+    const second = render(DocPane, { doc, panelId: viewPanelId(doc.id, 2) });
+    const first = render(DocPane, { doc, panelId: viewPanelId(doc.id, 1) });
+    return { doc, first, second };
+  }
+
+  it("runs a formatting button on its own pane's editor", async () => {
+    const { first, second } = twoPanes('edit', 'one two\n');
+    const one = editorOf(first.container);
+    const two = editorOf(second.container);
+    one.dispatch({ selection: { anchor: 0, head: 3 } });
+    two.dispatch({ selection: { anchor: 4, head: 7 } });
+    one.focus();
+
+    await fireEvent.click(second.container.querySelector('.toolbar button[aria-label="Bold"]')!);
+
+    expect(two.state.doc.toString()).toBe('one **two**\n');
+    expect(one.state.doc.toString()).toBe('one two\n');
+    expect([one.state.selection.main.from, one.state.selection.main.to]).toEqual([0, 3]);
+  });
+
+  it("keeps the other pane's outline, cursor and top line when one pane goes", () => {
+    const { doc, first, second } = twoPanes('split');
+    const panel2 = viewPanelId(doc.id, 2);
+    editorOf(second.container).dispatch({ selection: { anchor: src.indexOf('d') } });
+    expect(cursorOf(panel2)).toEqual({ line: 7, col: 1 });
+    expect(cursorOf(doc.id)).toEqual({ line: 1, col: 1 });
+
+    second.unmount();
+    expect(outlineSources.get(doc.id)?.headings.map((h) => h.text)).toEqual(['A', 'C', 'E']);
+    expect(cursorOf(doc.id)).toEqual({ line: 1, col: 1 });
+    expect(outlineSources.has(panel2)).toBe(false);
+    expect(cursorOf(panel2)).toBeUndefined();
+
+    const third = render(DocPane, { doc, panelId: panel2 });
+    first.unmount();
+    expect(outlineSources.get(panel2)?.headings.map((h) => h.text)).toEqual(['A', 'C', 'E']);
+    expect(cursorOf(panel2)).toEqual({ line: 1, col: 1 });
+    third.unmount();
+  });
+
+  it('starts each pane at its own restored top line', () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: src, hash: 'h', mode: 'split' });
+    const panel2 = viewPanelId(doc.id, 2);
+    setStartTopLine(panel2, 5);
+
+    render(DocPane, { doc, panelId: doc.id });
+    render(DocPane, { doc, panelId: panel2 });
+
+    expect(outlineSources.get(doc.id)?.activeLine).toBe(1);
+    expect(outlineSources.get(panel2)?.activeLine).toBe(5);
+    expect(topLineOf(doc.id)).toBe(1);
+    expect(topLineOf(panel2)).toBe(5);
+  });
+
+  it('applies a pending go-to only in the pane it was set for', () => {
+    const { doc, first, second } = twoPanes('read');
+    const one = editorOf(first.container);
+    const two = editorOf(second.container);
+    const at = two.state.doc.line(7).from;
+    setPendingGoTo(viewPanelId(doc.id, 2), at);
+
+    doc.mode = 'split';
+    flushSync();
+
+    expect(two.state.selection.main.head).toBe(at);
+    expect(one.state.selection.main.head).toBe(0);
   });
 });

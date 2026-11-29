@@ -67,7 +67,7 @@ const HANDOFF_POLL_MS = 200;
 // Each hand-over step gives up after 10 s, so a longer wait means a window has stopped.
 const HANDOFF_WAIT_MS = 30_000;
 
-type QuitOrder = Pick<Workspace, 'docIdsInOrder' | 'activate'>;
+type QuitOrder = Pick<Workspace, 'docIdsInOrder' | 'activateDoc'>;
 
 /** 'proceed': the round passed every prompt and its step ran. */
 export type QuitOutcome = 'cancelled' | 'proceed';
@@ -277,7 +277,7 @@ async function runAnswer(label: string, round: string, workspace: QuitOrder): Pr
   }
   let ok: boolean;
   try {
-    ok = await confirmCloseAll(ids, (id) => workspace.activate(id));
+    ok = await confirmCloseAll(ids, (id) => workspace.activateDoc(id));
   } finally {
     if (asking) setPrompting(false);
   }

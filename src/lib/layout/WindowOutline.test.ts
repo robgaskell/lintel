@@ -51,11 +51,11 @@ describe('WindowOutline', () => {
   it('builds a fresh outline for each doc, so no scroll or focus carries over', async () => {
     outlineSources.set('a', source('Intro'));
     outlineSources.set('b', source('Intro'));
-    const { container, rerender } = render(WindowOutline, { docId: 'a' });
+    const { container, rerender } = render(WindowOutline, { panelId: 'a' });
     const first = container.querySelector('nav');
     expect(first).not.toBeNull();
 
-    await rerender({ docId: 'b' });
+    await rerender({ panelId: 'b' });
 
     const second = container.querySelector('nav');
     expect(second).not.toBeNull();
@@ -63,20 +63,20 @@ describe('WindowOutline', () => {
   });
 
   it('shows nothing until the doc has published its headings', () => {
-    const { container } = render(WindowOutline, { docId: 'a' });
+    const { container } = render(WindowOutline, { panelId: 'a' });
     expect(container.querySelector('nav')).toBeNull();
     expect(column()).toBeNull();
   });
 
   it('shows nothing with no active tab, as in an empty window (Ruling 9 of the v0.2 ledger)', () => {
     outlineSources.set('a', source('Intro'));
-    render(WindowOutline, { docId: null });
+    render(WindowOutline, { panelId: null });
     expect(column()).toBeNull();
   });
 
   it('shows no rail either before the doc has published its headings', () => {
     outline.collapsed = true;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     expect(column()).toBeNull();
   });
 });
@@ -84,7 +84,7 @@ describe('WindowOutline', () => {
 describe('WindowOutline collapse (v0.2 item 8)', () => {
   it('collapses to a 28 px rail with an expand button, and expands back', async () => {
     outlineSources.set('a', source('Intro'));
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     await fireEvent.click(screen.getByRole('button', { name: 'Collapse Outline' }));
 
@@ -104,7 +104,7 @@ describe('WindowOutline collapse (v0.2 item 8)', () => {
 
   it('puts the collapse button at the top of the column, in the Outline label row', () => {
     outlineSources.set('a', source('Intro'));
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     const button = screen.getByRole('button', { name: 'Collapse Outline' });
     expect(button.closest('.label')?.textContent).toContain('Outline');
@@ -113,7 +113,7 @@ describe('WindowOutline collapse (v0.2 item 8)', () => {
   it.each([false, true])('hides the whole column while Show Outline is off (collapsed: %s)', (collapsed) => {
     outlineSources.set('a', source('Intro'));
     outline.collapsed = collapsed;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     expect(column()).not.toBeNull();
 
     outline.visible = false;
@@ -136,17 +136,17 @@ describe('WindowOutline width (v0.2 item 8)', () => {
 
   it('is as wide as the outline width', () => {
     outline.width = 300;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     expect(column()!.style.width).toBe('300px');
   });
 
   it("shows the split sashes' resize arrow over the edge", () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     expect(getComputedStyle(edge()).cursor).toBe('ew-resize');
   });
 
   it('follows a drag of the edge, clamped to 160-480, until the pointer is let go', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
     document.dispatchEvent(pointer('pointermove', 300));
@@ -165,7 +165,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('moves the width by how far the pointer moved, wherever the press began', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 100));
     document.dispatchEvent(pointer('pointermove', 150));
@@ -174,7 +174,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('cancels the press, so focus stays where it was and no text selection starts', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     const down = pointer('pointerdown', 210);
 
     edge().dispatchEvent(down);
@@ -183,7 +183,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('marks the page as resizing once the pointer has moved, and only until it is let go', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     expect(resizing()).toBe(false);
 
     edge().dispatchEvent(pointer('pointerdown', 210));
@@ -200,7 +200,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('turns off pointer events under the page during a drag, so nothing takes hover or sets its cursor', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     const tab = document.createElement('div');
     document.body.append(tab);
     expect(getComputedStyle(tab).pointerEvents).not.toBe('none');
@@ -216,7 +216,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('stops following the pointer when a context menu opens', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
     document.dispatchEvent(pointer('pointermove', 250));
@@ -229,7 +229,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
 
   // A pointerup outside the window can be lost; these keep the drag from sticking (Ruling 16 of the v0.2 ledger).
   it('stops following the pointer when the window loses focus', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
     document.dispatchEvent(pointer('pointermove', 250));
@@ -241,7 +241,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('stops following the pointer once it moves with no button held', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
     document.dispatchEvent(pointer('pointermove', 250));
@@ -253,7 +253,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('stops following the pointer on a cancel too', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210));
     document.dispatchEvent(pointer('pointercancel', 250, 0, 0));
@@ -263,7 +263,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('ignores a press with a button other than the main one', () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     edge().dispatchEvent(pointer('pointerdown', 210, 2, 2));
     document.dispatchEvent(pointer('pointermove', 300));
@@ -287,7 +287,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
 
   it('goes back to 210 px on a real double-click of the edge', () => {
     outline.width = 400;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     pressOnEdge(1);
     const clicked = pressOnEdge(2);
@@ -298,7 +298,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('lets go of the pointer when the column goes mid-drag', () => {
-    const { unmount } = render(WindowOutline, { docId: 'a' });
+    const { unmount } = render(WindowOutline, { panelId: 'a' });
     edge().dispatchEvent(pointer('pointerdown', 210));
 
     unmount();
@@ -334,7 +334,7 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
   }
 
   it('keeps focus in the editor when Collapse and then Expand are clicked', async () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     editor.focus();
 
     await mouseClick(collapseButton());
@@ -348,7 +348,7 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
 
   it('keeps focus in the editor on a click in the empty part of the rail', async () => {
     outline.collapsed = true;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     editor.focus();
 
     await mouseClick(column()!);
@@ -358,7 +358,7 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
   });
 
   it('keeps focus in the editor on a click on the Outline label', async () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     editor.focus();
 
     await mouseClick(document.querySelector<HTMLElement>('.outline-column .label')!);
@@ -367,7 +367,7 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
   });
 
   it('keeps focus in the editor on a click in the empty space below the headings', async () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     editor.focus();
 
     await mouseClick(nav()!);
@@ -376,7 +376,7 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
   });
 
   it('moves keyboard focus to the button that replaces the one pressed', async () => {
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     collapseButton().focus();
     await fireEvent.click(collapseButton());
@@ -402,14 +402,14 @@ describe('WindowOutline in a narrow window (Ruling 15 of the v0.2 ledger)', () =
   ])('in a %i px window, shows a saved %i px column at %s, leaving the tabs 320 px', (windowWidth, saved, shown) => {
     resizeWindow(windowWidth);
     outline.width = saved;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     expect(column()!.style.width).toBe(shown);
   });
 
   it('narrows the column as the window narrows and shows the saved width again as it widens, without changing it', () => {
     outline.width = 480;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
 
     resizeWindow(600);
     expect(column()!.style.width).toBe('280px');
@@ -423,7 +423,7 @@ describe('WindowOutline in a narrow window (Ruling 15 of the v0.2 ledger)', () =
   it('starts a drag from the width shown and saves no more than the window allows', () => {
     resizeWindow(600);
     outline.width = 480;
-    render(WindowOutline, { docId: 'a' });
+    render(WindowOutline, { panelId: 'a' });
     const at = (type: string, clientX: number, buttons = 1) =>
       new PointerEvent(type, { bubbles: true, cancelable: true, clientX, button: 0, buttons });
     const edge = screen.getByRole('separator', { name: 'Resize Outline' });
@@ -449,8 +449,8 @@ describe('WindowOutline beside a pane (Rulings 107, 108, 119, 122)', () => {
 
   function pane(mode: ViewMode, raw = src) {
     const doc = createDoc({ path: '/notes/a.md', raw, hash: 'h', mode });
-    const view = render(DocPane, { doc });
-    render(WindowOutline, { docId: doc.id });
+    const view = render(DocPane, { doc, panelId: doc.id });
+    render(WindowOutline, { panelId: doc.id });
     const q = (selector: string) => view.container.querySelector(selector);
     return { doc, q };
   }
@@ -484,8 +484,8 @@ describe('WindowOutline beside a pane (Rulings 107, 108, 119, 122)', () => {
   it('keeps the large-file notice to the document column, apart from the outline (Ruling 122)', () => {
     const doc = createDoc({ path: '/big.md', raw: '# x', hash: 'h', mode: 'edit' });
     largeFileNotices.add(doc.id);
-    render(DocPane, { doc });
-    render(WindowOutline, { docId: doc.id });
+    render(DocPane, { doc, panelId: doc.id });
+    render(WindowOutline, { panelId: doc.id });
 
     const notice = screen.getByRole('status');
     expect(notice.closest('.doc-column')?.querySelector('nav')).toBeNull();

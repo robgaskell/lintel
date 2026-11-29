@@ -77,7 +77,7 @@ function editor(doc: string, selection: Selection): EditorView {
     parent: document.body,
     state: EditorState.create({ doc, extensions: editorExtensions(() => {}), selection }),
   });
-  const forget = registerView(`lock-${open.length}`, view);
+  const forget = registerView(`lock-${open.length}`, `lock-${open.length}`, view);
   open.push(() => {
     forget();
     view.destroy();
@@ -137,7 +137,7 @@ function spied(): { view: EditorView; heard: string[] } {
       ],
     }),
   });
-  const forget = registerView(`lock-spy-${open.length}`, view);
+  const forget = registerView(`lock-spy-${open.length}`, `lock-spy-${open.length}`, view);
   open.push(() => {
     forget();
     view.destroy();

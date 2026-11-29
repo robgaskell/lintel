@@ -257,7 +257,7 @@ describe('formatting on a locked editor (Ruling 351)', () => {
         selection: { anchor: 0, head: 5 },
       }),
     });
-    const forget = registerView('locked-doc', view);
+    const forget = registerView('locked-doc', 'locked-doc', view);
     setEditorsLocked(true);
     return {
       view,

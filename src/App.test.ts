@@ -5,13 +5,13 @@ import { EditorView } from '@codemirror/view';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
 import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
-import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo } from './lib/editor/views';
+import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo, viewPanelId } from './lib/editor/views';
 import { dropStalePrintRoot } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
 import { lintIssues } from './lib/lint/lintState.svelte';
-import { outline, outlineSources } from './lib/layout/outline.svelte';
+import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
 import { setOutlineChecked, setSplitEnabled, takeAppMenu } from './lib/os/menu';
 import { listenForAdoption, listenForReveal } from './lib/os/windows';
@@ -45,8 +45,10 @@ const fake = vi.hoisted(() => ({
 
 vi.mock('./lib/layout/workspace', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./lib/layout/workspace')>();
+  const { docIdOfPanel } = await import('./lib/editor/views');
   class FakeWorkspace {
-    activeDocId = () => fake.active;
+    activePanelId = () => fake.active;
+    activeDocId = () => (fake.active === null ? null : docIdOfPanel(fake.active));
     onActiveChange(cb: (id: string | null) => void) {
       fake.activeListeners.add(cb);
       return () => fake.activeListeners.delete(cb);
@@ -56,7 +58,7 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
       return () => fake.layoutListeners.delete(cb);
     }
     isAloneInGroup = (id: string) => fake.alone.has(id);
-    isVisible = (id: string) => id === fake.active;
+    isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
     dispose() {}
   }
   return {
@@ -291,8 +293,8 @@ describe('App lint count (M6.1)', () => {
 
   it("fixes the active doc's issues in its own editor, linting again if they are stale", async () => {
     const a = createDoc({ path: '/a.md', raw: 'x', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[1];
-    const stop = registerView(a.id, view);
+    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+    const stop = registerView(a.id, a.id, view);
     fake.active = a.id;
     const { getByRole } = render(App);
     const issues = [issue(true)];
@@ -309,8 +311,8 @@ describe('App lint count (M6.1)', () => {
   it("lints a stale Fix all again with the doc's config file (Ruling 282)", async () => {
     vi.mocked(findLintConfig).mockResolvedValue(repoConfig('{ "MD004": { "style": "asterisk" } }'));
     const a = createDoc({ path: '/repo/a.md', raw: 'x', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[1];
-    const stop = registerView(a.id, view);
+    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+    const stop = registerView(a.id, a.id, view);
     fake.active = a.id;
     const { getByRole } = render(App);
     await vi.waitFor(() => expect(a.lintConfigPath).toBe('/repo/.markdownlint.json'));
@@ -1051,8 +1053,8 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
   describe('with a stand-in editor', () => {
     async function app() {
       const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode: 'edit' });
-      const view = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[1];
-      onTestFinished(registerView(a.id, view));
+      const view = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+      onTestFinished(registerView(a.id, a.id, view));
       fake.active = a.id;
       const rendered = render(App);
       const issues = (await real()).lintText(TEXT, { default: true });
@@ -1109,8 +1111,8 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
     it("fixes in the active doc's editor after a tab switch", async () => {
       const { view, getByRole } = await app();
       const b = createDoc({ path: '/b.md', raw: TEXT, hash: 'h', mode: 'edit' });
-      const viewB = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[1];
-      onTestFinished(registerView(b.id, viewB));
+      const viewB = { dispatch: vi.fn(), focus: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+      onTestFinished(registerView(b.id, b.id, viewB));
       setIssues(b.id, (await real()).lintText(TEXT, { default: true }));
       setActive(b.id);
       await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
@@ -1161,6 +1163,69 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       // Closed, not hidden: results coming back leave it shut.
       setIssues(a.id, issues);
       expect(panel()).toBeNull();
+    });
+  });
+
+  describe('with two panels of one doc (M4.1)', () => {
+    async function app(mode: ViewMode = 'edit') {
+      const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode });
+      const panel2 = viewPanelId(a.id, 2);
+      const standIn = () =>
+        ({ dispatch: vi.fn(), focus: vi.fn(), state: { doc: { length: TEXT.length } } }) as unknown as EditorView;
+      const one = standIn();
+      const two = standIn();
+      onTestFinished(registerView(a.id, a.id, one));
+      onTestFinished(registerView(panel2, a.id, two));
+      fake.active = panel2;
+      const rendered = render(App);
+      const issues = (await real()).lintText(TEXT, { default: true });
+      setIssues(a.id, issues);
+      await fireEvent.click(rendered.getByRole('button', { name: '5 lint warnings' }));
+      return { ...rendered, a, panel2, one, two, issues };
+    }
+
+    it("applies Fix all in the active panel's editor", async () => {
+      const { one, two, issues } = await app();
+
+      await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix all' }));
+
+      await vi.waitFor(() => expect(fixAll).toHaveBeenCalledWith(two, issues, { default: true }));
+      expect(fixAll).not.toHaveBeenCalledWith(one, expect.anything(), expect.anything());
+    });
+
+    it("applies a row's Fix in the active panel's editor", async () => {
+      const { two } = await app();
+
+      await fireEvent.click(within(panel()!).getByRole('button', { name: 'Fix MD009 on line 3' }));
+
+      await vi.waitFor(() => expect(fixOne).toHaveBeenCalledOnce());
+      expect(vi.mocked(fixOne).mock.lastCall![0]).toBe(two);
+    });
+
+    it("goes to a row in the active panel's editor and focuses it on close", async () => {
+      const { one, two } = await app();
+
+      // Every editor also gets the font at mount, so look for the jump's selection only.
+      const jumps = (view: EditorView) =>
+        vi.mocked(view.dispatch).mock.calls.filter(([spec]) => spec && 'selection' in spec);
+
+      await fireEvent.click(row('MD004'));
+
+      expect(jumps(two)).toHaveLength(1);
+      expect(two.focus).toHaveBeenCalled();
+      expect(jumps(one)).toHaveLength(0);
+      expect(one.focus).not.toHaveBeenCalled();
+    });
+
+    it('from Read, sets the go-to for the active panel', async () => {
+      const { a, panel2, issues } = await app('read');
+      const md004 = issues.find((issue) => issue.rule === 'MD004')!;
+
+      await fireEvent.keyDown(row('MD004'), { key: 'Enter' });
+
+      await vi.waitFor(() => expect(a.mode).toBe('split'));
+      expect(takePendingGoTo(a.id)).toBeUndefined();
+      expect(takePendingGoTo(panel2)).toBe(md004.from);
     });
   });
 
@@ -1290,5 +1355,30 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
 
       expect(document.activeElement).toBe(view.contentDOM);
     });
+  });
+});
+
+describe('App with two panels of one doc (M4.1)', () => {
+  it("shows the active panel's cursor and outline, and the doc's words", () => {
+    const a = createDoc({ path: '/a.md', raw: 'one two', hash: 'h', mode: 'edit' });
+    const panel2 = viewPanelId(a.id, 2);
+    setCursor(a.id, { line: 1, col: 2 });
+    setCursor(panel2, { line: 1, col: 5 });
+    const outlineOf = (text: string): OutlineSource => ({ headings: [{ level: 1, text, id: 'h', line: 1 }], activeLine: 1, pick: vi.fn() });
+    outlineSources.set(a.id, outlineOf('First view'));
+    outlineSources.set(panel2, outlineOf('Second view'));
+    fake.active = a.id;
+    const { container } = render(App);
+    const column = () => container.querySelector('.outline-column')?.textContent;
+
+    expect(statusText(container)).toContain('Ln 1, Col 2 · 2 words · Saved');
+    expect(column()).toContain('First view');
+
+    setActive(panel2);
+    expect(statusText(container)).toContain('Ln 1, Col 5 · 2 words · Saved');
+    expect(column()).toContain('Second view');
+
+    setActive(a.id);
+    expect(statusText(container)).toContain('Ln 1, Col 2 · 2 words · Saved');
   });
 });
