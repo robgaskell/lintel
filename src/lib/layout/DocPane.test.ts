@@ -6,7 +6,7 @@ import { EditorView, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
-import { setPendingGoTo, takePendingGoTo, viewPanelId } from '../editor/views';
+import { goTo, setPendingGoTo, takePendingGoTo, viewPanelId } from '../editor/views';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
@@ -453,6 +453,7 @@ describe('DocPane scroll sync', () => {
     }
 
     it('puts the line back when the pane changes size, as a scroll clamped in a taller pane loses it', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
       const { doc, view, scroll, toLine } = restored('edit');
       observers.resize(500); // shown before the pane has its final size
       expect(scroll).toHaveBeenLastCalledWith(...toLine(65));
@@ -460,10 +461,15 @@ describe('DocPane scroll sync', () => {
       scroll.mockClear();
 
       observers.resize(300); // shrinking keeps scrollTop, so no scroll event follows
-
-      flushSync();
       expect(scroll).toHaveBeenLastCalledWith(...toLine(65));
+
+      // Past the scroll lock's 300 ms, so this scroll is not taken as the echo of that one.
+      vi.setSystemTime(Date.now() + 301);
+      scroll.mockClear();
+      editorShows(view, 57);
+      flushSync();
       expect(topLineOf(doc.id)).toBe(65);
+      expect(scroll).toHaveBeenLastCalledWith(...toLine(65));
     });
 
     it('puts the line back when the editor moves with no input, as when lines rewrap', () => {
@@ -500,7 +506,7 @@ describe('DocPane scroll sync', () => {
       }
     });
 
-    it.each(['wheel', 'pointerdown', 'keydown', 'touchstart'])('lets the user scroll away after a %s', (type) => {
+    it.each(['wheel', 'pointerdown', 'keydown', 'touchstart'])('lets the user scroll away after a %s, for good', (type) => {
       const { doc, view, scroll } = restored('edit');
       observers.resize(300);
       editorShows(view, 65);
@@ -509,28 +515,115 @@ describe('DocPane scroll sync', () => {
       view.scrollDOM.dispatchEvent(new Event(type, { bubbles: true }));
       editorShows(view, 40);
       observers.resize(250);
+      editorShows(view, 45);
+      view.dispatch({ changes: { from: view.state.doc.length, insert: '\nmore' } });
+      observers.resize(300);
+      editorShows(view, 50);
 
       flushSync();
       expect(scroll).not.toHaveBeenCalled();
-      expect(topLineOf(doc.id)).toBe(40);
+      expect(topLineOf(doc.id)).toBe(50);
     });
 
-    it('lets a go-to or an edit move the view, with no input in the pane', () => {
-      const moved = restored('edit');
+    // MD041 sits at 0, where a restored view's cursor already is (critic M5.4, item 1).
+    it("ends the hold on a go-to to the cursor's own place, which stays at the top", () => {
+      const { doc, view, scroll, toLine } = restored('edit');
       observers.resize(300);
-      editorShows(moved.view, 65);
-      moved.view.dispatch({ selection: { anchor: moved.view.state.doc.line(20).from } });
-      editorShows(moved.view, 20);
-      flushSync();
-      expect(topLineOf(moved.doc.id)).toBe(20);
+      editorShows(view, 65);
+      expect(view.state.selection.main.head).toBe(0);
+      scroll.mockClear();
 
-      const edited = restored('edit');
-      observers.resize(300);
-      editorShows(edited.view, 65);
-      edited.view.dispatch({ changes: { from: edited.view.state.doc.length, insert: '\nmore' } });
-      editorShows(edited.view, 30);
+      goTo(view, 0);
+      editorShows(view, 1);
+
       flushSync();
-      expect(topLineOf(edited.doc.id)).toBe(30);
+      expect(scroll).not.toHaveBeenCalledWith(...toLine(65));
+      expect(topLineOf(doc.id)).toBe(1);
+    });
+
+    it('ends the hold for good on a selection or scroll request, but not on its own scroll', () => {
+      const { doc, view, scroll } = restored('edit');
+      observers.resize(300);
+      editorShows(view, 65);
+      // An edit from the doc's other view sets no selection here: the hold stays.
+      view.dispatch({ changes: { from: view.state.doc.length, insert: '\nmore' } });
+      editorShows(view, 57);
+      flushSync();
+      expect(topLineOf(doc.id)).toBe(65);
+
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(30).from) }); // as find does
+      scroll.mockClear();
+      editorShows(view, 30);
+      // Later transactions with neither, and layout scrolls, do not bring the hold back.
+      view.dispatch({ changes: { from: 0, insert: 'x' } });
+      editorShows(view, 31);
+      observers.resize(250);
+      editorShows(view, 32);
+
+      flushSync();
+      expect(scroll).not.toHaveBeenCalled();
+      expect(topLineOf(doc.id)).toBe(32);
+    });
+
+    it('ends the hold on a transaction that asks to scroll its selection into view', () => {
+      const { doc, view } = restored('edit');
+      observers.resize(300);
+      editorShows(view, 65);
+      view.dispatch({ scrollIntoView: true });
+      editorShows(view, 1);
+      flushSync();
+      expect(topLineOf(doc.id)).toBe(1);
+    });
+
+    it('lets typing move the view: it sets the selection', () => {
+      const { doc, view } = restored('edit');
+      observers.resize(300);
+      editorShows(view, 65);
+      view.dispatch({ changes: { from: 0, insert: 'a' }, selection: { anchor: 1 }, userEvent: 'input.type' });
+      editorShows(view, 20);
+      flushSync();
+      expect(topLineOf(doc.id)).toBe(20);
+    });
+  });
+
+  // scrollIntoView lines up line 1's text, below the 18 px content padding (GUI batch 5).
+  describe('putting line 1 back', () => {
+    let observers: ReturnType<typeof fakeResizeObservers>;
+    beforeEach(() => (observers = fakeResizeObservers()));
+    afterEach(() => {
+      vi.restoreAllMocks();
+      observers.restore();
+    });
+
+    function editorPane(startLine?: number) {
+      const doc = createDoc({ path: '/notes/a.md', raw: src, hash: 'h', mode: 'edit' });
+      if (startLine !== undefined) setStartTopLine(doc.id, startLine);
+      const { container } = render(DocPane, { doc, panelId: doc.id });
+      const view = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!;
+      return { view, root: container.querySelector('[data-doc-pane]')!, scroll: vi.spyOn(EditorView, 'scrollIntoView') };
+    }
+
+    it('restores a view saved at line 1 to the very top, and keeps it there', () => {
+      const { view, scroll } = editorPane(1);
+      observers.resize(300);
+      expect(scroll).not.toHaveBeenCalled();
+      expect(view.scrollDOM.scrollTop).toBe(0);
+
+      view.scrollDOM.scrollTop = 22; // the layout moved it
+      view.scrollDOM.dispatchEvent(new Event('scroll'));
+
+      expect(scroll).not.toHaveBeenCalled();
+      expect(view.scrollDOM.scrollTop).toBe(0);
+    });
+
+    it('brings a view at line 1 back to the very top after a move, as when a view splits off', () => {
+      const { view, root, scroll } = editorPane();
+      view.scrollDOM.scrollTop = 22;
+
+      root.dispatchEvent(new Event(PANE_MOVED));
+
+      expect(scroll).not.toHaveBeenCalled();
+      expect(view.scrollDOM.scrollTop).toBe(0);
     });
   });
 });

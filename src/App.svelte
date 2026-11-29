@@ -40,6 +40,7 @@
   } from './lib/os/menu';
   import { listenTabSwitchKeys, makeMenuHandlers } from './lib/os/menuHandlers';
   import { listenMenuKeys } from './lib/os/menuKeys';
+  import { keepUnhandledEscape } from './lib/os/escapeKey';
   import { listenForDrops, listenForOpenFiles, setOpenNoticeShower, setWorkspace } from './lib/os/open';
   import { currentPlatform } from './lib/os/platform';
   import { listenForQuitRequests } from './lib/os/quit';
@@ -276,6 +277,7 @@
     const menuHandlers = handlers;
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());
     const stopMenuKeys = listenMenuKeys(menuShortcuts(menuHandlers, currentPlatform()), currentPlatform());
+    const stopEscape = keepUnhandledEscape(currentPlatform());
     const showError = (err: unknown) => message(String(err), { title: 'Lintel', kind: 'error' });
     let disposed = false;
     let stopMenu = () => {};
@@ -345,6 +347,7 @@
       disposed = true;
       stopTabKeys();
       stopMenuKeys();
+      stopEscape();
       stopMenu();
       stopTheme();
       stopEditorFont();

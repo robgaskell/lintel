@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { Extension } from '@codemirror/state';
   import type { EditorView } from '@codemirror/view';
   import type { DocState } from '../docs/store.svelte';
   import { closeFollower, followDoc } from './docState';
@@ -9,15 +10,17 @@
   let {
     doc,
     onReady,
+    extensions = [],
   }: {
     doc: DocState;
     onReady?: (view: EditorView) => void;
+    extensions?: Extension;
   } = $props();
 
   let host: HTMLDivElement;
 
   onMount(() => {
-    const view = followDoc(doc, host, editorExtensions());
+    const view = followDoc(doc, host, [editorExtensions(), extensions]);
     onReady?.(view);
     return () => closeFollower(view);
   });
