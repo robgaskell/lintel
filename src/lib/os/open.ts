@@ -175,20 +175,21 @@ export function listenForDrops(): () => void {
   return () => void stop.then((unlisten) => unlisten()).catch(() => {});
 }
 
-/** The window's scale factor, and its outer and inner heights in logical pixels. */
+/** The scale factor, the webview's height in logical pixels and the page's in CSS pixels. */
 export interface WindowFrame {
   scale: number;
-  outerHeight: number;
   innerHeight: number;
+  viewportHeight: number;
 }
 
 /**
- * A drop position as page (CSS) pixels. macOS gives logical points from the top of the
- * window frame, title bar included (Ruling 47); Windows gives physical pixels; Linux gives
- * logical pixels (Ruling 44 a). Windows and Linux are unchecked until the smoke test.
+ * A drop position as page (CSS) pixels. macOS gives points from the top of the webview,
+ * which runs up under the title bar, so the part above the page comes off (Rulings 47, 68);
+ * Windows gives physical pixels; Linux gives logical pixels (Ruling 44 a). Windows and
+ * Linux are unchecked until the smoke test.
  */
 export function dropPointInPage(raw: Point, platform: Platform, frame: WindowFrame): Point {
-  if (platform === 'macos') return { x: raw.x, y: raw.y - (frame.outerHeight - frame.innerHeight) };
+  if (platform === 'macos') return { x: raw.x, y: raw.y - (frame.innerHeight - frame.viewportHeight) };
   if (platform === 'windows') return { x: raw.x / frame.scale, y: raw.y / frame.scale };
   return { x: raw.x, y: raw.y };
 }
@@ -204,11 +205,13 @@ interface DropTarget {
   point: Point | null;
 }
 
-// A full-screen window has no title bar, so the offset is measured, never assumed.
+// On macOS innerSize is the webview's frame, the one wry measures drops in. Under
+// fullSizeContentView that is the whole window, so outer minus inner is 0. A full-screen
+// window has no title bar, so the offset is measured, never assumed.
 async function windowFrame(): Promise<WindowFrame> {
   const win = getCurrentWindow();
-  const [scale, outer, inner] = await Promise.all([win.scaleFactor(), win.outerSize(), win.innerSize()]);
-  return { scale, outerHeight: outer.height / scale, innerHeight: inner.height / scale };
+  const [scale, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
+  return { scale, innerHeight: inner.height / scale, viewportHeight: window.innerHeight };
 }
 
 // Read before any dropped file opens, as a new tab changes what is under the point. Off

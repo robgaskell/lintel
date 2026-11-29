@@ -249,6 +249,10 @@ beforeEach(() => {
   setWorkspace(workspace as unknown as Workspace);
 });
 
+// A hand-over left running would miss its answer once the next test clears the fake
+// listeners, and hold that test's handoffsSettled for STEP_TIMEOUT_MS (Ruling 72).
+afterEach(() => handoffsSettled());
+
 describe('createAppWindow', () => {
   it('opens index.html hidden, in the theme and exact background of the app (Ruling 184)', async () => {
     settings.theme = 'dark';
