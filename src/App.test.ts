@@ -1174,8 +1174,9 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
         ({ dispatch: vi.fn(), focus: vi.fn(), state: { doc: { length: TEXT.length } } }) as unknown as EditorView;
       const one = standIn();
       const two = standIn();
-      onTestFinished(registerView(a.id, a.id, one));
+      // The active panel registers first, so the doc's last used view is the other one.
       onTestFinished(registerView(panel2, a.id, two));
+      onTestFinished(registerView(a.id, a.id, one));
       fake.active = panel2;
       const rendered = render(App);
       const issues = (await real()).lintText(TEXT, { default: true });
@@ -1215,6 +1216,28 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(two.focus).toHaveBeenCalled();
       expect(jumps(one)).toHaveLength(0);
       expect(one.focus).not.toHaveBeenCalled();
+    });
+
+    it("focuses the active panel's preview when closed in Read", async () => {
+      const { a, panel2, container } = await app('read');
+      const dock = container.querySelector('main.dock')!;
+      const previewOf = (panelId: string) => {
+        const pane = document.createElement('div');
+        pane.dataset.docPane = panelId;
+        const preview = document.createElement('div');
+        preview.className = 'preview';
+        preview.tabIndex = -1;
+        pane.append(preview);
+        dock.append(pane);
+        return preview;
+      };
+      previewOf(a.id);
+      const shown = previewOf(panel2);
+
+      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(shown);
     });
 
     it('from Read, sets the go-to for the active panel', async () => {

@@ -7,7 +7,7 @@ export function viewPanelId(docId: string, n: number): string {
   return n === 1 ? docId : `${docId}~${n}`;
 }
 
-// Doc ids are UUIDs, which never hold a `~`.
+// Doc ids never hold a `~`: new ones are UUIDs, and session restore replaces a saved id that does.
 export function docIdOfPanel(panelId: string): string {
   const cut = panelId.indexOf('~');
   return cut === -1 ? panelId : panelId.slice(0, cut);

@@ -223,11 +223,13 @@ async function rebuild(session: WindowSession): Promise<{ restored: number; miss
   const found = await pathsExist(tabs.map(([, tab]) => tab.path));
   const missing: string[] = [];
   let restored = 0;
-  for (const [i, [id, tab]] of tabs.entries()) {
+  for (const [i, [key, tab]] of tabs.entries()) {
     if (!found[i]) {
       missing.push(tab.path);
       continue;
     }
+    // A `~` marks a later view's panel id, so a doc id never holds one; such a key gets a new id.
+    const id = key.includes('~') ? crypto.randomUUID() : key;
     try {
       const opened = await restoreDoc({ id, path: tab.path, mode: tab.mode, pinned: tab.pinned });
       // Null: another window shows the file, or this one does already.

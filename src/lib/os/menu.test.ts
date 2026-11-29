@@ -6,7 +6,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { createDoc } from '../docs/store.svelte';
 import { outline } from '../layout/outline.svelte';
-import { registerView, setActiveDocSource } from '../editor/views';
+import { registerView, setActiveDocSource, viewPanelId } from '../editor/views';
 import { eventModule, events, listenCalls, resetFakes } from '../../test/fakes';
 import { loadSettings, settings, updateSettings } from '../settings/settings.svelte';
 import {
@@ -381,6 +381,36 @@ describe('menuEntries', () => {
     forget();
     setActiveDocSource(null);
     view.destroy();
+  });
+
+  it("runs Undo, Redo and Find in the active panel's editor, not the doc's last used one (M4.1)", async () => {
+    const doc = createDoc({ path: '/v.md', raw: 'a', hash: 'h', mode: 'split' });
+    const editor = () =>
+      new EditorView({ parent: document.body, state: EditorState.create({ doc: 'a', extensions: [history(), search()] }) });
+    const active = editor();
+    const other = editor();
+    const panel2 = viewPanelId(doc.id, 2);
+    const forget = [registerView(panel2, doc.id, active), registerView(doc.id, doc.id, other)];
+    other.focus();
+    setActiveDocSource({ activePanelId: () => panel2 });
+    active.dispatch({ changes: { from: 1, insert: 'b' } });
+    other.dispatch({ changes: { from: 1, insert: 'c' } });
+    const entries = menuEntries(handlers(), [], 'macos') as Entry[];
+
+    byId(entries, 'undo').action!();
+    await settle();
+    expect([active.state.doc.toString(), other.state.doc.toString()]).toEqual(['a', 'ac']);
+    byId(entries, 'redo').action!();
+    await settle();
+    expect([active.state.doc.toString(), other.state.doc.toString()]).toEqual(['ab', 'ac']);
+    byId(entries, 'find').action!();
+    await settle();
+    expect(active.dom.querySelector('.cm-search')).not.toBeNull();
+    expect(other.dom.querySelector('.cm-search')).toBeNull();
+
+    forget.forEach((f) => f());
+    setActiveDocSource(null);
+    [active, other].forEach((v) => v.destroy());
   });
 
   it('opens Settings from Settings… on Cmd+, in the app menu on macOS and in File elsewhere (Ruling 141)', () => {

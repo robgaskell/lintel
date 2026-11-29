@@ -107,14 +107,21 @@ describe('views of one doc under two panel ids (M4.1)', () => {
     }
   });
 
-  it("gives the active panel's view and the doc it shows", () => {
-    const forget = [registerView('d', 'd', fakeView('a')), registerView('d~2', 'd', fakeView('b'))];
+  it("gives the active panel's view, though another view of the doc was registered and focused later", () => {
+    const active = editor();
+    const other = editor();
+    const forget = [registerView('d~2', 'd', active), registerView('d', 'd', other)];
+    other.focus();
     setActiveDocSource({ activePanelId: () => 'd~2' });
-
-    expect(activePanelId()).toBe('d~2');
-    expect(activeDocId()).toBe('d');
-    expect(activeView()).toBe(viewForPanel('d~2'));
-    forget.forEach((f) => f());
+    try {
+      expect(viewFor('d')).toBe(other);
+      expect(activePanelId()).toBe('d~2');
+      expect(activeDocId()).toBe('d');
+      expect(activeView()).toBe(active);
+    } finally {
+      forget.forEach((f) => f());
+      [active, other].forEach((v) => v.destroy());
+    }
   });
 });
 

@@ -7,6 +7,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { releasePath } from '../ipc';
 import { createDoc, docs, removeDoc, trackHandoff, untitledCounter, type DocState } from '../docs/store.svelte';
 import { openDocInNewWindow } from '../os/windows';
+import { viewPanelId } from '../editor/views';
 import { showTabMenu, tabMenuItems } from './tabMenu';
 import { Workspace } from './workspace';
 
@@ -580,6 +581,46 @@ describe('showTabMenu', () => {
     choose(idOf('Copy Contents'));
 
     await vi.waitFor(() => expect(String(messageDialog.mock.calls[0]?.[0])).toContain('clipboard busy'));
+  });
+});
+
+// No command makes a second view before M4.3; a restored layout that names one does.
+describe('the tab menu on a later view of a doc (M4.1)', () => {
+  // a on the left; c, then a's second view, on the right.
+  function twoViews() {
+    const [a, c, stand] = ['a.md', 'c.md', 'stand-in.md'].map(fileDoc);
+    open(a);
+    ws.openDoc(c, { referenceId: a.id, direction: 'right' });
+    ws.openDoc(stand, { referenceId: c.id });
+    const panel2 = viewPanelId(a.id, 2);
+    const layout = JSON.parse(JSON.stringify(ws.toJSON()).replaceAll(`"${stand.id}"`, `"${panel2}"`));
+    layout.panels[panel2].params.docId = a.id;
+    docs.delete(stand.id);
+    ws.fromJSON(layout);
+    flushSync();
+    return { a, c, panel2 };
+  }
+
+  it("shows the doc's items, and Close Others keeps that doc's views", async () => {
+    const { a, panel2 } = twoViews();
+
+    await showTabMenu(panel2, 0, 0);
+    expect(native.items.get(idOf('Pin Tab'))).toBeDefined();
+    choose(idOf('Close Others'));
+
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([a.id, panel2]));
+  });
+
+  it('splits the view right-clicked', async () => {
+    const { a, c, panel2 } = twoViews();
+    ws.activate(c.id);
+
+    await showTabMenu(panel2, 0, 0);
+    choose(idOf('Split Right'));
+
+    await vi.waitFor(() => expect(ws.groupCount()).toBe(3));
+    expect(ws.isAloneInGroup(panel2)).toBe(true);
+    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id, panel2]);
   });
 });
 

@@ -958,6 +958,62 @@ describe('Workspace with two views of one doc (M4.1)', () => {
     expect(ws.panelIdsInOrder()).toHaveLength(3);
   });
 
+  it("openDoc on an open doc goes to its last active view, not its first", () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+    ws.activate(panel2);
+    ws.activate(c.id);
+
+    ws.openDoc(a);
+
+    expect(ws.activePanelId()).toBe(panel2);
+  });
+
+  it('remembers a view chosen by a press in its pane as the last active one', () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ left: c });
+    ws.activate(a.id);
+    host
+      .querySelector(`[data-doc-pane="${panel2}"] .cm-scroller`)!
+      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+    expect(ws.activePanelId()).toBe(panel2);
+    ws.activate(c.id);
+
+    ws.activateDoc(a.id);
+
+    expect(ws.activePanelId()).toBe(panel2);
+  });
+
+  it("Close Others from a later view keeps the clicked doc's views and closes the rest of the group", async () => {
+    const c = fileDoc('c.md');
+    const { a, panel2 } = twoViews({ right: c });
+
+    await ws.closeOthers(panel2);
+
+    expect(ws.panelIdsInOrder()).toEqual([a.id, panel2]);
+    expect(docs.has(c.id)).toBe(false);
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it("refreshTab stores the doc's title for a later view", () => {
+    const { a, panel2 } = twoViews();
+    a.title = 'renamed.md';
+
+    ws.refreshTab(panel2);
+
+    const panels = (ws.toJSON() as { panels: Record<string, { title?: string }> }).panels;
+    expect(panels[panel2].title).toBe('renamed.md');
+  });
+
+  it("Delete on a later view's tab closes the doc", async () => {
+    const { a, panel2 } = twoViews();
+
+    tabOf(panel2)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(ws.panelIdsInOrder()).toEqual([]));
+    expect(docs.has(a.id)).toBe(false);
+  });
+
   it('counts a doc as visible while any of its views is shown', () => {
     const c = fileDoc('c.md');
     const d = fileDoc('d.md');
