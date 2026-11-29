@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { message, open } from '@tauri-apps/plugin-dialog';
 import { docs, saveDoc, saveDocAs, type DocState } from '../docs/store.svelte';
-import { listenTabSwitchKeys, makeMenuHandlers, tabSwitchKey, type MenuHandlerDeps } from './menuHandlers';
+import { listenModeKeys, listenTabSwitchKeys, makeMenuHandlers, tabSwitchKey, type MenuHandlerDeps } from './menuHandlers';
 import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
 import { quitApp } from './quit';
@@ -643,5 +643,72 @@ describe('tab switching keys (Ruling 167)', () => {
     editor.dispatchEvent(key('Tab', { ctrlKey: true }));
     expect(h.nextTab).toHaveBeenCalledOnce();
     editor.remove();
+  });
+});
+
+describe('view mode keys off macOS (Ruling 54)', () => {
+  const digit = (n: 1 | 2 | 3, mods: Partial<KeyboardEventInit> = {}) =>
+    new KeyboardEvent('keydown', { key: String(n), code: `Digit${n}`, bubbles: true, cancelable: true, ...mods });
+
+  function listen(platform: Platform) {
+    const h = { setMode: vi.fn() };
+    const stop = listenModeKeys(h, platform);
+    onTestFinished(stop);
+    return { h, stop };
+  }
+
+  it.each(['windows', 'linux'] as const)('switches to Edit, Split and Read on Ctrl+1, 2 and 3 on %s', (platform) => {
+    const { h } = listen(platform);
+    const editor = document.createElement('div');
+    const editorSaw = vi.fn();
+    editor.addEventListener('keydown', editorSaw);
+    document.body.append(editor);
+    onTestFinished(() => editor.remove());
+
+    const one = digit(1, { ctrlKey: true });
+    editor.dispatchEvent(one);
+    editor.dispatchEvent(digit(2, { ctrlKey: true }));
+    editor.dispatchEvent(digit(3, { ctrlKey: true }));
+
+    expect(h.setMode.mock.calls).toEqual([['edit'], ['split'], ['read']]);
+    expect(one.defaultPrevented).toBe(true);
+    expect(editorSaw).not.toHaveBeenCalled();
+  });
+
+  it('reads the key position, so AZERTY Ctrl+& is Ctrl+1', () => {
+    const { h } = listen('windows');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '&', code: 'Digit1', ctrlKey: true, bubbles: true }));
+    expect(h.setMode).toHaveBeenCalledWith('edit');
+  });
+
+  it('leaves Cmd+1, 2 and 3 to the menu on macOS', () => {
+    const { h } = listen('macos');
+    for (const n of [1, 2, 3] as const) {
+      document.body.dispatchEvent(digit(n, { ctrlKey: true }));
+      document.body.dispatchEvent(digit(n, { metaKey: true }));
+    }
+    expect(h.setMode).not.toHaveBeenCalled();
+  });
+
+  it.each(['shiftKey', 'altKey', 'metaKey'] as const)('does nothing with %s held as well as Ctrl', (mod) => {
+    const { h } = listen('windows');
+    const press = digit(1, { ctrlKey: true, [mod]: true });
+    document.body.dispatchEvent(press);
+    expect(h.setMode).not.toHaveBeenCalled();
+    expect(press.defaultPrevented).toBe(false);
+  });
+
+  it('does nothing without Ctrl, or for other digits', () => {
+    const { h } = listen('windows');
+    document.body.dispatchEvent(digit(1));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '4', code: 'Digit4', ctrlKey: true, bubbles: true }));
+    expect(h.setMode).not.toHaveBeenCalled();
+  });
+
+  it('stops listening once stopped', () => {
+    const { h, stop } = listen('windows');
+    stop();
+    document.body.dispatchEvent(digit(1, { ctrlKey: true }));
+    expect(h.setMode).not.toHaveBeenCalled();
   });
 });

@@ -196,6 +196,30 @@ export function listenTabSwitchKeys(
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
 
+// e.code, not e.key: AZERTY needs Shift to type a digit, so Ctrl+1 there is Ctrl+&.
+const MODE_KEYS = new Map<string, ViewMode>([
+  ['Digit1', 'edit'],
+  ['Digit2', 'split'],
+  ['Digit3', 'read'],
+]);
+
+/**
+ * Ctrl+1, 2 and 3 off macOS: on Windows, WebView2 does not pass them on to the View menu
+ * (Ruling 54). setMode is idempotent, so a menu accelerator that also fires does no harm.
+ */
+export function listenModeKeys(h: Pick<MenuHandlers, 'setMode'>, platform: Platform): () => void {
+  const onKeydown = (e: KeyboardEvent) => {
+    if (platform === 'macos' || !e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+    const mode = MODE_KEYS.get(e.code);
+    if (!mode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    h.setMode(mode);
+  };
+  window.addEventListener('keydown', onKeydown, true);
+  return () => window.removeEventListener('keydown', onKeydown, true);
+}
+
 // openPaths reports its own errors; reading the list again drops the entry if the file is gone.
 async function openRecent(path: string) {
   try {

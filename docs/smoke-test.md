@@ -58,6 +58,7 @@ built. Mark each line pass or fail, and note what happened on a fail.
 
 - [ ] Windows, with the cursor in the editor: type a word, wait two seconds, type a second word, then press Ctrl+Z once. Only the second word goes, not both. Ctrl+Shift+Z once brings back only that word.
 - [ ] Windows, with the cursor in the editor: Ctrl+S saves, Ctrl+W closes the tab, and Ctrl+Q quits (asking first about unsaved edits).
+- [ ] Windows: Ctrl+1, Ctrl+2 and Ctrl+3 switch to Edit, Split and Read.
 - [ ] Windows: dropping a `.md` file from Explorer on the window opens it in a tab.
 
 ## Dragging tabs between windows (v0.2 M5.2)
