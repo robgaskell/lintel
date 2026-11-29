@@ -5,7 +5,7 @@ import { docIdOfPanel } from '../editor/views';
 import type { Workspace } from '../layout/workspace';
 import { readyForOpenFilesAgain } from './open';
 import { forgetWindowSessionLater, saveWindowSession } from './session';
-import { docWindowLabels } from './windows';
+import { docWindowLabels, refuseAdoptions } from './windows';
 
 /**
  * The window's close-requested handler. Prompts once per dirty doc, each shown first;
@@ -17,6 +17,8 @@ export async function handleCloseRequested(
   workspace: Pick<Workspace, 'docIdsInOrder' | 'activateDoc'>,
   label: string = getCurrentWindow().label,
 ): Promise<void> {
+  // Before the hand-over check: a doc arriving after it would be closed with the window.
+  refuseAdoptions(true);
   try {
     // A doc on its way to another window is asked about only if it comes back, and then
     // once, even when it comes back while another prompt is open (Ruling 217).
@@ -28,12 +30,14 @@ export async function handleCloseRequested(
       for (const id of ids) asked.add(arrivalKey(id));
       if (!(await confirmCloseAll(ids, (id) => workspace.activateDoc(id)))) {
         event.preventDefault();
+        refuseAdoptions(false);
         readyForOpenFilesAgain();
         return;
       }
     }
   } catch (err) {
     event.preventDefault();
+    refuseAdoptions(false);
     readyForOpenFilesAgain();
     await message(String(err), { title: 'Lintel', kind: 'error' });
     return;
@@ -61,6 +65,7 @@ export async function closeTabOrWindow(
     // It moved away. If that left this window empty, the key press closes the window.
     if (workspace.activePanelId() !== null) return;
   }
+  refuseAdoptions(true);
   // destroy raises no close-requested event, so the session is settled here (Ruling 209).
   await endWindowSession(label);
   // destroy, not close: there is nothing to prompt for, and close needs another capability.

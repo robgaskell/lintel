@@ -1435,6 +1435,46 @@ describe('pointer tab drag (M5.1)', () => {
       expect(ws.groupCount()).toBe(2);
     });
 
+    // Ruling 50: hovering a group's centre would merge the two; its left edge would swap them.
+    it.each([
+      ['centre', 50],
+      ['left edge', 3],
+    ])("drops a whole group nowhere when it is flicked out from another group's %s", (_name, x) => {
+      const [a, c] = ['a.md', 'c.md'].map(fileDoc);
+      ws.openDoc(a);
+      ws.openDoc(c, { referenceId: a.id, direction: 'right' });
+
+      startDrag(groupOf(c.id).element.querySelector('.dv-void-container')!);
+      moveOver(content(groupOf(a.id)), x, 50);
+      window.dispatchEvent(mouse('pointerup', OUT.x, OUT.y, SCREEN));
+
+      expect(outside).not.toHaveBeenCalled();
+      expect(ws.groupCount()).toBe(2);
+      expect(ws.panelIdsInOrder()).toEqual([a.id, c.id]);
+    });
+
+    it.each([
+      ['right', 1024, 300],
+      ['bottom', 500, 768],
+    ])('counts a release on the first pixel past the window\'s %s edge as outside', (_name, x, y) => {
+      const { c } = layout();
+
+      startDrag(tab(c.id));
+      hit.under(null);
+      window.dispatchEvent(mouse('pointerup', x, y, SCREEN));
+
+      expect(outside).toHaveBeenCalledOnce();
+    });
+
+    it('reports nothing when the browser cancels the drag outside the window', () => {
+      const { c } = layout();
+
+      startDrag(tab(c.id));
+      window.dispatchEvent(mouse('pointercancel', OUT.x, OUT.y, SCREEN));
+
+      expect(outside).not.toHaveBeenCalled();
+    });
+
     it('reports nothing for a press released outside before the drag began', () => {
       const { c } = layout();
 

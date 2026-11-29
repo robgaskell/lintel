@@ -174,8 +174,16 @@ Dragging a whole group out of its window, by the empty part of its tab strip, do
 Drag its tabs out one at a time instead. Each one opens in the window you drop it on, or
 in a new window if you drop it outside every Lintel window.
 
-## Linux (Wayland): a tab dragged out opens in a new window beside this one
+## Linux (Wayland): a tab dragged out always opens in a new window
 
 On Wayland, Lintel cannot tell where on the screen a dragged tab was released. A tab
-dragged out of its window opens in a new window placed next to it, as **Open in New
-Window** places it, even if you released it over another Lintel window.
+dragged out of its window opens in a new window, even if you released it over another
+Lintel window. Wayland itself decides where that window appears, not Lintel.
+
+## Linux: a tab dropped on another app's window can move into a Lintel window behind it
+
+On Linux, Lintel cannot see other apps' windows, or which workspace a window is on. A tab
+released over another app's window that covers a Lintel window moves into the covered
+Lintel window, rather than opening in a new one. So does a tab released where a Lintel
+window on another workspace would be. To open the tab in a new window, release it over
+the bare desktop, or use **Open in New Window** in the tab's menu.
