@@ -3,6 +3,7 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { emit, listen } from '@tauri-apps/api/event';
 import { OS_ACTION, OS_ACTION_RESULT, type OsActionEvent } from '../lib/ipc';
 import { resetFakes, updateState } from '../test/fakes';
+import { readSource } from '../test/source';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
@@ -79,12 +80,8 @@ function controls(container: HTMLElement): boolean {
 describe('SettingsApp', () => {
   // Spec item 4: with no height on the mount element, 100% resolves to auto and main never scrolls.
   it('fills the window from the mount element down, so main scrolls', async () => {
-    // Read from disk: the project has no Node types.
-    const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
-      readFileSync(path: string, encoding: 'utf8'): string;
-    };
     const sheet = document.createElement('style');
-    sheet.textContent = readFileSync('src/app.css', 'utf8').replace(/@import[^;]*;/g, '');
+    sheet.textContent = readSource('src/app.css').replace(/@import[^;]*;/g, '');
     document.head.append(sheet);
     const mountEl = document.createElement('div');
     mountEl.id = 'app';

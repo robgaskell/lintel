@@ -3,16 +3,13 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { runHistory, type MenuHandlers } from '../os/menu';
 import { isMac } from '../os/platform';
+import { readSource } from '../../test/source';
 import WindowToolbar from './WindowToolbar.svelte';
 
 vi.mock('../os/menu', () => ({ runHistory: vi.fn(async () => {}) }));
 vi.mock('../os/platform', () => ({ isMac: vi.fn(() => true) }));
 
-// Read from disk: the project has no Node types.
-const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
-  readFileSync(path: string, encoding: 'utf8'): string;
-};
-const source = readFileSync('src/lib/ui/WindowToolbar.svelte', 'utf8');
+const source = readSource('src/lib/ui/WindowToolbar.svelte');
 
 const NAMES = ['New', 'Open', 'Save', 'Undo', 'Redo', 'Split Right', 'Split Down', 'Outline'];
 
