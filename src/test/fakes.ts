@@ -1,6 +1,22 @@
 // In-memory stand-ins for Tauri plugins that need the native side. Use them from vi.mock
 // factories: vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule)).
 
+import type { UpdateState } from '../lib/os/updater';
+
+/** An update state Rust might send: nothing found, unless `overrides` says otherwise. */
+export function updateState(overrides: Partial<UpdateState> = {}): UpdateState {
+  return {
+    status: 'none',
+    version: null,
+    error: null,
+    appVersion: '0.1.0',
+    lastChecked: null,
+    revision: 1,
+    dismissed: false,
+    ...overrides,
+  };
+}
+
 /** Every store call and every other faked side effect, in order, for ordering checks. */
 export const calls: string[] = [];
 

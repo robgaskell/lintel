@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
-import { resetFakes } from '../test/fakes';
+import { resetFakes, updateState } from '../test/fakes';
 import { DEFAULT_SETTINGS, settings, updateSettings } from '../lib/settings/settings.svelte';
 import { checkForUpdates, restartFromSettings, type UpdateState } from '../lib/os/updater';
 import UpdatesSection from './UpdatesSection.svelte';
@@ -31,16 +31,7 @@ vi.mock('../lib/os/updater', () => ({
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function send(state: Partial<UpdateState>) {
-  rust.send({
-    status: 'none',
-    version: null,
-    error: null,
-    appVersion: '0.1.0',
-    lastChecked: null,
-    revision: 1,
-    dismissed: false,
-    ...state,
-  });
+  rust.send(updateState(state));
   flushSync();
 }
 

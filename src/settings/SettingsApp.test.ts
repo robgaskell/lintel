@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { fireEvent, render } from '@testing-library/svelte';
 import { emit, listen } from '@tauri-apps/api/event';
 import { OS_ACTION, OS_ACTION_RESULT, type OsActionEvent } from '../lib/ipc';
-import { resetFakes } from '../test/fakes';
+import { resetFakes, updateState } from '../test/fakes';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
@@ -118,7 +118,7 @@ describe('SettingsApp', () => {
     history.replaceState(null, '', '/?view=settings&section=updates');
     const { container } = render(SettingsApp);
     const onState = vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0];
-    onState({ status: 'error', version: null, error: 'Could not check for updates: offline', appVersion: '0.1.0', lastChecked: null, revision: 1, dismissed: false });
+    onState(updateState({ status: 'error', error: 'Could not check for updates: offline' }));
     flushSync();
 
     // Stand-ins for the theme's --muted and --lint-warning, so the two can be told apart.
