@@ -80,10 +80,10 @@ pub fn disable_window_tabbing() {
     }
 }
 
-/// Brings the run an update relaunched to the front, should its activating launch not have.
-/// Only then: a launch from Finder or `open -g` must not take focus (lib.rs).
-// Not set_focus: it does nothing to the main window, which is still hidden here. From macOS
-// 14 activation is cooperative: the last run yielded to this bundle first.
+/// A backstop for the run an update relaunched: the activating `open -n` brings it to the
+/// front. Only then: a launch from Finder or `open -g` must not take focus (lib.rs).
+// macOS 14 and later may refuse it: activation is cooperative, and the app in front when the
+// old run quit has not yielded. Not set_focus: it does nothing to the still-hidden window.
 #[cfg(target_os = "macos")]
 pub fn activate_app() {
     let Some(mtm) = objc2::MainThreadMarker::new() else {

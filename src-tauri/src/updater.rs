@@ -569,18 +569,62 @@ fn start_from_env<R: Runtime>(
 /// it then opens none of this run's file arguments (the session brings its windows back)
 /// and, on macOS, comes to the front.
 pub(crate) fn relaunch_in_front<R: Runtime>(app: &AppHandle<R>) {
-    mark_relaunch_in(app);
-    #[cfg(target_os = "macos")]
-    if let Some(asked) = app.try_state::<RelaunchAtExit>() {
-        let bundle = app.config().identifier.clone();
-        if !on_main_thread(app, MAIN_THREAD_WAIT, move |_| crate::startup::yield_activation_to(&bundle)) {
-            eprintln!("Could not let the relaunched app come to the front: the app did not answer");
-        }
-        asked.0.store(true, Ordering::SeqCst);
-        app.exit(0);
-        return;
+    relaunch_when_installed(app);
+}
+
+/// What the relaunch does once the update has installed, so a test can record the order.
+trait InstallFinished {
+    fn mark_relaunch(&self);
+    /// Asks for the relaunch at RunEvent::Exit. False where the app cannot (not macOS).
+    fn arm_relaunch_at_exit(&self) -> bool;
+    fn yield_activation(&self);
+    fn exit(&self);
+    fn request_restart(&self);
+}
+
+// macOS: an exit, then our own relaunch at RunEvent::Exit. A request_restart there would add
+// tauri's background relaunch too: two new runs.
+fn relaunch_when_installed(app: &impl InstallFinished) {
+    app.mark_relaunch();
+    if app.arm_relaunch_at_exit() {
+        app.yield_activation();
+        app.exit();
+    } else {
+        app.request_restart();
     }
-    app.request_restart();
+}
+
+impl<R: Runtime> InstallFinished for AppHandle<R> {
+    fn mark_relaunch(&self) {
+        mark_relaunch_in(self);
+    }
+
+    fn arm_relaunch_at_exit(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(asked) = self.try_state::<RelaunchAtExit>() {
+            asked.0.store(true, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
+
+    fn yield_activation(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            let bundle = self.config().identifier.clone();
+            if !on_main_thread(self, MAIN_THREAD_WAIT, move |_| crate::startup::yield_activation_to(&bundle)) {
+                eprintln!("Could not let the relaunched app come to the front: the app did not answer");
+            }
+        }
+    }
+
+    fn exit(&self) {
+        AppHandle::exit(self, 0);
+    }
+
+    fn request_restart(&self) {
+        AppHandle::request_restart(self);
+    }
 }
 
 fn mark_relaunch_in<R: Runtime>(app: &AppHandle<R>) {
@@ -602,22 +646,96 @@ pub struct RelaunchAtExit(AtomicBool);
 /// the front to the next app, and the new run's activate is refused (spec item 4d).
 #[cfg(target_os = "macos")]
 pub fn relaunch_at_exit<R: Runtime>(app: &AppHandle<R>) {
-    if !app.try_state::<RelaunchAtExit>().is_some_and(|asked| asked.0.load(Ordering::SeqCst)) {
-        return;
+    #[cfg(not(test))]
+    relaunch_at_exit_with(app);
+    // Tests end mock event loops, which reach here: they must never start a real process.
+    #[cfg(test)]
+    relaunch_at_exit_with(&NoRealRelaunch(app));
+}
+
+#[cfg(target_os = "macos")]
+fn relaunch_asked<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<RelaunchAtExit>()
+        .is_some_and(|asked| asked.0.load(Ordering::SeqCst))
+}
+
+/// In tests, relaunch_at_exit's only adapter: a step past the guard fails the test.
+#[cfg(all(target_os = "macos", test))]
+struct NoRealRelaunch<'a, R: Runtime>(&'a AppHandle<R>);
+
+#[cfg(all(target_os = "macos", test))]
+impl<R: Runtime> ExitRelaunch for NoRealRelaunch<'_, R> {
+    fn relaunch_asked(&self) -> bool {
+        relaunch_asked(self.0)
     }
-    // tauri frees the single-instance lock only after this handler, and the new run would
-    // hand itself to this one and quit.
-    tauri_plugin_single_instance::destroy(app);
-    let binary = tauri::process::current_binary(&app.env());
-    if let Some(mut open) = binary.ok().as_deref().and_then(relaunch_command) {
+    fn free_instance_lock(&self) {
+        panic!("a test reached the real relaunch: free_instance_lock");
+    }
+    fn open_bundle(&self) -> bool {
+        panic!("a test reached the real relaunch: open_bundle");
+    }
+    fn tauri_restart(&self) {
+        panic!("a test reached the real relaunch: tauri_restart");
+    }
+}
+
+/// What the relaunch at RunEvent::Exit does, so a test can record the order.
+#[cfg(any(target_os = "macos", test))]
+trait ExitRelaunch {
+    fn relaunch_asked(&self) -> bool;
+    fn free_instance_lock(&self);
+    /// True once `open` has started the new run.
+    fn open_bundle(&self) -> bool;
+    fn tauri_restart(&self);
+}
+
+// The lock goes first: tauri frees it only after this handler, and the new run would hand
+// itself to this one and quit. True when it relaunched.
+#[cfg(any(target_os = "macos", test))]
+fn relaunch_at_exit_with(app: &impl ExitRelaunch) -> bool {
+    if !app.relaunch_asked() {
+        return false;
+    }
+    app.free_instance_lock();
+    if !app.open_bundle() {
+        // tauri's relaunch, which also finds a renamed binary; the marker drops its arguments.
+        app.tauri_restart();
+    }
+    true
+}
+
+// Never built into tests: it starts real processes.
+#[cfg(all(target_os = "macos", not(test)))]
+impl<R: Runtime> ExitRelaunch for AppHandle<R> {
+    fn relaunch_asked(&self) -> bool {
+        relaunch_asked(self)
+    }
+
+    fn free_instance_lock(&self) {
+        tauri_plugin_single_instance::destroy(self);
+    }
+
+    fn open_bundle(&self) -> bool {
+        let binary = tauri::process::current_binary(&self.env());
+        let Some(mut open) = binary.ok().as_deref().and_then(relaunch_command) else {
+            return false;
+        };
         match open.output() {
-            Ok(done) if done.status.success() => return,
-            Ok(done) => eprintln!("Could not relaunch Lintel: {}", String::from_utf8_lossy(&done.stderr).trim()),
-            Err(err) => eprintln!("Could not relaunch Lintel: {err}"),
+            Ok(done) if done.status.success() => true,
+            Ok(done) => {
+                eprintln!("Could not relaunch Lintel: {}", String::from_utf8_lossy(&done.stderr).trim());
+                false
+            }
+            Err(err) => {
+                eprintln!("Could not relaunch Lintel: {err}");
+                false
+            }
         }
     }
-    // tauri's relaunch, which also finds a renamed binary; the marker drops its arguments.
-    tauri::process::restart(&app.env());
+
+    fn tauri_restart(&self) {
+        tauri::process::restart(&self.env());
+    }
 }
 
 /// `open -n <bundle>`, for a binary inside a .app bundle. No -g, so the new run comes to the
@@ -633,6 +751,13 @@ fn relaunch_command(binary: &Path) -> Option<std::process::Command> {
     let mut open = std::process::Command::new("/usr/bin/open");
     open.arg("-n").arg(bundle).stdin(std::process::Stdio::null());
     Some(open)
+}
+
+/// Removes the relaunch marker: after a failed install no relaunch comes to take it.
+fn clear_relaunch_marker<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(dir) = relaunch_marker_dir(app) {
+        let _ = std::fs::remove_file(dir.join(RELAUNCH_MARKER));
+    }
 }
 
 /// True once, when the last run marked its relaunch for an update within the last minute.
@@ -717,6 +842,8 @@ fn on_install_step<R: Runtime>(
             crate::open_queue::hold(app);
         }
         InstallStep::Failed => {
+            // The Windows hook wrote it before the installer, which then did not start.
+            clear_relaunch_marker(app);
             lock.store(false, Ordering::SeqCst);
             crate::open_queue::release(app);
         }
@@ -1544,9 +1671,9 @@ mod tests {
             assert!(message.contains("not implemented"), "{message}");
         }
 
-        #[cfg(target_os = "macos")]
+        // On every OS: Linux relaunches with the old arguments, which only the marker drops.
         #[test]
-        fn on_macos_the_relaunch_marks_itself_before_asking_tauri() {
+        fn the_relaunch_marks_itself_before_asking_tauri() {
             let app = plain_app();
             let dir = relaunch_marker_dir(app.handle()).unwrap();
             let relaunch = || relaunch_in_front(app.handle());
@@ -1575,10 +1702,24 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         #[test]
-        fn an_ordinary_exit_relaunches_nothing() {
+        fn an_ordinary_exit_is_not_asked_to_relaunch() {
             let app = plain_app();
             app.manage(RelaunchAtExit::default());
+            assert!(!relaunch_asked(app.handle()));
+            // The guard holds: through the test adapter, any step past it would panic.
             relaunch_at_exit(app.handle());
+        }
+
+        #[test]
+        fn a_failed_install_removes_the_marker_the_windows_hook_wrote() {
+            let app = plain_app();
+            app.manage(InstallLock::default());
+            let dir = relaunch_marker_dir(app.handle()).unwrap();
+            mark_relaunch(&dir).unwrap();
+
+            on_install_step(app.handle(), InstallStep::Failed, &|_| {});
+
+            assert!(!dir.join(RELAUNCH_MARKER).exists(), "a file opened next must open");
         }
 
         #[test]
@@ -1738,6 +1879,94 @@ mod tests {
             let result = within(move || run(update.download_bytes()).map(|bytes| bytes.len()));
             assert!(result.is_err(), "{result:?}");
         }
+    }
+
+    /// Records what the relaunch asks for, in order.
+    #[derive(Default)]
+    struct RelaunchLog {
+        can_arm: bool,
+        asked: bool,
+        open_works: bool,
+        did: Mutex<Vec<&'static str>>,
+    }
+
+    impl RelaunchLog {
+        fn note(&self, step: &'static str) {
+            self.did.lock().unwrap().push(step);
+        }
+        fn did(&self) -> Vec<&'static str> {
+            self.did.lock().unwrap().clone()
+        }
+    }
+
+    impl InstallFinished for RelaunchLog {
+        fn mark_relaunch(&self) {
+            self.note("mark");
+        }
+        fn arm_relaunch_at_exit(&self) -> bool {
+            self.note("arm");
+            self.can_arm
+        }
+        fn yield_activation(&self) {
+            self.note("yield");
+        }
+        fn exit(&self) {
+            self.note("exit");
+        }
+        fn request_restart(&self) {
+            self.note("request_restart");
+        }
+    }
+
+    impl ExitRelaunch for RelaunchLog {
+        fn relaunch_asked(&self) -> bool {
+            self.asked
+        }
+        fn free_instance_lock(&self) {
+            self.note("free_lock");
+        }
+        fn open_bundle(&self) -> bool {
+            self.note("open");
+            self.open_works
+        }
+        fn tauri_restart(&self) {
+            self.note("tauri_restart");
+        }
+    }
+
+    #[test]
+    fn on_macos_an_installed_update_exits_and_relaunches_at_exit_not_through_tauri() {
+        let app = RelaunchLog { can_arm: true, ..RelaunchLog::default() };
+        relaunch_when_installed(&app);
+        assert_eq!(app.did(), ["mark", "arm", "yield", "exit"]);
+    }
+
+    #[test]
+    fn elsewhere_an_installed_update_marks_then_asks_tauri_to_restart() {
+        let app = RelaunchLog::default();
+        relaunch_when_installed(&app);
+        assert_eq!(app.did(), ["mark", "arm", "request_restart"]);
+    }
+
+    #[test]
+    fn an_ordinary_exit_relaunches_nothing() {
+        let app = RelaunchLog { open_works: true, ..RelaunchLog::default() };
+        assert!(!relaunch_at_exit_with(&app));
+        assert!(app.did().is_empty());
+    }
+
+    #[test]
+    fn the_relaunch_at_exit_frees_the_lock_then_opens_the_bundle() {
+        let app = RelaunchLog { asked: true, open_works: true, ..RelaunchLog::default() };
+        assert!(relaunch_at_exit_with(&app));
+        assert_eq!(app.did(), ["free_lock", "open"]);
+    }
+
+    #[test]
+    fn if_open_fails_tauri_relaunches_instead() {
+        let app = RelaunchLog { asked: true, ..RelaunchLog::default() };
+        assert!(relaunch_at_exit_with(&app));
+        assert_eq!(app.did(), ["free_lock", "open", "tauri_restart"]);
     }
 
     #[test]
