@@ -26,7 +26,7 @@
   const status = $derived(!/\S/u.test(query) ? '' : count === 0 ? 'No results' : `${current + 1} of ${count}`);
 
   onMount(() => {
-    search(false);
+    search(firstInView, false);
     focusField();
   });
   onDestroy(() => paint.clear());
@@ -39,30 +39,33 @@
   /** Searches again after the preview renders, keeping the current match if it is still there. */
   export function refresh(): void {
     const kept = current;
-    paint.clear();
-    const matches = findMatches(root, query);
-    paint.show(matches);
-    count = matches.length;
-    go(kept >= 0 && kept < count ? kept : count > 0 ? 0 : -1, false);
+    search((matches) => (kept >= 0 && kept < matches.length ? kept : matches.length > 0 ? 0 : -1), false);
   }
 
   // Cleared first: the marks of the last search split the text nodes a new search walks.
-  function search(reveal: boolean) {
+  // `start` runs before painting, as marks replace the text nodes the matches point at.
+  function search(start: (matches: Match[]) => number, reveal: boolean) {
     paint.clear();
     const matches = findMatches(root, query);
-    // Measured before painting: marks replace the text nodes the matches point at.
-    const start = firstInView(matches);
+    const index = start(matches);
     paint.show(matches);
     count = matches.length;
-    go(start, reveal);
+    go(index, reveal);
   }
 
-  // The first match not above the top of the view, as a browser's find starts.
+  // The first match not above the top of the view, as a browser's find starts. Matches are in
+  // document order, so their bottoms only grow and a binary search finds it.
   function firstInView(matches: Match[]): number {
     if (matches.length === 0) return -1;
     const top = scroller.getBoundingClientRect().top;
-    const index = matches.findIndex((match) => rangeOf(match).getBoundingClientRect().bottom > top);
-    return index === -1 ? 0 : index;
+    let low = 0;
+    let high = matches.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (rangeOf(matches[mid]!).getBoundingClientRect().bottom > top) high = mid;
+      else low = mid + 1;
+    }
+    return low === matches.length ? 0 : low;
   }
 
   function go(index: number, reveal: boolean) {
@@ -78,7 +81,7 @@
 
   function onInput() {
     query = input.value;
-    search(true);
+    search(firstInView, true);
   }
 
   // Handled keys stop here: Escape must not also leave full screen or close the lint list.
