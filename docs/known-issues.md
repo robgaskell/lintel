@@ -129,8 +129,13 @@ tried yet. The release smoke test checks it.
 
 Ctrl+P runs File > Print, so it prints the active document like the menu. If WebView2 or
 WebKitGTK starts its own print anyway, Lintel fills the page with the active document first,
-without waiting for diagrams or images, so a diagram or image still loading can be missing
-from that print. Not yet checked on a real Windows or Linux machine; the smoke test covers it.
+without waiting for diagrams or images:
+
+- If WebView2 also prints, you may see two print dialogs, one after the other.
+- A Mermaid diagram not yet drawn prints as its source text.
+- An image still loading can be missing.
+
+Not yet checked on a real Windows or Linux machine; the smoke test covers it.
 
 ## Word export
 
