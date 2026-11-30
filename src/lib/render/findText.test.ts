@@ -94,4 +94,19 @@ describe('findMatches', () => {
 
     expect(findMatches(el, 'word').map((m) => m[0].node.parentElement?.localName)).toEqual(['p']);
   });
+
+  it('skips the body of a closed <details> but finds its summary, and searches an open one', () => {
+    const body = '<summary>word summary</summary>word loose<p>word inside</p>';
+    const closed = root(`<details>${body}</details><p>word after</p>`);
+    const open = root(`<details open>${body}</details><p>word after</p>`);
+
+    expect(findMatches(closed, 'word').map(text)).toEqual(['word', 'word']);
+    expect(findMatches(closed, 'word').map((m) => m[0].node.data)).toEqual(['word summary', 'word after']);
+    expect(findMatches(open, 'word').map((m) => m[0].node.data)).toEqual([
+      'word summary',
+      'word loose',
+      'word inside',
+      'word after',
+    ]);
+  });
 });

@@ -59,7 +59,9 @@ function textRuns(root: Element): Text[][] {
   };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
-      node instanceof Element && node.matches(SKIPPED) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      (node instanceof Element && node.matches(SKIPPED)) || inClosedDetails(node)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node instanceof Element) {
@@ -73,6 +75,13 @@ function textRuns(root: Element): Text[][] {
   }
   cut();
   return runs;
+}
+
+// A closed <details> shows only its summary, so a match in the rest could not be shown.
+function inClosedDetails(node: Node): boolean {
+  const parent = node.parentElement;
+  if (parent?.localName !== 'details' || parent.hasAttribute('open')) return false;
+  return node !== parent.querySelector(':scope > summary');
 }
 
 function blockOf(node: Node, root: Element): Node {
