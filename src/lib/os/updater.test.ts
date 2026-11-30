@@ -9,9 +9,11 @@ import {
   ROUND_GIVE_UP_MS,
   followUpdates,
   followUpdatesInSettings,
+  followRestartRefusals,
   listenForRestartRequests,
   restartFromSettings,
   restartToUpdate,
+  UPDATE_NO_WINDOW,
   UPDATE_REQUEST,
   UPDATE_RESTART,
   UPDATE_STATE,
@@ -219,6 +221,22 @@ describe('Restart now and Later (spec item 4)', () => {
     await eventModule.emit(UPDATE_RESTART, { label: 'w-2' });
     await settle();
     expect(onRestart).toHaveBeenCalledOnce();
+  });
+
+  it('hears when Rust found no document window for Restart now, until stopped', async () => {
+    const onNoWindow = vi.fn();
+    const stop = followRestartRefusals(onNoWindow);
+    await vi.waitFor(() => expect(listenCalls.some((c) => c.event === UPDATE_NO_WINDOW)).toBe(true));
+
+    await eventModule.emit(UPDATE_NO_WINDOW, null);
+    await settle();
+    expect(onNoWindow).toHaveBeenCalledOnce();
+
+    stop();
+    await settle();
+    await eventModule.emit(UPDATE_NO_WINDOW, null);
+    await settle();
+    expect(onNoWindow).toHaveBeenCalledOnce();
   });
 
   it('follows quit rounds in any window until none runs', async () => {

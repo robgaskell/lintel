@@ -9,6 +9,8 @@ export const UPDATE_STATE = 'lintel://update-state';
 export const UPDATE_REQUEST = 'lintel://update-request';
 /** Sent by Rust when Settings asks for the restart; `label` names the window that runs it. */
 export const UPDATE_RESTART = 'lintel://update-restart';
+/** Sent by Rust to Settings when it asks for the restart and no document window is open. */
+export const UPDATE_NO_WINDOW = 'lintel://update-no-window';
 
 // 'installing': from the install request until the relaunch; windows are locked meanwhile.
 export type UpdateStatus = 'none' | 'checking' | 'downloading' | 'ready' | 'installing' | 'error';
@@ -56,6 +58,13 @@ export async function checkForUpdates(): Promise<void> {
 /** Settings > Updates' Restart now. Rust asks one document window to run restartToUpdate. */
 export async function restartFromSettings(): Promise<void> {
   await emit(UPDATE_REQUEST, { action: 'restart' } satisfies UpdateRequestEvent);
+}
+
+/** Calls `onNoWindow` when Rust found no document window to run Restart now. Returns a stop function. */
+export function followRestartRefusals(onNoWindow: () => void): () => void {
+  const stop = listen(UPDATE_NO_WINDOW, () => onNoWindow());
+  stop.catch((err) => console.error('Could not listen for restart refusals:', err));
+  return () => void stop.then((unlisten) => unlisten()).catch(() => {});
 }
 
 /** The update bar's Later: Rust hides the bar in every window until the next launch. */

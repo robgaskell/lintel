@@ -14,7 +14,11 @@ vi.mock('../lib/settings/settings.svelte', async (importOriginal) => {
   return { ...real, updateSettings: vi.fn(real.updateSettings) };
 });
 // Rust's update service, as Settings hears it.
-const rust = vi.hoisted(() => ({ send: (_state: UpdateState) => {}, rounds: (_running: boolean) => {} }));
+const rust = vi.hoisted(() => ({
+  send: (_state: UpdateState) => {},
+  rounds: (_running: boolean) => {},
+  noWindow: () => {},
+}));
 vi.mock('../lib/os/updater', () => ({
   followUpdatesInSettings: vi.fn((onState: (state: UpdateState) => void) => {
     rust.send = onState;
@@ -24,6 +28,10 @@ vi.mock('../lib/os/updater', () => ({
   restartFromSettings: vi.fn(async () => {}),
   followQuitRounds: vi.fn((onRunning: (running: boolean) => void) => {
     rust.rounds = onRunning;
+    return () => {};
+  }),
+  followRestartRefusals: vi.fn((onNoWindow: () => void) => {
+    rust.noWindow = onNoWindow;
     return () => {};
   }),
 }));
@@ -134,6 +142,21 @@ describe('UpdatesSection (Ruling 343)', () => {
     rust.rounds(false);
     flushSync();
     expect(button().disabled).toBe(false);
+  });
+
+  it('says to open a document window when Rust has none to restart from, and keeps Restart now on', async () => {
+    const { container, getByRole } = render(UpdatesSection);
+    send({ status: 'ready', version: '0.1.1' });
+    const button = () => getByRole('button', { name: 'Restart now' }) as HTMLButtonElement;
+
+    await fireEvent.click(button());
+    rust.noWindow();
+    flushSync();
+
+    expect(result(container)).toBe('Open a document window, then try again.');
+    expect(button().disabled).toBe(false);
+    await fireEvent.click(button());
+    expect(restartFromSettings).toHaveBeenCalledTimes(2);
   });
 
   it('says so when the restart request cannot be sent', async () => {
