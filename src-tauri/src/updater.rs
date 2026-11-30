@@ -1457,9 +1457,7 @@ mod tests {
             let service = Arc::new(service);
             run(service.check());
             let app = app_with(service);
-            let heard = Shared::<Vec<String>>::default();
-            let log = heard.clone();
-            app.listen_any(UPDATE_STATE, move |e| log.lock().unwrap().push(e.payload().to_owned()));
+            let heard = crate::test_support::heard_any(&app, UPDATE_STATE);
 
             app.emit(UPDATE_REQUEST, serde_json::json!({ "action": "state" }))
                 .unwrap();
@@ -1500,12 +1498,9 @@ mod tests {
         }
 
         fn open_windows(app: &tauri::App<MockRuntime>, labels: &[&str]) {
-            use tauri::{WebviewUrl, WebviewWindowBuilder};
             app.manage(crate::windows::FocusOrder::default());
             for label in labels {
-                WebviewWindowBuilder::new(app, *label, WebviewUrl::default())
-                    .build()
-                    .unwrap();
+                crate::test_support::window(app, label);
             }
         }
 
@@ -1522,9 +1517,7 @@ mod tests {
 
         /// Asks as Settings does, and returns every restart request sent.
         fn restart_from_settings(app: &tauri::App<MockRuntime>) -> Vec<serde_json::Value> {
-            let sent = Shared::<Vec<String>>::default();
-            let log = sent.clone();
-            app.listen_any(UPDATE_RESTART, move |e| log.lock().unwrap().push(e.payload().to_owned()));
+            let sent = crate::test_support::heard_any(app, UPDATE_RESTART);
             app.emit(UPDATE_REQUEST, serde_json::json!({ "action": "restart" }))
                 .unwrap();
             let sent = sent.lock().unwrap();

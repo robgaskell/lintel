@@ -1695,10 +1695,11 @@ mod tests {
     mod in_the_app {
         use super::*;
         use crate::open_queue::OpenQueue;
+        use crate::test_support::{heard, window};
         use crate::windows::{self, FocusOrder, PathRegistry};
         use tauri::async_runtime::block_on;
         use tauri::test::{mock_builder, MockRuntime};
-        use tauri::{Listener, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+        use tauri::{Manager, WindowEvent};
 
         fn app() -> tauri::App<MockRuntime> {
             let app = mock_builder()
@@ -1709,22 +1710,6 @@ mod tests {
                 .unwrap();
             app.manage(Watcher::for_app(app.handle().clone()));
             app
-        }
-
-        fn window(app: &tauri::App<MockRuntime>, label: &str) -> Window<MockRuntime> {
-            WebviewWindowBuilder::new(app, label, WebviewUrl::default())
-                .build()
-                .unwrap();
-            app.get_webview_window(label).unwrap().as_ref().window()
-        }
-
-        fn heard(window: &Window<MockRuntime>, event: &'static str) -> Arc<Mutex<Vec<String>>> {
-            let heard = Arc::new(Mutex::new(Vec::new()));
-            let log = Arc::clone(&heard);
-            window.listen(event, move |e| {
-                log.lock().unwrap().push(e.payload().to_owned())
-            });
-            heard
         }
 
         #[test]
