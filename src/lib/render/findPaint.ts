@@ -53,17 +53,18 @@ class HighlightPaint implements FindPaint {
 
   select(index: number): void {
     const { all, current } = sharedHighlights();
-    const moved = [...(this.pieces[this.current] ?? []), ...(this.pieces[index] ?? [])];
-    for (const range of this.pieces[this.current] ?? []) {
+    const was = this.pieces[this.current] ?? [];
+    const now = this.pieces[index] ?? [];
+    for (const range of was) {
       current.delete(range);
       all.add(range);
     }
     this.current = index;
-    for (const range of this.pieces[index] ?? []) {
+    for (const range of now) {
       all.delete(range);
       current.add(range);
     }
-    if (moved.length > 0) repaint(this.root);
+    if (was.length + now.length > 0) repaint(this.root);
   }
 
   currentRange(): Range | null {
