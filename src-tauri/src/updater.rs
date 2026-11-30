@@ -615,11 +615,19 @@ impl<R: Runtime> InstallFinished for AppHandle<R> {
         }
     }
 
+    // Tests reach these two. Only the mock's panic kept tauri from exiting or restarting the
+    // test binary, so the guard is Lintel's own and survives a tauri upgrade.
     fn exit(&self) {
+        #[cfg(test)]
+        panic!("a test reached the real exit");
+        #[cfg(not(test))]
         AppHandle::exit(self, 0);
     }
 
     fn request_restart(&self) {
+        #[cfg(test)]
+        panic!("a test reached the real restart");
+        #[cfg(not(test))]
         AppHandle::request_restart(self);
     }
 }
@@ -1659,8 +1667,7 @@ mod tests {
             assert_eq!(*restarts.lock().unwrap(), 1);
         }
 
-        // The mock runtime cannot exit: its request_exit is unimplemented!(), and that panic
-        // is how this test sees the relaunch being asked for.
+        // In tests the AppHandle adapter panics instead of exiting: that is how this sees it asked.
         #[test]
         fn the_relaunch_asks_tauri_to_restart_the_app() {
             let app = plain_app();
@@ -1673,7 +1680,8 @@ mod tests {
                 .map(|s| s.to_string())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_default();
-            assert!(message.contains("not implemented"), "{message}");
+            let step = if cfg!(target_os = "macos") { "exit" } else { "restart" };
+            assert_eq!(message, format!("a test reached the real {step}"));
         }
 
         // On every OS: Linux relaunches with the old arguments, which only the marker drops.
@@ -1701,7 +1709,7 @@ mod tests {
             let _service = start_from_env(app.handle(), env(&[]));
             let relaunch = || relaunch_when_installed(app.handle());
             let exited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch));
-            assert!(exited.is_err(), "the mock cannot exit; its panic shows the exit was asked for");
+            assert!(exited.is_err(), "in tests the exit panics; that shows it was asked for");
             assert!(app.state::<RelaunchAtExit>().0.load(Ordering::SeqCst));
         }
 
