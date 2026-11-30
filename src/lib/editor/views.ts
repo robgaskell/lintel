@@ -135,16 +135,22 @@ export function activeFind(): (() => void) | null {
 
 /** Puts the cursor at `pos`, scrolls it into view and focuses the editor. */
 export function goTo(view: EditorView, pos: number): void {
-  // The open lint list covers the editor's bottom, so the line goes in the top third above it.
-  const list = document.getElementById('lint-list')?.getBoundingClientRect();
+  // With its bottom covered (the open lint list), the line goes in the top third of what shows.
   const pane = view.scrollDOM.getBoundingClientRect();
-  const covered = list ? Math.min(Math.max(0, pane.bottom - list.top), pane.height) : 0;
+  const shown = Math.max(0, uncoveredBottom(view, pane.bottom) - pane.top);
   const scroll =
-    covered > 0
-      ? EditorView.scrollIntoView(pos, { y: 'start', yMargin: Math.max(5, (pane.height - covered) / 3) })
+    shown < pane.height
+      ? EditorView.scrollIntoView(pos, { y: 'start', yMargin: Math.max(5, shown / 3) })
       : EditorView.scrollIntoView(pos, { y: 'center' });
   view.dispatch({ selection: { anchor: pos }, effects: scroll });
   view.focus();
+}
+
+function uncoveredBottom(view: EditorView, bottom: number): number {
+  for (const covered of view.state.facet(EditorView.coveredMargins)) {
+    bottom = Math.min(bottom, covered(view)?.bottom ?? bottom);
+  }
+  return bottom;
 }
 
 // Where to put the cursor once a doc leaves Read, by panel; that pane applies it after its own scroll.

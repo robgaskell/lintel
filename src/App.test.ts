@@ -1278,11 +1278,19 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
   };
   const panel = () => document.querySelector<HTMLElement>('#lint-list');
   const row = (rule: string) => within(panel()!).getByRole('button', { name: new RegExp(`^Ln \\d+ ${rule}`) });
+  // Enough of an EditorView for the list's Fix and go-to paths.
+  const standInView = () =>
+    ({
+      dispatch: vi.fn(),
+      focus: vi.fn(),
+      scrollDOM: document.createElement('div'),
+      state: { doc: { length: TEXT.length }, facet: () => [] },
+    }) as unknown as EditorView;
 
   describe('with a stand-in editor', () => {
     async function app() {
       const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode: 'edit' });
-      const view = { dispatch: vi.fn(), focus: vi.fn(), scrollDOM: document.createElement('div') } as unknown as Parameters<typeof registerView>[2];
+      const view = standInView();
       onTestFinished(registerView(a.id, a.id, view));
       fake.active = a.id;
       const rendered = render(App);
@@ -1340,7 +1348,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
     it("fixes in the active doc's editor after a tab switch", async () => {
       const { view, getByRole } = await app();
       const b = createDoc({ path: '/b.md', raw: TEXT, hash: 'h', mode: 'edit' });
-      const viewB = { dispatch: vi.fn(), focus: vi.fn(), scrollDOM: document.createElement('div') } as unknown as Parameters<typeof registerView>[2];
+      const viewB = standInView();
       onTestFinished(registerView(b.id, b.id, viewB));
       setIssues(b.id, (await real()).lintText(TEXT, { default: true }));
       setActive(b.id);
@@ -1399,10 +1407,8 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
     async function app(mode: ViewMode = 'edit') {
       const a = createDoc({ path: '/a.md', raw: TEXT, hash: 'h', mode });
       const panel2 = viewPanelId(a.id, 2);
-      const standIn = () =>
-        ({ dispatch: vi.fn(), focus: vi.fn(), scrollDOM: document.createElement('div'), state: { doc: { length: TEXT.length } } }) as unknown as EditorView;
-      const one = standIn();
-      const two = standIn();
+      const one = standInView();
+      const two = standInView();
       // The active panel registers first, so the doc's last used view is the other one.
       onTestFinished(registerView(panel2, a.id, two));
       onTestFinished(registerView(a.id, a.id, one));
@@ -1564,6 +1570,21 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       await fireEvent.click(row('MD004'));
 
       expect(lastScroll(dispatch)).toMatchObject({ y: 'start', yMargin: 120 });
+    });
+
+    it('tells the editor the open list covers its bottom, so every scroll keeps the caret above it', async () => {
+      const { view } = await app('edit');
+      coverBottom(view);
+      // The gutter reports a covered left side too.
+      const covered = () =>
+        view.state
+          .facet(EditorView.coveredMargins)
+          .map((margin) => margin(view))
+          .filter((margin) => margin?.bottom !== undefined);
+
+      expect(covered()).toEqual([{ bottom: 360, elt: panel() }]);
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+      expect(covered()).toEqual([]);
     });
 
     it('keeps the list height as bottom space while open, so the last issue can go above it', async () => {
