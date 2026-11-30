@@ -110,3 +110,16 @@ again from its release first.
 - [ ] Windows: choose **Update ready: restart** and answer the prompt. The installer runs, and Lintel opens again as 0.2.0 (**Settings > Updates** shows **Lintel 0.2.0**) with the same windows and tabs.
 - [ ] Linux: choose **Update ready: restart** and answer the prompt. The system asks for your password, as docs/known-issues.md says. After it, Lintel opens again as 0.2.0 with the same windows and tabs.
 - [ ] Windows and Linux: on 0.2.0, **Settings > Updates > Check now** says Lintel is up to date.
+
+## v0.2.1 checks
+
+Run on 0.2.1 builds, on Windows, Linux and macOS. "Cmd" is "Ctrl" on Windows and Linux.
+
+- [ ] Windows, Linux and macOS (find in Read): switch to Read and press Cmd/Ctrl+F. A find bar opens and the count shows as you type. Enter and Shift+Enter move to the next and the previous match. Escape closes the bar. A match inside a closed `<details>` is not counted or made current; only its summary is searched.
+- [ ] Windows and Linux (print): Ctrl+P opens one print of the active document, not a blank page. If two print dialogs show, note it (docs/known-issues.md lists it as a known issue).
+- [ ] Windows, Linux and macOS (lint list): open the lint list from the status bar and click a row. The list stays open and the cursor moves to that issue. Type in the editor: the cursor stays above the list, not hidden behind it. Escape closes the list.
+- [ ] Windows, Linux and macOS (update bar): when an update is ready, a bar shows with **Restart now** and **Later**. **Later** hides it. **Restart now** asks about unsaved edits, then restarts into the new version.
+- [ ] Windows, Linux and macOS: **Settings > Updates > Restart now** restarts the same way. With only Settings open and no document window, it says "Open a document window, then try again."
+- [ ] macOS: after an update restarts Lintel, the app comes back in front of other windows.
+
+Updating from 0.2.0 to 0.2.1 uses 0.2.0's status-bar link ("Update ready: restart"); the new update bar and coming to the front apply from 0.2.1 onward.
