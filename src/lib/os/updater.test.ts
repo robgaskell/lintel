@@ -164,6 +164,20 @@ describe('restartToUpdate (Ruling 343)', () => {
 
     expect(invoke).not.toHaveBeenCalledWith('install_update');
   });
+
+  it('joins a round already running, so a second Restart now never installs twice', async () => {
+    let finish: (outcome: 'cancelled') => void = () => {};
+    vi.mocked(runQuitRounds).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+
+    const first = restartToUpdate();
+    const second = restartToUpdate();
+    expect(runQuitRounds).toHaveBeenCalledOnce();
+    finish('cancelled');
+    await Promise.all([first, second]);
+
+    await restartToUpdate();
+    expect(runQuitRounds).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('Restart now and Later (spec item 4)', () => {

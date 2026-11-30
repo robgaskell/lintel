@@ -580,9 +580,21 @@ describe('App update bar (spec item 4)', () => {
     expect(restartToUpdate).toHaveBeenCalledOnce();
   });
 
-  it('turns Restart now off while its round runs, so no click or request starts a second', async () => {
+  // Every restartToUpdate call joins one round, as the real one does, until finish().
+  function holdRestart(): () => void {
     let finish = () => {};
-    vi.mocked(restartToUpdate).mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    const round = new Promise<void>((resolve) => (finish = resolve));
+    const release = () => void vi.mocked(restartToUpdate).mockImplementation(async () => {});
+    vi.mocked(restartToUpdate).mockImplementation(() => round);
+    onTestFinished(release);
+    return () => {
+      release();
+      finish();
+    };
+  }
+
+  it('turns Restart now off while its round runs, whichever way the round was asked for', async () => {
+    const finish = holdRestart();
     const { getByRole } = docWindow();
     updates.send(ready);
     flushSync();
@@ -592,31 +604,33 @@ describe('App update bar (spec item 4)', () => {
     expect(restart().disabled).toBe(true);
     await fireEvent.click(getByRole('button', link));
     updates.restartRequest();
-    expect(restartToUpdate).toHaveBeenCalledOnce();
+    flushSync();
+    expect(restart().disabled).toBe(true);
 
     finish();
     await vi.waitFor(() => expect(restart().disabled).toBe(false));
+    vi.mocked(restartToUpdate).mockClear();
     await fireEvent.click(restart());
-    expect(restartToUpdate).toHaveBeenCalledTimes(2);
+    expect(restartToUpdate).toHaveBeenCalledOnce();
   });
 
-  it("the empty window's link starts no second round while one runs", async () => {
-    let finish = () => {};
-    vi.mocked(restartToUpdate).mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+  it("turns Restart now off in the empty window while its link's round runs", async () => {
+    const finish = holdRestart();
     const { getByRole } = render(App);
     updates.send(ready);
     flushSync();
     const emptyLink = () => getByRole('button', link);
+    const restart = () => getByRole('button', { name: 'Restart now' }) as HTMLButtonElement;
     expect(emptyLink().closest('footer')?.classList.contains('notice-bar')).toBe(true);
 
     await fireEvent.click(emptyLink());
-    await fireEvent.click(emptyLink());
-    expect(restartToUpdate).toHaveBeenCalledOnce();
+    expect(restart().disabled).toBe(true);
 
     finish();
-    await vi.waitFor(() => expect(getByRole('button', { name: 'Restart now' }).hasAttribute('disabled')).toBe(false));
+    await vi.waitFor(() => expect(restart().disabled).toBe(false));
+    vi.mocked(restartToUpdate).mockClear();
     await fireEvent.click(emptyLink());
-    expect(restartToUpdate).toHaveBeenCalledTimes(2);
+    expect(restartToUpdate).toHaveBeenCalledOnce();
   });
 
   it("runs the restart when Settings' Restart now picks this window, by its own label", () => {

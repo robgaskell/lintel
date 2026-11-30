@@ -93,11 +93,10 @@ export function followQuitRounds(onRunning: (running: boolean) => void): () => v
   const stop = listen<QuitRoundEvent>(QUIT_ROUND, ({ payload }) => {
     end(payload.label);
     if (payload.running) {
-      const label = payload.label;
       running.set(
-        label,
+        payload.label,
         setTimeout(() => {
-          end(label);
+          end(payload.label);
           onRunning(running.size > 0);
         }, ROUND_GIVE_UP_MS),
       );
@@ -114,12 +113,16 @@ export function followQuitRounds(onRunning: (running: boolean) => void): () => v
 /**
  * "Update ready: restart" and the update bar's Restart now: the quit prompts run in every
  * window first, then Rust installs and relaunches. Cancel leaves the update ready.
+ * A call while a round runs joins it: a second round would install again if the first failed.
  */
-export async function restartToUpdate(
-  workspace?: Pick<Workspace, 'docIdsInOrder' | 'activateDoc'>,
-): Promise<void> {
-  await runQuitRounds(workspace, () => invoke('install_update'), 'update');
+export function restartToUpdate(workspace?: Pick<Workspace, 'docIdsInOrder' | 'activateDoc'>): Promise<void> {
+  restartRound ??= runQuitRounds(workspace, () => invoke('install_update'), 'update')
+    .then(() => {})
+    .finally(() => (restartRound = null));
+  return restartRound;
 }
+
+let restartRound: Promise<void> | null = null;
 
 // Listens before asking, so a change between the two is not missed.
 function follow(
