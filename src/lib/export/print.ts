@@ -88,14 +88,11 @@ export function listenBrowserPrint(getActive: () => DocState | undefined): () =>
     if (rendering > 0 || printing) return;
     const doc = getActive();
     dropFallback();
-    if (doc && shown?.docId === doc.id && shown.text === doc.text) return;
+    if (isShown(doc)) return;
     dropPrintRoot();
     if (!doc) return;
     const root = newPrintRoot();
-    const preview = mount(Preview, {
-      target: root,
-      props: { result: renderMarkdown(doc.text), docId: doc.id, docPath: doc.path, reading: true, print: true, printTheme: 'light' },
-    });
+    const preview = mountPrintPreview(root, doc, renderMarkdown(doc.text), 'light');
     flushSync();
     fallback = { root, preview };
   };
@@ -126,10 +123,7 @@ export async function renderFrozen(
   host: HTMLElement,
   { result = renderMarkdown(doc.text), theme = 'light' }: { result?: RenderResult; theme?: DiagramTheme } = {},
 ): Promise<string> {
-  const preview = mount(Preview, {
-    target: host,
-    props: { result, docId: doc.id, docPath: doc.path, reading: true, print: true, printTheme: theme },
-  });
+  const preview = mountPrintPreview(host, doc, result, theme);
   let copy: Node[];
   try {
     flushSync();
@@ -144,13 +138,30 @@ export async function renderFrozen(
   return host.innerHTML;
 }
 
+function mountPrintPreview(
+  host: HTMLElement,
+  doc: Pick<DocState, 'id' | 'path'>,
+  result: RenderResult,
+  theme: DiagramTheme,
+) {
+  return mount(Preview, {
+    target: host,
+    props: { result, docId: doc.id, docPath: doc.path, reading: true, print: true, printTheme: theme },
+  });
+}
+
 /** Drops the print root unless `active`, this window's active doc, is the one printed as it was. */
 export function dropStalePrintRoot(active: { id: string; text: string } | undefined): void {
   if (printing) {
     checkAfterPrint = { active };
     return;
   }
-  if (shown && (shown.docId !== active?.id || shown.text !== active.text)) dropPrintRoot();
+  if (shown && !isShown(active)) dropPrintRoot();
+}
+
+// Whether the print root holds `doc` as it is now.
+function isShown(doc: { id: string; text: string } | undefined): boolean {
+  return !!doc && shown?.docId === doc.id && shown.text === doc.text;
 }
 
 // Ends the print in progress and runs the stale check it held back.
