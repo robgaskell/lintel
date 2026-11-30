@@ -759,6 +759,32 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     }
   });
 
+  it('starts below a line cut off at the top of a pane, skips a match with no box, and does not scroll', () => {
+    const view = show('word a\n\nword b\n\nword c\n\nword d\n\nword e\n\nword f\n');
+    const paragraphs = [...view.container.querySelectorAll('p')];
+    const scroller = view.container.querySelector<HTMLElement>('.preview')!;
+    // The pane starts 100 px down the window. b straddles its top edge; d has no box (hidden).
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 500 } as DOMRect);
+    const tops = [-50, 90, 200, null, 400, 450];
+    const rangeRect = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      const start = this.startContainer;
+      const top = tops[paragraphs.indexOf((start instanceof Element ? start : start.parentElement!).closest('p')!)];
+      return (top === null ? { top: 0, bottom: 0 } : { top, bottom: top + 20 }) as DOMRect;
+    });
+    try {
+      const { type, count } = openFind(view);
+
+      type('w');
+      type('wo');
+      type('word');
+
+      expect(count()).toBe('3 of 6');
+      expect(scroller.scrollTop).toBe(0);
+    } finally {
+      rangeRect.mockRestore();
+    }
+  });
+
   it('centres a match sideways in a wide code block', () => {
     const view = show('```\nfar to the right, needle\n```\n');
     const pre = view.container.querySelector<HTMLElement>('pre')!;
