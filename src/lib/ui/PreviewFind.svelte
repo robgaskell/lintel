@@ -53,19 +53,17 @@
     go(index, reveal);
   }
 
-  // The first match not above the top of the view, as a browser's find starts. Matches are in
-  // document order, so their bottoms only grow and a binary search finds it.
+  // The first match that starts at or below the top of the view, as a browser's find starts.
+  // A match cut off at the top edge would be centred, scrolling up, and each next keystroke
+  // would pick from the new top. Not a binary search: a hidden match's empty box sits at 0.
   function firstInView(matches: Match[]): number {
     if (matches.length === 0) return -1;
     const top = scroller.getBoundingClientRect().top;
-    let low = 0;
-    let high = matches.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (rangeOf(matches[mid]!).getBoundingClientRect().bottom > top) high = mid;
-      else low = mid + 1;
-    }
-    return low === matches.length ? 0 : low;
+    const index = matches.findIndex((match) => {
+      const box = rangeOf(match).getBoundingClientRect();
+      return box.bottom > box.top && box.top >= top;
+    });
+    return index === -1 ? 0 : index;
   }
 
   function go(index: number, reveal: boolean) {
