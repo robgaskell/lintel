@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFindPaint } from './findPaint';
 import { findMatches } from './findText';
 import { stubHighlightApi } from '../../test/highlight';
@@ -86,8 +86,11 @@ describe('find highlights without the Highlight API', () => {
 });
 
 describe('find highlights with the Highlight API', () => {
+  let api: ReturnType<typeof stubHighlightApi>;
+  beforeEach(() => (api = stubHighlightApi()));
+  afterEach(() => api.restore());
+
   it('puts every piece of a match over inline formatting in the current highlight', () => {
-    const api = stubHighlightApi();
     const el = root('<p>a <em>bold</em> text, bold text</p>');
     const paint = createFindPaint(document.body);
 
@@ -97,11 +100,9 @@ describe('find highlights with the Highlight API', () => {
     expect(api.texts('lintel-find-current')).toEqual(['bold', ' text']);
     expect(api.texts('lintel-find')).toEqual(['bold text']);
     expect(paint.currentRange()?.toString()).toBe('bold text');
-    api.restore();
   });
 
   it('registers the matches and the current one as two highlights and leaves the DOM alone', () => {
-    const api = stubHighlightApi();
     const el = root('<p>one two <em>two</em></p>');
     const before = el.innerHTML;
     const paint = createFindPaint(document.body);
@@ -120,11 +121,9 @@ describe('find highlights with the Highlight API', () => {
     paint.clear();
     expect(api.texts('lintel-find')).toEqual([]);
     expect(api.texts('lintel-find-current')).toEqual([]);
-    api.restore();
   });
 
   it("keeps another bar's highlights when one bar changes or clears", () => {
-    const api = stubHighlightApi();
     const first = root('<p>apple</p>');
     const second = root('<p>pear</p>');
     const a = createFindPaint(document.body);
@@ -139,7 +138,6 @@ describe('find highlights with the Highlight API', () => {
     b.clear();
     expect(api.texts('lintel-find')).toEqual(['apple']);
     expect(api.texts('lintel-find-current')).toEqual([]);
-    api.restore();
   });
 });
 
