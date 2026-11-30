@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { calls, eventModule, listenCalls, resetFakes } from '../../test/fakes';
+import { calls, eventModule, listenCalls, resetFakes, updateState } from '../../test/fakes';
 import { QUIT_ROUND, runQuitRounds } from './quit';
 import {
   checkForUpdates,
@@ -48,7 +48,7 @@ vi.mock('./quit', async (importOriginal) => ({
 }));
 
 function state(status: UpdateState['status'], revision: number, version: string | null = null): UpdateState {
-  return { status, version, error: null, appVersion: '0.1.0', lastChecked: null, revision, dismissed: false };
+  return updateState({ status, revision, version });
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));

@@ -28,7 +28,7 @@ import { restoreAllWindows, restoreWindow, scheduleWindowSave } from './lib/os/s
 import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
-import { eventModule } from './test/fakes';
+import { eventModule, updateState } from './test/fakes';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
@@ -409,15 +409,7 @@ describe('App empty state (Ruling 120)', () => {
 });
 
 describe('App update ready (Ruling 343)', () => {
-  const ready: UpdateState = {
-    status: 'ready',
-    version: '0.1.1',
-    error: null,
-    appVersion: '0.1.0',
-    lastChecked: 1,
-    revision: 3,
-    dismissed: false,
-  };
+  const ready = updateState({ status: 'ready', version: '0.1.1', lastChecked: 1, revision: 3 });
 
   it('shows "Update ready: restart" in the status bar, which restarts through the quit prompts', async () => {
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
@@ -493,15 +485,7 @@ describe('App update ready (Ruling 343)', () => {
 });
 
 describe('App update bar (spec item 4)', () => {
-  const ready: UpdateState = {
-    status: 'ready',
-    version: '0.2.1',
-    error: null,
-    appVersion: '0.2.0',
-    lastChecked: 1,
-    revision: 3,
-    dismissed: false,
-  };
+  const ready = updateState({ status: 'ready', version: '0.2.1', appVersion: '0.2.0', lastChecked: 1, revision: 3 });
   const bar = (container: HTMLElement) => container.querySelector('.update-banner');
   const link = { name: 'Update ready: restart' };
 
@@ -1394,7 +1378,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       const fixes = () => within(panel()!).getAllByRole('button', { name: /^Fix/ });
       expect(fixes().every((b) => b.getAttribute('aria-disabled') === 'false')).toBe(true);
 
-      updates.send({ status: 'installing', version: '0.1.1', error: null, appVersion: '0.1.0', lastChecked: 1, revision: 1, dismissed: false });
+      updates.send(updateState({ status: 'installing', version: '0.1.1', lastChecked: 1 }));
       flushSync();
 
       expect(fixes().length).toBe(5);
