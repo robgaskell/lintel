@@ -61,7 +61,7 @@
   // A hidden tab draws its diagrams when it is shown, not while out of sight (Ruling 115).
   let diagramsWaiting = false;
   // What drawn() waits for; images only in print mode.
-  let diagramsDrawn: Promise<void> = Promise.resolve();
+  let diagramsDrawn: Promise<number> = Promise.resolve(0);
   let imagesLoading: Promise<unknown>[] = [];
 
   // The line this preview means to show at its top; kept across re-renders (Ruling 83).
@@ -218,8 +218,10 @@
     if (diagramsWaiting) return;
     const drawing = renderMermaidIn(content, theme);
     diagramsDrawn = drawing;
-    // A drawn diagram or error box replaces its source after the search ran.
-    void drawing.then(() => find?.refresh());
+    // A drawn diagram or error box replaces its source after the search ran. A newer draw searches for itself.
+    void drawing.then((placed) => {
+      if (placed > 0 && diagramsDrawn === drawing) find?.refresh();
+    });
   }
 
   function measureAnchors(): Anchor[] {

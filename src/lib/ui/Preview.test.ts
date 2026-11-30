@@ -45,6 +45,10 @@ vi.mock('../render/mermaid', async (importOriginal) => {
   const real = await importOriginal<typeof import('../render/mermaid')>();
   return { ...real, renderMermaidIn: vi.fn(real.renderMermaidIn) };
 });
+vi.mock('../render/findText', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../render/findText')>();
+  return { ...real, findMatches: vi.fn(real.findMatches) };
+});
 let mermaidTheme: string | undefined;
 
 const readImage = vi.mocked(readImageAsDataUri);
@@ -875,6 +879,38 @@ describe('Preview find (v0.2.1 M1.3)', () => {
 
     await vi.waitFor(() => expect(count()).toBe('1 of 1'));
     expect(marks(view.container)).toEqual(['zebra']);
+  });
+
+  it('searches once per render when the render draws no diagram', async () => {
+    const view = show('one\n');
+    openFind(view).type('one');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    vi.mocked(findMatches).mockClear();
+
+    await view.rerender({ result: renderMarkdown('one\n\none\n') });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(findMatches).toHaveBeenCalledOnce();
+  });
+
+  it('skips the search after a draw that a newer draw replaced', async () => {
+    const view = show('# A\n\n```mermaid\ngraph TD; Both\n```\n');
+    await vi.waitFor(() => expect(view.container.querySelector('.mermaid-diagram')).not.toBeNull());
+    // Both themes cached, so each draw below places its diagram at once.
+    applyTheme(withTheme('dark'));
+    await vi.waitFor(() => expect(view.container.querySelector('svg')?.textContent).toBe('dark:graph TD; Both'));
+    applyTheme(withTheme('light'));
+    await vi.waitFor(() => expect(view.container.querySelector('svg')?.textContent).toBe('default:graph TD; Both'));
+    openFind(view).type('both');
+    vi.mocked(findMatches).mockClear();
+
+    applyTheme(withTheme('dark'));
+    flushSync();
+    applyTheme(withTheme('light'));
+    flushSync();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(findMatches).toHaveBeenCalledOnce();
   });
 
   it('colours marks in rules of their own, which a webview without ::highlight still reads', () => {

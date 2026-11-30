@@ -12,9 +12,9 @@ type Labels = 'html' | 'svg';
  * Replaces each `pre.mermaid-src` in `container` with its diagram, or with an error box.
  * Known diagrams go in before this returns, so a re-render never flashes (Ruling 100).
  * Diagrams already drawn in another theme are drawn again. Each call makes the previous
- * call's renders for this container stale (Ruling 115).
+ * call's renders for this container stale (Ruling 115). Resolves to how many it placed.
  */
-export async function renderMermaidIn(container: HTMLElement, theme: DiagramTheme): Promise<void> {
+export async function renderMermaidIn(container: HTMLElement, theme: DiagramTheme): Promise<number> {
   const generation = (generations.get(container) ?? 0) + 1;
   generations.set(container, generation);
   const request: Request = { container, generation };
@@ -32,7 +32,8 @@ export async function renderMermaidIn(container: HTMLElement, theme: DiagramThem
     if (drawn.theme !== theme) blocks.push({ el, source: drawn.source });
   }
   capacity = Math.max(MIN_CACHED, diagrams + 16);
-  await Promise.all(blocks.map(({ el, source }) => place(el, source, theme, request)));
+  const placed = await Promise.all(blocks.map(({ el, source }) => place(el, source, theme, request)));
+  return placed.filter(Boolean).length;
 }
 
 /**
@@ -64,19 +65,20 @@ function isCurrent(request: Request): boolean {
 // `mermaid-diagram` element is never treated as ours.
 const drawnFrom = new WeakMap<HTMLElement, { source: string; theme: DiagramTheme }>();
 
-async function place(el: HTMLElement, source: string, theme: DiagramTheme, request: Request): Promise<void> {
+async function place(el: HTMLElement, source: string, theme: DiagramTheme, request: Request): Promise<boolean> {
   let outcome: Outcome | null;
   try {
     outcome = cached(source, theme, 'html') ?? (await outcomeFor(source, theme, 'html', request));
   } catch (err) {
     outcome = { error: `Diagrams could not load: ${String(err)}` }; // not cached, so the next render retries
   }
-  if (outcome === null || !el.isConnected || !isCurrent(request)) return;
+  if (outcome === null || !el.isConnected || !isCurrent(request)) return false;
   const fenceLine = el.dataset.sourceLine;
   const wrapper = 'svg' in outcome ? diagramBox(outcome.svg) : errorBox(locateError(outcome.error, source, fenceLine));
   if (fenceLine !== undefined) wrapper.dataset.sourceLine = fenceLine;
   drawnFrom.set(wrapper, { source, theme });
   el.replaceWith(wrapper);
+  return true;
 }
 
 let copies = 0;
