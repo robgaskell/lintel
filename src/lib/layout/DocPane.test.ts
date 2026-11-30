@@ -14,7 +14,8 @@ import {
   takePendingGoTo,
   viewPanelId,
 } from '../editor/views';
-import { menuEntries, menuShortcuts, type MenuHandlers } from '../os/menu';
+import { menuEntries, menuShortcuts } from '../os/menu';
+import { byId, handlers } from '../../test/menu';
 import { renderMarkdown } from '../render/markdown';
 import { listenMenuKeys, PAIR_MS } from '../os/menuKeys';
 import { largeFileNotices } from '../os/open';
@@ -829,14 +830,6 @@ describe('find in Read (v0.2.1 M1.3)', () => {
     flushSync();
   }
 
-  const handlers = () =>
-    Object.fromEntries(
-      ['quit', 'newDoc', 'open', 'openRecent', 'clearRecent', 'save', 'saveAs', 'closeTab', 'setMode']
-        .concat(['toggleOutline', 'toggleToolbar', 'print', 'exportPdf', 'exportHtml', 'exportDocx'])
-        .concat(['openSettings', 'nextTab', 'previousTab', 'split', 'openNotices', 'openGithub'])
-        .map((name) => [name, vi.fn()]),
-    ) as unknown as MenuHandlers;
-
   it("opens the pane's find bar from its panel's find, with the field focused, and closes it when the pane leaves Read", () => {
     const { doc, q } = pane('read', 'Some **bold** text.\n');
     setActiveDocSource({ activePanelId: () => doc.id });
@@ -994,12 +987,3 @@ describe('find in Read (v0.2.1 M1.3)', () => {
     expect(two.container.querySelectorAll('mark')).toHaveLength(2);
   });
 });
-
-type MenuEntry = { id?: string; items?: MenuEntry[]; action?: () => void };
-
-function byId(entries: unknown[], id: string): MenuEntry {
-  const flat = (list: MenuEntry[]): MenuEntry[] => list.flatMap((e) => [e, ...flat(e.items ?? [])]);
-  const found = flat(entries as MenuEntry[]).find((e) => e.id === id);
-  if (!found) throw new Error(`no menu item ${id}`);
-  return found;
-}
