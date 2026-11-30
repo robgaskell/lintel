@@ -280,14 +280,16 @@ impl FocusOrder {
 /// The document window that runs a request no window made, such as Settings' Restart now:
 /// the last one focused, else any open one.
 pub fn front_doc_window<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
-    let open: Vec<String> = app
-        .webview_windows()
-        .into_keys()
-        .filter(|label| label != SETTINGS)
-        .collect();
-    let focused = app
-        .try_state::<FocusOrder>()
-        .and_then(|focus| focus.labels().iter().find(|label| open.contains(label)).cloned());
+    let open = app.webview_windows().into_keys().collect();
+    let focus = app.try_state::<FocusOrder>();
+    front_open(focus.as_deref().unwrap_or(&FocusOrder::default()), open)
+}
+
+/// The document window in front among `open`: the last one focused, else the lowest label,
+/// so the choice never rests on HashMap order.
+fn front_open(focus: &FocusOrder, open: Vec<String>) -> Option<String> {
+    let open: Vec<String> = open.into_iter().filter(|label| label != SETTINGS).collect();
+    let focused = focus.labels().iter().find(|label| open.contains(label)).cloned();
     focused.or_else(|| open.into_iter().min())
 }
 
@@ -337,16 +339,8 @@ pub fn on_window_event(
                 return None;
             }
             // `open` may still list the closed window, and a new window may not have had focus yet.
-            let open: Vec<String> = open()
-                .into_iter()
-                .filter(|other| other != label && other != SETTINGS)
-                .collect();
-            let order = focus.labels();
-            order
-                .iter()
-                .find(|other| open.contains(other))
-                .or_else(|| open.first())
-                .cloned()
+            let open = open().into_iter().filter(|other| other != label).collect();
+            front_open(focus, open)
         }
         _ => None,
     }
@@ -935,6 +929,45 @@ mod tests {
                 &["main", "w-1", SETTINGS]
             ),
             Some("w-1".to_owned())
+        );
+    }
+
+    #[test]
+    fn with_no_open_window_focused_the_menu_goes_to_the_lowest_label_not_the_first_listed() {
+        let registry = PathRegistry::default();
+        let focus = FocusOrder::default();
+        assert_eq!(
+            event(
+                &registry,
+                &focus,
+                "main",
+                WindowEvent::Destroyed,
+                &["w-3", SETTINGS, "w-2"]
+            ),
+            Some("w-2".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_front_open_window_is_the_last_focused_else_the_lowest_label_and_never_settings() {
+        let open = |labels: &[&str]| labels.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let focus = FocusOrder::default();
+        assert_eq!(
+            front_open(&focus, open(&["w-3", SETTINGS, "w-2"])),
+            Some("w-2".to_owned())
+        );
+        assert_eq!(front_open(&focus, open(&[SETTINGS])), None);
+
+        for label in ["w-3", SETTINGS, "w-1"] {
+            event(&PathRegistry::default(), &focus, label, WindowEvent::Focused(true), &[]);
+        }
+        assert_eq!(
+            front_open(&focus, open(&["w-2", "w-3", "w-1"])),
+            Some("w-1".to_owned())
+        );
+        assert_eq!(
+            front_open(&focus, open(&["w-2", "w-3"])),
+            Some("w-3".to_owned())
         );
     }
 
