@@ -759,6 +759,24 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     }
   });
 
+  it('centres a match sideways in a wide code block', () => {
+    const view = show('```\nfar to the right, needle\n```\n');
+    const pre = view.container.querySelector<HTMLElement>('pre')!;
+    Object.defineProperty(pre, 'scrollWidth', { value: 1000 });
+    Object.defineProperty(pre, 'clientWidth', { value: 200 });
+    vi.spyOn(pre, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 200, width: 200 } as DOMRect);
+    const rangeRect = vi
+      .spyOn(Range.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ left: 500, right: 540, width: 40, top: 0, bottom: 0, height: 0 } as DOMRect);
+    try {
+      openFind(view).type('needle');
+      // 500 - (200 - 40) / 2.
+      expect(pre.scrollLeft).toBe(420);
+    } finally {
+      rangeRect.mockRestore();
+    }
+  });
+
   it('scrolls the current match into view, and a resize then keeps it there', () => {
     const resized: (() => void)[] = [];
     const original = globalThis.ResizeObserver;
