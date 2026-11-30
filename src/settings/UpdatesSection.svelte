@@ -3,6 +3,7 @@
   import {
     checkForUpdates,
     followQuitRounds,
+    followRestartRefusals,
     followUpdatesInSettings,
     restartFromSettings,
     type UpdateState,
@@ -27,9 +28,11 @@
       note = '';
     });
     const stopRounds = followQuitRounds((running) => (roundRunning = running));
+    const stopRefusals = followRestartRefusals(() => (askError = 'Open a document window, then try again.'));
     return () => {
       stopUpdates();
       stopRounds();
+      stopRefusals();
     };
   });
 

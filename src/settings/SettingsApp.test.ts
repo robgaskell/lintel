@@ -57,6 +57,7 @@ vi.mock('../lib/os/platform', () => ({ isMac: vi.fn(() => true) }));
 vi.mock('../lib/os/updater', () => ({
   followUpdatesInSettings: vi.fn(() => () => {}),
   followQuitRounds: vi.fn(() => () => {}),
+  followRestartRefusals: vi.fn(() => () => {}),
   checkForUpdates: vi.fn(async () => {}),
 }));
 

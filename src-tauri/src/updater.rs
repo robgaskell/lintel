@@ -19,6 +19,8 @@ pub const UPDATE_STATE: &str = "lintel://update-state";
 pub const UPDATE_REQUEST: &str = "lintel://update-request";
 /// Sent when Settings asks for the restart: `{ label }` names the one document window that runs it.
 pub const UPDATE_RESTART: &str = "lintel://update-restart";
+/// Sent to Settings when it asks for the restart and no document window is open to run it.
+pub const UPDATE_NO_WINDOW: &str = "lintel://update-no-window";
 
 /// Debug builds check only with this set to 1, so dev runs make no network calls.
 const TEST_VAR: &str = "LINTEL_UPDATE_TEST";
@@ -904,7 +906,9 @@ fn answer_requests<R: Runtime, F: Feed>(app: &AppHandle<R>, service: Arc<Service
 // would each start a round before hearing of the other's.
 fn ask_one_window_to_restart<R: Runtime>(app: &AppHandle<R>) {
     let Some(label) = crate::windows::front_doc_window(app) else {
-        eprintln!("No document window to restart the app from");
+        if let Err(err) = app.emit_to(crate::SETTINGS, UPDATE_NO_WINDOW, ()) {
+            eprintln!("Could not tell Settings no document window is open: {err}");
+        }
         return;
     };
     // Every window hears it and only the named one acts. From inside a listener, as here,
@@ -1564,6 +1568,18 @@ mod tests {
         }
 
         #[test]
+        fn with_only_settings_open_it_tells_settings_and_names_no_window() {
+            let (service, app) = ready_app();
+            open_windows(&app, &[crate::SETTINGS]);
+            focus(&app, crate::SETTINGS);
+            let told = crate::test_support::heard_any(&app, UPDATE_NO_WINDOW);
+
+            assert!(restart_from_settings(&app).is_empty());
+            assert_eq!(told.lock().unwrap().len(), 1);
+            assert_eq!(service.state().status, Status::Ready);
+        }
+
+        #[test]
         fn a_closed_window_left_in_the_focus_order_is_skipped() {
             let (_, app) = ready_app();
             open_windows(&app, &["main", "w-1"]);
@@ -2030,10 +2046,12 @@ mod tests {
         assert_eq!(UPDATE_STATE, "lintel://update-state");
         assert_eq!(UPDATE_REQUEST, "lintel://update-request");
         assert_eq!(UPDATE_RESTART, "lintel://update-restart");
+        assert_eq!(UPDATE_NO_WINDOW, "lintel://update-no-window");
         let updater = include_str!("../../src/lib/os/updater.ts");
         assert!(updater.contains("export const UPDATE_STATE = 'lintel://update-state';"));
         assert!(updater.contains("export const UPDATE_REQUEST = 'lintel://update-request';"));
         assert!(updater.contains("export const UPDATE_RESTART = 'lintel://update-restart';"));
+        assert!(updater.contains("export const UPDATE_NO_WINDOW = 'lintel://update-no-window';"));
     }
 
 }
