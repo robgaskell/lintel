@@ -402,13 +402,13 @@ mod tests {
             let file = open_queue::held_file(app.handle()).unwrap();
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(&file, r#"["/tmp/held.md"]"#).unwrap();
-            let dir = updater::relaunch_marker_dir(app.handle()).unwrap();
-            updater::mark_relaunch(&dir).unwrap();
+            let marker = updater::relaunch_marker(app.handle()).unwrap();
+            updater::write_relaunch_marker(&marker).unwrap();
 
             setup_app(&app, args(&["lintel", "a.md", "b.md"]), Some("/tmp/x".into()));
 
             assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/held.md"]}"#]);
-            assert!(!dir.join(updater::RELAUNCH_MARKER).exists(), "once only");
+            assert!(!marker.exists(), "once only");
             setup_app(&app, args(&["lintel", "a.md"]), Some("/tmp/x".into()));
             assert_eq!(heard.lock().unwrap().last().unwrap(), r#"{"paths":["/tmp/x/a.md"]}"#);
         }
@@ -425,11 +425,9 @@ mod tests {
         #[test]
         fn setup_takes_the_marker_the_last_run_wrote_before_its_relaunch() {
             let (app, _) = app();
-            let relaunch = || updater::relaunch_in_front(app.handle());
+            let relaunch = || updater::relaunch_when_installed(app.handle());
             assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch)).is_err());
-            let marker = updater::relaunch_marker_dir(app.handle())
-                .unwrap()
-                .join(updater::RELAUNCH_MARKER);
+            let marker = updater::relaunch_marker(app.handle()).unwrap();
             assert!(marker.exists(), "the relaunch wrote its marker");
 
             setup_app(&app, args(&["lintel"]), None);

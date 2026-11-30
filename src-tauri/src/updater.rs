@@ -27,7 +27,7 @@ const TEST_URL_VAR: &str = "LINTEL_UPDATE_URL";
 
 /// Written in the app data folder just before the relaunch; the new run reads it once.
 /// Its name and folder must stay the same in every release: the old run writes it.
-pub(crate) const RELAUNCH_MARKER: &str = "relaunched-for-update";
+const RELAUNCH_MARKER: &str = "relaunched-for-update";
 /// An older marker, or one dated after now, is left from a relaunch that never happened.
 const RELAUNCH_MARKER_AGE: Duration = Duration::from_secs(60);
 
@@ -562,18 +562,11 @@ fn start_from_env<R: Runtime>(
     env: impl Fn(&str) -> Option<OsString>,
 ) -> AppUpdates<R> {
     let plan = Plan::for_this_build(env);
-    start_with(app, plan, run_schedule, relaunch_in_front)
-}
-
-/// Runs once the update has installed. The marker tells the next run it is the relaunch:
-/// it then opens none of this run's file arguments (the session brings its windows back)
-/// and, on macOS, comes to the front.
-pub(crate) fn relaunch_in_front<R: Runtime>(app: &AppHandle<R>) {
-    relaunch_when_installed(app);
+    start_with(app, plan, run_schedule, relaunch_when_installed::<AppHandle<R>>)
 }
 
 /// What the relaunch does once the update has installed, so a test can record the order.
-trait InstallFinished {
+pub(crate) trait InstallFinished {
     fn mark_relaunch(&self);
     /// Asks for the relaunch at RunEvent::Exit. False where the app cannot (not macOS).
     fn arm_relaunch_at_exit(&self) -> bool;
@@ -582,9 +575,11 @@ trait InstallFinished {
     fn request_restart(&self);
 }
 
-// macOS: an exit, then our own relaunch at RunEvent::Exit. A request_restart there would add
-// tauri's background relaunch too: two new runs.
-fn relaunch_when_installed(app: &impl InstallFinished) {
+/// Runs once the update has installed. The marker tells the next run it is the relaunch: it
+/// then opens none of this run's file arguments (the session brings its windows back) and, on
+/// macOS, comes to the front. macOS exits, then relaunches at RunEvent::Exit; a request_restart
+/// there would add tauri's background relaunch too: two new runs.
+pub(crate) fn relaunch_when_installed<A: InstallFinished>(app: &A) {
     app.mark_relaunch();
     if app.arm_relaunch_at_exit() {
         app.yield_activation();
@@ -628,10 +623,10 @@ impl<R: Runtime> InstallFinished for AppHandle<R> {
 }
 
 fn mark_relaunch_in<R: Runtime>(app: &AppHandle<R>) {
-    let Some(dir) = relaunch_marker_dir(app) else {
+    let Some(marker) = relaunch_marker(app) else {
         return;
     };
-    if let Err(err) = mark_relaunch(&dir) {
+    if let Err(err) = write_relaunch_marker(&marker) {
         eprintln!("Could not mark the relaunch: {err}");
     }
 }
@@ -755,34 +750,35 @@ fn relaunch_command(binary: &Path) -> Option<std::process::Command> {
 
 /// Removes the relaunch marker: after a failed install no relaunch comes to take it.
 fn clear_relaunch_marker<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(dir) = relaunch_marker_dir(app) {
-        let _ = std::fs::remove_file(dir.join(RELAUNCH_MARKER));
+    if let Some(marker) = relaunch_marker(app) {
+        let _ = std::fs::remove_file(marker);
     }
 }
 
 /// True once, when the last run marked its relaunch for an update within the last minute.
 pub fn take_relaunch_marker<R: Runtime>(app: &AppHandle<R>) -> bool {
-    relaunch_marker_dir(app).is_some_and(|dir| take_relaunch_mark(&dir, SystemTime::now()))
+    relaunch_marker(app).is_some_and(|marker| read_relaunch_marker(&marker, SystemTime::now()))
 }
 
-/// Where the relaunch marker lives, for the run that writes it and the run that reads it.
-pub fn relaunch_marker_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    app.path().app_data_dir().ok()
+/// The relaunch marker, for the run that writes it and the run that reads it.
+pub fn relaunch_marker<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join(RELAUNCH_MARKER))
 }
 
-pub fn mark_relaunch(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(RELAUNCH_MARKER), b"")
+pub fn write_relaunch_marker(marker: &Path) -> std::io::Result<()> {
+    if let Some(dir) = marker.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(marker, b"")
 }
 
 /// True once, when the last run marked its relaunch within the last minute. The marker
 /// goes either way, so a stale one never changes a later launch.
-pub fn take_relaunch_mark(dir: &Path, now: SystemTime) -> bool {
-    let marker = dir.join(RELAUNCH_MARKER);
-    let Ok(written) = std::fs::metadata(&marker).and_then(|meta| meta.modified()) else {
+pub fn read_relaunch_marker(marker: &Path, now: SystemTime) -> bool {
+    let Ok(written) = std::fs::metadata(marker).and_then(|meta| meta.modified()) else {
         return false;
     };
-    if std::fs::remove_file(&marker).is_err() {
+    if std::fs::remove_file(marker).is_err() {
         return false;
     }
     now.duration_since(written)
@@ -1675,10 +1671,10 @@ mod tests {
         #[test]
         fn the_relaunch_marks_itself_before_asking_tauri() {
             let app = plain_app();
-            let dir = relaunch_marker_dir(app.handle()).unwrap();
-            let relaunch = || relaunch_in_front(app.handle());
+            let marker = relaunch_marker(app.handle()).unwrap();
+            let relaunch = || relaunch_when_installed(app.handle());
             assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch)).is_err());
-            assert!(take_relaunch_mark(&dir, SystemTime::now()));
+            assert!(read_relaunch_marker(&marker, SystemTime::now()));
         }
 
         #[test]
@@ -1694,7 +1690,7 @@ mod tests {
         fn on_macos_the_relaunch_exits_and_asks_to_relaunch_at_exit() {
             let app = plain_app();
             let _service = start_from_env(app.handle(), env(&[]));
-            let relaunch = || relaunch_in_front(app.handle());
+            let relaunch = || relaunch_when_installed(app.handle());
             let exited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(relaunch));
             assert!(exited.is_err(), "the mock cannot exit; its panic shows the exit was asked for");
             assert!(app.state::<RelaunchAtExit>().0.load(Ordering::SeqCst));
@@ -1714,12 +1710,12 @@ mod tests {
         fn a_failed_install_removes_the_marker_the_windows_hook_wrote() {
             let app = plain_app();
             app.manage(InstallLock::default());
-            let dir = relaunch_marker_dir(app.handle()).unwrap();
-            mark_relaunch(&dir).unwrap();
+            let marker = relaunch_marker(app.handle()).unwrap();
+            write_relaunch_marker(&marker).unwrap();
 
             on_install_step(app.handle(), InstallStep::Failed, &|_| {});
 
-            assert!(!dir.join(RELAUNCH_MARKER).exists(), "a file opened next must open");
+            assert!(!marker.exists(), "a file opened next must open");
         }
 
         #[test]
@@ -1984,55 +1980,56 @@ mod tests {
         assert!(relaunch_command(Path::new("lintel")).is_none());
     }
 
+    fn temp_marker(name: &str) -> PathBuf {
+        crate::test_support::temp_dir(name).join(RELAUNCH_MARKER)
+    }
+
     #[test]
     fn a_marked_relaunch_is_taken_once() {
-        let dir = crate::test_support::temp_dir("relaunch-once");
-        mark_relaunch(&dir).unwrap();
+        let marker = temp_marker("relaunch-once");
+        write_relaunch_marker(&marker).unwrap();
 
-        assert!(take_relaunch_mark(&dir, SystemTime::now()));
-        assert!(!dir.join(RELAUNCH_MARKER).exists());
-        assert!(!take_relaunch_mark(&dir, SystemTime::now()), "once only");
+        assert!(read_relaunch_marker(&marker, SystemTime::now()));
+        assert!(!marker.exists());
+        assert!(!read_relaunch_marker(&marker, SystemTime::now()), "once only");
     }
 
     #[test]
     fn with_no_marker_the_launch_is_not_brought_forward() {
-        let dir = crate::test_support::temp_dir("relaunch-none");
-        assert!(!take_relaunch_mark(&dir, SystemTime::now()));
-        assert!(!take_relaunch_mark(&dir.join("missing"), SystemTime::now()));
+        let marker = temp_marker("relaunch-none");
+        let in_missing_folder = marker.with_file_name("missing").join(RELAUNCH_MARKER);
+        assert!(!read_relaunch_marker(&marker, SystemTime::now()));
+        assert!(!read_relaunch_marker(&in_missing_folder, SystemTime::now()));
     }
 
     #[test]
     fn the_marker_folder_is_made_if_missing() {
-        let dir = crate::test_support::temp_dir("relaunch-folder").join("Lintel");
-        mark_relaunch(&dir).unwrap();
-        assert!(dir.join(RELAUNCH_MARKER).exists());
+        let marker = temp_marker("relaunch-folder").with_file_name("Lintel").join(RELAUNCH_MARKER);
+        write_relaunch_marker(&marker).unwrap();
+        assert!(marker.exists());
     }
 
     #[test]
-    fn a_marker_older_than_a_minute_is_removed_and_ignored() {
-        let dir = crate::test_support::temp_dir("relaunch-old");
-        mark_relaunch(&dir).unwrap();
-        let later = SystemTime::now() + RELAUNCH_MARKER_AGE + Duration::from_secs(5);
-
-        assert!(!take_relaunch_mark(&dir, later));
-        assert!(!dir.join(RELAUNCH_MARKER).exists());
-    }
-
-    #[test]
-    fn a_marker_dated_after_now_is_removed_and_ignored() {
-        let dir = crate::test_support::temp_dir("relaunch-future");
-        mark_relaunch(&dir).unwrap();
-        let earlier = SystemTime::now() - Duration::from_secs(5);
-        assert!(!take_relaunch_mark(&dir, earlier));
-        assert!(!dir.join(RELAUNCH_MARKER).exists());
+    fn a_marker_older_than_a_minute_or_dated_after_now_is_removed_and_ignored() {
+        let marker = temp_marker("relaunch-stale");
+        let stale: [fn(SystemTime) -> SystemTime; 2] = [
+            |written| written + RELAUNCH_MARKER_AGE + Duration::from_secs(5),
+            |written| written - Duration::from_secs(5),
+        ];
+        for now in stale {
+            write_relaunch_marker(&marker).unwrap();
+            let written = std::fs::metadata(&marker).unwrap().modified().unwrap();
+            assert!(!read_relaunch_marker(&marker, now(written)));
+            assert!(!marker.exists());
+        }
     }
 
     #[test]
     fn a_marker_up_to_a_minute_old_counts() {
-        let dir = crate::test_support::temp_dir("relaunch-edge");
-        mark_relaunch(&dir).unwrap();
-        let written = std::fs::metadata(dir.join(RELAUNCH_MARKER)).unwrap().modified().unwrap();
-        assert!(take_relaunch_mark(&dir, written + RELAUNCH_MARKER_AGE));
+        let marker = temp_marker("relaunch-edge");
+        write_relaunch_marker(&marker).unwrap();
+        let written = std::fs::metadata(&marker).unwrap().modified().unwrap();
+        assert!(read_relaunch_marker(&marker, written + RELAUNCH_MARKER_AGE));
     }
 
     #[test]
