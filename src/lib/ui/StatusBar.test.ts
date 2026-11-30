@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
+import { cssRule, readSource } from '../../test/source';
 import StatusBar from './StatusBar.svelte';
 
 type Props = {
@@ -132,20 +133,12 @@ describe('StatusBar', () => {
   });
 });
 
-// The tsconfig has no Node types, as in theme.test.ts.
-const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
-  readFileSync(path: string, encoding: 'utf8'): string;
-};
-
 describe('StatusBar: nothing overlaps and the update link is never clipped (spec item 4c)', () => {
   // jsdom lays nothing out, so the rules are checked. Measured in Chrome from 480 px up, with
   // long facts, lint warnings, Fix all, a long lint config line and a long notice: no two
   // items overlap, every button takes its own clicks, and the link stays whole.
-  const css = readFileSync('src/lib/ui/StatusBar.svelte', 'utf8');
-  const rule = (selector: string) => {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&');
-    return css.match(new RegExp(`(?:^|[\\s,])${escaped} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
-  };
+  const css = readSource('src/lib/ui/StatusBar.svelte');
+  const rule = (selector: string) => cssRule(css, selector);
 
   it('never shrinks the link', () => {
     expect(rule('.update')).toMatch(/flex: none/);

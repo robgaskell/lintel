@@ -29,6 +29,7 @@ import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateSt
 import { handleCloseRequested } from './lib/os/window';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule, updateState } from './test/fakes';
+import { readSource } from './test/source';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
@@ -52,10 +53,6 @@ const fake = vi.hoisted(() => ({
   workspace: null as unknown,
 }));
 
-// The tsconfig has no Node types, as in theme.test.ts.
-const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
-  readFileSync(path: string, encoding: 'utf8'): string;
-};
 vi.mock('./lib/layout/workspace', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./lib/layout/workspace')>();
   const { docIdOfPanel } = await import('./lib/editor/views');
@@ -464,8 +461,7 @@ describe('App update ready (Ruling 343)', () => {
   });
 
   it("never clips the empty window's link: the notice gives way (spec item 4c)", () => {
-    const { readFileSync } = fs;
-    const css = readFileSync('src/App.svelte', 'utf8');
+    const css = readSource('src/App.svelte');
     expect(css).toMatch(/\.update \{[^}]*flex: none/);
     expect(css).toMatch(/\.notice-text \{[^}]*min-width: 0[^}]*overflow: hidden[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/);
   });

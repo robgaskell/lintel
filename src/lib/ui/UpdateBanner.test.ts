@@ -1,11 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
+import { readSource } from '../../test/source';
 import UpdateBanner from './UpdateBanner.svelte';
-
-// The tsconfig has no Node types, as in theme.test.ts.
-const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
-  readFileSync(path: string, encoding: 'utf8'): string;
-};
 
 function banner() {
   const props = { version: '0.2.1', onRestart: vi.fn(), onLater: vi.fn() };
@@ -44,7 +40,7 @@ describe('UpdateBanner while restarting', () => {
 
 describe('UpdateBanner layout', () => {
   // jsdom applies no component CSS, so the rules themselves are checked.
-  const css = readFileSync('src/lib/ui/UpdateBanner.svelte', 'utf8');
+  const css = readSource('src/lib/ui/UpdateBanner.svelte');
 
   it('copies ConflictBanner: buttons on one line, the message wraps instead', () => {
     expect(css).toMatch(/\.update-banner \{[^}]*flex-wrap: nowrap[^}]*padding: 10px 16px/);
