@@ -733,6 +733,28 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     expect([count(), currentIndex(view.container)]).toEqual(['2 of 3', 1]);
   });
 
+  it('starts at the first match not above the top of the view, or the first match when all are', () => {
+    const view = show('word a\n\nword b\n\nword c\n\nword d\n\nword e\n');
+    const paragraphs = [...view.container.querySelectorAll('p')];
+    // Scrolled 250 px: paragraph i ends at (i + 1) * 100 - 250, so the first two are above the top.
+    let scrolled = 250;
+    const rangeRect = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      const bottom = (paragraphs.indexOf(this.startContainer.parentElement as HTMLParagraphElement) + 1) * 100 - scrolled;
+      return { top: bottom - 20, bottom } as DOMRect;
+    });
+    try {
+      const { type } = openFind(view);
+
+      type('word');
+      expect(currentIndex(view.container)).toBe(2);
+      scrolled = 900;
+      type('wor');
+      expect(currentIndex(view.container)).toBe(0);
+    } finally {
+      rangeRect.mockRestore();
+    }
+  });
+
   it('scrolls the current match into view, and a resize then keeps it there', () => {
     const resized: (() => void)[] = [];
     const original = globalThis.ResizeObserver;
