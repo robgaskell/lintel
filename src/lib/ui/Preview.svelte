@@ -151,14 +151,26 @@
       if (el.scrollWidth <= el.clientWidth) continue;
       const box = el.getBoundingClientRect();
       const r = range.getBoundingClientRect();
-      if (r.left < box.left || r.right > box.right) el.scrollLeft += r.left - box.left - (box.width - r.width) / 2;
+      const dx = centreDelta(r.left, r.right, box.left, box.right);
+      if (dx !== 0) el.scrollLeft += dx;
     }
     const before = scroller.scrollTop;
     const box = scroller.getBoundingClientRect();
     const r = range.getBoundingClientRect();
-    if (r.top < box.top || r.bottom > box.bottom) scroller.scrollTop += r.top - box.top - (box.height - r.height) / 2;
-    if (scroller.scrollTop === before) return;
+    const dy = centreDelta(r.top, r.bottom, box.top, box.bottom);
+    if (dy !== 0) scroller.scrollTop += dy;
     // Now, not on the scroll event: a resize before it would scroll back to the old line.
+    if (scroller.scrollTop !== before) takeTopLine();
+  }
+
+  // How far to scroll to centre [start, end] in [boxStart, boxEnd]; 0 when it is already in view.
+  function centreDelta(start: number, end: number, boxStart: number, boxEnd: number): number {
+    if (start >= boxStart && end <= boxEnd) return 0;
+    return start - boxStart - (boxEnd - boxStart - (end - start)) / 2;
+  }
+
+  // Reads the top line from the scroll position, which is no longer one we set.
+  function takeTopLine() {
     ownTop = null;
     topLine = offsetToLine(measureAnchors(), scroller.scrollTop);
   }
@@ -240,8 +252,7 @@
   function onScroll() {
     // Our own scroll, unless the user has moved it since.
     if (ownTop !== null && Math.abs(scroller.scrollTop - ownTop) < 1) return;
-    ownTop = null;
-    topLine = offsetToLine(measureAnchors(), scroller.scrollTop);
+    takeTopLine();
     onLineVisible?.(topLine);
   }
 
