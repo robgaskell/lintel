@@ -9,7 +9,6 @@ import type { Platform } from './platform';
 export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): () => void {
   if (platform === 'macos') return () => {};
   const table = shortcuts.flatMap((shortcut) => {
-    if (LEFT_TO_WEBVIEW.has(shortcut.id)) return [];
     const chord = parseAccelerator(shortcut.accelerator);
     if (!chord) console.error(`No key handler for the accelerator ${shortcut.accelerator}`);
     return chord ? [{ ...shortcut, chord }] : [];
@@ -28,10 +27,6 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   window.addEventListener('keydown', onKeydown, true);
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
-
-// None now. Print was left to WebView2 and printed a blank page, so Ctrl+P is routed here; a
-// browser print that still starts is filled by listenBrowserPrint (v0.2.1 Ruling 10).
-const LEFT_TO_WEBVIEW = new Set<string>();
 
 // A held key must not reopen a dialog the first press already opened.
 const NO_REPEAT = new Set(['print', 'open', 'save-as', 'settings']);
