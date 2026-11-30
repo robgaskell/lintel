@@ -8,9 +8,13 @@ import type { Platform } from './platform';
 export function keepUnhandledEscape(platform: Platform, target: Window = window): () => void {
   if (platform !== 'macos') return () => {};
   const onKeydown = (e: KeyboardEvent) => {
-    // During composition, Escape belongs to the input method.
-    if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) e.preventDefault();
+    if (isUnhandledEscape(e)) e.preventDefault();
   };
   target.addEventListener('keydown', onKeydown);
   return () => target.removeEventListener('keydown', onKeydown);
+}
+
+/** An Escape no handler has taken yet. During composition, Escape belongs to the input method. */
+export function isUnhandledEscape(e: KeyboardEvent): boolean {
+  return e.key === 'Escape' && !e.defaultPrevented && !e.isComposing;
 }
