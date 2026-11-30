@@ -947,6 +947,25 @@ describe('Preview find (v0.2.1 M1.3)', () => {
       );
     const registered = (view: ReturnType<typeof show>) => api.rangesIn(view.container).map(([, text]) => text);
 
+    it('uses the Highlight API when there is one: no marks, and the highlights go on close', () => {
+      const view = show('one **two** two\n');
+      const before = view.container.querySelector('.content')!.innerHTML;
+      const { type, key, count } = openFind(view);
+
+      type('two');
+      expect(count()).toBe('1 of 2');
+      expect(view.container.querySelector('mark')).toBeNull();
+      expect(view.container.querySelector('.content')!.innerHTML).toBe(before);
+      expect(api.texts('lintel-find-current')).toEqual(['two']);
+      expect(api.texts('lintel-find')).toEqual(['two']);
+      type('one two');
+      expect(api.texts('lintel-find-current')).toEqual(['one ', 'two']);
+
+      key('Escape');
+      expect(api.texts('lintel-find')).toEqual([]);
+      expect(api.texts('lintel-find-current')).toEqual([]);
+    });
+
     it('keeps only the latest search registered, and nothing of this preview once the bar closes', () => {
       const view = show('A **bold** bolt, then **bold** text.\n');
       const { type, key } = openFind(view);
@@ -961,7 +980,7 @@ describe('Preview find (v0.2.1 M1.3)', () => {
 
       key('Escape');
       expect(registered(view)).toEqual([]);
-      expect([...api.calls.filter((c) => c.op === 'set').map((c) => c.name)].sort()).toEqual([
+      expect([...api.setNames].sort()).toEqual([
         'lintel-find',
         'lintel-find-current',
       ]);
@@ -1037,29 +1056,5 @@ describe('Preview find (v0.2.1 M1.3)', () => {
         raf.mockRestore();
       }
     });
-  });
-
-  it('uses the Highlight API when there is one: no marks, and the highlights go on close', () => {
-    const api = stubHighlightApi();
-    try {
-      const view = show('one **two** two\n');
-      const before = view.container.querySelector('.content')!.innerHTML;
-      const { type, key, count } = openFind(view);
-
-      type('two');
-      expect(count()).toBe('1 of 2');
-      expect(view.container.querySelector('mark')).toBeNull();
-      expect(view.container.querySelector('.content')!.innerHTML).toBe(before);
-      expect(api.texts('lintel-find-current')).toEqual(['two']);
-      expect(api.texts('lintel-find')).toEqual(['two']);
-      type('one two');
-      expect(api.texts('lintel-find-current')).toEqual(['one ', 'two']);
-
-      key('Escape');
-      expect(api.texts('lintel-find')).toEqual([]);
-      expect(api.texts('lintel-find-current')).toEqual([]);
-    } finally {
-      api.restore();
-    }
   });
 });
