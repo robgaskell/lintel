@@ -40,7 +40,7 @@
   } from './lib/os/menu';
   import { listenTabSwitchKeys, makeMenuHandlers } from './lib/os/menuHandlers';
   import { listenMenuKeys } from './lib/os/menuKeys';
-  import { keepUnhandledEscape } from './lib/os/escapeKey';
+  import { isUnhandledEscape, keepUnhandledEscape } from './lib/os/escapeKey';
   import { listenForDrops, listenForOpenFiles, setOpenNoticeShower, setWorkspace } from './lib/os/open';
   import { currentPlatform } from './lib/os/platform';
   import { listenForQuitRequests } from './lib/os/quit';
@@ -295,7 +295,7 @@
     const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) closeLintList();
+      if (isUnhandledEscape(e)) closeLintList();
     };
     window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());

@@ -117,7 +117,10 @@ vi.mock('./lib/os/menu', () => ({
 // Settings changes arrive as Rust's app-wide event, as another window's save sends it.
 vi.mock('@tauri-apps/api/event', () => import('./test/fakes').then((f) => f.eventModule));
 vi.mock('./lib/os/menuKeys', () => ({ listenMenuKeys: vi.fn(() => fake.stopMenuKeys) }));
-vi.mock('./lib/os/escapeKey', () => ({ keepUnhandledEscape: vi.fn(() => fake.stopEscape) }));
+vi.mock('./lib/os/escapeKey', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./lib/os/escapeKey')>()),
+  keepUnhandledEscape: vi.fn(() => fake.stopEscape),
+}));
 vi.mock('./lib/os/windows', () => ({
   listenForAdoption: vi.fn(() => () => {}),
   listenForDragOut: vi.fn(() => fake.stopDragOut),
