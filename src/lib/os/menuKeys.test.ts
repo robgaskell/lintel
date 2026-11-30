@@ -1,43 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { menuEntries, menuShortcuts, type MenuHandlers, type MenuShortcut } from './menu';
+import { menuEntries, menuShortcuts, type MenuShortcut } from './menu';
 import { listenMenuKeys, PAIR_MS, parseAccelerator } from './menuKeys';
 import type { Platform } from './platform';
 import { openSearchPanel, search } from '@codemirror/search';
 import { EditorView } from '@codemirror/view';
+import { flatten, handlers, type Entry } from '../../test/menu';
 
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
-
-type Entry = { id?: string; accelerator?: string; items?: Entry[]; action?: (id: string) => void };
-
-function flatten(entries: Entry[]): Entry[] {
-  return entries.flatMap((e) => [e, ...flatten(e.items ?? [])]);
-}
-
-function handlers(): MenuHandlers {
-  return {
-    quit: vi.fn(),
-    newDoc: vi.fn(),
-    open: vi.fn(),
-    openRecent: vi.fn(),
-    clearRecent: vi.fn(),
-    save: vi.fn(),
-    saveAs: vi.fn(),
-    closeTab: vi.fn(),
-    setMode: vi.fn(),
-    toggleOutline: vi.fn(),
-    toggleToolbar: vi.fn(),
-    print: vi.fn(),
-    exportPdf: vi.fn(),
-    exportHtml: vi.fn(),
-    exportDocx: vi.fn(),
-    openSettings: vi.fn(),
-    nextTab: vi.fn(),
-    previousTab: vi.fn(),
-    split: vi.fn(),
-    openNotices: vi.fn(),
-    openGithub: vi.fn(),
-  };
-}
 
 // Built apart from the parser, so a key it cannot read fails here.
 const KEY_CODES: Record<string, string> = {

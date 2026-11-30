@@ -10,6 +10,7 @@ import { registerFind, registerView, setActiveDocSource, viewPanelId } from '../
 import { closeFollower, followDoc } from '../editor/docState';
 import { editorExtensions } from '../editor/setup';
 import { eventModule, events, listenCalls, resetFakes } from '../../test/fakes';
+import { byId, flatten, handlers, type Entry } from '../../test/menu';
 import { loadSettings, settings, updateSettings } from '../settings/settings.svelte';
 import {
   buildAppMenu,
@@ -21,7 +22,6 @@ import {
   setToolbarChecked,
   syncAppMenu,
   takeAppMenu,
-  type MenuHandlers,
 } from './menu';
 import { listenMenuKeys, PAIR_MS } from './menuKeys';
 import { getRecent, knownRecent } from './recent';
@@ -133,52 +133,6 @@ beforeEach(async () => {
 
 // Edit commands first ask which window is focused (Ruling 142).
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-type Entry = {
-  id?: string;
-  text?: string;
-  enabled?: boolean;
-  accelerator?: string;
-  item?: unknown;
-  items?: Entry[];
-  action?: () => void;
-};
-
-function handlers(): MenuHandlers {
-  return {
-    quit: vi.fn(),
-    newDoc: vi.fn(),
-    open: vi.fn(),
-    openRecent: vi.fn(),
-    clearRecent: vi.fn(),
-    save: vi.fn(),
-    saveAs: vi.fn(),
-    closeTab: vi.fn(),
-    setMode: vi.fn(),
-    toggleOutline: vi.fn(),
-    toggleToolbar: vi.fn(),
-    print: vi.fn(),
-    exportPdf: vi.fn(),
-    exportHtml: vi.fn(),
-    exportDocx: vi.fn(),
-    openSettings: vi.fn(),
-    nextTab: vi.fn(),
-    previousTab: vi.fn(),
-    split: vi.fn(),
-    openNotices: vi.fn(),
-    openGithub: vi.fn(),
-  };
-}
-
-function flatten(entries: Entry[]): Entry[] {
-  return entries.flatMap((e) => [e, ...flatten(e.items ?? [])]);
-}
-
-function byId(entries: Entry[], id: string): Entry {
-  const found = flatten(entries).find((e) => e.id === id);
-  if (!found) throw new Error(`no menu item ${id}`);
-  return found;
-}
 
 describe('menuEntries', () => {
   it('puts the app menu first on macOS, with a Quit that asks about unsaved docs', () => {
