@@ -152,6 +152,12 @@ const nativeHistory = EditorView.domEventHandlers({
   },
 });
 
+// The open lint list covers the editor's bottom, so every scroll into view stops above it.
+const lintListCover = EditorView.coveredMargins.of((view) => {
+  const list = view.dom.ownerDocument.getElementById('lint-list');
+  return list ? { bottom: list.getBoundingClientRect().top, elt: list } : null;
+});
+
 /**
  * Extensions for one markdown editor; `onChange` gets the full text after each edit. The
  * history itself is not here: docState keeps it in the document's main state.
@@ -174,6 +180,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     highlightActiveLineGutter(),
     markdown({ base: markdownLanguage, codeLanguages: languages }),
     EditorView.lineWrapping,
+    lintListCover,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange?.(update.state.doc.toString());
     }),
