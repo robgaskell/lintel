@@ -283,6 +283,23 @@ const jobText = (job) => JSON.stringify(workflow.jobs[job]);
 const steps = (job) => workflow.jobs[job].steps;
 const stepIndex = (job, pattern) => steps(job).findIndex((s) => pattern.test(s.run ?? ''));
 const runOf = (job, pattern) => steps(job)[stepIndex(job, pattern)];
+// Any use of the secrets context: dot or index form, any spacing or case, in ${{ }} or not.
+const SECRET = /\bsecrets\b/i;
+const namesSecret = (value) => SECRET.test(JSON.stringify(value));
+
+test('the secret matcher catches every way a workflow can name a secret (M2.3 fix 1)', () => {
+  const leaks = [
+    '${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}',
+    "${{ secrets['TAURI_SIGNING_PRIVATE_KEY'] }}",
+    '${{ secrets["TAURI_SIGNING_PRIVATE_KEY"] }}',
+    "${{secrets [ 'TAURI_SIGNING_PRIVATE_KEY' ]}}",
+    '${{ toJSON(secrets) }}',
+    '${{ SECRETS.TAURI_SIGNING_PRIVATE_KEY }}',
+    'echo secrets.TAURI_SIGNING_PRIVATE_KEY',
+  ];
+  for (const leak of leaks) assert.ok(namesSecret({ env: { LEAK: leak } }), leak);
+  assert.ok(!namesSecret({ name: 'Sign the updates with a throwaway key', env: { TAURI_SIGNING_PRIVATE_KEY_PATH: 'key' } }));
+});
 
 test('release.yml triggers on v* tag pushes and by hand only, with no path filter', () => {
   assert.deepEqual(Object.keys(workflow.on).sort(), ['push', 'workflow_dispatch']);
@@ -347,7 +364,8 @@ test('the publish job runs only on a v* tag push, after signing, for the pushed 
   assert.equal(publish.if, "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
   assert.equal(publish.needs, 'sign');
   assert.equal(publish.env.TAG, '${{ github.ref_name }}');
-  assert.doesNotMatch(jobText('publish'), /secrets\.|pnpm|tauri build|signer/);
+  assert.ok(!namesSecret(workflow.jobs.publish));
+  assert.doesNotMatch(jobText('publish'), /pnpm|tauri build|signer/);
 });
 
 test('publish checks CI on the commit and the signed files before it creates one draft with --draft --verify-tag', () => {
@@ -394,19 +412,19 @@ test('build jobs build without updater signing: --no-sign, or no updater artifac
 });
 
 test('no job, step or workflow env outside the signer step names a secret', () => {
-  assert.doesNotMatch(JSON.stringify(workflow.env ?? {}), /secrets\./);
+  assert.ok(!namesSecret(workflow.env ?? {}));
   for (const [name, job] of Object.entries(workflow.jobs)) {
     const { steps: jobSteps, ...rest } = job;
-    assert.doesNotMatch(JSON.stringify(rest), /secrets\./, `${name} job level`);
+    assert.ok(!namesSecret(rest), `${name} job level`);
     for (const step of jobSteps) {
-      if (!JSON.stringify(step).includes('secrets.')) continue;
+      if (!namesSecret(step)) continue;
       assert.equal(name, 'sign');
       assert.equal(step.if, "github.event_name == 'push'");
       assert.match(step.run, /^\s*while read -r file; do\n\s*"\$RUNNER_TEMP\/signer\/node_modules\/\.bin\/tauri" signer sign --app-version "\$VERSION" "release\/\$file"\n\s*done < "\$RUNNER_TEMP\/updaters\.txt"\s*$/);
       assert.deepEqual(Object.keys(step.env).sort(), ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']);
     }
   }
-  assert.equal(steps('sign').filter((s) => JSON.stringify(s).includes('secrets.')).length, 1);
+  assert.equal(steps('sign').filter(namesSecret).length, 1);
 });
 
 test('the sign job builds nothing and checks the bundles and the signer before signing', () => {
@@ -438,7 +456,7 @@ test('only a tag push runs the sign job in the release environment (M2.3, Ruling
 test('a manual run signs with a throwaway key, checks against it, and names no secret (M2.3, Ruling 4)', () => {
   for (const [name, job] of Object.entries(workflow.jobs)) {
     for (const step of job.steps.filter((s) => s.if !== "github.event_name == 'push'")) {
-      assert.doesNotMatch(JSON.stringify(step), /secrets\./, `${name}: ${step.name ?? step.run ?? step.uses}`);
+      assert.ok(!namesSecret(step), `${name}: ${step.name ?? step.run ?? step.uses}`);
     }
   }
   const throwaway = runOf('sign', /signer generate/);

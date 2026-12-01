@@ -35,9 +35,21 @@ build, so a tag with no notes stops there. A manual run of the workflow checks i
 
 The key that signs the updates is kept in the repository's `release` environment
 (**Settings > Environments > release**), as two secrets: `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. If they are still repository secrets (**Settings >
-Secrets and variables > Actions**), add both to the environment, then delete the
-repository copies.
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+If they are still repository secrets (**Settings > Secrets and variables > Actions**),
+move them like this:
+
+1. Add both secrets to the `release` environment. GitHub never shows a secret's value, so
+   paste each one from your own copy of the key file and its password.
+2. Keep the repository secrets for now. A secret in the environment wins over a
+   repository secret with the same name, so the next tag run signs with the environment's
+   copies.
+3. Once one tag run has passed `sign the updates`, which signs and then checks every
+   signature, delete the two repository secrets.
+
+If you lose your own copy of the key, installed copies of Lintel can never update again.
+Keep it somewhere safe outside GitHub.
 
 Only the `sign the updates` job of a tag run uses that environment, and it waits for you
 to approve it (step 3). The environment accepts `v*` tags only.
@@ -89,6 +101,10 @@ Each release waits for your approval before it signs. When the four `build` jobs
 passed, open the run on the Actions page and choose **Review deployments**. Tick
 `release` and choose **Approve and deploy**. Only then does `sign the updates` start and
 read the signing key.
+
+Approve within 3 days of the builds. The workflow keeps the built files for 3 days
+(`retention-days: 3`), and signing needs them. After that, re-run the whole workflow
+(`gh run rerun <run-id>`) and approve the new run.
 
 In the run on the Actions page, every job must pass: `notices and version`, the four
 `build` jobs, `sign the updates` and `draft release`. The last step of `draft release`,
