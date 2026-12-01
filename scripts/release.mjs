@@ -85,7 +85,7 @@ export function verifySignature(data, signatureB64, pubkeyB64, version) {
   const sig = Buffer.from(sigLine, 'base64');
   const pubId = keyIdText(pub.subarray(2, 10));
   const sigId = keyIdText(sig.subarray(2, 10));
-  if (pubId !== sigId) throw new Error(`signed with key ${sigId}, but tauri.conf.json has key ${pubId}`);
+  if (pubId !== sigId) throw new Error(`signed with key ${sigId}, not the expected key ${pubId}`);
   const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: pub.subarray(10).toString('base64url') }, format: 'jwk' });
   const alg = sig.subarray(0, 2).toString();
   const signed = alg === 'ED' ? createHash('blake2b512').update(data).digest() : data;
@@ -206,7 +206,11 @@ function main(args) {
   } else if (command === 'manifest') {
     writeFileSync(join(dir, 'latest.json'), `${JSON.stringify(buildManifest({ dir, version }), null, 2)}\n`);
   } else if (command === 'check') {
-    const problems = checkRelease({ dir, version, pubkey: conf.plugins.updater.pubkey });
+    // A manual run of release.yml signs with a throwaway key and names its .pub file here.
+    const options = args.slice(2);
+    if (options.length !== 0 && !(options.length === 2 && options[0] === '--pubkey-file')) return usage();
+    const pubkey = options.length ? readFileSync(options[1], 'utf8').trim() : conf.plugins.updater.pubkey;
+    const problems = checkRelease({ dir, version, pubkey });
     for (const p of problems) console.error(`release: ${p}`);
     if (problems.length > 0) return 1;
     console.log(`release: ${releaseFiles(version).length} files and ${Object.keys(UPDATER_KEYS).length} latest.json keys check out for v${version}.`);
@@ -225,10 +229,16 @@ function main(args) {
       return 1;
     }
   } else {
-    console.error('usage: node scripts/release.mjs updaters | manifest <dir> | check <dir> | check-signer <dir> | notes [<version>]');
-    return 2;
+    return usage();
   }
   return 0;
+}
+
+function usage() {
+  console.error(
+    'usage: node scripts/release.mjs updaters | manifest <dir> | check <dir> [--pubkey-file <file>] | check-signer <dir> | notes [<version>]',
+  );
+  return 2;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,7 +1,7 @@
 name: Release
 
 # A v* tag builds every installer, signs the updates and puts them on one draft release.
-# A manual run builds and signs the same way but releases nothing.
+# A manual run builds the same way, signs with a throwaway key and releases nothing.
 # Ruling 342: the signing key and a write token never reach a job that runs build code.
 on:
   push:
@@ -166,9 +166,12 @@ jobs:
 
   # Runs no build code: first-party actions, sha256sum, npm to fetch the Tauri signer (checked
   # against pnpm-lock.yaml before use), the signer, and scripts/release.mjs (Node built-ins).
+  # A tag run waits for the maintainer's approval in the release environment, which holds the key.
+  # A manual run has no environment: that environment allows v* tags only.
   sign:
     name: sign the updates
     needs: build
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -210,6 +213,7 @@ jobs:
           cat "$RUNNER_TEMP/updaters.txt"
 
       - name: Sign the updates
+        if: github.event_name == 'push'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -218,13 +222,35 @@ jobs:
             "$RUNNER_TEMP/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" "release/$file"
           done < "$RUNNER_TEMP/updaters.txt"
 
+      # The key is made here and thrown away with the runner, so a manual run needs no secret.
+      - name: Sign the updates with a throwaway key
+        if: github.event_name != 'push'
+        run: |
+          signer="$RUNNER_TEMP/signer/node_modules/.bin/tauri"
+          "$signer" signer generate --ci -p "" -w "$RUNNER_TEMP/dry-run-key/key"
+          export TAURI_SIGNING_PRIVATE_KEY_PATH="$RUNNER_TEMP/dry-run-key/key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+          while read -r file; do
+            "$signer" signer sign --app-version "$VERSION" "release/$file"
+          done < "$RUNNER_TEMP/updaters.txt"
+
       - run: node scripts/release.mjs manifest release
 
       # Fails unless every latest.json key has a signature that tauri.conf.json's key accepts.
       - name: Check latest.json and every signature
+        if: github.event_name == 'push'
         run: |
           mkdir report
           node scripts/release.mjs check release > report/verification.txt
+          (cd release && sha256sum -- *) >> report/verification.txt
+          cp release/latest.json report/
+          cat report/verification.txt report/latest.json
+
+      # The same check against the throwaway key.
+      - name: Check latest.json and every throwaway signature
+        if: github.event_name != 'push'
+        run: |
+          mkdir report
+          node scripts/release.mjs check release --pubkey-file "$RUNNER_TEMP/dry-run-key/key.pub" > report/verification.txt
           (cd release && sha256sum -- *) >> report/verification.txt
           cp release/latest.json report/
           cat report/verification.txt report/latest.json

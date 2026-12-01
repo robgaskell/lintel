@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -164,6 +164,28 @@ test('the check command exits 1 and prints its problems for a bad release folder
   assert.equal(run.status, 1);
   assert.match(run.stderr, /release: missing latest\.json/);
   assert.match(run.stderr, /release: unexpected file stray\.txt/);
+});
+
+// M2.3: a manual run checks against its throwaway key, named on the command line.
+test('the check command verifies against --pubkey-file when given, and tauri.conf.json otherwise', () => {
+  const { dir, key } = signedRelease(CONF.version);
+  const pubkeyFile = join(mkdtempSync(join(tmpdir(), 'key-')), 'key.pub');
+  temps.push(dirname(pubkeyFile));
+  writeFileSync(pubkeyFile, `${key.pubkey}\n`);
+  const own = spawnSync(process.execPath, [SCRIPT, 'check', dir, '--pubkey-file', pubkeyFile], { encoding: 'utf8' });
+  assert.equal(own.status, 0, own.stderr);
+  const conf = spawnSync(process.execPath, [SCRIPT, 'check', dir], { encoding: 'utf8' });
+  assert.equal(conf.status, 1);
+  assert.match(conf.stderr, /signed with key EFCDAB8967452301/);
+});
+
+test('the check command rejects any other argument after the folder', () => {
+  const { dir } = signedRelease(CONF.version);
+  for (const extra of [['--pubkey'], ['--pubkey-file'], ['x']]) {
+    const run = spawnSync(process.execPath, [SCRIPT, 'check', dir, ...extra], { encoding: 'utf8' });
+    assert.equal(run.status, 2, extra.join(' '));
+    assert.match(run.stderr, /usage: .*check <dir> \[--pubkey-file <file>\]/);
+  }
 });
 
 test('checkRelease reports a missing asset and an unexpected file', () => {
@@ -379,6 +401,7 @@ test('no job, step or workflow env outside the signer step names a secret', () =
     for (const step of jobSteps) {
       if (!JSON.stringify(step).includes('secrets.')) continue;
       assert.equal(name, 'sign');
+      assert.equal(step.if, "github.event_name == 'push'");
       assert.match(step.run, /^\s*while read -r file; do\n\s*"\$RUNNER_TEMP\/signer\/node_modules\/\.bin\/tauri" signer sign --app-version "\$VERSION" "release\/\$file"\n\s*done < "\$RUNNER_TEMP\/updaters\.txt"\s*$/);
       assert.deepEqual(Object.keys(step.env).sort(), ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']);
     }
@@ -390,14 +413,49 @@ test('the sign job builds nothing and checks the bundles and the signer before s
   assert.equal(workflow.jobs.sign.needs, 'build');
   assert.doesNotMatch(jobText('sign'), /pnpm[ /]|tauri build|cargo/);
   assert.ok(steps('sign').every((s) => !s.with?.cache), 'no restored cache');
-  const signer = stepIndex('sign', /signer sign/);
   const sums = stepIndex('sign', /^sha256sum -c SHA256SUMS-\*$/m);
   const lock = stepIndex('sign', /node scripts\/release\.mjs check-signer/);
-  assert.ok(sums >= 0 && sums < signer, 'checksums before signing');
-  assert.ok(lock >= 0 && lock < signer, 'signer integrity before signing');
   const manifest = stepIndex('sign', /node scripts\/release\.mjs manifest release/);
-  const check = stepIndex('sign', /^node scripts\/release\.mjs check release/m);
-  assert.ok(signer < manifest && manifest < check, 'latest.json written then checked');
+  // The tag run signs and checks with the real key, a manual run with the throwaway one.
+  const paths = [
+    [stepIndex('sign', /signer sign/), stepIndex('sign', /^node scripts\/release\.mjs check release >/m)],
+    [stepIndex('sign', /signer generate/), stepIndex('sign', /^node scripts\/release\.mjs check release --pubkey-file/m)],
+  ];
+  for (const [signer, check] of paths) {
+    assert.ok(sums >= 0 && sums < signer, 'checksums before signing');
+    assert.ok(lock >= 0 && lock < signer, 'signer integrity before signing');
+    assert.ok(signer < manifest && manifest < check, 'latest.json written then checked');
+  }
+});
+
+test('only a tag push runs the sign job in the release environment (M2.3, Ruling 22)', () => {
+  assert.equal(workflow.jobs.sign.environment, "${{ github.event_name == 'push' && 'release' || '' }}");
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (name !== 'sign') assert.equal(job.environment, undefined, name);
+  }
+});
+
+test('a manual run signs with a throwaway key, checks against it, and names no secret (M2.3, Ruling 4)', () => {
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const step of job.steps.filter((s) => s.if !== "github.event_name == 'push'")) {
+      assert.doesNotMatch(JSON.stringify(step), /secrets\./, `${name}: ${step.name ?? step.run ?? step.uses}`);
+    }
+  }
+  const throwaway = runOf('sign', /signer generate/);
+  assert.equal(throwaway.if, "github.event_name != 'push'");
+  assert.equal(throwaway.env, undefined);
+  assert.match(
+    throwaway.run,
+    /"\$signer" signer generate --ci -p "" -w "\$RUNNER_TEMP\/dry-run-key\/key"\n\s*export TAURI_SIGNING_PRIVATE_KEY_PATH="\$RUNNER_TEMP\/dry-run-key\/key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=\n\s*while read -r file; do\n\s*"\$signer" signer sign --app-version "\$VERSION" "release\/\$file"\n\s*done < "\$RUNNER_TEMP\/updaters\.txt"/,
+  );
+  const check = runOf('sign', /--pubkey-file/);
+  assert.equal(check.if, "github.event_name != 'push'");
+  assert.match(check.run, /^node scripts\/release\.mjs check release --pubkey-file "\$RUNNER_TEMP\/dry-run-key\/key\.pub" > report\/verification\.txt$/m);
+  // A tag run keeps tauri.conf.json's key.
+  const tagCheck = runOf('sign', /^node scripts\/release\.mjs check release >/m);
+  assert.equal(tagCheck.if, "github.event_name == 'push'");
+  assert.doesNotMatch(tagCheck.run, /--pubkey-file|dry-run-key/);
+  assert.doesNotMatch(jobText('publish'), /--pubkey-file|dry-run-key/);
 });
 
 test('the sign job installs the signer with --ignore-scripts, then runs check-signer on it unchanged (R348)', () => {
@@ -415,7 +473,7 @@ test('a manual run uploads only latest.json and the verification report, never s
   const report = uploads.find((s) => s !== signed);
   assert.equal(report.if, "github.event_name != 'push'");
   assert.equal(report.with.path, 'report/');
-  const writes = runOf('sign', /report\/verification\.txt/).run;
+  const writes = runOf('sign', /--pubkey-file/).run;
   assert.match(writes, /cp release\/latest\.json report\//);
   assert.doesNotMatch(writes, /\.sig|cp release\/\*|cp -r release/);
   assert.equal(uploads.length, 2);

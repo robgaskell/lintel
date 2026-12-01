@@ -31,6 +31,23 @@ It fails if the version has no section, if the heading has no date, or if the se
 empty. The release's first job, `notices and version`, runs the same check before any
 build, so a tag with no notes stops there. A manual run of the workflow checks it too.
 
+## The signing key and your approval
+
+The key that signs the updates is kept in the repository's `release` environment
+(**Settings > Environments > release**), as two secrets: `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. If they are still repository secrets (**Settings >
+Secrets and variables > Actions**), add both to the environment, then delete the
+repository copies.
+
+Only the `sign the updates` job of a tag run uses that environment, and it waits for you
+to approve it (step 3). The environment accepts `v*` tags only.
+
+A manual run of the workflow (**Actions > Release > Run workflow**) is a dry run. It
+builds everything, signs the updates with a key it makes and throws away, and checks each
+signature against that key. It uses no environment and no secret, needs no approval, and
+releases nothing. So it does not test the real key: the tag run checks that before it
+creates the draft.
+
 ## 1. Pick a commit whose CI passed
 
 The release stops unless `ci.yml` succeeded on the exact commit you tag. Two kinds of
@@ -66,7 +83,12 @@ git tag "v$new" "$sha"
 git push origin "v$new"
 ```
 
-## 3. Check the run
+## 3. Approve signing, then check the run
+
+Each release waits for your approval before it signs. When the four `build` jobs have
+passed, open the run on the Actions page and choose **Review deployments**. Tick
+`release` and choose **Approve and deploy**. Only then does `sign the updates` start and
+read the signing key.
 
 In the run on the Actions page, every job must pass: `notices and version`, the four
 `build` jobs, `sign the updates` and `draft release`. The last step of `draft release`,
@@ -99,7 +121,8 @@ gh run rerun <run-id> --failed
 ```
 
 After 3 days the files are gone. Re-run the whole workflow instead
-(`gh run rerun <run-id>`), which builds and signs everything again.
+(`gh run rerun <run-id>`), which builds and signs everything again. Signing waits for
+your approval again.
 
 ## 4. Smoke test, then publish
 
