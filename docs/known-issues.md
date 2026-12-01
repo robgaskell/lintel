@@ -151,8 +151,9 @@ the document is in Read or Split, its preview shows the current text, and the ap
 light, the print copies that preview, with its drawn diagrams and loaded images. A diagram
 not drawn there yet prints as its source text, and an image still loading is missing.
 
-Otherwise Lintel renders the document again, so each Mermaid diagram prints as its source
-text, and an image can be missing. This happens:
+Otherwise Lintel renders the document again. A Mermaid diagram already drawn in the light
+theme prints drawn; any other diagram prints as its source text, and an image can be
+missing. This happens:
 
 - in Edit;
 - just after an edit in Split, or a task ticked in Read, until the preview renders again;
