@@ -9,9 +9,17 @@ describe('shared banner rules', () => {
   it('keeps the buttons on one line and lets the message wrap (Ruling 265)', () => {
     expect(cssRule(css, '.banner')).toMatch(/flex-wrap: nowrap/);
     expect(cssRule(css, '.banner')).toMatch(/padding: 10px 16px/);
+    expect(cssRule(css, '.banner')).toMatch(/flex: none;/);
     expect(cssRule(css, '.banner-message')).toMatch(/min-width: 0/);
     expect(cssRule(css, '.banner-actions')).toMatch(/flex: none[^}]*flex-wrap: nowrap/);
     expect(css).toMatch(/\.banner-button,\s*\.banner-primary \{[^}]*white-space: nowrap[^}]*height: 30px/);
+  });
+
+  it('gives both button kinds the pointer cursor and the accent focus ring', () => {
+    expect(css).toMatch(/\.banner-button,\s*\.banner-primary \{[^}]*cursor: pointer/);
+    expect(css).toMatch(
+      /\.banner-button:focus-visible,\s*\.banner-primary:focus-visible \{[^}]*outline: 2px solid var\(--accent\)/,
+    );
   });
 
   it('uses classes only, never a bare element selector', () => {
@@ -28,6 +36,8 @@ describe('shared banner rules', () => {
   });
 
   it('is used by the Settings restart button too', () => {
-    expect(readSource('src/settings/UpdatesSection.svelte')).toMatch(/class="banner-primary restart"/);
+    const section = readSource('src/settings/UpdatesSection.svelte');
+    expect(section).toMatch(/class="banner-primary restart"/);
+    expect(section).toMatch(/class="choice banner-button"/);
   });
 });

@@ -104,7 +104,7 @@
 
 <div class="field">
   <div>
-    <button type="button" class="choice" disabled={busy} aria-describedby="update-result" onclick={checkNow}>
+    <button type="button" class="choice banner-button" disabled={busy} aria-describedby="update-result" onclick={checkNow}>
       Check now
     </button>
     {#if update?.status === 'ready'}

@@ -50,7 +50,10 @@ describe('UpdateBanner layout', () => {
     expect(getByRole('button', { name: 'Restart now' }).classList.contains('banner-primary')).toBe(true);
     expect(getByRole('button', { name: 'Later' }).classList.contains('banner-primary')).toBe(false);
     expect(component).not.toMatch(/(?:white-space|flex-wrap|min-width|height|padding):/);
-    expect(component).toMatch(/\.update-banner \{[^}]*--banner-bg: var\(--chrome\)/);
+    const rule = component.match(/\.update-banner \{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/--banner-bg: var\(--chrome\)/);
+    expect(rule).toMatch(/--banner-line: var\(--toolbar-border\)/);
+    expect(rule).toMatch(/--banner-button-line: var\(--border\)/);
   });
 
   it('has one primary button, Restart now, in the accent colour', () => {
