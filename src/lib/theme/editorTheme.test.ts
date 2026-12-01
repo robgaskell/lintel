@@ -4,6 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { forceParsing } from '@codemirror/language';
 import { editorExtensions } from '../editor/setup';
 import { setDiagnostics } from '@codemirror/lint';
+import { openSearchPanel } from '@codemirror/search';
 import { lintExtension, lintSource, openLintCardAtCursor, renderLintCard } from '../lint/lintExtension';
 import type { LintIssue } from '../lint/lint';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
@@ -101,6 +102,36 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(getComputedStyle(button).backgroundImage).toBe('none');
     expect(getComputedStyle(button).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(close).color).toBe(rgb(TOKENS['--muted']));
+  });
+
+  // Size C (v0.2.2 M1.2): fixed px, not CodeMirror's 70% and 80% of the editor font.
+  it('sets the search panel fields, buttons and option labels at 13px, fields and buttons 28px tall', () => {
+    settings.fontSize = 21;
+    try {
+      const v = mount('text');
+      openSearchPanel(v);
+      const panel = v.dom.querySelector('.cm-panel.cm-search')!;
+      const fields = [...panel.querySelectorAll<HTMLElement>('.cm-textfield')];
+      const buttons = [...panel.querySelectorAll<HTMLElement>('.cm-button')];
+      const labels = [...panel.querySelectorAll<HTMLElement>('label')];
+      expect([fields.length, buttons.length, labels.length]).toEqual([2, 5, 3]);
+
+      for (const el of [...fields, ...buttons]) {
+        const style = getComputedStyle(el);
+        expect([el.getAttribute('name'), style.fontSize, style.height, style.boxSizing])
+          .toEqual([el.getAttribute('name'), '13px', '28px', 'border-box']);
+      }
+      for (const label of labels) expect(getComputedStyle(label).fontSize).toBe('13px');
+    } finally {
+      settings.fontSize = DEFAULT_SETTINGS.fontSize;
+    }
+  });
+
+  it('calls the "by word" option "whole word"', () => {
+    const v = mount('text');
+    openSearchPanel(v);
+    const labels = [...v.dom.querySelectorAll('.cm-panel.cm-search label')].map((l) => l.textContent);
+    expect(labels).toEqual(['match case', 'regexp', 'whole word']);
   });
 
   it('styles selection, matches, cursor, tooltips and the active line from tokens', () => {

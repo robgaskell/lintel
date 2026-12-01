@@ -175,6 +175,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     Prec.high(keymap.of(formattingKeymap)),
     search(),
     keymap.of(searchKeymap),
+    EditorState.phrases.of({ 'by word': 'whole word' }),
     lineNumbers(),
     highlightActiveLine(),
     highlightActiveLineGutter(),

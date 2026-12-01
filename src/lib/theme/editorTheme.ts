@@ -45,6 +45,14 @@ const view = EditorView.theme({
   },
   '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--toolbar-hover)' },
   '.cm-panel.cm-search [name=close]': { color: 'var(--muted)' },
+  // Size C, as the toolbar and menus. CodeMirror's 70% and 80% follow the editor font.
+  '.cm-panel.cm-search .cm-textfield, .cm-panel.cm-search .cm-button': {
+    boxSizing: 'border-box',
+    height: '28px',
+    fontSize: '13px',
+  },
+  // The base theme's label rule uses this selector, so a shorter one loses to it.
+  '.cm-panel.cm-search label': { fontSize: '13px' },
   '.cm-tooltip': {
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',

@@ -615,6 +615,19 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  // Size C (v0.2.2 M1.2), as the editor's search panel.
+  it('sets the field, buttons and count at 13px, the field and buttons 28px tall', () => {
+    const { bar, input, button } = openFind(show('Text.\n'));
+    const count = bar!.querySelector<HTMLElement>('.count')!;
+
+    for (const el of [input!, button('Previous match'), button('Next match')]) {
+      const style = getComputedStyle(el);
+      expect([el.getAttribute('aria-label'), style.fontSize, style.height, style.boxSizing])
+        .toEqual([el.getAttribute('aria-label'), '13px', '28px', 'border-box']);
+    }
+    expect(getComputedStyle(count).fontSize).toBe('13px');
+  });
+
   it('never opens a find bar in the print root', () => {
     const view = render(Preview, { result: renderMarkdown('Text.\n'), docId: 'doc-print', print: true });
 
