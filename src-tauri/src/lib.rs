@@ -1,4 +1,6 @@
 mod appearance;
+#[cfg(any(windows, test))]
+mod browser_keys;
 mod files;
 mod lint_config;
 mod menu_popup;
@@ -106,6 +108,8 @@ fn app_plugins<R: Runtime>() -> Vec<Box<dyn Plugin<R>>> {
         Box::new(tauri_plugin_store::Builder::default().build()),
         Box::new(tauri_plugin_updater::Builder::new().build()),
     ];
+    #[cfg(windows)]
+    plugins.push(Box::new(browser_keys::plugin()));
     for plugin in session::geometry_plugins() {
         plugins.push(Box::new(plugin));
     }
@@ -315,6 +319,25 @@ mod tests {
             names[at("prune-geometry")..],
             ["prune-geometry", "window-state", "keep-window-sizes"]
         );
+    }
+
+    #[test]
+    fn turns_off_browser_keys_on_windows_only() {
+        let names: Vec<String> = app_plugins::<tauri::test::MockRuntime>()
+            .iter()
+            .map(|plugin| plugin.name().to_owned())
+            .collect();
+        assert_eq!(
+            names.iter().any(|name| name == "browser-keys"),
+            cfg!(windows)
+        );
+        // Registered only on Windows, so it is checked as written too.
+        let lib = include_str!("lib.rs");
+        let wiring = concat!(
+            "#[cfg(windows)]\n    plugins.push(Box::new(browser_keys::",
+            "plugin()));"
+        );
+        assert_eq!(lib.matches(wiring).count(), 1);
     }
 
     // Tauri's builder cannot be read back, so its wiring is checked as written.
