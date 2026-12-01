@@ -11,6 +11,7 @@
   } from './lib/docs/reload';
   import { countWords, saveStateOf } from './lib/docs/stats';
   import { docs, setWatchFailureReporter } from './lib/docs/store.svelte';
+  import { setEditorEscape } from './lib/editor/setup';
   import {
     clearPendingGoTos,
     docIdOfPanel,
@@ -299,6 +300,12 @@
     };
     window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());
+    // In the editor the list goes first, so the selection stays (spec item 12).
+    const stopEditorEscape = setEditorEscape(() => {
+      if (!lintListOpen) return false;
+      closeLintList();
+      return true;
+    });
     const showError = (err: unknown) => message(String(err), { title: 'Lintel', kind: 'error' });
     let disposed = false;
     let stopMenu = () => {};
@@ -369,6 +376,7 @@
       stopTabKeys();
       stopMenuKeys();
       stopEscape();
+      stopEditorEscape();
       stopBrowserPrint();
       window.removeEventListener('keydown', onEscape);
       stopMenu();

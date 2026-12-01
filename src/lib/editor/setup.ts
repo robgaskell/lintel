@@ -22,6 +22,7 @@ import {
 import { search, searchKeymap } from '@codemirror/search';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
+import { isUnhandledEscape } from '../os/escapeKey';
 import { settings, type Settings } from '../settings/settings.svelte';
 import { editorFont } from '../theme/theme';
 import { editorTheme } from '../theme/editorTheme';
@@ -110,6 +111,21 @@ export function editorsLocked(): boolean {
   return lock.on;
 }
 
+let escapeHandler: () => boolean = () => false;
+
+/** App's handler for Escape in any editor; it returns true when it closed something. */
+export function setEditorEscape(handler: () => boolean): () => void {
+  escapeHandler = handler;
+  return () => {
+    if (escapeHandler === handler) escapeHandler = () => false;
+  };
+}
+
+// Ahead of CodeMirror's Escape, which collapses a selection and so hides the key from App.
+const escapeFirst = Prec.highest(
+  keymap.of([{ any: (_view, event) => isUnhandledEscape(event) && escapeHandler() }]),
+);
+
 /** Runs a history command for a view whose history is kept elsewhere. */
 export type HistoryRoute = (command: StateCommand, view: EditorView) => boolean;
 
@@ -182,6 +198,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     markdown({ base: markdownLanguage, codeLanguages: languages }),
     EditorView.lineWrapping,
     lintListCover,
+    escapeFirst,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange?.(update.state.doc.toString());
     }),

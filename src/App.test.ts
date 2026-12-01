@@ -1678,6 +1678,28 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(panel()).toBeNull();
     });
 
+    it('closes on one Escape with a selection in the editor, and the selection stays (spec item 12)', async () => {
+      const { view } = await app('edit');
+      await fireEvent.click(row('MD004'));
+      view.dispatch({ selection: { anchor: 0, head: 5 } });
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(view.state.selection.main).toMatchObject({ anchor: 0, head: 5 });
+    });
+
+    it('lets CodeMirror collapse the selection on Escape when the list is closed', async () => {
+      const { view, getByRole } = await app('edit');
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
+      expect(panel()).toBeNull();
+      view.dispatch({ selection: { anchor: 0, head: 5 } });
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
+      expect(view.state.selection.main.empty).toBe(true);
+    });
+
     it('keeps the list open for an Escape another handler used, or one that ends a composition', async () => {
       const { view } = await app('edit');
       await fireEvent.click(row('MD004'));
