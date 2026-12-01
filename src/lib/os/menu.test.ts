@@ -341,6 +341,26 @@ describe('menuEntries', () => {
     view.destroy();
   });
 
+  it("undoes the active editor while a preview task box has focus, which has no undo of its own (v0.2.2 M1.3)", async () => {
+    const doc = createDoc({ path: null, raw: 'a', hash: '', mode: 'split' });
+    const view = new EditorView({ parent: document.body, state: EditorState.create({ doc: 'a', extensions: [history()] }) });
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox' });
+    document.body.append(box);
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => {
+      setActiveDocSource(null);
+      view.destroy();
+      box.remove();
+    });
+    view.dispatch({ changes: { from: 1, insert: 'b' } });
+    box.focus();
+
+    await runHistory('undo');
+
+    expect(view.state.doc.toString()).toBe('a');
+  });
+
   it("undoes and redoes the doc's one history from its active view, the edit made in another (M4.2)", async () => {
     const doc = createDoc({ path: null, raw: 'ab', hash: '', mode: 'edit' });
     const panel2 = viewPanelId(doc.id, 2);

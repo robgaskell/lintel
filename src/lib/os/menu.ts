@@ -624,7 +624,8 @@ export async function runHistory(kind: 'undo' | 'redo'): Promise<void> {
   if (await focusedSettingsWindow()) return;
   const focused = document.activeElement;
   // A text field outside the editor, such as the find field, keeps its own undo stack.
-  if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+  // A preview task box is an input too, but has no undo; the doc's history takes it.
+  if ((focused instanceof HTMLInputElement && focused.type !== 'checkbox') || focused instanceof HTMLTextAreaElement) {
     document.execCommand(kind);
     return;
   }
