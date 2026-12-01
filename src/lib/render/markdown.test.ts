@@ -401,6 +401,12 @@ describe('renderMarkdown: task boxes in the preview (v0.2.2 M1.3)', () => {
     ]);
   });
 
+  it('names each box by its task text, for screen readers', () => {
+    const found = boxes('- [ ] buy **milk** & `eggs`\n- [x] ![rent](r.png) due\n');
+
+    expect(found.map((box) => box.getAttribute('aria-label'))).toEqual(['buy milk & eggs', 'rent due']);
+  });
+
   it('keeps data-task-offset only when it is a number', () => {
     const found = boxes('<input type="checkbox" data-task-offset="2x"><input type="checkbox" data-task-offset="7">\n');
 

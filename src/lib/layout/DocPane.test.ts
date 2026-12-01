@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { StateField } from '@codemirror/state';
-import { EditorView, type BlockInfo } from '@codemirror/view';
+import { EditorView, runScopeHandlers, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, hasUnsavedEdits, type ViewMode } from '../docs/store.svelte';
@@ -15,7 +15,7 @@ import {
   takePendingGoTo,
   viewPanelId,
 } from '../editor/views';
-import { menuEntries, menuShortcuts } from '../os/menu';
+import { menuEntries, menuShortcuts, runHistory } from '../os/menu';
 import { byId, handlers } from '../../test/menu';
 import { renderMarkdown } from '../render/markdown';
 import { listenMenuKeys, PAIR_MS } from '../os/menuKeys';
@@ -1004,5 +1004,56 @@ describe('task boxes in Read and Split (v0.2.2 M1.3)', () => {
     await vi.waitFor(() => expect(q('.content li:nth-child(2) input')).not.toBe(clicked));
     expect((q('.content li:nth-child(2) input') as HTMLInputElement).checked).toBe(true);
     expect(writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it('refuses a click on a box whose line Alt+Down moved before the preview caught up', async () => {
+    const { doc, q } = pane('split', '- [ ] buy milk\n- [ ] pay rent\n');
+    const editor = EditorView.findFromDOM(q('.cm-editor') as HTMLElement)!;
+    editor.dispatch({ selection: { anchor: 0 } });
+    runScopeHandlers(editor, new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true }), 'editor');
+    expect(doc.text).toBe('- [ ] pay rent\n- [ ] buy milk\n');
+    // Still the old render: the debounce has not run.
+    const box = q('.content li:first-child input') as HTMLInputElement;
+    expect(box.parentElement?.textContent?.trim()).toBe('buy milk');
+
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    box.dispatchEvent(event);
+
+    expect(doc.text).toBe('- [ ] pay rent\n- [ ] buy milk\n');
+    expect([event.defaultPrevented, box.checked]).toEqual([true, false]);
+  });
+
+  it('undoes and redoes a toggle in Read from the menu and with Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Ruling 17)', async () => {
+    const stop = listenMenuKeys(menuShortcuts(handlers(), 'windows'), 'windows');
+    try {
+      const { doc, q } = pane('read', '- [ ] a\n');
+      setActiveDocSource({ activePanelId: () => doc.id });
+      await fireEvent.click(q('.content input')!);
+      expect(doc.text).toBe('- [x] a\n');
+      const press = (target: Element, key: string, shiftKey = false) =>
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, ctrlKey: true, shiftKey, bubbles: true, cancelable: true }),
+        );
+      const preview = q('.preview') as HTMLElement;
+      preview.focus();
+      const texts: string[] = [];
+      const step = async (run: () => unknown) => {
+        await run();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        texts.push(doc.text);
+      };
+
+      await step(() => press(preview, 'z'));
+      await step(() => press(preview, 'y'));
+      await step(() => press(preview, 'z'));
+      await step(() => press(preview, 'Z', true));
+      await step(() => runHistory('undo'));
+      await step(() => runHistory('redo'));
+
+      expect(texts).toEqual(['- [ ] a\n', '- [x] a\n', '- [ ] a\n', '- [x] a\n', '- [ ] a\n', '- [x] a\n']);
+    } finally {
+      stop();
+      setActiveDocSource(null);
+    }
   });
 });

@@ -390,7 +390,7 @@
               reading={doc.mode === 'read'}
               lineCount={renderedLines}
               onLineVisible={onPreviewLine}
-              onToggleTask={(offset) => toggleTask(doc.id, offset)}
+              onToggleTask={(offset) => toggleTask(doc.id, offset, renderedText ?? '')}
             />
           {/if}
         </div>

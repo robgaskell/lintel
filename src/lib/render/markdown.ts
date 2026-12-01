@@ -141,7 +141,10 @@ md.core.ruler.push('lintel_tasks', (state: StateCore) => {
     const offset = tasks.bodyStart + at;
     tasks.offsets.push(offset);
     const checked = state.src[at + 1] === ' ' ? '' : ' checked=""';
-    box.content = `<input class="task-list-item-checkbox"${checked} data-task-offset="${offset}" type="checkbox">`;
+    // Named by its task's text, which screen readers would otherwise not say.
+    const name = headingText(token);
+    const label = name ? ` aria-label="${md.utils.escapeHtml(name)}"` : '';
+    box.content = `<input class="task-list-item-checkbox"${checked}${label} data-task-offset="${offset}" type="checkbox">`;
   });
 });
 
