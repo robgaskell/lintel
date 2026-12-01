@@ -127,6 +127,44 @@ describe('editorTheme (Rulings 92, 130)', () => {
     }
   });
 
+  /** Copies the search base theme's rule for `selector` to the end of the document. */
+  function baseRuleLast(selector: string, match: (style: CSSStyleDeclaration) => boolean): () => void {
+    const base = [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .find((rule) => rule instanceof CSSStyleRule && rule.selectorText.endsWith(` ${selector}`) && match(rule.style));
+    expect(base).toBeDefined();
+    const late = document.head.appendChild(document.createElement('style'));
+    late.textContent = base!.cssText;
+    return () => late.remove();
+  }
+
+  // The shipped webviews use adoptedStyleSheets, so sheet order is not something to rely on.
+  it('keeps the option labels at 13px when the base label rule comes after the theme', () => {
+    const v = mount('text');
+    openSearchPanel(v);
+    const undo = baseRuleLast('.cm-panel.cm-search label', (style) => style.fontSize === '80%');
+    try {
+      expect(getComputedStyle(v.dom.querySelector('.cm-panel.cm-search label')!).fontSize).toBe('13px');
+    } finally {
+      undo();
+    }
+  });
+
+  // The base theme pins CodeMirror's × at the panel's top right, over whatever ends row 1.
+  it('keeps room on the right of the search panel for its close button, whatever the sheet order', () => {
+    const v = mount('text');
+    openSearchPanel(v);
+    const panel = v.dom.querySelector('.cm-panel.cm-search')!;
+    expect(getComputedStyle(panel).paddingRight).toBe('24px');
+
+    const undo = baseRuleLast('.cm-panel.cm-search', (style) => style.paddingRight === '6px');
+    try {
+      expect(getComputedStyle(panel).paddingRight).toBe('24px');
+    } finally {
+      undo();
+    }
+  });
+
   it('calls the "by word" option "whole word"', () => {
     const v = mount('text');
     openSearchPanel(v);
