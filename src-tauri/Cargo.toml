@@ -1,6 +1,6 @@
 [package]
 name = "lintel"
-version = "0.2.1"
+version = "0.2.2"
 description = "A markdown reader and editor"
 authors = ["Rob Gaskell"]
 license = "MIT"
@@ -50,6 +50,9 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 # CFStrings for LaunchServices' default-handler call (Ruling 249); already built.
 core-foundation = "=0.10.1"
 
-# WindowFromPoint, to find the window under a drop (Ruling 42); tauri already builds it.
+# WindowFromPoint, to find the window under a drop (Ruling 42), and COM's cast for the
+# WebView2 settings below; tauri already builds it.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# WebView2's settings, to turn off its browser keys (Ruling 20); wry already builds it.
+webview2-com = "=0.39.1"

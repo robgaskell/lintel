@@ -104,13 +104,13 @@
 
 <div class="field">
   <div>
-    <button type="button" class="choice" disabled={busy} aria-describedby="update-result" onclick={checkNow}>
+    <button type="button" class="choice banner-button" disabled={busy} aria-describedby="update-result" onclick={checkNow}>
       Check now
     </button>
     {#if update?.status === 'ready'}
       <button
         type="button"
-        class="restart"
+        class="banner-primary restart"
         disabled={roundRunning}
         aria-describedby="update-result"
         onclick={restartNow}>Restart now</button
@@ -132,21 +132,11 @@
     accent-color: var(--accent);
   }
 
-  /* The one primary button, as on the update bar. */
+  /* The look is .banner-primary; the size matches "Check now" beside it. */
   .restart {
     height: 32px;
     margin-left: 8px;
     padding: 0 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--bg);
-    font: inherit;
-    font-weight: 600;
-  }
-
-  .restart:disabled {
-    opacity: 0.6;
   }
 
   .result {

@@ -3,11 +3,21 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { assetNames, buildManifest, checkRelease, checkSigner, releaseFiles, UPDATER_KEYS, verifySignature } from './release.mjs';
+import {
+  assetNames,
+  buildManifest,
+  changelogSection,
+  checkRelease,
+  checkSigner,
+  releaseFiles,
+  releaseNotes,
+  UPDATER_KEYS,
+  verifySignature,
+} from './release.mjs';
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/release/', import.meta.url));
 const SCRIPT = fileURLToPath(new URL('./release.mjs', import.meta.url));
@@ -156,6 +166,28 @@ test('the check command exits 1 and prints its problems for a bad release folder
   assert.match(run.stderr, /release: unexpected file stray\.txt/);
 });
 
+// M2.3: a manual run checks against its throwaway key, named on the command line.
+test('the check command verifies against --pubkey-file when given, and tauri.conf.json otherwise', () => {
+  const { dir, key } = signedRelease(CONF.version);
+  const pubkeyFile = join(mkdtempSync(join(tmpdir(), 'key-')), 'key.pub');
+  temps.push(dirname(pubkeyFile));
+  writeFileSync(pubkeyFile, `${key.pubkey}\n`);
+  const own = spawnSync(process.execPath, [SCRIPT, 'check', dir, '--pubkey-file', pubkeyFile], { encoding: 'utf8' });
+  assert.equal(own.status, 0, own.stderr);
+  const conf = spawnSync(process.execPath, [SCRIPT, 'check', dir], { encoding: 'utf8' });
+  assert.equal(conf.status, 1);
+  assert.match(conf.stderr, /signed with key EFCDAB8967452301/);
+});
+
+test('the check command rejects any other argument after the folder', () => {
+  const { dir } = signedRelease(CONF.version);
+  for (const extra of [['--pubkey'], ['--pubkey-file'], ['x']]) {
+    const run = spawnSync(process.execPath, [SCRIPT, 'check', dir, ...extra], { encoding: 'utf8' });
+    assert.equal(run.status, 2, extra.join(' '));
+    assert.match(run.stderr, /usage: .*check <dir> \[--pubkey-file <file>\]/);
+  }
+});
+
 test('checkRelease reports a missing asset and an unexpected file', () => {
   const { dir, key, version } = signedRelease();
   rmSync(join(dir, assetNames(version).dmg));
@@ -251,6 +283,23 @@ const jobText = (job) => JSON.stringify(workflow.jobs[job]);
 const steps = (job) => workflow.jobs[job].steps;
 const stepIndex = (job, pattern) => steps(job).findIndex((s) => pattern.test(s.run ?? ''));
 const runOf = (job, pattern) => steps(job)[stepIndex(job, pattern)];
+// Any use of the secrets context: dot or index form, any spacing or case, in ${{ }} or not.
+const SECRET = /\bsecrets\b/i;
+const namesSecret = (value) => SECRET.test(JSON.stringify(value));
+
+test('the secret matcher catches every way a workflow can name a secret (M2.3 fix 1)', () => {
+  const leaks = [
+    '${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}',
+    "${{ secrets['TAURI_SIGNING_PRIVATE_KEY'] }}",
+    '${{ secrets["TAURI_SIGNING_PRIVATE_KEY"] }}',
+    "${{secrets [ 'TAURI_SIGNING_PRIVATE_KEY' ]}}",
+    '${{ toJSON(secrets) }}',
+    '${{ SECRETS.TAURI_SIGNING_PRIVATE_KEY }}',
+    'echo secrets.TAURI_SIGNING_PRIVATE_KEY',
+  ];
+  for (const leak of leaks) assert.ok(namesSecret({ env: { LEAK: leak } }), leak);
+  assert.ok(!namesSecret({ name: 'Sign the updates with a throwaway key', env: { TAURI_SIGNING_PRIVATE_KEY_PATH: 'key' } }));
+});
 
 test('release.yml triggers on v* tag pushes and by hand only, with no path filter', () => {
   assert.deepEqual(Object.keys(workflow.on).sort(), ['push', 'workflow_dispatch']);
@@ -315,7 +364,8 @@ test('the publish job runs only on a v* tag push, after signing, for the pushed 
   assert.equal(publish.if, "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
   assert.equal(publish.needs, 'sign');
   assert.equal(publish.env.TAG, '${{ github.ref_name }}');
-  assert.doesNotMatch(jobText('publish'), /secrets\.|pnpm|tauri build|signer/);
+  assert.ok(!namesSecret(workflow.jobs.publish));
+  assert.doesNotMatch(jobText('publish'), /pnpm|tauri build|signer/);
 });
 
 test('publish checks CI on the commit and the signed files before it creates one draft with --draft --verify-tag', () => {
@@ -328,6 +378,12 @@ test('publish checks CI on the commit and the signed files before it creates one
   assert.match(steps('publish')[ci].run, /test "\$passed" -gt 0 \|\| \{[^}]*exit 1; \}/);
   assert.match(creates[0].run, /gh release view "\$TAG"[^\n]*\n\s*echo "A release for \$TAG already exists"\n\s*exit 1/);
   assert.match(creates[0].run, /gh release create "\$TAG" [^\n]*--draft[^\n]*--verify-tag/);
+  // M1.4: the notes come from CHANGELOG.md, written by the notes command just before.
+  assert.match(
+    creates[0].run,
+    /node scripts\/release\.mjs notes > "\$RUNNER_TEMP\/notes\.md"\n\s*gh release create "\$TAG" [^\n]*--notes-file "\$RUNNER_TEMP\/notes\.md"/,
+  );
+  assert.doesNotMatch(creates[0].run, /--notes /);
 });
 
 test('after creating it, publish checks there is exactly one release for the tag, a draft, whose files verify', () => {
@@ -356,32 +412,68 @@ test('build jobs build without updater signing: --no-sign, or no updater artifac
 });
 
 test('no job, step or workflow env outside the signer step names a secret', () => {
-  assert.doesNotMatch(JSON.stringify(workflow.env ?? {}), /secrets\./);
+  assert.ok(!namesSecret(workflow.env ?? {}));
   for (const [name, job] of Object.entries(workflow.jobs)) {
     const { steps: jobSteps, ...rest } = job;
-    assert.doesNotMatch(JSON.stringify(rest), /secrets\./, `${name} job level`);
+    assert.ok(!namesSecret(rest), `${name} job level`);
     for (const step of jobSteps) {
-      if (!JSON.stringify(step).includes('secrets.')) continue;
+      if (!namesSecret(step)) continue;
       assert.equal(name, 'sign');
+      assert.equal(step.if, "github.event_name == 'push'");
       assert.match(step.run, /^\s*while read -r file; do\n\s*"\$RUNNER_TEMP\/signer\/node_modules\/\.bin\/tauri" signer sign --app-version "\$VERSION" "release\/\$file"\n\s*done < "\$RUNNER_TEMP\/updaters\.txt"\s*$/);
       assert.deepEqual(Object.keys(step.env).sort(), ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']);
     }
   }
-  assert.equal(steps('sign').filter((s) => JSON.stringify(s).includes('secrets.')).length, 1);
+  assert.equal(steps('sign').filter(namesSecret).length, 1);
 });
 
 test('the sign job builds nothing and checks the bundles and the signer before signing', () => {
   assert.equal(workflow.jobs.sign.needs, 'build');
   assert.doesNotMatch(jobText('sign'), /pnpm[ /]|tauri build|cargo/);
   assert.ok(steps('sign').every((s) => !s.with?.cache), 'no restored cache');
-  const signer = stepIndex('sign', /signer sign/);
   const sums = stepIndex('sign', /^sha256sum -c SHA256SUMS-\*$/m);
   const lock = stepIndex('sign', /node scripts\/release\.mjs check-signer/);
-  assert.ok(sums >= 0 && sums < signer, 'checksums before signing');
-  assert.ok(lock >= 0 && lock < signer, 'signer integrity before signing');
   const manifest = stepIndex('sign', /node scripts\/release\.mjs manifest release/);
-  const check = stepIndex('sign', /^node scripts\/release\.mjs check release/m);
-  assert.ok(signer < manifest && manifest < check, 'latest.json written then checked');
+  // The tag run signs and checks with the real key, a manual run with the throwaway one.
+  const paths = [
+    [stepIndex('sign', /signer sign/), stepIndex('sign', /^node scripts\/release\.mjs check release >/m)],
+    [stepIndex('sign', /signer generate/), stepIndex('sign', /^node scripts\/release\.mjs check release --pubkey-file/m)],
+  ];
+  for (const [signer, check] of paths) {
+    assert.ok(sums >= 0 && sums < signer, 'checksums before signing');
+    assert.ok(lock >= 0 && lock < signer, 'signer integrity before signing');
+    assert.ok(signer < manifest && manifest < check, 'latest.json written then checked');
+  }
+});
+
+test('only a tag push runs the sign job in the release environment (M2.3, Ruling 22)', () => {
+  assert.equal(workflow.jobs.sign.environment, "${{ github.event_name == 'push' && 'release' || '' }}");
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (name !== 'sign') assert.equal(job.environment, undefined, name);
+  }
+});
+
+test('a manual run signs with a throwaway key, checks against it, and names no secret (M2.3, Ruling 4)', () => {
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const step of job.steps.filter((s) => s.if !== "github.event_name == 'push'")) {
+      assert.ok(!namesSecret(step), `${name}: ${step.name ?? step.run ?? step.uses}`);
+    }
+  }
+  const throwaway = runOf('sign', /signer generate/);
+  assert.equal(throwaway.if, "github.event_name != 'push'");
+  assert.equal(throwaway.env, undefined);
+  assert.match(
+    throwaway.run,
+    /"\$signer" signer generate --ci -p "" -w "\$RUNNER_TEMP\/dry-run-key\/key"\n\s*export TAURI_SIGNING_PRIVATE_KEY_PATH="\$RUNNER_TEMP\/dry-run-key\/key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=\n\s*while read -r file; do\n\s*"\$signer" signer sign --app-version "\$VERSION" "release\/\$file"\n\s*done < "\$RUNNER_TEMP\/updaters\.txt"/,
+  );
+  const check = runOf('sign', /--pubkey-file/);
+  assert.equal(check.if, "github.event_name != 'push'");
+  assert.match(check.run, /^node scripts\/release\.mjs check release --pubkey-file "\$RUNNER_TEMP\/dry-run-key\/key\.pub" > report\/verification\.txt$/m);
+  // A tag run keeps tauri.conf.json's key.
+  const tagCheck = runOf('sign', /^node scripts\/release\.mjs check release >/m);
+  assert.equal(tagCheck.if, "github.event_name == 'push'");
+  assert.doesNotMatch(tagCheck.run, /--pubkey-file|dry-run-key/);
+  assert.doesNotMatch(jobText('publish'), /--pubkey-file|dry-run-key/);
 });
 
 test('the sign job installs the signer with --ignore-scripts, then runs check-signer on it unchanged (R348)', () => {
@@ -399,8 +491,103 @@ test('a manual run uploads only latest.json and the verification report, never s
   const report = uploads.find((s) => s !== signed);
   assert.equal(report.if, "github.event_name != 'push'");
   assert.equal(report.with.path, 'report/');
-  const writes = runOf('sign', /report\/verification\.txt/).run;
+  const writes = runOf('sign', /--pubkey-file/).run;
   assert.match(writes, /cp release\/latest\.json report\//);
   assert.doesNotMatch(writes, /\.sig|cp release\/\*|cp -r release/);
   assert.equal(uploads.length, 2);
+});
+
+// M1.4: release notes come from CHANGELOG.md.
+const CHANGELOG = `# Changelog
+
+## [Unreleased]
+
+### Added
+
+- Something new.
+
+## [1.1.0] - 2026-02-01
+
+A summary line.
+
+### Added
+
+- **Feature.** It does a thing.
+
+### Fixed
+
+- A bug.
+
+## [1.0.1] - 2026-01-15
+
+### Changed
+
+## [1.0.0] - 2026-01-01
+
+### Added
+
+- First release.
+
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v1.1.0...HEAD
+[1.0.0]: https://github.com/robgaskell/lintel/releases/tag/v1.0.0
+`;
+const LINKS =
+  'Install steps for each system are in the [README](https://github.com/robgaskell/lintel#readme). ' +
+  'Known issues: [docs/known-issues.md](https://github.com/robgaskell/lintel/blob/main/docs/known-issues.md).';
+
+test("changelogSection gives a version's text, without its heading or the next section", () => {
+  assert.equal(
+    changelogSection(CHANGELOG, '1.1.0'),
+    'A summary line.\n\n### Added\n\n- **Feature.** It does a thing.\n\n### Fixed\n\n- A bug.',
+  );
+});
+
+test('changelogSection stops the last section before the link references', () => {
+  assert.equal(changelogSection(CHANGELOG, '1.0.0'), '### Added\n\n- First release.');
+});
+
+test('changelogSection reads a file with CRLF line endings', () => {
+  assert.equal(changelogSection(CHANGELOG.replaceAll('\n', '\r\n'), '1.0.0'), '### Added\n\n- First release.');
+});
+
+test('changelogSection throws for a missing version, an empty section or a heading with no date', () => {
+  assert.throws(() => changelogSection(CHANGELOG, '1.2.0'), /CHANGELOG\.md has no section for 1\.2\.0/);
+  assert.throws(() => changelogSection(CHANGELOG, '1.0.1'), /the 1\.0\.1 section is empty/);
+  assert.throws(() => changelogSection(CHANGELOG, '1.0'), /no section for 1\.0$/);
+  const undated = CHANGELOG.replace('## [1.1.0] - 2026-02-01', '## [1.1.0]');
+  assert.throws(() => changelogSection(undated, '1.1.0'), /the 1\.1\.0 heading has no date/);
+});
+
+test('releaseNotes adds the README, known-issues and compare links to the section', () => {
+  assert.equal(
+    releaseNotes(CHANGELOG, '1.1.0'),
+    `${changelogSection(CHANGELOG, '1.1.0')}\n\n${LINKS}\n\n` +
+      '**Full changelog:** https://github.com/robgaskell/lintel/compare/v1.0.1...v1.1.0\n',
+  );
+});
+
+test('releaseNotes gives the first version no compare link', () => {
+  assert.equal(releaseNotes(CHANGELOG, '1.0.0'), `### Added\n\n- First release.\n\n${LINKS}\n`);
+});
+
+test("the notes command prints the app version's notes from CHANGELOG.md", () => {
+  const run = spawnSync(process.execPath, [SCRIPT, 'notes'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const changelog = readFileSync(fileURLToPath(new URL('../CHANGELOG.md', import.meta.url)), 'utf8');
+  assert.equal(run.stdout, releaseNotes(changelog, CONF.version));
+});
+
+test('the notes command exits 1 for a version with no section, so a tag with no notes stops', () => {
+  const run = spawnSync(process.execPath, [SCRIPT, 'notes', '9.9.9'], { encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  assert.match(run.stderr, /release: CHANGELOG\.md has no section for 9\.9\.9/);
+});
+
+test('the check job checks the notes for the app version on every run, before any build', () => {
+  const step = runOf('check', /^node scripts\/release\.mjs notes$/m);
+  assert.ok(step, 'a notes step in the check job');
+  assert.equal(step.if, undefined, 'runs on a tag push and on a manual run');
+  assert.equal(workflow.jobs.build.needs, 'check');
+  assert.ok(stepIndex('check', /pnpm install/) < stepIndex('check', /release\.mjs notes/));
 });

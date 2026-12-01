@@ -129,9 +129,16 @@
     vertical-align: middle;
   }
 
+  /* Size C, as the editor's search panel (editorTheme.ts). */
+  .field,
+  .button {
+    box-sizing: border-box;
+    height: 28px;
+  }
+
   .field {
     font: inherit;
-    font-size: 70%;
+    font-size: 13px;
     padding: 0.2em 0.5em;
     background: var(--bg);
     color: var(--text);
@@ -148,13 +155,13 @@
   .count {
     display: inline-block;
     min-width: 6.5em;
-    font-size: 80%;
+    font-size: 13px;
     white-space: pre;
   }
 
   .button {
     font: inherit;
-    font-size: 70%;
+    font-size: 13px;
     padding: 0.2em 1em;
     background: var(--bg);
     color: var(--text);

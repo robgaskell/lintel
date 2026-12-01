@@ -125,17 +125,42 @@ wry issue #1300.
 File > Print and Export as PDF on Linux use WebKitGTK's print dialog, which has not been
 tried yet. The release smoke test checks it.
 
-### Windows and Linux: Ctrl+P
+### Windows: Ctrl+P, Ctrl+F, F5 and zoom keys are not checked yet
 
-Ctrl+P runs File > Print, so it prints the active document like the menu. If WebView2 or
-WebKitGTK starts its own print anyway, Lintel fills the page with the active document first,
-without waiting for diagrams or images:
+Lintel turns off WebView2's own browser keys in every window, so Ctrl+P prints once,
+through File > Print, and WebView2 no longer opens its own print, find bar, reload or zoom.
+The DevTools keys (F12, Ctrl+Shift+I) are off too.
 
-- If WebView2 also prints, you may see two print dialogs, one after the other.
-- A Mermaid diagram not yet drawn prints as its source text.
-- An image still loading can be missing.
+Not yet checked on a real Windows machine. The smoke test must check, in a document window:
+Ctrl+P opens one print dialog; Ctrl+F opens only Lintel's find; F5 and Ctrl+R do not
+reload; Ctrl+plus, Ctrl+minus and Ctrl+0 do not zoom. In Settings, Ctrl+P, Ctrl+F, F5 and
+Ctrl+plus do nothing. If any check fails, WebView2 still handles its keys, and Ctrl+P may
+show two print dialogs.
 
-Not yet checked on a real Windows or Linux machine; the smoke test covers it.
+### Windows and Linux: a print the browser starts
+
+Ctrl+P and File > Print use Lintel's own print, which waits for diagrams and images. The
+browser can still start a print of its own:
+
+- On Linux, WebKitGTK may start one on Ctrl+P as well.
+- On Windows, Lintel turns WebView2's keys off, so Ctrl+P no longer starts one. WebView2's
+  own right-click menu on the preview may still offer Print. This is not checked yet.
+
+Lintel then fills the page with the active document at once, as the browser cannot wait. If
+the document is in Read or Split, its preview shows the current text, and the app theme is
+light, the print copies that preview, with its drawn diagrams and loaded images. A diagram
+not drawn there yet prints as its source text, and an image still loading is missing.
+
+Otherwise Lintel renders the document again. A Mermaid diagram already drawn in the light
+theme prints drawn; any other diagram prints as its source text, and an image can be
+missing. This happens:
+
+- in Edit;
+- just after an edit in Split, or a task ticked in Read, until the preview renders again;
+- while the preview shows a render error;
+- with the dark theme, including System when the computer is set to dark.
+
+Not yet checked on a real Windows or Linux machine. The release smoke test is to check it.
 
 ## Word export
 
@@ -228,6 +253,14 @@ folder separator, so it shows the alt text instead. Rename the file without the 
 The tab menu and the editor menu open when you let go of the right button, not when you
 press it. So you cannot press, drag to a menu item and release to choose it: click the item
 once the menu is open. If the window loses focus before you let go, no menu opens.
+
+## Windows and Linux: a menu click just after its shortcut can be dropped
+
+A shortcut such as Ctrl+S often reaches the menu too, and Lintel runs it once. When a
+shortcut does not reach the menu, a click on the same menu item within 1 second is
+dropped. So is the shortcut, if you press it within 1 second of the menu click. Wait a
+moment, then try again. Which shortcuts this affects is not checked yet; the release
+smoke test records it.
 
 ## Going back from 0.2.0 to 0.1.0 can leave a blank tab
 

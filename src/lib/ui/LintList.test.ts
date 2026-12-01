@@ -22,6 +22,18 @@ function list(issues: LintIssue[], extra: Extra = {}) {
   return { ...view, props, rows, go, fix, field, panel };
 }
 
+// jsdom cannot match :hover or :focus-visible, so this reads the component's own rule.
+function scopedRule(el: Element, className: string, state: string): CSSStyleDeclaration | undefined {
+  const scope = [...el.classList].find((name) => name.startsWith('svelte-'));
+  const selector = `.${className}.${scope}:${state}`;
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (rule instanceof CSSStyleRule && rule.selectorText.split(',').some((s) => s.trim() === selector)) return rule.style;
+    }
+  }
+  return undefined;
+}
+
 describe('LintList (spec item 9a)', () => {
   it('heads the list with the counts and lists rows by line, Fix only on fixable rows', () => {
     const issues = lintText(TEXT, CONFIG);
@@ -163,6 +175,36 @@ describe('LintList (spec item 9a)', () => {
     expect(props.onClose).toHaveBeenCalledTimes(2);
     outside.remove();
     toggle.remove();
+  });
+
+  it('ends the header with a Close button, after Fix all, that closes the list (v0.2.2 M1.1)', async () => {
+    for (const issues of [lintText(TEXT, CONFIG), []]) {
+      const { props, panel, unmount } = list(issues);
+      const header = panel().querySelector('.header')!;
+      const close = within(panel()).getByRole('button', { name: 'Close' });
+
+      expect(header.lastElementChild).toBe(close);
+      expect(close.tagName).toBe('BUTTON');
+      expect(close.getAttribute('type')).toBe('button');
+      expect(close.tabIndex).toBe(0);
+
+      // A browser presses before it clicks: the press must not count as outside.
+      await fireEvent.pointerDown(close);
+      await fireEvent.click(close);
+      expect(props.onClose).toHaveBeenCalledOnce();
+      unmount();
+    }
+  });
+
+  it('gives Close a 24px box with a 16px ×, a hover colour and a focus ring', () => {
+    const { panel } = list(lintText(TEXT, CONFIG));
+    const close = within(panel()).getByRole('button', { name: 'Close' });
+
+    const style = getComputedStyle(close);
+    expect([style.boxSizing, style.width, style.height, style.fontSize]).toEqual(['border-box', '24px', '24px', '16px']);
+    expect(scopedRule(close, 'close', 'hover')?.backgroundColor).toBe('var(--toolbar-hover)');
+    const ring = scopedRule(close, 'close', 'focus-visible');
+    expect([ring?.outline, ring?.outlineOffset]).toEqual(['2px solid var(--accent)', '2px']);
   });
 
   it('closes on Escape only from inside the list, so an Escape for find or the lint card leaves it (Ruling 26)', async () => {

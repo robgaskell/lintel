@@ -41,20 +41,8 @@
 </script>
 
 <footer class="status-bar">
+  <!-- The count comes first: the facts change width with the mode, and would move it. -->
   <span class="group left">
-    <span class="facts">
-      {#if reading}
-        <span>{plural(words, 'word', 'words')}</span>
-        <span aria-hidden="true">·</span>
-        <span>{readingMinutes(words)} min read</span>
-      {:else}
-        <span>Ln {line}, Col {col}</span>
-        <span aria-hidden="true">·</span>
-        <span>{plural(words, 'word', 'words')}</span>
-        <span aria-hidden="true">·</span>
-        <span>{SAVE_LABEL[saveState]}</span>
-      {/if}
-    </span>
     {#if lintCount !== null}
       {#if onLintList}
         <!-- LintList's outside-press check skips whatever controls it, so this click can close it. -->
@@ -75,6 +63,19 @@
     {#if lintConfigStatus}
       <span class="lint-config" title={lintConfigStatus.details}>{lintConfigStatus.text}</span>
     {/if}
+    <span class="facts">
+      {#if reading}
+        <span>{plural(words, 'word', 'words')}</span>
+        <span aria-hidden="true">·</span>
+        <span>{readingMinutes(words)} min read</span>
+      {:else}
+        <span>Ln {line}, Col {col}</span>
+        <span aria-hidden="true">·</span>
+        <span>{plural(words, 'word', 'words')}</span>
+        <span aria-hidden="true">·</span>
+        <span>{SAVE_LABEL[saveState]}</span>
+      {/if}
+    </span>
   </span>
   <span class="group right">
     {#if notice}
@@ -121,9 +122,9 @@
     flex: 0 1 auto;
   }
 
-  /* The link never shrinks or clips: the notice gives way first, then the left group.
-     Its width: 0 keeps the notice out of this group's minimum, which is then the link;
-     the two flex-grow rules give the notice the space left over. */
+  /* The link never shrinks or clips: the notice gives way to its 4em floor, then the left
+     group shrinks. Its width: 0 keeps the notice's text out of this group's minimum, which
+     is then the link and that floor; the two flex-grow rules give the notice the rest. */
   .right {
     flex: 1 1 auto;
     justify-content: flex-end;
@@ -134,7 +135,7 @@
   .notice-text {
     flex: 1 1 auto;
     width: 0;
-    min-width: 0;
+    min-width: 4em;
     overflow: hidden;
     text-overflow: ellipsis;
     text-align: right;

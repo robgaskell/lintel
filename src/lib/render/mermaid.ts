@@ -94,8 +94,14 @@ function diagramBox(svg: string): HTMLElement {
   return box;
 }
 
+/** Renames the SVG ids in a copy of drawn diagrams, which sits in the page beside the original. */
+export function freshIds(root: ParentNode): void {
+  copies += 1;
+  suffixIds(root, `-c${copies}`);
+}
+
 // A cached SVG can be on the page twice; a shared id would send url(#id) to the other copy (Ruling 114).
-function suffixIds(root: DocumentFragment, suffix: string) {
+function suffixIds(root: ParentNode, suffix: string) {
   const renamed = new Map<string, string>();
   for (const el of root.querySelectorAll('[id]')) {
     renamed.set(el.id, el.id + suffix);

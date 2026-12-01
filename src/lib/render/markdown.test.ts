@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { renderBody, renderMarkdown, slugify } from './markdown';
+import { renderBody, renderMarkdown, slugify, taskMarkerOffsets } from './markdown';
 import { highlightCode } from './highlight';
 
 function dom(html: string): DocumentFragment {
@@ -351,5 +351,72 @@ describe('renderBody: speed (Ruling 66)', () => {
     // Shared CI runners are often 2-3x slower than a laptop (Ruling 86).
     const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
     expect(performance.now() - start).toBeLessThan(env?.CI ? 3000 : 1500);
+  });
+});
+
+describe('renderMarkdown: task boxes in the preview (v0.2.2 M1.3)', () => {
+  const boxes = (src: string, interactiveTasks = true) => [
+    ...dom(renderMarkdown(src, { interactiveTasks }).html).querySelectorAll('input'),
+  ];
+  const marker = (src: string, box: HTMLInputElement) => src.slice(Number(box.dataset.taskOffset), Number(box.dataset.taskOffset) + 3);
+
+  it('enables each box and gives it the source offset of its [ ] or [x]', () => {
+    const found = boxes('- [ ] a\n- [x] b\n');
+
+    expect(found.map((box) => [box.disabled, box.checked, box.dataset.taskOffset])).toEqual([
+      [false, false, '2'],
+      [false, true, '10'],
+    ]);
+  });
+
+  it('finds the marker in nested, *, +, numbered and quoted items, after front matter', () => {
+    const src = [
+      '---', 'title: T', '---', '',
+      '- [ ] top', '  - [x] nested', '    1. [ ] deeper',
+      '', '* [X] star', '', '+ [ ] plus', '', '10) [ ] paren', '', '> - [ ] quoted', '',
+    ].join('\n');
+    const found = boxes(src);
+
+    expect(found.map((box) => marker(src, box))).toEqual(['[ ]', '[x]', '[ ]', '[X]', '[ ]', '[ ]', '[ ]']);
+    expect(found.map((box) => box.parentElement?.textContent?.trim().split('\n')[0])).toEqual([
+      'top', 'nested', 'deeper', 'star', 'plus', 'paren', 'quoted',
+    ]);
+    expect(taskMarkerOffsets(src)).toEqual(found.map((box) => Number(box.dataset.taskOffset)));
+  });
+
+  it('never makes a box for a [ ] inside a code block', () => {
+    const src = '```\n- [ ] fenced\n```\n\n    - [ ] indented\n\n`- [ ] inline`\n';
+
+    expect(boxes(src)).toEqual([]);
+    expect(taskMarkerOffsets(src)).toEqual([]);
+  });
+
+  it('keeps boxes disabled and without offsets by default, as export and print render', () => {
+    renderMarkdown('- [ ] a\n', { interactiveTasks: true });
+    const found = boxes('- [ ] a\n<input type="checkbox" data-task-offset="2">\n', false);
+
+    expect(found.map((box) => [box.disabled, box.hasAttribute('data-task-offset')])).toEqual([
+      [true, false],
+      [false, false],
+    ]);
+  });
+
+  it('names each box by its task text, for screen readers', () => {
+    const found = boxes('- [ ] buy **milk** & `eggs`\n- [x] ![rent](r.png) due\n');
+
+    expect(found.map((box) => box.getAttribute('aria-label'))).toEqual(['buy milk & eggs', 'rent due']);
+  });
+
+  it('escapes the task text in the name, so a quote cannot end it', () => {
+    const [box] = boxes('- [ ] say "hi" a" onclick="x\n');
+
+    expect(box.getAttribute('aria-label')).toBe('say "hi" a" onclick="x');
+    expect(box.hasAttribute('onclick')).toBe(false);
+  });
+
+  it('keeps data-task-offset only when it is a number', () => {
+    const found = boxes('<input type="checkbox" data-task-offset="2x"><input type="checkbox" data-task-offset="7">\n');
+
+    expect(found.map((box) => box.getAttribute('data-task-offset'))).toEqual([null, '7']);
   });
 });

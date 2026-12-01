@@ -21,25 +21,44 @@ export interface Heading {
   line: number; // source line, 1-based
 }
 
+export interface RenderOptions {
+  // Read and Split's preview only; export and print keep disabled boxes (v0.2.2 Ruling 11).
+  interactiveTasks?: boolean;
+}
+
 /** Renders a whole document: front matter, markdown, then DOMPurify. */
-export function renderMarkdown(src: string): RenderResult {
+export function renderMarkdown(src: string, { interactiveTasks = false }: RenderOptions = {}): RenderResult {
   const { yaml, body, bodyStartLine } = splitFrontMatter(src);
   const { frontMatter, frontMatterError } =
     yaml === null ? { frontMatter: null, frontMatterError: null } : parseFrontMatter(yaml);
-  const { html, headings } = renderBody(body, bodyStartLine);
+  const { html, headings } = renderBody(body, bodyStartLine, interactiveTasks ? src.length - body.length : null);
   // Without DOM support DOMPurify returns its input unchanged.
   if (!purify.isSupported) throw new Error('DOMPurify cannot run here, so markdown is not rendered.');
-  return { html: purify.sanitize(html, SANITIZE), headings, frontMatter, frontMatterError, bodyStartLine };
+  const config = interactiveTasks ? SANITIZE_TASKS : SANITIZE;
+  return { html: purify.sanitize(html, config), headings, frontMatter, frontMatterError, bodyStartLine };
 }
 
 /**
  * The markdown-it step alone. Its HTML is NOT sanitised and must never reach the DOM;
  * it is exported so tests can time markdown-it on its own (Ruling 66).
  */
-export function renderBody(body: string, bodyStartLine: number): { html: string; headings: Heading[] } {
-  const env: RenderEnv = { lineOffset: bodyStartLine - 1, headings: [], slugs: new Map() };
+export function renderBody(
+  body: string,
+  bodyStartLine: number,
+  bodyStart: number | null = null, // the body's offset in the file; when given, task boxes are enabled
+): { html: string; headings: Heading[] } {
+  const tasks = bodyStart === null ? null : { bodyStart, offsets: [] as number[] };
+  const env: RenderEnv = { lineOffset: bodyStartLine - 1, headings: [], slugs: new Map(), tasks };
   const html = md.render(body, env);
   return { html, headings: env.headings };
+}
+
+/** The file offset of each task item's `[ ]` or `[x]`, as an interactive render marks them. */
+export function taskMarkerOffsets(src: string): number[] {
+  const { body, bodyStartLine } = splitFrontMatter(src);
+  const tasks = { bodyStart: src.length - body.length, offsets: [] as number[] };
+  md.parse(body, { lineOffset: bodyStartLine - 1, headings: [], slugs: new Map(), tasks } satisfies RenderEnv);
+  return tasks.offsets;
 }
 
 /**
@@ -71,6 +90,7 @@ type RenderEnv = {
   lineOffset: number; // body line 1 is file line 1 + lineOffset
   headings: Heading[];
   slugs: Map<string, number>;
+  tasks: { bodyStart: number; offsets: number[] } | null;
 };
 
 /** Shared with extractHeadings, so both parsers see the same headings. */
@@ -93,6 +113,49 @@ md.core.ruler.push('lintel_blocks', (state: StateCore) => {
     }
   });
 });
+
+// The plugin's checkbox is a plain HTML string, so it is rewritten, not given attributes.
+md.core.ruler.push('lintel_tasks', (state: StateCore) => {
+  const tasks = (state.env as RenderEnv).tasks;
+  if (!tasks) return;
+  let lineStarts: number[] | null = null;
+  state.tokens.forEach((token, i) => {
+    const paragraph = state.tokens[i - 1];
+    const box = token.children?.[0];
+    if (
+      token.type !== 'inline' ||
+      state.tokens[i - 2]?.type !== 'list_item_open' ||
+      paragraph?.type !== 'paragraph_open' ||
+      !paragraph.map ||
+      box?.type !== 'html_inline' ||
+      !box.content.startsWith('<input class="task-list-item-checkbox"')
+    ) {
+      return;
+    }
+    lineStarts ??= startsOfLines(state.src);
+    const line = paragraph.map[0];
+    const lineStart = lineStarts[line] ?? 0;
+    const lead = TASK_LEAD.exec(state.src.slice(lineStart, lineStarts[line + 1] ?? state.src.length));
+    if (!lead) return;
+    const at = lineStart + lead[0].length - 4;
+    const offset = tasks.bodyStart + at;
+    tasks.offsets.push(offset);
+    const checked = state.src[at + 1] === ' ' ? '' : ' checked=""';
+    // Named by its task's text, which screen readers would otherwise not say.
+    const name = headingText(token);
+    const label = name ? ` aria-label="${md.utils.escapeHtml(name)}"` : '';
+    box.content = `<input class="task-list-item-checkbox"${checked}${label} data-task-offset="${offset}" type="checkbox">`;
+  });
+});
+
+// Quote marks and list markers, then the task marker and its space.
+const TASK_LEAD = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*\[[ xX]\] /;
+
+function startsOfLines(text: string): number[] {
+  const starts = [0];
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+  return starts;
+}
 
 // Default fences put attributes on <code>; scroll sync needs the line on <pre> (Ruling 65).
 md.renderer.rules.fence = (tokens, idx) => {
@@ -139,7 +202,7 @@ purify.addHook('uponSanitizeAttribute', (_node, data) => {
     data.keepAttr = data.attrValue !== '';
   } else if (data.attrName === 'id') {
     data.keepAttr = data.attrValue.startsWith('h-');
-  } else if (data.attrName === 'data-source-line') {
+  } else if (data.attrName === 'data-source-line' || data.attrName === 'data-task-offset') {
     data.keepAttr = /^\d+$/.test(data.attrValue);
   }
 });
@@ -157,3 +220,5 @@ const SANITIZE = {
   ALLOW_DATA_ATTR: false,
   ADD_ATTR: ['data-source-line'],
 };
+
+const SANITIZE_TASKS = { ...SANITIZE, ADD_ATTR: [...SANITIZE.ADD_ATTR, 'data-task-offset'] };

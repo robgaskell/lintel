@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { get } from 'svelte/store';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
   import { cursorOf } from './lib/docs/cursor.svelte';
@@ -11,6 +12,7 @@
   } from './lib/docs/reload';
   import { countWords, saveStateOf } from './lib/docs/stats';
   import { docs, setWatchFailureReporter } from './lib/docs/store.svelte';
+  import { setEditorEscape } from './lib/editor/setup';
   import {
     clearPendingGoTos,
     docIdOfPanel,
@@ -22,6 +24,7 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
+  import { shownPreview } from './lib/layout/DocPane.svelte';
   import { outline } from './lib/layout/outline.svelte';
   import WindowOutline from './lib/layout/WindowOutline.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
@@ -63,7 +66,7 @@
   import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
-  import { followTheme } from './lib/theme/theme';
+  import { followTheme, resolvedTheme } from './lib/theme/theme';
   import EmptyState from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
   import StatusBar from './lib/ui/StatusBar.svelte';
@@ -108,6 +111,12 @@
   $effect(() => {
     if (issues === null) untrack(closeLintList);
   });
+
+  // Print is light, so the preview is copied only while the app theme is light.
+  function printablePreview(): HTMLElement | null {
+    if (activePanelId === null || get(resolvedTheme) !== 'light') return null;
+    return shownPreview(activePanelId);
+  }
 
   function toggleLintList() {
     if (lintListOpen) closeLintList();
@@ -292,13 +301,19 @@
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());
     const stopMenuKeys = listenMenuKeys(menuShortcuts(menuHandlers, currentPlatform()), currentPlatform());
     // Off macOS only: there WebKit's print is Lintel's own path, and a fill would swap out its diagrams.
-    const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active);
+    const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active, printablePreview);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
     const onEscape = (e: KeyboardEvent) => {
       if (isUnhandledEscape(e)) closeLintList();
     };
     window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());
+    // In the editor the list goes first, so the selection stays (spec item 12).
+    const stopEditorEscape = setEditorEscape(() => {
+      if (!lintListOpen) return false;
+      closeLintList();
+      return true;
+    });
     const showError = (err: unknown) => message(String(err), { title: 'Lintel', kind: 'error' });
     let disposed = false;
     let stopMenu = () => {};
@@ -369,6 +384,7 @@
       stopTabKeys();
       stopMenuKeys();
       stopEscape();
+      stopEditorEscape();
       stopBrowserPrint();
       window.removeEventListener('keydown', onEscape);
       stopMenu();

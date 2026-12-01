@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { flushSync } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
+import { openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
 import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
@@ -30,6 +31,7 @@ import { handleCloseRequested } from './lib/os/window';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule, updateState } from './test/fakes';
 import { readSource } from './test/source';
+import { applyTheme } from './lib/theme/theme';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
@@ -707,6 +709,8 @@ describe('App with several windows (M4.3)', () => {
     const { unmount } = render(App);
     expect(listenBrowserPrint).toHaveBeenCalledOnce();
     expect(vi.mocked(listenBrowserPrint).mock.calls[0][0]()).toBeUndefined();
+    // v0.2.2 Ruling 25: no active pane, so no preview to copy.
+    expect(vi.mocked(listenBrowserPrint).mock.calls[0][1]!()).toBeNull();
 
     unmount();
     expect(fake.stopPrint).toHaveBeenCalledOnce();
@@ -828,6 +832,37 @@ describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
     expect(col.nextElementSibling?.classList.contains('dock')).toBe(true);
     expect(col.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('Window');
     expect(col.closest('[data-doc-pane], .dv-groupview')).toBeNull();
+  });
+
+  // v0.2.2 M3.2, Ruling 25: otherwise print renders the doc again, without its diagrams.
+  it('gives browser prints the active preview only in Read or Split, up to date and in the light theme', async () => {
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64)');
+    onTestFinished(() => agent.mockRestore());
+    onTestFinished(() => applyTheme({ ...settings, theme: 'light' }, false));
+    applyTheme({ ...settings, theme: 'light' }, false);
+    const { ws } = await app();
+    const a = doc('a');
+    ws.openDoc(a);
+    const printable = vi.mocked(listenBrowserPrint).mock.calls[0][1]!;
+    const preview = () => document.querySelector<HTMLElement>(`[data-doc-pane="${ws.activePanelId()}"] .preview`);
+    await vi.waitFor(() => expect(preview()).not.toBeNull());
+    expect(printable()).toBe(preview());
+
+    // Split renders an edit after a pause; until then the preview shows the old text.
+    a.text += 'more\n';
+    flushSync();
+    expect(printable()).toBeNull();
+    await vi.waitFor(() => expect(printable()).toBe(preview()));
+
+    a.mode = 'edit';
+    flushSync();
+    expect(printable()).toBeNull();
+    a.mode = 'read';
+    flushSync();
+    expect(printable()).toBe(preview());
+
+    applyTheme({ ...settings, theme: 'dark' }, false);
+    expect(printable()).toBeNull();
   });
 
   it('follows the active tab from group to group', async () => {
@@ -1326,6 +1361,18 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(view.focus).toHaveBeenCalledTimes(2);
     });
 
+    it('closes from its Close button and focuses the editor again (v0.2.2 M1.1)', async () => {
+      const { toggle, view } = await app();
+      await fireEvent.click(toggle);
+      const close = within(panel()!).getByRole('button', { name: 'Close' });
+
+      await fireEvent.pointerDown(close);
+      await fireEvent.click(close);
+      expect(panel()).toBeNull();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(view.focus).toHaveBeenCalledOnce();
+    });
+
     it("applies Fix all through App's fixAllActive, in markdownlint's order", async () => {
       const { toggle, view, issues } = await app();
       await fireEvent.click(toggle);
@@ -1664,6 +1711,41 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
 
       expect(panel()).toBeNull();
+    });
+
+    it('closes on one Escape with a selection in the editor, and the selection stays (spec item 12)', async () => {
+      const { view } = await app('edit');
+      await fireEvent.click(row('MD004'));
+      view.dispatch({ selection: { anchor: 0, head: 5 } });
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(view.state.selection.main).toMatchObject({ anchor: 0, head: 5 });
+    });
+
+    it('with the find panel open too, closes the panel on the first Escape and the list on the next', async () => {
+      const { view } = await app('edit');
+      await fireEvent.click(row('MD004'));
+      openSearchPanel(view);
+      view.contentDOM.focus();
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+      expect([searchPanelOpen(view.state), panel() !== null]).toEqual([false, true]);
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+      expect(panel()).toBeNull();
+    });
+
+    it('lets CodeMirror collapse the selection on Escape when the list is closed', async () => {
+      const { view, getByRole } = await app('edit');
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
+      expect(panel()).toBeNull();
+      view.dispatch({ selection: { anchor: 0, head: 5 } });
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
+      expect(view.state.selection.main.empty).toBe(true);
     });
 
     it('keeps the list open for an Escape another handler used, or one that ends a composition', async () => {

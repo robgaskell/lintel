@@ -42,12 +42,11 @@ describe('ConflictBanner', () => {
 });
 
 describe('ConflictBanner layout (Ruling 265)', () => {
-  // jsdom applies no component CSS, so the rule itself is checked.
-  it('keeps its buttons on one line and lets the message wrap instead', () => {
-    const css = readFileSync('src/lib/ui/ConflictBanner.svelte', 'utf8');
-    expect(css).toMatch(/\.conflict \{[^}]*flex-wrap: nowrap/);
-    expect(css).toMatch(/\.actions \{[^}]*flex: none[^}]*flex-wrap: nowrap/);
-    expect(css).toMatch(/\.message \{[^}]*min-width: 0/);
-    expect(css).toMatch(/button \{[^}]*white-space: nowrap/);
+  // jsdom applies no component CSS, so the sources are checked.
+  it('wears the shared banner rules and carries none of its own', () => {
+    const { getByRole } = banner();
+    expect(getByRole('alert').classList.contains('banner')).toBe(true);
+    expect(getByRole('button', { name: 'Load disk version' }).classList.contains('banner-primary')).toBe(true);
+    expect(readFileSync('src/lib/ui/ConflictBanner.svelte', 'utf8')).not.toContain('<style>');
   });
 });

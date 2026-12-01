@@ -4,6 +4,62 @@ A tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds every ins
 signs the updates, and creates one **draft** release. Nothing reaches users until you
 publish the draft.
 
+## Before you tag: write the release notes
+
+The draft release's notes are the version's section of `CHANGELOG.md`, followed by links
+to the README's install steps, the known issues and the changes since the last version.
+The release script adds those links, so do not write them in the section.
+
+While you work, list each change under `## [Unreleased]`, in `### Added`, `### Changed`
+or `### Fixed`. To release, in the same commit that changes the version (see "Make the new
+version" below):
+
+1. Rename `## [Unreleased]` to the version and today's date, such as
+   `## [0.2.2] - 2026-12-05`. Add a one-line summary under it if you like.
+2. Add a new, empty `## [Unreleased]` above it.
+3. At the bottom of the file, point `[Unreleased]` at `compare/v0.2.2...HEAD` and add a
+   line for the version, such as
+   `[0.2.2]: https://github.com/robgaskell/lintel/compare/v0.2.1...v0.2.2`.
+
+To see the notes the draft will get, for the version in `src-tauri/tauri.conf.json`:
+
+```sh
+node scripts/release.mjs notes
+```
+
+It fails if the version has no section, if the heading has no date, or if the section is
+empty. The release's first job, `notices and version`, runs the same check before any
+build, so a tag with no notes stops there. A manual run of the workflow checks it too.
+
+## The signing key and your approval
+
+The key that signs the updates is kept in the repository's `release` environment
+(**Settings > Environments > release**), as two secrets: `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+If they are still repository secrets (**Settings > Secrets and variables > Actions**),
+move them like this:
+
+1. Add both secrets to the `release` environment. GitHub never shows a secret's value, so
+   paste each one from your own copy of the key file and its password.
+2. Keep the repository secrets for now. A secret in the environment wins over a
+   repository secret with the same name, so the next tag run signs with the environment's
+   copies.
+3. Once one tag run has passed `sign the updates`, which signs and then checks every
+   signature, delete the two repository secrets.
+
+If you lose your own copy of the key, installed copies of Lintel can never update again.
+Keep it somewhere safe outside GitHub.
+
+Only the `sign the updates` job of a tag run uses that environment, and it waits for you
+to approve it (step 3). The environment accepts `v*` tags only.
+
+A manual run of the workflow (**Actions > Release > Run workflow**) is a dry run. It
+builds everything, signs the updates with a key it makes and throws away, and checks each
+signature against that key. It uses no environment and no secret, needs no approval, and
+releases nothing. So it does not test the real key: the tag run checks that before it
+creates the draft.
+
 ## 1. Pick a commit whose CI passed
 
 The release stops unless `ci.yml` succeeded on the exact commit you tag. Two kinds of
@@ -39,7 +95,17 @@ git tag "v$new" "$sha"
 git push origin "v$new"
 ```
 
-## 3. Check the run
+## 3. Approve signing, then check the run
+
+Each release waits for your approval before it signs. When the four `build` jobs have
+passed, open the run on the Actions page and choose **Review deployments**. Tick
+`release` and choose **Approve and deploy**. Only then does `sign the updates` start and
+read the signing key.
+
+Approve within 3 days of the builds. The workflow keeps the built files for 3 days
+(`retention-days: 3`), and signing needs them. After that, re-run the whole workflow
+(`gh run rerun <run-id>`) and approve the new run. If the run is still waiting for
+approval, cancel it first (`gh run cancel <run-id>`), as `gh run rerun` cannot re-run it.
 
 In the run on the Actions page, every job must pass: `notices and version`, the four
 `build` jobs, `sign the updates` and `draft release`. The last step of `draft release`,
@@ -72,14 +138,16 @@ gh run rerun <run-id> --failed
 ```
 
 After 3 days the files are gone. Re-run the whole workflow instead
-(`gh run rerun <run-id>`), which builds and signs everything again.
+(`gh run rerun <run-id>`), which builds and signs everything again. Signing waits for
+your approval again.
 
 ## 4. Smoke test, then publish
 
 Download the draft's builds (`gh release download "v$new"`, or from the Releases page) and
 run `docs/smoke-test.md` with them.
 
-Then check the draft's notes and publish it on the Releases page. Only then do the
+Then check the draft's notes, which come from `CHANGELOG.md`, and publish it on the
+Releases page. If the notes need a change, edit the draft; fix `CHANGELOG.md` on `main` too. Only then do the
 download links in `latest.json` work, so installed copies of Lintel see the update only
 after you publish.
 
@@ -107,13 +175,14 @@ Change the version from the old one to the new one in all three of these files:
 - `src-tauri/Cargo.toml` (`version` under `[package]`)
 - `package.json` (`"version"`)
 
-Then update `src-tauri/Cargo.lock`, check that nothing else changed, and commit. Set `new`
-to the new version first:
+Turn `## [Unreleased]` in `CHANGELOG.md` into the new version, as in "Before you tag:
+write the release notes" above. Then update `src-tauri/Cargo.lock`, check that nothing
+else changed, and commit. Set `new` to the new version first:
 
 ```sh
 new=0.2.0
 cargo check --manifest-path src-tauri/Cargo.toml
-git diff --stat    # the three files and src-tauri/Cargo.lock only
+git diff --stat    # the three files, CHANGELOG.md and src-tauri/Cargo.lock only
 git commit -am "Version $new"
 git push origin main
 ```

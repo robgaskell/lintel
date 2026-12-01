@@ -3,7 +3,7 @@ import { message } from '@tauri-apps/plugin-dialog';
 import type { DocState } from '../docs/store.svelte';
 import { currentPlatform, type Platform } from '../os/platform';
 import { renderMarkdown, type RenderResult } from '../render/markdown';
-import type { DiagramTheme } from '../render/mermaid';
+import { freshIds, type DiagramTheme } from '../render/mermaid';
 import { settings } from '../settings/settings.svelte';
 import { cssVariables } from '../theme/theme';
 import Preview from '../ui/Preview.svelte';
@@ -26,7 +26,7 @@ let checkAfterPrint: { active: { id: string; text: string } | undefined } | null
 // Above 0 while printDoc renders, before its own print call.
 let rendering = 0;
 // What a print the browser started put in the page.
-let fallback: { root: HTMLElement; preview: ReturnType<typeof mount> } | null = null;
+let fallback: { root: HTMLElement; preview: ReturnType<typeof mount> | null } | null = null;
 
 /**
  * Prints the doc as the preview shows it, in the light palette. The root stays in the page
@@ -80,10 +80,14 @@ function newPrintRoot(): HTMLElement {
 
 /**
  * Makes a print the browser starts, such as WebView2's own Ctrl+P, print the active doc.
- * The page cannot wait in beforeprint, so the doc is drawn at once, without diagrams or
- * images that are still loading. A print printDoc started is left alone.
+ * The page cannot wait in beforeprint, so it copies `getPreview()`, the doc's preview as
+ * shown, with its diagrams and images; without one it renders the doc at once, without
+ * diagrams or images still loading. A print printDoc started is left alone.
  */
-export function listenBrowserPrint(getActive: () => DocState | undefined): () => void {
+export function listenBrowserPrint(
+  getActive: () => DocState | undefined,
+  getPreview: () => HTMLElement | null,
+): () => void {
   const onBefore = () => {
     if (rendering > 0 || printing) return;
     const doc = getActive();
@@ -92,6 +96,12 @@ export function listenBrowserPrint(getActive: () => DocState | undefined): () =>
     dropPrintRoot();
     if (!doc) return;
     const root = newPrintRoot();
+    const shownPreview = getPreview();
+    if (shownPreview) {
+      root.append(printCopy(shownPreview));
+      fallback = { root, preview: null };
+      return;
+    }
     const preview = mountPrintPreview(root, doc, renderMarkdown(doc.text), 'light');
     flushSync();
     fallback = { root, preview };
@@ -110,7 +120,21 @@ function dropFallback() {
   const { root, preview } = fallback;
   fallback = null;
   root.remove();
-  void unmount(preview);
+  if (preview) void unmount(preview);
+}
+
+// A static copy of a shown preview, laid out as the print preview is, with nothing the
+// screen adds: find marks, live task boxes. Its banner and find bar sit outside it.
+function printCopy(preview: HTMLElement): HTMLElement {
+  const copy = preview.cloneNode(true) as HTMLElement;
+  copy.classList.add('reading', 'print');
+  for (const mark of copy.querySelectorAll('mark.lintel-find')) mark.replaceWith(...mark.childNodes);
+  for (const box of copy.querySelectorAll<HTMLInputElement>('input[data-task-offset]')) {
+    box.removeAttribute('data-task-offset');
+    box.disabled = true;
+  }
+  for (const diagram of copy.querySelectorAll('.mermaid-diagram')) freshIds(diagram);
+  return copy;
 }
 
 /**

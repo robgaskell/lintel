@@ -12,6 +12,13 @@
   function setsSelectionOrScroll(tr: Transaction): boolean {
     return tr.selection !== undefined || tr.scrollIntoView || tr.effects.some((e) => e.value instanceof ScrollTarget);
   }
+
+  const shownPreviews = new Map<string, () => HTMLElement | null>();
+
+  /** The pane's preview element while it shows, in Read or Split, the doc's text as it is now. */
+  export function shownPreview(panelId: string): HTMLElement | null {
+    return shownPreviews.get(panelId)?.() ?? null;
+  }
 </script>
 
 <script lang="ts">
@@ -23,6 +30,7 @@
   import { setTopLine, takeStartCursor, takeStartTopLine, trackCursor } from '../docs/cursor.svelte';
   import { keepMine, loadDisk } from '../docs/reload';
   import { attachEditorContextMenu } from '../editor/contextMenu';
+  import { toggleTask } from '../editor/tasks';
   import { goTo, registerFind, registerView, takePendingGoTo } from '../editor/views';
   import { attachLint } from '../lint/lintState.svelte';
   import { settings } from '../settings/settings.svelte';
@@ -227,10 +235,16 @@
     return () => clearTimeout(timer);
   });
 
+  // A debounced render can still be on its way; a render error shows no preview.
+  function currentPreview(): HTMLElement | null {
+    if (doc.mode === 'edit' || renderedText !== doc.text) return null;
+    return pane.querySelector<HTMLElement>('.preview');
+  }
+
   function renderNow(text: string) {
     const started = performance.now();
     try {
-      result = renderMarkdown(text);
+      result = renderMarkdown(text, { interactiveTasks: true });
       renderedLines = text.split('\n').length;
       renderError = null;
     } catch (err) {
@@ -343,8 +357,10 @@
       pick: pickHeading,
     });
     const forgetFind = registerFind(panelId, openFind);
+    shownPreviews.set(panelId, currentPreview);
     return () => {
       forgetFind();
+      if (shownPreviews.get(panelId) === currentPreview) shownPreviews.delete(panelId);
       observer.disconnect();
       pane.removeEventListener(PANE_MOVED, restoreScroll);
       for (const type of USER_SCROLLS) pane.removeEventListener(type, releaseStart, { capture: true });
@@ -389,6 +405,7 @@
               reading={doc.mode === 'read'}
               lineCount={renderedLines}
               onLineVisible={onPreviewLine}
+              onToggleTask={(offset) => toggleTask(doc.id, offset, renderedText ?? '')}
             />
           {/if}
         </div>

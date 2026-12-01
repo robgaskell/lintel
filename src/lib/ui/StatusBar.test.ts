@@ -133,6 +133,42 @@ describe('StatusBar', () => {
   });
 });
 
+describe('StatusBar: the lint count keeps one place in every mode (v0.2.2 spec item 7)', () => {
+  // The count's x is the width of what comes before it. The facts change with the mode and
+  // with every number in them, so none of them may come before the count.
+  function around(reading: boolean) {
+    const { container } = bar({
+      reading,
+      line: reading ? 1 : 1234,
+      col: reading ? 1 : 56,
+      words: 412,
+      lintCount: 2,
+      lintFixable: true,
+      onFixAll: () => {},
+      onLintList: () => {},
+    });
+    const count = container.querySelector('button.lint')!;
+    const before = document.createRange();
+    before.setStart(container.querySelector('footer')!, 0);
+    before.setEndBefore(count);
+    return {
+      before: before.toString().trim(),
+      first: count.parentElement?.firstElementChild === count,
+      next: count.nextElementSibling?.textContent,
+    };
+  }
+
+  it('puts nothing before the count, and Fix all straight after it, in Edit, Split and Read', () => {
+    // Edit and Split render the same bar; Read swaps the facts.
+    for (const reading of [false, true]) expect(around(reading)).toEqual({ before: '', first: true, next: 'Fix all' });
+  });
+
+  it('starts the bar with the group that holds the count', () => {
+    const { container } = bar({ lintCount: 2, onLintList: () => {} });
+    expect(container.querySelector('footer')!.firstElementChild?.classList).toContain('left');
+  });
+});
+
 describe('StatusBar: nothing overlaps and the update link is never clipped (spec item 4c)', () => {
   // jsdom lays nothing out, so the rules are checked. Measured in Chrome from 480 px up, with
   // long facts, lint warnings, Fix all, a long lint config line and a long notice: no two
@@ -144,7 +180,7 @@ describe('StatusBar: nothing overlaps and the update link is never clipped (spec
     expect(rule('.update')).toMatch(/flex: none/);
   });
 
-  it("keeps the notice out of the right group's minimum, which is then the link", () => {
+  it("keeps only the notice's floor in the right group's minimum, beside the link", () => {
     expect(rule('.notice-text')).toMatch(/[^-]width: 0;/);
     expect(rule('.right')).toMatch(/min-width: auto/);
   });
@@ -152,7 +188,13 @@ describe('StatusBar: nothing overlaps and the update link is never clipped (spec
   it('gives the notice the space left over, cut short with an ellipsis', () => {
     expect(rule('.right')).toMatch(/flex: 1 1 auto/);
     expect(rule('.notice-text')).toMatch(/flex: 1 1 auto/);
-    expect(rule('.notice-text')).toMatch(/min-width: 0[^}]*overflow: hidden[^}]*text-overflow: ellipsis/);
+    expect(rule('.notice-text')).toMatch(/min-width: 4em[^}]*overflow: hidden[^}]*text-overflow: ellipsis/);
+  });
+
+  it('keeps some notice text in view at 480 px, with the link, the count and Fix all (v0.2.2 spec item 7)', () => {
+    // v0.2.1 Ruling 26 let the notice go to nothing; v0.2.2 lifts it.
+    const floor = /[^-]min-width: ([\d.]+)em/.exec(rule('.notice-text'));
+    expect(Number(floor?.[1])).toBeGreaterThanOrEqual(3);
   });
 
   it('lets the left group shrink, so it never reaches under the right group', () => {

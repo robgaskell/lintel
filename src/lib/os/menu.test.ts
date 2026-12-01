@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CheckMenuItem, Menu, MenuItem } from '@tauri-apps/api/menu';
 import { history } from '@codemirror/commands';
-import { search } from '@codemirror/search';
+import { openSearchPanel, search } from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { createDoc } from '../docs/store.svelte';
 import { outline } from '../layout/outline.svelte';
-import { registerFind, registerView, setActiveDocSource, viewPanelId } from '../editor/views';
-import { closeFollower, followDoc } from '../editor/docState';
+import { registerFind, registerView, setActiveDocSource, setEditorsLocked, viewPanelId } from '../editor/views';
+import { closeFollower, dispatchToDoc, followDoc } from '../editor/docState';
 import { editorExtensions } from '../editor/setup';
 import { eventModule, events, listenCalls, resetFakes } from '../../test/fakes';
 import { byId, flatten, handlers, type Entry } from '../../test/menu';
@@ -317,7 +317,7 @@ describe('menuEntries', () => {
     },
   );
 
-  it('exports runHistory, which undoes and redoes the active editor as Edit > Undo and Redo do', async () => {
+  it('exports runHistory, which undoes and redoes the active editor as Edit > Undo and Redo do, in Read too', async () => {
     const doc = createDoc({ path: null, raw: 'a', hash: '', mode: 'edit' });
     const view = new EditorView({
       parent: document.body,
@@ -332,13 +332,80 @@ describe('menuEntries', () => {
     await runHistory('redo');
     expect(view.state.doc.toString()).toBe('ab');
 
+    // Read can edit now (task boxes), so its Undo is the doc's as well (Ruling 17, not 97).
     doc.mode = 'read';
     await runHistory('undo');
-    expect(view.state.doc.toString()).toBe('ab');
+    expect(view.state.doc.toString()).toBe('a');
 
     forget();
     setActiveDocSource(null);
     view.destroy();
+  });
+
+  it('in Read, does nothing with nothing to undo, and refuses while editors are locked (Ruling 17)', async () => {
+    const doc = createDoc({ path: null, raw: 'a', hash: '', mode: 'read' });
+    const view = followDoc(doc, document.body, editorExtensions());
+    onTestFinished(() => closeFollower(view));
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    onTestFinished(() => setEditorsLocked(false));
+
+    await runHistory('undo');
+    expect(doc.text).toBe('a');
+
+    dispatchToDoc(doc.id, { changes: { from: 1, insert: 'b' } });
+    setEditorsLocked(true);
+    await runHistory('undo');
+    expect(doc.text).toBe('ab');
+    setEditorsLocked(false);
+    await runHistory('undo');
+    expect(doc.text).toBe('a');
+    await runHistory('redo');
+    expect(doc.text).toBe('ab');
+  });
+
+  it("undoes the doc while a search panel option has focus: a checkbox has no undo of its own", async () => {
+    const doc = createDoc({ path: null, raw: 'a', hash: '', mode: 'split' });
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({ doc: 'a', extensions: [history(), search()] }),
+    });
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => {
+      setActiveDocSource(null);
+      view.destroy();
+    });
+    view.dispatch({ changes: { from: 1, insert: 'b' } });
+    openSearchPanel(view);
+    const option = view.dom.querySelector<HTMLInputElement>('.cm-search input[type=checkbox]')!;
+    option.focus();
+    expect(document.activeElement).toBe(option);
+
+    await runHistory('undo');
+
+    expect(view.state.doc.toString()).toBe('a');
+  });
+
+  it("undoes the active editor while a preview task box has focus, which has no undo of its own (v0.2.2 M1.3)", async () => {
+    const doc = createDoc({ path: null, raw: 'a', hash: '', mode: 'split' });
+    const view = new EditorView({ parent: document.body, state: EditorState.create({ doc: 'a', extensions: [history()] }) });
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox' });
+    document.body.append(box);
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => {
+      setActiveDocSource(null);
+      view.destroy();
+      box.remove();
+    });
+    view.dispatch({ changes: { from: 1, insert: 'b' } });
+    box.focus();
+
+    await runHistory('undo');
+
+    expect(view.state.doc.toString()).toBe('a');
   });
 
   it("undoes and redoes the doc's one history from its active view, the edit made in another (M4.2)", async () => {
@@ -431,7 +498,7 @@ describe('menuEntries', () => {
     view.destroy();
   });
 
-  it("leaves the hidden editor alone in Read: Undo and Redo do nothing, and Find opens the active panel's find bar (Ruling 97, v0.2.1 M1.3)", async () => {
+  it("runs Undo and Redo on the doc in Read (v0.2.2 Ruling 17), but Find opens the active panel's find bar (Ruling 97, v0.2.1 M1.3)", async () => {
     const doc = createDoc({ path: '/r.md', raw: 'a', hash: 'h', mode: 'read' });
     const view = new EditorView({
       parent: document.body,
@@ -449,6 +516,9 @@ describe('menuEntries', () => {
     const entries = menuEntries(handlers(), [], 'macos') as Entry[];
 
     byId(entries, 'undo').action!();
+    await settle();
+    expect(view.state.doc.toString()).toBe('a');
+    byId(entries, 'redo').action!();
     byId(entries, 'find').action!();
     await settle();
     expect(view.state.doc.toString()).toBe('ab');
@@ -471,7 +541,7 @@ describe('menuEntries', () => {
     doc.mode = 'read';
     byId(entries, 'undo').action!();
     await settle();
-    expect(view.state.doc.toString()).toBe('ab');
+    expect(view.state.doc.toString()).toBe('a');
 
     forget.forEach((f) => f());
     setActiveDocSource(null);

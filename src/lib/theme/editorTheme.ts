@@ -44,7 +44,18 @@ const view = EditorView.theme({
     borderRadius: '4px',
   },
   '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--toolbar-hover)' },
+  // Room for CodeMirror's ×, which the base theme pins at the top right over row 1. One class
+  // more than the base theme's selector, as for the labels below.
+  '.cm-panels .cm-panel.cm-search': { paddingRight: '24px' },
   '.cm-panel.cm-search [name=close]': { color: 'var(--muted)' },
+  // Size C, as the toolbar and menus. CodeMirror's 70% and 80% follow the editor font.
+  '.cm-panel.cm-search .cm-textfield, .cm-panel.cm-search .cm-button': {
+    boxSizing: 'border-box',
+    height: '28px',
+    fontSize: '13px',
+  },
+  // One class more than the base theme's `.cm-panel.cm-search label`, so sheet order cannot decide.
+  '.cm-panels .cm-panel.cm-search label': { fontSize: '13px' },
   '.cm-tooltip': {
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',

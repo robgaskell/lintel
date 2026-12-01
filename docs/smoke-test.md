@@ -37,7 +37,7 @@ built. Mark each line pass or fail, and note what happened on a fail.
 ## Printing (M7.1)
 
 - [ ] Windows/Linux: Ctrl+P opens one print dialog showing the active document, not a blank page, also before any File > Print since Lintel started.
-- [ ] Windows: with the cursor in the editor, press Ctrl+F and note whether WebView2's own find bar shows as well as Lintel's find panel (v0.2 Ruling 62).
+- [ ] Windows: with the cursor in the editor, press Ctrl+F. Only Lintel's find panel opens; WebView2's own find bar does not show (from 0.2.2).
 - [ ] Windows and Linux: File > Print opens a dialog and prints a page. Note any failure in docs/known-issues.md.
 - [ ] Windows and Linux: File > Export as PDF shows a hint, then the print dialog. The hint names the dialog's PDF option (Windows: "Microsoft Print to PDF"; Linux: "Print to File", then PDF), and choosing it saves a PDF. Note any other wording.
 - [ ] Windows: if a printed page shows `tauri.localhost`, check that turning off headers and footers removes it.
@@ -116,10 +116,25 @@ again from its release first.
 Run on 0.2.1 builds, on Windows, Linux and macOS. "Cmd" is "Ctrl" on Windows and Linux.
 
 - [ ] Windows, Linux and macOS (find in Read): switch to Read and press Cmd/Ctrl+F. A find bar opens and the count shows as you type. Enter and Shift+Enter move to the next and the previous match. Escape closes the bar. A match inside a closed `<details>` is not counted or made current; only its summary is searched.
-- [ ] Windows and Linux (print): Ctrl+P opens one print of the active document, not a blank page. If two print dialogs show, note it (docs/known-issues.md lists it as a known issue).
+- [ ] Windows and Linux (print): Ctrl+P opens one print of the active document, not a blank page. If two print dialogs show, note it. On Windows this is a failure from 0.2.2. On Linux it is a known issue: WebKitGTK may start its own print (docs/known-issues.md).
 - [ ] Windows, Linux and macOS (lint list): open the lint list from the status bar and click a row. The list stays open and the cursor moves to that issue. Type in the editor: the cursor stays above the list, not hidden behind it. Escape closes the list.
 - [ ] Windows, Linux and macOS (update bar): when an update is ready, a bar shows with **Restart now** and **Later**. **Later** hides it. **Restart now** asks about unsaved edits, then restarts into the new version.
 - [ ] Windows, Linux and macOS: **Settings > Updates > Restart now** restarts the same way. With only Settings open and no document window, it says "Open a document window, then try again."
 - [ ] macOS: after an update restarts Lintel, the app comes back in front of other windows.
 
 Updating from 0.2.0 to 0.2.1 uses 0.2.0's status-bar link ("Update ready: restart"); the new update bar and coming to the front apply from 0.2.1 onward.
+
+## v0.2.2 checks
+
+Run on 0.2.2 builds, on Windows, Linux and macOS. "Cmd" is "Ctrl" on Windows and Linux.
+
+- [ ] Windows, Linux and macOS (lint list): open the lint list. Its header has an × button at the right end. Clicking it closes the list and the cursor is back in the editor. Tab reaches the button and shows a focus ring.
+- [ ] Windows, Linux and macOS (Escape): open the lint list, select some text in the editor and press Escape once. The list closes and the text stays selected. With the find panel open as well, the first Escape closes the find panel and the second closes the list.
+- [ ] Windows, Linux and macOS (find bars): press Cmd/Ctrl+F in Edit, then in Read, in light and in dark. Both bars use larger text, with fields and buttons about 28px tall. The editor's option reads "whole word", not "by word".
+- [ ] Windows, Linux and macOS (tasks): in Read, click a `- [ ]` task box. It ticks, the tab shows unsaved, and Edit shows `- [x]`. Press Space on a focused task box: it unticks. One Cmd/Ctrl+Z puts it back. The file on disk does not change until you save.
+- [ ] Windows, Linux and macOS (status bar): open a document with lint warnings and switch between Edit, Split and Read. The warning count stays in the same place, and Fix all never shows where the count was. Narrow the window to its smallest: some of the status text still shows, and the count and update link stay whole.
+- [ ] Windows, Linux and macOS (bars): the update bar, the conflict bar (change an open file in another app while it has an unsaved edit) and Settings > Updates look as in 0.2.1. Their buttons show a pointer cursor and a focus ring when tabbed to.
+- [ ] Windows (browser keys), in a document window: Ctrl+P opens one print dialog. Ctrl+F opens only Lintel's find. F5 and Ctrl+R do not reload. Ctrl+plus, Ctrl+minus and Ctrl+0 do not zoom. In Settings, Ctrl+P, Ctrl+F, F5 and Ctrl+plus do nothing. Then update the "Windows: Ctrl+P, Ctrl+F, F5 and zoom keys" entry in docs/known-issues.md with the result. If a check fails, edit the draft release's notes before publishing.
+- [ ] Windows and Linux (browser print): open a document with a Mermaid diagram and an image, in Read, with the light theme. Right-click the preview and choose Print, if the menu offers it (on Linux, Ctrl+P may also start one). The print shows the whole document over as many pages as it needs, with nothing cut off at the right or bottom, and the diagram and image drawn, not source text. If the menu has no Print, note it.
+- [ ] Windows and Linux (shortcut echo): press Ctrl+S, then within 1 second choose File > Save. Note whether both ran (two saves) or only one. Do the same with Ctrl+N and File > New. Add the result to docs/known-issues.md.
+- [ ] Windows, Linux and macOS (update): on 0.2.1, once 0.2.2 has downloaded, the update bar shows "Lintel 0.2.2 is ready to install" once in each window. **Restart now** restarts into 0.2.2, and the bar does not show again.
