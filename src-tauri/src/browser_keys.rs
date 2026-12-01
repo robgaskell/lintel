@@ -29,19 +29,31 @@ fn plugin_with<R: Runtime>(mut apply: impl FnMut(&Webview<R>) + Send + 'static) 
         .build()
 }
 
+fn turn_off<K: AcceleratorKeys>(keys: &K) -> Result<(), K::Error> {
+    keys.set_accelerator_keys(false)
+}
+
+/// The one WebView2 setting this module changes, so tests can record what is set.
+trait AcceleratorKeys {
+    type Error;
+    fn set_accelerator_keys(&self, enabled: bool) -> Result<(), Self::Error>;
+}
+
 // Fails on a WebView2 Runtime older than 92.0.902.0, which has no ICoreWebView2Settings3.
 #[cfg(windows)]
-fn turn_off(
-    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
-) -> ::windows::core::Result<()> {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
-    use ::windows::core::Interface;
-    // SAFETY: COM calls on the live controller tauri hands over, on the main thread.
-    unsafe {
-        let settings = controller.CoreWebView2()?.Settings()?;
-        settings
-            .cast::<ICoreWebView2Settings3>()?
-            .SetAreBrowserAcceleratorKeysEnabled(false)
+impl AcceleratorKeys for webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller {
+    type Error = ::windows::core::Error;
+
+    fn set_accelerator_keys(&self, enabled: bool) -> ::windows::core::Result<()> {
+        use ::windows::core::Interface;
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+        // SAFETY: COM calls on the live controller tauri hands over, on the main thread.
+        unsafe {
+            let settings = self.CoreWebView2()?.Settings()?;
+            settings
+                .cast::<ICoreWebView2Settings3>()?
+                .SetAreBrowserAcceleratorKeysEnabled(enabled)
+        }
     }
 }
 
@@ -65,5 +77,24 @@ mod tests {
             window(&app, label);
         }
         assert_eq!(*seen.lock().unwrap(), ["main", "w-2", "settings"]);
+    }
+
+    #[derive(Default)]
+    struct RecordedKeys(Mutex<Vec<bool>>);
+
+    impl AcceleratorKeys for RecordedKeys {
+        type Error = std::convert::Infallible;
+
+        fn set_accelerator_keys(&self, enabled: bool) -> Result<(), Self::Error> {
+            self.0.lock().unwrap().push(enabled);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn turns_the_keys_off_once() {
+        let keys = RecordedKeys::default();
+        turn_off(&keys).unwrap();
+        assert_eq!(*keys.0.lock().unwrap(), [false]);
     }
 }
