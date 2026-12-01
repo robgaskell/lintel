@@ -9,21 +9,31 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-01
+
+A small update: tick tasks in Read view, bigger find bars, and fixes for printing, the status bar and the lint list.
+
 ### Added
 
-- **Tick tasks in Read view.** Clicking a task box in Read or Split's preview, or pressing
-  Space on it, ticks or unticks the task in the document. This marks the document as
-  changed but does not save it.
-- **Undo and Redo in Read view.** Edit > Undo and Redo, Cmd+Z and Shift+Cmd+Z (Ctrl+Z,
-  Ctrl+Shift+Z and Ctrl+Y on Windows and Linux) act on the document in Read view, as they
-  do in Edit.
+- **Tick tasks in Read view.** Clicking a task box in Read or Split's preview, or pressing Space on it, ticks or unticks the task in the document. This marks the document as changed but does not save it. One Undo puts it back.
+- **Undo and Redo in Read view.** Edit > Undo and Redo, Cmd+Z and Shift+Cmd+Z (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y on Windows and Linux) act on the document in Read view, as they do in Edit.
 - The lint list has a Close button at the right end of its header.
 
 ### Changed
 
-- Both find bars are bigger: their fields, buttons and labels use 13px text, and fields and
-  buttons are 28px tall.
+- Both find bars are bigger: their fields, buttons and labels use 13px text, and fields and buttons are 28px tall.
 - The find option "by word" is now called "whole word".
+- The lint count comes first in the status bar, so it stays in the same place in Edit, Split and Read, and switching mode no longer puts Fix all where the count was. In a narrow window, some of the status text still shows.
+- The update bar, the conflict bar and the buttons in Settings > Updates share one style.
+- For maintainers: each release's notes come from its section in CHANGELOG.md.
+- For maintainers: each release waits for the maintainer's approval before it is signed.
+
+### Fixed
+
+- With text selected in the editor, one Escape closes the lint list and keeps the selection. It used to take two.
+- Windows: Ctrl+P opens one print dialog, not two. Ctrl+F, F5 and the zoom keys now reach only Lintel, not the built-in browser.
+- Windows and Linux: when the browser starts a print itself, a document in Read or Split prints its drawn diagrams and loaded images, not diagram source text.
+- Updated KaTeX in the lint checker to 0.18.10, which closes a security alert. Maths rendering and linting are unchanged.
 
 ## [0.2.1] - 2026-12-01
 
@@ -89,7 +99,8 @@ an early preview.
 - Light and dark themes.
 - A daily check for updates, which you can turn off in Settings > Updates.
 
-[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/robgaskell/lintel/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/robgaskell/lintel/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/robgaskell/lintel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/robgaskell/lintel/releases/tag/v0.1.0

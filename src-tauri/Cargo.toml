@@ -1,6 +1,6 @@
 [package]
 name = "lintel"
-version = "0.2.1"
+version = "0.2.2"
 description = "A markdown reader and editor"
 authors = ["Rob Gaskell"]
 license = "MIT"
