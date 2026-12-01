@@ -31,6 +31,7 @@ import { handleCloseRequested } from './lib/os/window';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule, updateState } from './test/fakes';
 import { readSource } from './test/source';
+import { applyTheme } from './lib/theme/theme';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
@@ -708,6 +709,8 @@ describe('App with several windows (M4.3)', () => {
     const { unmount } = render(App);
     expect(listenBrowserPrint).toHaveBeenCalledOnce();
     expect(vi.mocked(listenBrowserPrint).mock.calls[0][0]()).toBeUndefined();
+    // v0.2.2 Ruling 25: no active pane, so no preview to copy.
+    expect(vi.mocked(listenBrowserPrint).mock.calls[0][1]!()).toBeNull();
 
     unmount();
     expect(fake.stopPrint).toHaveBeenCalledOnce();
@@ -829,6 +832,37 @@ describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
     expect(col.nextElementSibling?.classList.contains('dock')).toBe(true);
     expect(col.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('Window');
     expect(col.closest('[data-doc-pane], .dv-groupview')).toBeNull();
+  });
+
+  // v0.2.2 M3.2, Ruling 25: otherwise print renders the doc again, without its diagrams.
+  it('gives browser prints the active preview only in Read or Split, up to date and in the light theme', async () => {
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64)');
+    onTestFinished(() => agent.mockRestore());
+    onTestFinished(() => applyTheme({ ...settings, theme: 'light' }, false));
+    applyTheme({ ...settings, theme: 'light' }, false);
+    const { ws } = await app();
+    const a = doc('a');
+    ws.openDoc(a);
+    const printable = vi.mocked(listenBrowserPrint).mock.calls[0][1]!;
+    const preview = () => document.querySelector<HTMLElement>(`[data-doc-pane="${ws.activePanelId()}"] .preview`);
+    await vi.waitFor(() => expect(preview()).not.toBeNull());
+    expect(printable()).toBe(preview());
+
+    // Split renders an edit after a pause; until then the preview shows the old text.
+    a.text += 'more\n';
+    flushSync();
+    expect(printable()).toBeNull();
+    await vi.waitFor(() => expect(printable()).toBe(preview()));
+
+    a.mode = 'edit';
+    flushSync();
+    expect(printable()).toBeNull();
+    a.mode = 'read';
+    flushSync();
+    expect(printable()).toBe(preview());
+
+    applyTheme({ ...settings, theme: 'dark' }, false);
+    expect(printable()).toBeNull();
   });
 
   it('follows the active tab from group to group', async () => {

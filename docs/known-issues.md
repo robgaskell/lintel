@@ -140,11 +140,14 @@ show two print dialogs.
 ### Linux: Ctrl+P
 
 Ctrl+P runs File > Print, so it prints the active document like the menu. If WebKitGTK
-starts its own print anyway, Lintel fills the page with the active document first, without
-waiting for diagrams or images:
+starts its own print anyway, Lintel fills the page with the active document first. It
+cannot wait for diagrams or images there:
 
-- A Mermaid diagram not yet drawn prints as its source text.
-- An image still loading can be missing.
+- In Read or Split, with the light theme, it prints the preview as shown, with its drawn
+  diagrams and loaded images. A diagram not drawn there yet prints as its source text, and
+  an image still loading is missing.
+- In Edit, with the dark theme, or just after an edit in Split, it renders the document
+  again. A Mermaid diagram then prints as its source text, and an image can be missing.
 
 Not yet checked on a real Linux machine; the smoke test covers it.
 

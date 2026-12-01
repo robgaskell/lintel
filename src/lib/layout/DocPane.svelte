@@ -12,6 +12,13 @@
   function setsSelectionOrScroll(tr: Transaction): boolean {
     return tr.selection !== undefined || tr.scrollIntoView || tr.effects.some((e) => e.value instanceof ScrollTarget);
   }
+
+  const shownPreviews = new Map<string, () => HTMLElement | null>();
+
+  /** The pane's preview element while it shows, in Read or Split, the doc's text as it is now. */
+  export function shownPreview(panelId: string): HTMLElement | null {
+    return shownPreviews.get(panelId)?.() ?? null;
+  }
 </script>
 
 <script lang="ts">
@@ -228,6 +235,12 @@
     return () => clearTimeout(timer);
   });
 
+  // A debounced render can still be on its way; a render error shows no preview.
+  function currentPreview(): HTMLElement | null {
+    if (doc.mode === 'edit' || renderedText !== doc.text) return null;
+    return pane.querySelector<HTMLElement>('.preview');
+  }
+
   function renderNow(text: string) {
     const started = performance.now();
     try {
@@ -344,8 +357,10 @@
       pick: pickHeading,
     });
     const forgetFind = registerFind(panelId, openFind);
+    shownPreviews.set(panelId, currentPreview);
     return () => {
       forgetFind();
+      if (shownPreviews.get(panelId) === currentPreview) shownPreviews.delete(panelId);
       observer.disconnect();
       pane.removeEventListener(PANE_MOVED, restoreScroll);
       for (const type of USER_SCROLLS) pane.removeEventListener(type, releaseStart, { capture: true });

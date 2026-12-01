@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushSync } from 'svelte';
+import { flushSync, mount, unmount } from 'svelte';
 import { message } from '@tauri-apps/plugin-dialog';
 import type { DocState } from '../docs/store.svelte';
 import { createDoc } from '../docs/store.svelte';
@@ -9,6 +9,8 @@ import { currentPlatform } from '../os/platform';
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
+import Preview from '../ui/Preview.svelte';
+import { fakePreviewLayout } from '../../test/layout';
 import { dropStalePrintRoot, listenBrowserPrint, printDoc } from './print';
 
 vi.mock('../ipc', () => ({
@@ -460,13 +462,103 @@ describe('printDoc', () => {
 
 describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
   let active: DocState | undefined;
+  let shownPreview: HTMLElement | null;
   const browserPrint = () => window.dispatchEvent(new Event('beforeprint'));
   const afterBrowserPrint = () => window.dispatchEvent(new Event('afterprint'));
 
   beforeEach(() => {
     active = undefined;
-    const stop = listenBrowserPrint(() => active);
+    shownPreview = null;
+    const stop = listenBrowserPrint(
+      () => active,
+      () => shownPreview,
+    );
     return stop;
+  });
+
+  // A Read preview as the screen shows it: diagram drawn, image loaded, find open, banner up.
+  async function livePreview(text: string, docId: string) {
+    const restoreLayout = fakePreviewLayout();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const preview = mount(Preview, {
+      target: host,
+      props: { result: renderMarkdown(text, { interactiveTasks: true }), docId, docPath: '/notes/doc.md', reading: true },
+    });
+    flushSync();
+    await vi.waitFor(() => {
+      expect(host.querySelector('.mermaid-diagram svg')).not.toBeNull();
+      expect(host.querySelector('img')?.getAttribute('src')).toMatch(/^data:/);
+    });
+    preview.openFind();
+    flushSync();
+    const field = host.querySelector<HTMLInputElement>('.find-bar input')!;
+    field.value = 'Done';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    return {
+      host,
+      stop: () => {
+        void unmount(preview);
+        host.remove();
+        restoreLayout();
+      },
+    };
+  }
+
+  // v0.2.2 M3.2: before, the root was always a fresh render, with the diagram as source text.
+  it('copies the shown preview, with its drawn diagram and loaded image, and nothing the screen adds', async () => {
+    const text = '# Shown\n\n- [x] Done task\n\n![pic](pic.png)\n\n![web](https://example.com/a.png)\n\n```mermaid\ngraph TD; A-->B\n```\n';
+    const live = await livePreview(text, 'doc-live');
+    try {
+      expect(live.host.querySelector('.find-bar')).not.toBeNull();
+      expect(live.host.querySelector('.remote-images')).not.toBeNull();
+      expect(live.host.querySelector('mark.lintel-find')).not.toBeNull();
+      vi.mocked(renderMarkdown).mockClear();
+      mermaid.render.mockClear();
+      active = doc(text);
+      shownPreview = live.host.querySelector<HTMLElement>('.preview');
+      browserPrint();
+
+      const root = document.querySelector<HTMLElement>('.print-root')!;
+      expect(renderMarkdown).not.toHaveBeenCalled();
+      expect(mermaid.render).not.toHaveBeenCalled();
+      expect(root.style.colorScheme).toBe('light');
+      const copy = root.querySelector<HTMLElement>(':scope > .preview')!;
+      expect(copy).not.toBe(shownPreview);
+      expect([...copy.classList]).toEqual(expect.arrayContaining(['print', 'reading']));
+      expect(copy.querySelector('h1')!.textContent).toBe('Shown');
+      expect(copy.querySelector('pre.mermaid-src')).toBeNull();
+      const svg = copy.querySelector('.mermaid-diagram svg')!;
+      expect(svg.textContent).toBe('default:graph TD; A-->B');
+      // Its id must not repeat the shown diagram's, or url(#id) would point at the hidden one.
+      expect(svg.id).not.toBe(live.host.querySelector('.mermaid-diagram svg')!.id);
+      expect(copy.querySelector('img')!.getAttribute('src')).toBe(live.host.querySelector('img')!.getAttribute('src'));
+      expect(root.querySelector('.find-bar, .remote-images, mark')).toBeNull();
+      expect(copy.querySelector('li')!.textContent).toContain('Done task');
+      const box = copy.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect([box.disabled, box.checked, box.hasAttribute('data-task-offset')]).toEqual([true, true, false]);
+
+      // The screen keeps its own.
+      expect(live.host.querySelector('input[data-task-offset]')).not.toBeNull();
+      expect(live.host.querySelector('mark.lintel-find')).not.toBeNull();
+      expect(live.host.querySelector('.find-bar')).not.toBeNull();
+      afterBrowserPrint();
+      expect(document.querySelector('.print-root')).toBeNull();
+      expect(live.host.querySelector('.preview')).toBe(shownPreview);
+    } finally {
+      live.stop();
+    }
+  });
+
+  it('renders the doc itself when no preview is shown, so a diagram not drawn prints as source', () => {
+    active = doc('# Fresh\n\n```mermaid\ngraph TD; Never-->Drawn\n```\n');
+    browserPrint();
+
+    const root = document.querySelector('.print-root')!;
+    expect(renderMarkdown).toHaveBeenCalledWith(active.text);
+    expect(root.querySelector('.preview.print h1')!.textContent).toBe('Fresh');
+    expect(root.querySelector('pre.mermaid-src')).not.toBeNull();
   });
 
   afterEach(() => afterBrowserPrint());
