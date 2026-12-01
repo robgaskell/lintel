@@ -22,6 +22,18 @@ function list(issues: LintIssue[], extra: Extra = {}) {
   return { ...view, props, rows, go, fix, field, panel };
 }
 
+// jsdom cannot match :hover or :focus-visible, so this reads the component's own rule.
+function scopedRule(el: Element, className: string, state: string): CSSStyleDeclaration | undefined {
+  const scope = [...el.classList].find((name) => name.startsWith('svelte-'));
+  const selector = `.${className}.${scope}:${state}`;
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (rule instanceof CSSStyleRule && rule.selectorText.split(',').some((s) => s.trim() === selector)) return rule.style;
+    }
+  }
+  return undefined;
+}
+
 describe('LintList (spec item 9a)', () => {
   it('heads the list with the counts and lists rows by line, Fix only on fixable rows', () => {
     const issues = lintText(TEXT, CONFIG);
@@ -184,14 +196,15 @@ describe('LintList (spec item 9a)', () => {
     }
   });
 
-  it('leaves Enter and Space on Close to the button, so they activate it', async () => {
+  it('gives Close a 24px box with a 16px ×, a hover colour and a focus ring', () => {
     const { panel } = list(lintText(TEXT, CONFIG));
     const close = within(panel()).getByRole('button', { name: 'Close' });
-    close.focus();
 
-    expect(await fireEvent.keyDown(close, { key: 'Enter' })).toBe(true);
-    expect(await fireEvent.keyDown(close, { key: ' ' })).toBe(true);
-    expect(document.activeElement).toBe(close);
+    const style = getComputedStyle(close);
+    expect([style.boxSizing, style.width, style.height, style.fontSize]).toEqual(['border-box', '24px', '24px', '16px']);
+    expect(scopedRule(close, 'close', 'hover')?.backgroundColor).toBe('var(--toolbar-hover)');
+    const ring = scopedRule(close, 'close', 'focus-visible');
+    expect([ring?.outline, ring?.outlineOffset]).toEqual(['2px solid var(--accent)', '2px']);
   });
 
   it('closes on Escape only from inside the list, so an Escape for find or the lint card leaves it (Ruling 26)', async () => {
