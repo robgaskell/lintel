@@ -95,6 +95,13 @@ describe('printDoc', () => {
     expect(message).not.toHaveBeenCalled();
   });
 
+  it('prints task boxes disabled and without source offsets (v0.2.2 M1.3)', async () => {
+    await printDoc(doc('- [ ] a\n'), { pdfHint: false });
+
+    const box = printed[0].root!.querySelector('input')!;
+    expect([box.disabled, box.hasAttribute('data-task-offset')]).toEqual([true, false]);
+  });
+
   it('draws diagrams and loads images before print is called', async () => {
     const text = '# A\n\n```mermaid\ngraph TD; Print\n```\n\n![Chart](img/c.png)\n';
     await printDoc(doc(text), { pdfHint: false });

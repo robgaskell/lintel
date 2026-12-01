@@ -1115,3 +1115,74 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     });
   });
 });
+
+describe('Preview task boxes (v0.2.2 M1.3)', () => {
+  function showTasks(src: string, onToggleTask = vi.fn(() => true)) {
+    docCount += 1;
+    const view = render(Preview, {
+      result: renderMarkdown(src, { interactiveTasks: true }),
+      docId: `doc-${docCount}`,
+      onToggleTask,
+    });
+    const boxes = () => [...view.container.querySelectorAll<HTMLInputElement>('.content input')];
+    return { ...view, onToggleTask, boxes };
+  }
+
+  function space(el: Element, repeat = false): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true, repeat });
+    el.dispatchEvent(event);
+    return event;
+  }
+
+  it('asks for the toggle at the box source offset on a click, and keeps the flip it took', () => {
+    const { boxes, onToggleTask } = showTasks('- [ ] a\n- [x] b\n');
+
+    const event = click(boxes()[1]);
+
+    expect(onToggleTask).toHaveBeenCalledExactlyOnceWith(10);
+    expect(event.defaultPrevented).toBe(false);
+    expect(boxes()[1].checked).toBe(false);
+  });
+
+  it('puts the box back when the toggle is refused', () => {
+    const { boxes } = showTasks('- [ ] a\n', vi.fn(() => false));
+
+    const event = click(boxes()[0]);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(boxes()[0].checked).toBe(false);
+  });
+
+  it('toggles on Space on a focused box, once however long the key is held', () => {
+    const { boxes, onToggleTask } = showTasks('- [ ] a\n');
+    boxes()[0].focus();
+
+    const first = space(boxes()[0]);
+    space(boxes()[0], true);
+
+    expect(first.defaultPrevented).toBe(true);
+    expect(onToggleTask).toHaveBeenCalledExactlyOnceWith(2);
+    expect(boxes()[0].checked).toBe(true);
+  });
+
+  it('keeps focus on the toggled box when the next render replaces it', async () => {
+    const { boxes, rerender } = showTasks('- [ ] a\n- [ ] b\n');
+    boxes()[1].focus();
+    space(boxes()[1]);
+
+    await rerender({ result: renderMarkdown('- [ ] a\n- [x] b\n', { interactiveTasks: true }) });
+
+    expect(document.activeElement).toBe(boxes()[1]);
+    expect(boxes()[1].checked).toBe(true);
+  });
+
+  it('does nothing for a box without an offset, as print and export render them', () => {
+    const onToggleTask = vi.fn(() => true);
+    docCount += 1;
+    const { container } = render(Preview, { result: renderMarkdown('- [ ] a\n'), docId: `doc-${docCount}`, onToggleTask });
+
+    click(container.querySelector('.content input'));
+
+    expect(onToggleTask).not.toHaveBeenCalled();
+  });
+});

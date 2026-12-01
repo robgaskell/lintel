@@ -23,6 +23,7 @@
   import { setTopLine, takeStartCursor, takeStartTopLine, trackCursor } from '../docs/cursor.svelte';
   import { keepMine, loadDisk } from '../docs/reload';
   import { attachEditorContextMenu } from '../editor/contextMenu';
+  import { toggleTask } from '../editor/tasks';
   import { goTo, registerFind, registerView, takePendingGoTo } from '../editor/views';
   import { attachLint } from '../lint/lintState.svelte';
   import { settings } from '../settings/settings.svelte';
@@ -230,7 +231,7 @@
   function renderNow(text: string) {
     const started = performance.now();
     try {
-      result = renderMarkdown(text);
+      result = renderMarkdown(text, { interactiveTasks: true });
       renderedLines = text.split('\n').length;
       renderError = null;
     } catch (err) {
@@ -389,6 +390,7 @@
               reading={doc.mode === 'read'}
               lineCount={renderedLines}
               onLineVisible={onPreviewLine}
+              onToggleTask={(offset) => toggleTask(doc.id, offset)}
             />
           {/if}
         </div>

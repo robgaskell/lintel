@@ -40,6 +40,7 @@
     lineCount,
     print = false,
     printTheme = 'light',
+    onToggleTask,
   }: {
     result: RenderResult;
     onLineVisible?: (line: number) => void;
@@ -49,6 +50,7 @@
     lineCount?: number; // source lines; lets the last block sync to the end
     print?: boolean; // the print root: no banner or scroll sync (Ruling 293)
     printTheme?: DiagramTheme; // diagrams in print mode: light, but dark for a dark HTML export
+    onToggleTask?: (offset: number) => boolean; // true when the doc took the edit
   } = $props();
 
   // State only because the find bar takes them as props; each is bound once.
@@ -138,6 +140,12 @@
 
   // Escape in the preview closes its open bar too, as CodeMirror's does from the editor.
   function onKeydown(event: KeyboardEvent) {
+    if (event.key === ' ' && taskBox(event.target)) {
+      // Handled here, not left to the browser, so one Space is one click on every platform.
+      event.preventDefault();
+      if (!event.repeat) (event.target as HTMLInputElement).click();
+      return;
+    }
     if (!findOpen || event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
@@ -215,7 +223,12 @@
     remoteWasAllowed = remote;
     imagesLoading = [];
     remoteHeldBack = prepareImages(template.content, path, remote);
+    const focusedTask = taskBox(document.activeElement)?.dataset.taskOffset;
     content.replaceChildren(template.content);
+    // A toggle re-renders its box; focus stays on it, so Space works again.
+    if (focusedTask !== undefined) {
+      content.querySelector<HTMLElement>(`input[data-task-offset="${focusedTask}"]`)?.focus({ preventScroll: true });
+    }
     // Known diagrams go in now; new ones arrive later and the ResizeObserver re-syncs.
     drawDiagrams();
     anchorsStale = true;
@@ -312,8 +325,19 @@
     return box;
   }
 
+  function taskBox(target: EventTarget | null): HTMLInputElement | null {
+    const box = target instanceof HTMLInputElement && target.dataset.taskOffset !== undefined ? target : null;
+    return box && content.contains(box) ? box : null;
+  }
+
   // Ruling 84 refuses every navigation after the first load, so links never navigate.
   function onClick(event: MouseEvent) {
+    const box = taskBox(event.target);
+    if (box) {
+      // A refused toggle leaves the box as the document has it.
+      if (!onToggleTask?.(Number(box.dataset.taskOffset))) event.preventDefault();
+      return;
+    }
     const link = event.target instanceof Element ? event.target.closest('a') : null;
     if (!link || !content.contains(link)) return;
     event.preventDefault();
@@ -431,6 +455,10 @@
 
   .print .content :global(:is(pre, table, .mermaid-diagram)) {
     overflow: visible;
+  }
+
+  .content :global(input[data-task-offset]) {
+    cursor: pointer;
   }
 
   .print .content :global(pre) {

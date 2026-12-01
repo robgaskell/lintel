@@ -5,7 +5,8 @@ import { StateField } from '@codemirror/state';
 import { EditorView, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
-import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
+import { createDoc, docs, hasUnsavedEdits, type ViewMode } from '../docs/store.svelte';
+import { writeTextFile } from '../ipc';
 import {
   activeFind,
   goTo,
@@ -38,6 +39,7 @@ vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(a
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
   readTextFile: vi.fn(async () => ({ text: 'theirs\n', hash: 'h-theirs' })),
+  writeTextFile: vi.fn(async () => 'h-saved'),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
 }));
@@ -985,5 +987,22 @@ describe('find in Read (v0.2.1 M1.3)', () => {
     expect(one.container.querySelector('.find-bar')).toBeNull();
     expect(count(two)).toBe('1 of 2');
     expect(two.container.querySelectorAll('mark')).toHaveLength(2);
+  });
+});
+
+describe('task boxes in Read and Split (v0.2.2 M1.3)', () => {
+  it.each(['read', 'split'] as const)('toggles the task in the doc and the editor from %s, and never saves', async (mode) => {
+    const { doc, q } = pane(mode, '- [ ] a\n- [ ] b\n');
+    const editor = EditorView.findFromDOM(q('.cm-editor') as HTMLElement)!;
+    const clicked = q('.content li:nth-child(2) input') as HTMLInputElement;
+
+    await fireEvent.click(clicked);
+
+    expect([doc.text, editor.state.doc.toString()]).toEqual(['- [ ] a\n- [x] b\n', '- [ ] a\n- [x] b\n']);
+    expect(hasUnsavedEdits(doc)).toBe(true);
+    // The preview renders the new text too, so its new box shows the change.
+    await vi.waitFor(() => expect(q('.content li:nth-child(2) input')).not.toBe(clicked));
+    expect((q('.content li:nth-child(2) input') as HTMLInputElement).checked).toBe(true);
+    expect(writeTextFile).not.toHaveBeenCalled();
   });
 });

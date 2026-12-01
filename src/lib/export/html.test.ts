@@ -184,6 +184,12 @@ describe('buildStandaloneHtml', () => {
     expect(readImageAsDataUri).toHaveBeenCalledWith('/abs/d.png');
   });
 
+  it('keeps task boxes disabled and without source offsets (v0.2.2 M1.3)', async () => {
+    const box = parse(await buildStandaloneHtml(doc('- [ ] a\n'), { theme: 'light' })).querySelector('input')!;
+
+    expect([box.disabled, box.hasAttribute('data-task-offset')]).toEqual([true, false]);
+  });
+
   it('escapes the title', async () => {
     const html = await buildStandaloneHtml(doc('x', '/n/a<b>&.md', 'a<b>&.md'), { theme: 'light' });
     expect(html).toContain('<title>a&lt;b&gt;&amp;</title>');
