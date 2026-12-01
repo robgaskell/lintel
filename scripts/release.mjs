@@ -1,6 +1,7 @@
 // Writes and checks the release's latest.json, the file installed copies of Lintel read to
-// find updates. Uses Node's built-ins only, so the signing job installs nothing else.
-// Run: node scripts/release.mjs updaters | manifest <dir> | check <dir> | check-signer <dir>
+// find updates, and prints the release notes from CHANGELOG.md. Uses Node's built-ins only,
+// so the signing job installs nothing else.
+// Run: node scripts/release.mjs updaters | manifest <dir> | check <dir> | check-signer <dir> | notes [<version>]
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -9,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const REPO = 'robgaskell/lintel';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CONF = join(ROOT, 'src-tauri', 'tauri.conf.json');
+const CHANGELOG = join(ROOT, 'CHANGELOG.md');
 
 /** The files the build jobs produce for `version`, as the bundler names them. */
 export function assetNames(version) {
@@ -163,7 +165,40 @@ export function checkSigner({ dir, lock, version }) {
   return problems;
 }
 
-function main([command, dir]) {
+const VERSION_HEADING = /^## \[([^\]]+)\](.*)$/;
+// The link references Keep a Changelog puts after the last section.
+const VERSION_LINK = /^\[(Unreleased|\d[^\]]*)\]: /;
+
+/** The text under `## [version] - YYYY-MM-DD` in CHANGELOG.md. Throws when it is missing, undated or empty. */
+export function changelogSection(text, version) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.match(VERSION_HEADING)?.[1] === version);
+  if (start < 0) throw new Error(`CHANGELOG.md has no section for ${version}`);
+  if (!/^ - \d{4}-\d{2}-\d{2}\s*$/.test(lines[start].match(VERSION_HEADING)[2])) {
+    throw new Error(`the ${version} heading has no date: write it as ## [${version}] - YYYY-MM-DD`);
+  }
+  const end = lines.findIndex((line, i) => i > start && (VERSION_HEADING.test(line) || VERSION_LINK.test(line)));
+  const section = lines.slice(start + 1, end < 0 ? undefined : end).join('\n').trim();
+  if (section.replace(/^#+ .*$/gm, '').trim() === '') throw new Error(`the ${version} section is empty`);
+  return section;
+}
+
+/** The draft release's notes: the version's section, then the install, known-issues and compare links. */
+export function releaseNotes(text, version) {
+  const section = changelogSection(text, version);
+  const versions = text.split(/\r?\n/).map((line) => line.match(VERSION_HEADING)?.[1]).filter(Boolean);
+  // Newest first, so the next heading is the version before.
+  const previous = versions[versions.indexOf(version) + 1];
+  const links = [
+    `Install steps for each system are in the [README](https://github.com/${REPO}#readme). ` +
+      `Known issues: [docs/known-issues.md](https://github.com/${REPO}/blob/main/docs/known-issues.md).`,
+  ];
+  if (previous) links.push(`**Full changelog:** https://github.com/${REPO}/compare/v${previous}...v${version}`);
+  return `${[section, ...links].join('\n\n')}\n`;
+}
+
+function main(args) {
+  const [command, dir] = args;
   const conf = JSON.parse(readFileSync(CONF, 'utf8'));
   const version = conf.version;
   if (command === 'updaters') {
@@ -182,8 +217,15 @@ function main([command, dir]) {
     for (const p of problems) console.error(`release: ${p}`);
     if (problems.length > 0) return 1;
     console.log(`release: the Tauri signer ${cli} matches pnpm-lock.yaml.`);
+  } else if (command === 'notes') {
+    try {
+      process.stdout.write(releaseNotes(readFileSync(CHANGELOG, 'utf8'), args[1] ?? version));
+    } catch (err) {
+      console.error(`release: ${err.message}`);
+      return 1;
+    }
   } else {
-    console.error('usage: node scripts/release.mjs updaters | manifest <dir> | check <dir> | check-signer <dir>');
+    console.error('usage: node scripts/release.mjs updaters | manifest <dir> | check <dir> | check-signer <dir> | notes [<version>]');
     return 2;
   }
   return 0;

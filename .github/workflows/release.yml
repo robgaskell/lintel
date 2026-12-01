@@ -48,6 +48,10 @@ jobs:
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           test "$GITHUB_REF_NAME" = "v$version" || { echo "Tag $GITHUB_REF_NAME does not match app version $version"; exit 1; }
 
+      # The draft's notes are the app version's section of CHANGELOG.md. Without one, stop
+      # here, before any build. A manual run checks the same.
+      - run: node scripts/release.mjs notes
+
   build:
     name: build ${{ matrix.os }}
     needs: check
@@ -282,7 +286,8 @@ jobs:
             echo "A release for $TAG already exists"
             exit 1
           fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Lintel $TAG" --notes "See the README for install steps on each system." release/*
+          node scripts/release.mjs notes > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Lintel $TAG" --notes-file "$RUNNER_TEMP/notes.md" release/*
 
       - name: Check there is one draft and its files verify
         run: |

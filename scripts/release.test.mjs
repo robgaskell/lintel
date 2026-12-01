@@ -7,7 +7,17 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { assetNames, buildManifest, checkRelease, checkSigner, releaseFiles, UPDATER_KEYS, verifySignature } from './release.mjs';
+import {
+  assetNames,
+  buildManifest,
+  changelogSection,
+  checkRelease,
+  checkSigner,
+  releaseFiles,
+  releaseNotes,
+  UPDATER_KEYS,
+  verifySignature,
+} from './release.mjs';
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/release/', import.meta.url));
 const SCRIPT = fileURLToPath(new URL('./release.mjs', import.meta.url));
@@ -328,6 +338,12 @@ test('publish checks CI on the commit and the signed files before it creates one
   assert.match(steps('publish')[ci].run, /test "\$passed" -gt 0 \|\| \{[^}]*exit 1; \}/);
   assert.match(creates[0].run, /gh release view "\$TAG"[^\n]*\n\s*echo "A release for \$TAG already exists"\n\s*exit 1/);
   assert.match(creates[0].run, /gh release create "\$TAG" [^\n]*--draft[^\n]*--verify-tag/);
+  // M1.4: the notes come from CHANGELOG.md, written by the notes command just before.
+  assert.match(
+    creates[0].run,
+    /node scripts\/release\.mjs notes > "\$RUNNER_TEMP\/notes\.md"\n\s*gh release create "\$TAG" [^\n]*--notes-file "\$RUNNER_TEMP\/notes\.md"/,
+  );
+  assert.doesNotMatch(creates[0].run, /--notes /);
 });
 
 test('after creating it, publish checks there is exactly one release for the tag, a draft, whose files verify', () => {
@@ -403,4 +419,99 @@ test('a manual run uploads only latest.json and the verification report, never s
   assert.match(writes, /cp release\/latest\.json report\//);
   assert.doesNotMatch(writes, /\.sig|cp release\/\*|cp -r release/);
   assert.equal(uploads.length, 2);
+});
+
+// M1.4: release notes come from CHANGELOG.md.
+const CHANGELOG = `# Changelog
+
+## [Unreleased]
+
+### Added
+
+- Something new.
+
+## [1.1.0] - 2026-02-01
+
+A summary line.
+
+### Added
+
+- **Feature.** It does a thing.
+
+### Fixed
+
+- A bug.
+
+## [1.0.1] - 2026-01-15
+
+### Changed
+
+## [1.0.0] - 2026-01-01
+
+### Added
+
+- First release.
+
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v1.1.0...HEAD
+[1.0.0]: https://github.com/robgaskell/lintel/releases/tag/v1.0.0
+`;
+const LINKS =
+  'Install steps for each system are in the [README](https://github.com/robgaskell/lintel#readme). ' +
+  'Known issues: [docs/known-issues.md](https://github.com/robgaskell/lintel/blob/main/docs/known-issues.md).';
+
+test("changelogSection gives a version's text, without its heading or the next section", () => {
+  assert.equal(
+    changelogSection(CHANGELOG, '1.1.0'),
+    'A summary line.\n\n### Added\n\n- **Feature.** It does a thing.\n\n### Fixed\n\n- A bug.',
+  );
+});
+
+test('changelogSection stops the last section before the link references', () => {
+  assert.equal(changelogSection(CHANGELOG, '1.0.0'), '### Added\n\n- First release.');
+});
+
+test('changelogSection reads a file with CRLF line endings', () => {
+  assert.equal(changelogSection(CHANGELOG.replaceAll('\n', '\r\n'), '1.0.0'), '### Added\n\n- First release.');
+});
+
+test('changelogSection throws for a missing version, an empty section or a heading with no date', () => {
+  assert.throws(() => changelogSection(CHANGELOG, '1.2.0'), /CHANGELOG\.md has no section for 1\.2\.0/);
+  assert.throws(() => changelogSection(CHANGELOG, '1.0.1'), /the 1\.0\.1 section is empty/);
+  assert.throws(() => changelogSection(CHANGELOG, '1.0'), /no section for 1\.0$/);
+  const undated = CHANGELOG.replace('## [1.1.0] - 2026-02-01', '## [1.1.0]');
+  assert.throws(() => changelogSection(undated, '1.1.0'), /the 1\.1\.0 heading has no date/);
+});
+
+test('releaseNotes adds the README, known-issues and compare links to the section', () => {
+  assert.equal(
+    releaseNotes(CHANGELOG, '1.1.0'),
+    `${changelogSection(CHANGELOG, '1.1.0')}\n\n${LINKS}\n\n` +
+      '**Full changelog:** https://github.com/robgaskell/lintel/compare/v1.0.1...v1.1.0\n',
+  );
+});
+
+test('releaseNotes gives the first version no compare link', () => {
+  assert.equal(releaseNotes(CHANGELOG, '1.0.0'), `### Added\n\n- First release.\n\n${LINKS}\n`);
+});
+
+test("the notes command prints the app version's notes from CHANGELOG.md", () => {
+  const run = spawnSync(process.execPath, [SCRIPT, 'notes'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const changelog = readFileSync(fileURLToPath(new URL('../CHANGELOG.md', import.meta.url)), 'utf8');
+  assert.equal(run.stdout, releaseNotes(changelog, CONF.version));
+});
+
+test('the notes command exits 1 for a version with no section, so a tag with no notes stops', () => {
+  const run = spawnSync(process.execPath, [SCRIPT, 'notes', '9.9.9'], { encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  assert.match(run.stderr, /release: CHANGELOG\.md has no section for 9\.9\.9/);
+});
+
+test('the check job checks the notes for the app version on every run, before any build', () => {
+  const step = runOf('check', /^node scripts\/release\.mjs notes$/m);
+  assert.ok(step, 'a notes step in the check job');
+  assert.equal(step.if, undefined, 'runs on a tag push and on a manual run');
+  assert.equal(workflow.jobs.build.needs, 'check');
+  assert.ok(stepIndex('check', /pnpm install/) < stepIndex('check', /release\.mjs notes/));
 });

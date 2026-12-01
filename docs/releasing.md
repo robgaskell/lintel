@@ -4,6 +4,33 @@ A tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds every ins
 signs the updates, and creates one **draft** release. Nothing reaches users until you
 publish the draft.
 
+## Before you tag: write the release notes
+
+The draft release's notes are the version's section of `CHANGELOG.md`, followed by links
+to the README's install steps, the known issues and the changes since the last version.
+The release script adds those links, so do not write them in the section.
+
+While you work, list each change under `## [Unreleased]`, in `### Added`, `### Changed`
+or `### Fixed`. To release, in the same commit that changes the version (see "Make the new
+version" below):
+
+1. Rename `## [Unreleased]` to the version and today's date, such as
+   `## [0.2.2] - 2026-12-05`. Add a one-line summary under it if you like.
+2. Add a new, empty `## [Unreleased]` above it.
+3. At the bottom of the file, point `[Unreleased]` at `compare/v0.2.2...HEAD` and add a
+   line for the version, such as
+   `[0.2.2]: https://github.com/robgaskell/lintel/compare/v0.2.1...v0.2.2`.
+
+To see the notes the draft will get, for the version in `src-tauri/tauri.conf.json`:
+
+```sh
+node scripts/release.mjs notes
+```
+
+It fails if the version has no section, if the heading has no date, or if the section is
+empty. The release's first job, `notices and version`, runs the same check before any
+build, so a tag with no notes stops there. A manual run of the workflow checks it too.
+
 ## 1. Pick a commit whose CI passed
 
 The release stops unless `ci.yml` succeeded on the exact commit you tag. Two kinds of
@@ -79,7 +106,8 @@ After 3 days the files are gone. Re-run the whole workflow instead
 Download the draft's builds (`gh release download "v$new"`, or from the Releases page) and
 run `docs/smoke-test.md` with them.
 
-Then check the draft's notes and publish it on the Releases page. Only then do the
+Then check the draft's notes, which come from `CHANGELOG.md`, and publish it on the
+Releases page. If the notes need a change, edit the draft; fix `CHANGELOG.md` on `main` too. Only then do the
 download links in `latest.json` work, so installed copies of Lintel see the update only
 after you publish.
 
@@ -107,13 +135,14 @@ Change the version from the old one to the new one in all three of these files:
 - `src-tauri/Cargo.toml` (`version` under `[package]`)
 - `package.json` (`"version"`)
 
-Then update `src-tauri/Cargo.lock`, check that nothing else changed, and commit. Set `new`
-to the new version first:
+Turn `## [Unreleased]` in `CHANGELOG.md` into the new version, as in "Before you tag:
+write the release notes" above. Then update `src-tauri/Cargo.lock`, check that nothing
+else changed, and commit. Set `new` to the new version first:
 
 ```sh
 new=0.2.0
 cargo check --manifest-path src-tauri/Cargo.toml
-git diff --stat    # the three files and src-tauri/Cargo.lock only
+git diff --stat    # the three files, CHANGELOG.md and src-tauri/Cargo.lock only
 git commit -am "Version $new"
 git push origin main
 ```
