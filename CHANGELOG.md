@@ -32,7 +32,7 @@ A small update: tick tasks in Read view, bigger find bars, and fixes for printin
 
 - With text selected in the editor, one Escape closes the lint list and keeps the selection. It used to take two.
 - Windows: Ctrl+P opens one print dialog, not two. Ctrl+F, F5 and the zoom keys now reach only Lintel, not the built-in browser.
-- Windows and Linux: when the browser starts a print itself, a document in Read or Split prints its drawn diagrams and loaded images, not diagram source text.
+- Windows and Linux: when the browser starts a print itself, a document in Read or Split prints its drawn diagrams and loaded images, not diagram source text, when Lintel uses the light theme.
 - Updated KaTeX in the lint checker to 0.18.10, which closes a security alert. Maths rendering and linting are unchanged.
 
 ## [0.2.1] - 2026-12-01
