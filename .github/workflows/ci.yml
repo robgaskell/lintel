@@ -1,8 +1,8 @@
 name: CI
 
 on:
+  # Every pull request runs CI, docs-only ones too: main's ruleset requires these checks.
   pull_request:
-    paths-ignore: ['docs/**', '**.md']
   push:
     branches: ['**']
     paths-ignore: ['docs/**', '**.md']
