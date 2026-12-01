@@ -125,17 +125,28 @@ wry issue #1300.
 File > Print and Export as PDF on Linux use WebKitGTK's print dialog, which has not been
 tried yet. The release smoke test checks it.
 
-### Windows and Linux: Ctrl+P
+### Windows: Ctrl+P, Ctrl+F, F5 and zoom keys are not checked yet
 
-Ctrl+P runs File > Print, so it prints the active document like the menu. If WebView2 or
-WebKitGTK starts its own print anyway, Lintel fills the page with the active document first,
-without waiting for diagrams or images:
+Lintel turns off WebView2's own browser keys in every window, so Ctrl+P prints once,
+through File > Print, and WebView2 no longer opens its own print, find bar, reload or zoom.
+The DevTools keys (F12, Ctrl+Shift+I) are off too.
 
-- If WebView2 also prints, you may see two print dialogs, one after the other.
+Not yet checked on a real Windows machine. The smoke test must check, in a document window:
+Ctrl+P opens one print dialog; Ctrl+F opens only Lintel's find; F5 and Ctrl+R do not
+reload; Ctrl+plus, Ctrl+minus and Ctrl+0 do not zoom. In Settings, Ctrl+P, Ctrl+F, F5 and
+Ctrl+plus do nothing. If any check fails, WebView2 still handles its keys, and Ctrl+P may
+show two print dialogs.
+
+### Linux: Ctrl+P
+
+Ctrl+P runs File > Print, so it prints the active document like the menu. If WebKitGTK
+starts its own print anyway, Lintel fills the page with the active document first, without
+waiting for diagrams or images:
+
 - A Mermaid diagram not yet drawn prints as its source text.
 - An image still loading can be missing.
 
-Not yet checked on a real Windows or Linux machine; the smoke test covers it.
+Not yet checked on a real Linux machine; the smoke test covers it.
 
 ## Word export
 
