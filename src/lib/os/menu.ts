@@ -601,7 +601,7 @@ async function onActive(command: (view: EditorView) => boolean): Promise<void> {
 }
 
 function onActiveNow(command: (view: EditorView) => boolean): void {
-  // Read hides the editor, so an undo or a find panel there would be unseen (Ruling 97).
+  // Read hides the editor, so a find panel there would be unseen (Ruling 97).
   if (activeIsRead()) return;
   const view = activeView();
   if (view) command(view);
@@ -623,12 +623,14 @@ async function find(): Promise<void> {
 export async function runHistory(kind: 'undo' | 'redo'): Promise<void> {
   if (await focusedSettingsWindow()) return;
   const focused = document.activeElement;
-  // A text field outside the editor, such as the find field, keeps its own undo stack.
-  // A preview task box is an input too, but has no undo; the doc's history takes it.
+  // A text field outside the editor, such as the find field, keeps its own undo stack. A
+  // checkbox (a preview task box, a search panel option) has none, so it is left to the doc.
   if ((focused instanceof HTMLInputElement && focused.type !== 'checkbox') || focused instanceof HTMLTextAreaElement) {
     document.execCommand(kind);
     return;
   }
-  // The document's one history, whichever of its views is active (Ruling 31).
-  onActiveNow((view) => runHistoryCommand(view, kind === 'undo' ? undo : redo));
+  // The document's one history, whichever of its views is active (Ruling 31). In Read too,
+  // where task boxes edit and the preview shows the result (v0.2.2 Ruling 17).
+  const view = activeView();
+  if (view) runHistoryCommand(view, kind === 'undo' ? undo : redo);
 }

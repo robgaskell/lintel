@@ -13,6 +13,10 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
     if (!chord) console.error(`No key handler for the accelerator ${shortcut.accelerator}`);
     return chord ? [{ ...shortcut, chord }] : [];
   });
+  // Ctrl+Y is Redo off macOS, as in the editor, but no menu item can hold a second key.
+  const redo = table.find((entry) => entry.id === 'redo');
+  const ctrlY = parseAccelerator('Ctrl+Y');
+  if (redo && ctrlY) table.push({ ...redo, chord: ctrlY });
   const onKeydown = (e: KeyboardEvent) => {
     if (e.isComposing) return;
     // AltGr arrives as Ctrl+Alt on Windows, and types characters on many layouts.
