@@ -1,0 +1,95 @@
+# Changelog
+
+All notable changes to Lintel are listed here. The format follows
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and Lintel uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Each version's section becomes the notes of its GitHub release. See
+[docs/releasing.md](docs/releasing.md).
+
+## [Unreleased]
+
+### Added
+
+- **Tick tasks in Read view.** Clicking a task box in Read or Split's preview, or pressing
+  Space on it, ticks or unticks the task in the document. This marks the document as
+  changed but does not save it.
+- **Undo and Redo in Read view.** Edit > Undo and Redo, Cmd+Z and Shift+Cmd+Z (Ctrl+Z,
+  Ctrl+Shift+Z and Ctrl+Y on Windows and Linux) act on the document in Read view, as they
+  do in Edit.
+- The lint list has a Close button at the right end of its header.
+
+### Changed
+
+- Both find bars are bigger: their fields, buttons and labels use 13px text, and fields and
+  buttons are 28px tall.
+- The find option "by word" is now called "whole word".
+
+## [0.2.1] - 2026-12-01
+
+A small update: find in Read view, a clearer way to install updates, and fixes for printing and the lint list.
+
+### Added
+
+- **Find in Read view.** Cmd+F (Ctrl+F on Windows and Linux), or Edit > Find, opens a find bar over the preview. It shows a match count, moves with Enter and Shift+Enter, and highlights every match, with the current one stronger. It matches across bold and italic text, and skips the hidden part of a collapsed section.
+- **Update bar.** When an update has downloaded, every window shows "Lintel 0.2.x is ready to install" with **Restart now** and **Later**. Settings > Updates has its own **Restart now** button.
+
+### Changed
+
+- The lint list stays open after you click an issue. The editor jumps to the line and keeps the cursor above the list while you type.
+- After an update on macOS, Lintel comes back in front.
+- After an update, Lintel reopens your windows and tabs without reopening the files it was first started with.
+
+### Fixed
+
+- Windows and Linux: Ctrl+P printed a blank page. It now prints the document, as File > Print does.
+- The update link in the status bar could be pushed out of view by long status text.
+
+**Updating from 0.2.0:** click "Update ready: restart" in the status bar. The new update bar appears from 0.2.1 onward.
+
+## [0.2.0] - 2026-11-29
+
+A bigger update: a window toolbar, split views of one document, a lint list, and tab dragging that works everywhere.
+
+### Added
+
+- **Window toolbar** with New, Open, Save, Undo, Redo, Split Right, Split Down and Outline. Turn it off with View > Show Toolbar.
+- **Split shows the document twice.** Split Right and Split Down open a second view of the same document, even with only one tab open. Both views edit one document, with one undo history and one save. Each view keeps its own cursor and scroll position.
+- **Lint list.** Click "N lint warnings" in the status bar for a list of every issue, with Fix and Fix all.
+- **Lint card from the keyboard.** Option+Enter (Alt+Enter on Windows and Linux) opens the fixes for the issue at the cursor.
+- **Drag a tab out** of the window to open it in a new window there, or onto another Lintel window to move it.
+- **Image drops.** Dropping an image onto a document inserts a link to it, such as `![photo](images/photo.png)`.
+- **Outline column** down the left of the window. You can collapse it to a thin rail or drag its edge to resize it, and Lintel remembers both for each window.
+- Help > Lintel on GitHub.
+
+### Changed
+
+- About shows the version once and the project's address.
+- Lintel reopens every view of every document after a relaunch.
+
+### Fixed
+
+- In an empty window, "Open a file", "Create one" and recent files now respond to the mouse.
+- Tabs can be dragged within a strip, to another group and to a new split, on macOS, Windows and Linux.
+- Dropping text files onto a window opens them again. A drop never pastes a file path as text.
+- The Settings window scrolls in every section, so all 53 lint rules can be reached.
+
+## [0.1.0] - 2026-11-28
+
+First release of Lintel, a markdown reader and editor for macOS, Windows and Linux. This is
+an early preview.
+
+### Added
+
+- Edit, Split (editor and preview side by side) and Read modes.
+- Mermaid diagrams, code highlighting, front matter and an outline of headings.
+- Markdown linting with quick fixes, set up in Settings or with a `.markdownlint` file.
+- Tabs, split groups and several windows, all restored when you reopen Lintel.
+- Print, and export to HTML or Word.
+- Light and dark themes.
+- A daily check for updates, which you can turn off in Settings > Updates.
+
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/robgaskell/lintel/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/robgaskell/lintel/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/robgaskell/lintel/releases/tag/v0.1.0
