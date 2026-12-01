@@ -8,3 +8,5 @@ minimumReleaseAgeExclude:
 overrides:
   '@codemirror/state': 6.7.6
   '@codemirror/view': 6.44.2
+  # katex below 0.18.2 has a security alert. markdownlint only parses maths, never renders it.
+  'micromark-extension-math>katex': 0.18.10
