@@ -1326,6 +1326,18 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(view.focus).toHaveBeenCalledTimes(2);
     });
 
+    it('closes from its Close button and focuses the editor again (v0.2.2 M1.1)', async () => {
+      const { toggle, view } = await app();
+      await fireEvent.click(toggle);
+      const close = within(panel()!).getByRole('button', { name: 'Close' });
+
+      await fireEvent.pointerDown(close);
+      await fireEvent.click(close);
+      expect(panel()).toBeNull();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(view.focus).toHaveBeenCalledOnce();
+    });
+
     it("applies Fix all through App's fixAllActive, in markdownlint's order", async () => {
       const { toggle, view, issues } = await app();
       await fireEvent.click(toggle);

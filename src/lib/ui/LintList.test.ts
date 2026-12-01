@@ -165,6 +165,35 @@ describe('LintList (spec item 9a)', () => {
     toggle.remove();
   });
 
+  it('ends the header with a Close button, after Fix all, that closes the list (v0.2.2 M1.1)', async () => {
+    for (const issues of [lintText(TEXT, CONFIG), []]) {
+      const { props, panel, unmount } = list(issues);
+      const header = panel().querySelector('.header')!;
+      const close = within(panel()).getByRole('button', { name: 'Close' });
+
+      expect(header.lastElementChild).toBe(close);
+      expect(close.tagName).toBe('BUTTON');
+      expect(close.getAttribute('type')).toBe('button');
+      expect(close.tabIndex).toBe(0);
+
+      // A browser presses before it clicks: the press must not count as outside.
+      await fireEvent.pointerDown(close);
+      await fireEvent.click(close);
+      expect(props.onClose).toHaveBeenCalledOnce();
+      unmount();
+    }
+  });
+
+  it('leaves Enter and Space on Close to the button, so they activate it', async () => {
+    const { panel } = list(lintText(TEXT, CONFIG));
+    const close = within(panel()).getByRole('button', { name: 'Close' });
+    close.focus();
+
+    expect(await fireEvent.keyDown(close, { key: 'Enter' })).toBe(true);
+    expect(await fireEvent.keyDown(close, { key: ' ' })).toBe(true);
+    expect(document.activeElement).toBe(close);
+  });
+
   it('closes on Escape only from inside the list, so an Escape for find or the lint card leaves it (Ruling 26)', async () => {
     const field = document.body.appendChild(document.createElement('input'));
     const { props } = list(lintText(TEXT, CONFIG));

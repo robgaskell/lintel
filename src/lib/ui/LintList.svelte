@@ -159,6 +159,7 @@
         <button type="button" class="fix" aria-disabled={waiting} onclick={fixAll}>Fix all</button>
       {/if}
     {/if}
+    <button type="button" class="close" aria-label="Close" title="Close" onclick={onClose}>×</button>
   </div>
   {#if rows.length > 0}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -226,6 +227,16 @@
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
     font-weight: 600;
+  }
+
+  /* The Read find bar's × (PreviewFind.svelte), pushed to the header's right end. */
+  .close {
+    margin: 0 0 0 auto;
+    padding: 0;
+    font: inherit;
+    color: var(--muted);
+    background: inherit;
+    border: none;
   }
 
   .rows {
