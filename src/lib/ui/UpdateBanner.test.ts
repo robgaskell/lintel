@@ -39,18 +39,22 @@ describe('UpdateBanner while restarting', () => {
 });
 
 describe('UpdateBanner layout', () => {
-  // jsdom applies no component CSS, so the rules themselves are checked.
-  const css = readSource('src/lib/ui/UpdateBanner.svelte');
+  // jsdom applies no component CSS, so the sources are checked.
+  const component = readSource('src/lib/ui/UpdateBanner.svelte');
+  const css = readSource('src/app.css');
 
-  it('copies ConflictBanner: buttons on one line, the message wraps instead', () => {
-    expect(css).toMatch(/\.update-banner \{[^}]*flex-wrap: nowrap[^}]*padding: 10px 16px/);
-    expect(css).toMatch(/\.actions \{[^}]*flex: none[^}]*flex-wrap: nowrap/);
-    expect(css).toMatch(/\.message \{[^}]*min-width: 0/);
-    expect(css).toMatch(/button \{[^}]*white-space: nowrap[^}]*height: 30px/);
+  it('wears the shared banner rules and carries only its own colours', () => {
+    const { getByRole } = banner();
+    const bar = getByRole('status');
+    expect(bar.classList.contains('banner')).toBe(true);
+    expect(getByRole('button', { name: 'Restart now' }).classList.contains('banner-primary')).toBe(true);
+    expect(getByRole('button', { name: 'Later' }).classList.contains('banner-primary')).toBe(false);
+    expect(component).not.toMatch(/(?:white-space|flex-wrap|min-width|height|padding):/);
+    expect(component).toMatch(/\.update-banner \{[^}]*--banner-bg: var\(--chrome\)/);
   });
 
   it('has one primary button, Restart now, in the accent colour', () => {
-    expect(css).toMatch(/\.restart \{[^}]*background: var\(--accent\)/);
-    expect(css).not.toMatch(/\.later \{[^}]*background: var\(--accent\)/);
+    expect(css).toMatch(/\.banner-primary \{[^}]*background: var\(--accent\)/);
+    expect(css).toMatch(/\.banner-primary:disabled \{[^}]*opacity: 0\.6/);
   });
 });
