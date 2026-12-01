@@ -331,8 +331,8 @@ mod tests {
             names.iter().any(|name| name == "browser-keys"),
             cfg!(windows)
         );
-        // Registered only on Windows, so it is checked as written too.
-        let lib = include_str!("lib.rs");
+        // Registered only on Windows, so it is checked as written too; Windows checks out CRLF.
+        let lib = include_str!("lib.rs").replace("\r\n", "\n");
         let wiring = concat!(
             "#[cfg(windows)]\n    plugins.push(Box::new(browser_keys::",
             "plugin()));"
