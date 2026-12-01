@@ -68,6 +68,22 @@ describe('lintText', () => {
     expect(lintText(TEXT, { default: true, MD004: false }).some((i) => i.rule === 'MD004')).toBe(false);
     expect(lintText(TEXT, { default: true, 'ul-style': false }).some((i) => i.rule === 'MD004')).toBe(false);
   });
+
+  // markdownlint parses maths with micromark-extension-math, which loads katex (M1.5).
+  it('skips inline and block maths, which would break MD011 and MD037 as text', () => {
+    const maths = '# T\n\nSee $(a)[b]$ and $x * y * z$ here.\n\n$$\n(c)[d] _ x _\n$$\n';
+    const text = maths.replaceAll('$$\n', '').replaceAll('$', '');
+
+    expect(lintText(maths, { default: true })).toEqual([]);
+    expect(lintText(text, { default: true }).map((i) => `${i.rule} ${i.line}`)).toEqual([
+      'MD011 3',
+      'MD011 5',
+      'MD037 3',
+      'MD037 3',
+      'MD037 5',
+      'MD037 5',
+    ]);
+  });
 });
 
 describe('fixAll', () => {
