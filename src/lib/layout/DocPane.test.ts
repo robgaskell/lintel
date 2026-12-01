@@ -1025,6 +1025,7 @@ describe('task boxes in Read and Split (v0.2.2 M1.3)', () => {
 
   it('undoes and redoes a toggle in Read from the menu and with Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Ruling 17)', async () => {
     const stop = listenMenuKeys(menuShortcuts(handlers(), 'windows'), 'windows');
+    vi.mocked(writeTextFile).mockClear();
     try {
       const { doc, q } = pane('read', '- [ ] a\n');
       setActiveDocSource({ activePanelId: () => doc.id });
@@ -1051,6 +1052,8 @@ describe('task boxes in Read and Split (v0.2.2 M1.3)', () => {
       await step(() => runHistory('redo'));
 
       expect(texts).toEqual(['- [ ] a\n', '- [x] a\n', '- [ ] a\n', '- [x] a\n', '- [ ] a\n', '- [x] a\n']);
+      // Ruling 18: history in Read edits the doc but never saves it.
+      expect(writeTextFile).not.toHaveBeenCalled();
     } finally {
       stop();
       setActiveDocSource(null);
