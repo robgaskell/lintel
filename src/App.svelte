@@ -112,7 +112,7 @@
     if (issues === null) untrack(closeLintList);
   });
 
-  // Print is light, so a preview whose diagrams are drawn dark is not copied.
+  // Print is light, so the preview is copied only while the app theme is light.
   function printablePreview(): HTMLElement | null {
     if (activePanelId === null || get(resolvedTheme) !== 'light') return null;
     return shownPreview(activePanelId);

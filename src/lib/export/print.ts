@@ -86,7 +86,7 @@ function newPrintRoot(): HTMLElement {
  */
 export function listenBrowserPrint(
   getActive: () => DocState | undefined,
-  getPreview: () => HTMLElement | null = () => null,
+  getPreview: () => HTMLElement | null,
 ): () => void {
   const onBefore = () => {
     if (rendering > 0 || printing) return;

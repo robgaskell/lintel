@@ -517,7 +517,8 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
       vi.mocked(renderMarkdown).mockClear();
       mermaid.render.mockClear();
       active = doc(text);
-      shownPreview = live.host.querySelector<HTMLElement>('.preview');
+      shownPreview = live.host.querySelector<HTMLElement>('.preview')!;
+      const liveSvgId = live.host.querySelector('.mermaid-diagram svg')!.id;
       browserPrint();
 
       const root = document.querySelector<HTMLElement>('.print-root')!;
@@ -527,6 +528,11 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
       const copy = root.querySelector<HTMLElement>(':scope > .preview')!;
       expect(copy).not.toBe(shownPreview);
       expect([...copy.classList]).toEqual(expect.arrayContaining(['print', 'reading']));
+      // Svelte's scope class is what applies Preview's print rules to the copy.
+      const scope = [...shownPreview.classList].filter((name) => name.startsWith('svelte-'));
+      expect(scope).toHaveLength(1);
+      expect([...copy.classList]).toEqual(expect.arrayContaining(scope));
+      expect(copy.querySelector('.page')!.classList).toContain(scope[0]);
       expect(copy.querySelector('h1')!.textContent).toBe('Shown');
       expect(copy.querySelector('pre.mermaid-src')).toBeNull();
       const svg = copy.querySelector('.mermaid-diagram svg')!;
@@ -540,6 +546,7 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
       expect([box.disabled, box.checked, box.hasAttribute('data-task-offset')]).toEqual([true, true, false]);
 
       // The screen keeps its own.
+      expect(live.host.querySelector('.mermaid-diagram svg')!.id).toBe(liveSvgId);
       expect(live.host.querySelector('input[data-task-offset]')).not.toBeNull();
       expect(live.host.querySelector('mark.lintel-find')).not.toBeNull();
       expect(live.host.querySelector('.find-bar')).not.toBeNull();
@@ -652,7 +659,10 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
   it('stops listening when stopped', () => {
     active = doc('# Active\n');
     window.dispatchEvent(new Event('afterprint'));
-    const stop = listenBrowserPrint(() => active);
+    const stop = listenBrowserPrint(
+      () => active,
+      () => null,
+    );
     stop();
     // The beforeEach listener is still on; the stopped one must add nothing more.
     browserPrint();

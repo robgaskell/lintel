@@ -24,7 +24,7 @@ import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
 import { lintIssues } from '../lint/lintState.svelte';
 import { settings } from '../settings/settings.svelte';
-import DocPane, { PANE_MOVED } from './DocPane.svelte';
+import DocPane, { PANE_MOVED, shownPreview } from './DocPane.svelte';
 import { outline, outlineSources } from './outline.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
@@ -1058,5 +1058,38 @@ describe('task boxes in Read and Split (v0.2.2 M1.3)', () => {
       stop();
       setActiveDocSource(null);
     }
+  });
+});
+
+// v0.2.2 M3.2 (Ruling 36): what a print the browser starts copies.
+describe('shownPreview', () => {
+  function readPane(path: string, raw: string) {
+    const doc = createDoc({ path, raw, hash: 'h', mode: 'read' });
+    return { doc, view: render(DocPane, { doc, panelId: doc.id }) };
+  }
+
+  it("gives each pane its own preview, not the first in the window, and nothing once the pane goes", () => {
+    const left = readPane('/notes/left.md', '# Left\n');
+    const right = readPane('/notes/right.md', '# Right\n');
+    const preview = (container: HTMLElement) => container.querySelector('.preview');
+
+    expect(shownPreview(right.doc.id)).toBe(preview(right.view.container));
+    expect(shownPreview(left.doc.id)).toBe(preview(left.view.container));
+    expect(preview(right.view.container)).not.toBe(preview(left.view.container));
+
+    right.view.unmount();
+    expect(shownPreview(right.doc.id)).toBeNull();
+    expect(shownPreview(left.doc.id)).toBe(preview(left.view.container));
+  });
+
+  it("gives nothing while a render error shows, not another pane's preview", () => {
+    readPane('/notes/fine.md', '# Fine\n');
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const { doc, view } = readPane('/notes/broken.md', '# Broken\n');
+
+    expect(view.container.querySelector('.render-error')).not.toBeNull();
+    expect(shownPreview(doc.id)).toBeNull();
   });
 });

@@ -137,19 +137,29 @@ reload; Ctrl+plus, Ctrl+minus and Ctrl+0 do not zoom. In Settings, Ctrl+P, Ctrl+
 Ctrl+plus do nothing. If any check fails, WebView2 still handles its keys, and Ctrl+P may
 show two print dialogs.
 
-### Linux: Ctrl+P
+### Windows and Linux: a print the browser starts
 
-Ctrl+P runs File > Print, so it prints the active document like the menu. If WebKitGTK
-starts its own print anyway, Lintel fills the page with the active document first. It
-cannot wait for diagrams or images there:
+Ctrl+P and File > Print use Lintel's own print, which waits for diagrams and images. The
+browser can still start a print of its own:
 
-- In Read or Split, with the light theme, it prints the preview as shown, with its drawn
-  diagrams and loaded images. A diagram not drawn there yet prints as its source text, and
-  an image still loading is missing.
-- In Edit, with the dark theme, or just after an edit in Split, it renders the document
-  again. A Mermaid diagram then prints as its source text, and an image can be missing.
+- On Linux, WebKitGTK may start one on Ctrl+P as well.
+- On Windows, Lintel turns WebView2's keys off, so Ctrl+P no longer starts one. WebView2's
+  own right-click menu on the preview may still offer Print. This is not checked yet.
 
-Not yet checked on a real Linux machine; the smoke test covers it.
+Lintel then fills the page with the active document at once, as the browser cannot wait. If
+the document is in Read or Split, its preview shows the current text, and the app theme is
+light, the print copies that preview, with its drawn diagrams and loaded images. A diagram
+not drawn there yet prints as its source text, and an image still loading is missing.
+
+Otherwise Lintel renders the document again, so each Mermaid diagram prints as its source
+text, and an image can be missing. This happens:
+
+- in Edit;
+- just after an edit in Split, or a task ticked in Read, until the preview renders again;
+- while the preview shows a render error;
+- with the dark theme, including System when the computer is set to dark.
+
+Not yet checked on a real Windows or Linux machine. The release smoke test is to check it.
 
 ## Word export
 
