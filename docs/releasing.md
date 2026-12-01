@@ -104,7 +104,8 @@ read the signing key.
 
 Approve within 3 days of the builds. The workflow keeps the built files for 3 days
 (`retention-days: 3`), and signing needs them. After that, re-run the whole workflow
-(`gh run rerun <run-id>`) and approve the new run.
+(`gh run rerun <run-id>`) and approve the new run. If the run is still waiting for
+approval, cancel it first (`gh run cancel <run-id>`), as `gh run rerun` cannot re-run it.
 
 In the run on the Actions page, every job must pass: `notices and version`, the four
 `build` jobs, `sign the updates` and `draft release`. The last step of `draft release`,

@@ -253,6 +253,14 @@ The tab menu and the editor menu open when you let go of the right button, not w
 press it. So you cannot press, drag to a menu item and release to choose it: click the item
 once the menu is open. If the window loses focus before you let go, no menu opens.
 
+## Windows and Linux: a menu click just after its shortcut can be dropped
+
+A shortcut such as Ctrl+S often reaches the menu too, and Lintel runs it once. When a
+shortcut does not reach the menu, a click on the same menu item within 1 second is
+dropped. So is the shortcut, if you press it within 1 second of the menu click. Wait a
+moment, then try again. Which shortcuts this affects is not checked yet; the release
+smoke test records it.
+
 ## Going back from 0.2.0 to 0.1.0 can leave a blank tab
 
 If you go back to 0.1.0 by reinstalling it, a document that was open only in a second view
