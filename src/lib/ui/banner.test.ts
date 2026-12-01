@@ -22,6 +22,10 @@ describe('shared banner rules', () => {
     );
   });
 
+  it('shows the default cursor on a disabled button of either kind', () => {
+    expect(css).toMatch(/\.banner-button:disabled,\s*\.banner-primary:disabled \{[^}]*cursor: default/);
+  });
+
   it('uses classes only, never a bare element selector', () => {
     expect(css).not.toMatch(/^button\b/m);
   });

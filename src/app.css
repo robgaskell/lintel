@@ -133,9 +133,13 @@ body {
   font-weight: 600;
 }
 
+.banner-button:disabled,
+.banner-primary:disabled {
+  cursor: default;
+}
+
 .banner-primary:disabled {
   opacity: 0.6;
-  cursor: default;
 }
 
 .banner-button:focus-visible,
