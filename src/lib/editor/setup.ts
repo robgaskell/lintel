@@ -19,7 +19,7 @@ import {
   lineNumbers,
   type KeyBinding,
 } from '@codemirror/view';
-import { search, searchKeymap } from '@codemirror/search';
+import { search, searchKeymap, searchPanelOpen } from '@codemirror/search';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { isUnhandledEscape } from '../os/escapeKey';
@@ -122,8 +122,11 @@ export function setEditorEscape(handler: () => boolean): () => void {
 }
 
 // Ahead of CodeMirror's Escape, which collapses a selection and so hides the key from App.
+// An open find panel still takes the first Escape, as it did before.
 const escapeFirst = Prec.highest(
-  keymap.of([{ any: (_view, event) => isUnhandledEscape(event) && escapeHandler() }]),
+  keymap.of([
+    { any: (view, event) => isUnhandledEscape(event) && !searchPanelOpen(view.state) && escapeHandler() },
+  ]),
 );
 
 /** Runs a history command for a view whose history is kept elsewhere. */

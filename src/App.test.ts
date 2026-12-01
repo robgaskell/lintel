@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { flushSync } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
+import { openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
 import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
@@ -1687,6 +1688,19 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
 
       expect(panel()).toBeNull();
       expect(view.state.selection.main).toMatchObject({ anchor: 0, head: 5 });
+    });
+
+    it('with the find panel open too, closes the panel on the first Escape and the list on the next', async () => {
+      const { view } = await app('edit');
+      await fireEvent.click(row('MD004'));
+      openSearchPanel(view);
+      view.contentDOM.focus();
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+      expect([searchPanelOpen(view.state), panel() !== null]).toEqual([false, true]);
+
+      await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+      expect(panel()).toBeNull();
     });
 
     it('lets CodeMirror collapse the selection on Escape when the list is closed', async () => {
