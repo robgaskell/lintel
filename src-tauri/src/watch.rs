@@ -717,6 +717,9 @@ mod tests {
     // Hosted CI runners are slower than this machine; the manual check holds the 1 s figure.
     const WAIT: Duration = Duration::from_secs(3);
     const QUIET: Duration = Duration::from_millis(1500);
+    // Only a bound on a test that hangs: the "does not wait" tests hold the thing a
+    // regression would wait for until the call returns, so a slow disk cannot fail them.
+    const STUCK: Duration = Duration::from_secs(30);
 
     /// A fresh folder per test, removed when the test ends.
     struct TempDir(PathBuf);
@@ -1110,24 +1113,24 @@ mod tests {
         );
     }
 
-    /// Starts a save of `path` that takes `slow`, as on a stalled network share, and
-    /// returns once the write has begun.
-    fn slow_save(
+    /// Starts a save of `path` whose write is stuck, as on a stalled network share, until
+    /// the returned sender sends or drops. Returns once the write has begun.
+    fn stuck_save(
         watcher: &Arc<Watcher>,
         path: &str,
-        slow: Duration,
-    ) -> thread::JoinHandle<Result<String, String>> {
+    ) -> (thread::JoinHandle<Result<String, String>>, Sender<()>) {
         let (started, begun) = mpsc::channel();
+        let (release, stuck) = mpsc::channel::<()>();
         let (watcher, path) = (Arc::clone(watcher), path.to_owned());
         let handle = thread::spawn(move || {
             watcher.saving("main", &path, || {
                 started.send(()).unwrap();
-                thread::sleep(slow);
+                let _ = stuck.recv();
                 files::write_text(&path, "slow")
             })
         });
         begun.recv().unwrap();
-        handle
+        (handle, release)
     }
 
     // Ruling 357: one stalled share must not hold up the rest of the app.
@@ -1139,14 +1142,18 @@ mod tests {
         let watcher = Arc::new(watcher().0);
         watch_now(&watcher, "main", a.clone(), &hash("a"));
         watch_now(&watcher, "w-1", b.clone(), &hash("b"));
-        let slow = slow_save(&watcher, &a, Duration::from_secs(3));
+        let (slow, release) = stuck_save(&watcher, &a);
 
-        let begun = Instant::now();
-        let saved = watcher.saving("w-1", &b, || files::write_text(&b, "quick"));
-        let waited = begun.elapsed();
+        let saver = Arc::clone(&watcher);
+        let saved =
+            unless_stuck(move || saver.saving("w-1", &b, || files::write_text(&b, "quick")));
+        drop(release);
 
-        assert_eq!(saved, Ok(hash("quick")));
-        assert!(waited < Duration::from_millis(1500), "waited {waited:?}");
+        assert_eq!(
+            saved,
+            Some(Ok(hash("quick"))),
+            "the save waited for the slow write"
+        );
         assert_eq!(slow.join().unwrap(), Ok(hash("slow")));
     }
 
@@ -1157,13 +1164,13 @@ mod tests {
         let b = dir.file("b.md", "b");
         let watcher = Arc::new(watcher().0);
         watch_now(&watcher, "main", a.clone(), &hash("a"));
-        let slow = slow_save(&watcher, &a, Duration::from_secs(3));
+        let (slow, release) = stuck_save(&watcher, &a);
 
-        let begun = Instant::now();
-        watch_now(&watcher, "w-1", b, &hash("b"));
-        let waited = begun.elapsed();
+        let opener = Arc::clone(&watcher);
+        let watched = unless_stuck(move || watch_now(&opener, "w-1", b, &hash("b")));
+        drop(release);
 
-        assert!(waited < Duration::from_millis(1500), "waited {waited:?}");
+        assert_eq!(watched, Some(()), "the watch waited for the slow write");
         slow.join().unwrap().unwrap();
     }
 
@@ -1174,18 +1181,10 @@ mod tests {
         let a = dir.file("a.md", "a");
         let watcher = Arc::new(watcher().0);
         watch_now(&watcher, "w-1", a, &hash("a"));
-        let busy = lock(&watcher.folders);
-        let (done, finished) = mpsc::channel();
-        let closing = Arc::clone(&watcher);
-        thread::spawn(move || {
-            closing.drop_window("w-1");
-            done.send(()).unwrap();
-        });
 
-        let returned = finished.recv_timeout(Duration::from_secs(1));
-        drop(busy);
+        let returned = while_os_watcher_busy(&watcher, |w| w.drop_window("w-1"));
 
-        assert!(returned.is_ok(), "drop_window waited for the OS watcher");
+        assert_eq!(returned, Some(()), "drop_window waited for the OS watcher");
         assert_eq!(folder_count(&watcher), 0);
         let begun = Instant::now();
         while os_watched_folders(&watcher) > 0 && begun.elapsed() < WAIT {
@@ -1194,19 +1193,15 @@ mod tests {
         assert_eq!(os_watched_folders(&watcher), 0);
     }
 
-    /// Runs `call` on another thread while the OS watcher is held busy, as by a watch call
-    /// stuck on a stalled share. None when `call` did not return within a second.
+    /// Runs `call` while the OS watcher is held busy, as by a watch call stuck on a stalled
+    /// share. None when `call` did not return while it was held.
     fn while_os_watcher_busy<T: Send + 'static>(
         watcher: &Arc<Watcher>,
         call: impl FnOnce(&Watcher) -> T + Send + 'static,
     ) -> Option<T> {
         let busy = lock(&watcher.folders);
-        let (done, finished) = mpsc::channel();
         let caller = Arc::clone(watcher);
-        thread::spawn(move || {
-            let _ = done.send(call(&caller));
-        });
-        let returned = finished.recv_timeout(Duration::from_secs(1)).ok();
+        let returned = unless_stuck(move || call(&caller));
         drop(busy);
         returned
     }
@@ -1258,7 +1253,8 @@ mod tests {
 
         assert_eq!(returned, Some(Ok(hash("mine"))), "the save waited for the OS watcher");
         assert_eq!(os_watched_folders(&watcher), 1);
-        fs::write(&a, "theirs").unwrap();
+        // A rename, as fs::write can be read between its truncate and its bytes.
+        fs::rename(dir.file("theirs.tmp", "theirs"), &a).unwrap();
         let notice = next(&notices, "a change after a save into a folder put back");
         assert_eq!(notice, ("main".to_owned(), changed(&a, "theirs")));
     }
@@ -1323,14 +1319,14 @@ mod tests {
         assert_quiet(&notices);
     }
 
-    /// Runs `call` on another thread and gives up after a second, so a regression that
+    /// Runs `call` on another thread and gives up after STUCK, so a regression that
     /// blocks fails the test instead of hanging it.
-    fn within_a_second<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    fn unless_stuck<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Option<T> {
         let (done, finished) = mpsc::channel();
         thread::spawn(move || {
             let _ = done.send(call());
         });
-        finished.recv_timeout(Duration::from_secs(1)).ok()
+        finished.recv_timeout(STUCK).ok()
     }
 
     // Ruling 359: a save that ends while watch() reads the disk knows better than the read.
@@ -1397,7 +1393,7 @@ mod tests {
         let busy = lock(&watcher.folders);
         let saver = Arc::clone(&watcher);
         let saving = path.clone();
-        let saved = within_a_second(move || {
+        let saved = unless_stuck(move || {
             saver.watch("main", saving.clone(), &hash("old")).unwrap();
             let key = watch_key(&saving);
             saver.saving("main", &saving, || {
@@ -1441,7 +1437,7 @@ mod tests {
         let busy = lock(&watcher.folders);
         let opener = Arc::clone(&watcher);
         let opening = path.clone();
-        let watched = within_a_second(move || opener.watch("main", opening, &hash("new")));
+        let watched = unless_stuck(move || opener.watch("main", opening, &hash("new")));
         // As if the file changed after watch() read it, since a real write has an event.
         watcher.lock().by_key.values_mut().next().unwrap().hash = Some(hash("old"));
         drop(busy);
@@ -1462,7 +1458,9 @@ mod tests {
 
         watch_now(&watcher, "w-1", gone.clone(), &hash("x"));
 
-        let got: Vec<_> = notices.try_iter().collect();
+        let mut got: Vec<_> = notices.try_iter().collect();
+        // watch() sends Removed and the OS watcher thread sends Failed, so either can come first.
+        got.sort_by_key(|(_, notice)| matches!(notice, Notice::Failed(_)));
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0], ("w-1".to_owned(), removed(&gone)));
         assert_eq!(got[1].0, "w-1");
