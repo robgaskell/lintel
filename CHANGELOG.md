@@ -9,6 +9,11 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Added
+
+- A code signing policy, which also says what Lintel sends over the network. The README and
+  each release's notes link to it.
+
 ### Changed
 
 - For maintainers: a release stops before it builds anything if its tag is not on `main`.

@@ -7,7 +7,8 @@ publish the draft.
 ## Before you tag: write the release notes
 
 The draft release's notes are the version's section of `CHANGELOG.md`, followed by links
-to the README's install steps, the known issues and the changes since the last version.
+to the README's install steps, the known issues, the code signing policy and the changes
+since the last version.
 The release script adds those links, so do not write them in the section.
 
 While you work, list each change under `## [Unreleased]`, in `### Added`, `### Changed`

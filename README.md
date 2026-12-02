@@ -1,8 +1,30 @@
 # Lintel
 
+[![CI](https://github.com/robgaskell/lintel/actions/workflows/ci.yml/badge.svg)](https://github.com/robgaskell/lintel/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/robgaskell/lintel)](https://github.com/robgaskell/lintel/releases/latest)
+[![MIT licence](https://img.shields.io/github/license/robgaskell/lintel)](LICENSE)
+
 Lintel is a desktop app for reading and editing Markdown files, for macOS, Windows and
 Linux. Each file opens in a tab, which you can show as the raw Markdown, the rendered page,
-or both side by side.
+or both side by side. It checks your Markdown as you type and can fix what it finds.
+
+## What it does
+
+- **Edit, Read and Split.** Show a tab as Markdown, as the rendered page, or both. Split
+  Right and Split Down show the same document twice, so you can read one part while you
+  edit another.
+- **Lint as you type.** 53 rules, each with its fixes, and **Fix all**. Set them up in
+  Settings or with a `.markdownlint` file.
+- **Rich pages.** Mermaid diagrams, maths, code highlighting, front matter, and an outline
+  of headings down the side.
+- **Task lists.** Tick a task in Read view and the document changes with it.
+- **Find** in both Edit and Read.
+- **Tabs and windows.** Split groups, several windows, and tabs you can drag between them.
+  Lintel reopens them all as you left them.
+- **Print, and export** to HTML or Word.
+- **Light and dark themes.**
+- **Live reload.** If another app changes an open file, Lintel shows the new version. If
+  you have unsaved edits, it keeps them and lets you choose which version to keep.
 
 ## Install
 
@@ -10,7 +32,8 @@ Download the installer for your system from the
 [Releases page](https://github.com/robgaskell/lintel/releases).
 
 Lintel's installers are not signed by Apple or Microsoft, so the first time you open
-Lintel your system warns you. The steps below get past that warning once.
+Lintel your system warns you. The steps below get past that warning once. How releases are
+built and signed is in the [code signing policy](CODE_SIGNING_POLICY.md).
 
 ### macOS (Apple silicon and Intel)
 
@@ -63,8 +86,13 @@ and downloads it in the background. When an update is ready, the status bar show
 **Update ready: restart**. Lintel asks about unsaved changes before it installs.
 
 To stop these checks, open Lintel's Settings, go to **Updates**, and turn off **Check for
-updates automatically**. **Check now** still checks when you ask. Lintel makes no other
-network requests, except for web images you choose to load.
+updates automatically**. **Check now** still checks when you ask.
+
+## Privacy
+
+Lintel has no telemetry. It reaches the network only for the update check above and for
+web images you choose to load. The update check carries nothing about you or your files.
+The details are in the [code signing policy](CODE_SIGNING_POLICY.md#privacy).
 
 ## Known issues
 
@@ -75,9 +103,15 @@ See [docs/known-issues.md](docs/known-issues.md).
 Lintel is free. If it helps you, you can leave a tip on [Ko-fi](https://ko-fi.com/robgaskell).
 Tips go first towards Apple's yearly fee to sign the Mac app, so it opens without a warning.
 
+## Contributing
+
+Bug reports and pull requests are welcome. [AGENTS.md](AGENTS.md) explains how the project
+is laid out, the checks to run before a pull request, and the rules it follows.
+
 ## Releasing
 
-Maintainers: see [docs/releasing.md](docs/releasing.md).
+Maintainers: see [docs/releasing.md](docs/releasing.md) and the
+[code signing policy](CODE_SIGNING_POLICY.md).
 
 ## Licence
 

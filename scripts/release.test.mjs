@@ -542,7 +542,8 @@ A summary line.
 `;
 const LINKS =
   'Install steps for each system are in the [README](https://github.com/robgaskell/lintel#readme). ' +
-  'Known issues: [docs/known-issues.md](https://github.com/robgaskell/lintel/blob/main/docs/known-issues.md).';
+  'Known issues: [docs/known-issues.md](https://github.com/robgaskell/lintel/blob/main/docs/known-issues.md). ' +
+  'Code signing policy: [CODE_SIGNING_POLICY.md](https://github.com/robgaskell/lintel/blob/main/CODE_SIGNING_POLICY.md).';
 
 test("changelogSection gives a version's text, without its heading or the next section", () => {
   assert.equal(
@@ -567,7 +568,7 @@ test('changelogSection throws for a missing version, an empty section or a headi
   assert.throws(() => changelogSection(undated, '1.1.0'), /the 1\.1\.0 heading has no date/);
 });
 
-test('releaseNotes adds the README, known-issues and compare links to the section', () => {
+test('releaseNotes adds the README, known-issues, signing-policy and compare links to the section', () => {
   assert.equal(
     releaseNotes(CHANGELOG, '1.1.0'),
     `${changelogSection(CHANGELOG, '1.1.0')}\n\n${LINKS}\n\n` +
