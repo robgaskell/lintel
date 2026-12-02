@@ -79,6 +79,43 @@ On Linux the package also puts the program itself at `/usr/bin/lintel`. Running 
 a terminal keeps Lintel attached to it: closing the terminal closes Lintel without asking
 about unsaved changes. Use the installed command instead.
 
+## Uninstall
+
+### macOS
+
+1. Quit Lintel, then drag it from your Applications folder to the Trash.
+2. To remove your settings, recent files and saved windows too, delete these. In Finder,
+   choose **Go > Go to Folder** and paste each path:
+   - `~/Library/Application Support/com.robgaskell.lintel`
+   - `~/Library/Caches/com.robgaskell.lintel`
+   - `~/Library/WebKit/com.robgaskell.lintel`
+   - `~/Library/Preferences/com.robgaskell.lintel.plist`
+
+### Windows
+
+1. On Windows 11, open **Settings > Apps > Installed apps**, choose **...** next to Lintel,
+   then **Uninstall**. On Windows 10, open **Settings > Apps > Apps & features**, choose
+   Lintel, then **Uninstall**. This also removes Lintel from **Open with**.
+2. To remove your settings too, delete these folders. Paste each path into File
+   Explorer's address bar:
+   - `%APPDATA%\com.robgaskell.lintel`
+   - `%LOCALAPPDATA%\com.robgaskell.lintel`
+
+### Linux
+
+```sh
+sudo apt remove lintel      # installed from the .deb
+sudo dnf remove lintel      # installed from the .rpm
+```
+
+To remove your settings too, delete `~/.config/com.robgaskell.lintel`,
+`~/.local/share/com.robgaskell.lintel` and `~/.cache/com.robgaskell.lintel`.
+
+### The `lintel` command
+
+If you installed the command, delete it too: `~/.local/bin/lintel` on macOS and Linux, or
+`%LOCALAPPDATA%\Microsoft\WindowsApps\lintel.cmd` on Windows.
+
 ## Updates
 
 Lintel checks github.com for a new version 10 seconds after it starts and then once a day,

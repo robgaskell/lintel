@@ -13,6 +13,7 @@ Each version's section becomes the notes of its GitHub release. See
 
 - A code signing policy, which also says what Lintel sends over the network. The README and
   each release's notes link to it.
+- The README explains how to uninstall Lintel and remove its settings on each system.
 
 ### Changed
 

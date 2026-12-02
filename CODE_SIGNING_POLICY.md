@@ -1,23 +1,20 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org)
-
 ## What is signed
 
-Lintel's Windows installer is signed with the SignPath Foundation certificate. Windows
-shows "SignPath Foundation" as its publisher.
+Lintel's installers are not signed by Apple or Microsoft yet, so your system warns you the
+first time you open Lintel. The [README](README.md#install) shows how to get past that
+warning.
 
-The macOS and Linux builds are not signed this way. Every update, on every system, is also
-signed with Lintel's own update key, and Lintel installs an update only if that signature
-checks out.
+Every update, on every system, is signed with Lintel's own update key. Lintel installs an
+update only if that signature checks out.
 
 ## How a release is built and signed
 
 1. Each release is built from a tag on `main` by
    [`release.yml`](.github/workflows/release.yml), on GitHub-hosted runners. Nothing is
    built on a personal computer.
-2. The signing step waits until the approver below approves that release.
+2. The step that signs the updates waits until the approver below approves that release.
 3. The signed files are published on the [Releases page](https://github.com/robgaskell/lintel/releases).
 
 ## Team roles
@@ -26,7 +23,7 @@ checks out.
   anyone else is merged only after a committer reviews it in a pull request.
 - Approvers: [robgaskell](https://github.com/robgaskell).
 
-Everyone with these roles uses two-factor authentication on GitHub and SignPath.
+Everyone with these roles uses two-factor authentication on GitHub.
 
 ## Privacy
 
