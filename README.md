@@ -144,8 +144,8 @@ Tips go first towards Apple's yearly fee to sign the Mac app, so it opens withou
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [AGENTS.md](AGENTS.md) explains how the project
-is laid out, the checks to run before a pull request, and the rules it follows.
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says
+where each one goes. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Releasing
 

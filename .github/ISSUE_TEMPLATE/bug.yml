@@ -1,0 +1,62 @@
+name: Bug
+description: Something in Lintel does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [known issues](https://github.com/robgaskell/lintel/blob/main/docs/known-issues.md) first. For a security problem, do not use this form: see [SECURITY.md](https://github.com/robgaskell/lintel/blob/main/SECURITY.md).
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: System version
+      placeholder: macOS 26.1, Windows 11 24H2, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: lintel-version
+    attributes:
+      label: Lintel version
+      description: Shown in About Lintel, or in Settings > Updates.
+      placeholder: "0.2.2"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to show the problem
+      placeholder: |
+        1. Open a document with a Mermaid diagram.
+        2. Choose Read.
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Add a screenshot if it helps. Remove anything private from it first.
+    validations:
+      required: true
+  - type: textarea
+    id: document
+    attributes:
+      label: A document that shows it
+      description: Optional. Paste the smallest Markdown that shows the problem, with nothing private in it.
+      render: markdown
