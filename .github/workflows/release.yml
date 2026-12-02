@@ -48,6 +48,15 @@ jobs:
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           test "$GITHUB_REF_NAME" = "v$version" || { echo "Tag $GITHUB_REF_NAME does not match app version $version"; exit 1; }
 
+      # main takes pull requests as one squashed commit, so a branch's last commit is never on
+      # main. The tag must be on main's history, or the release is not what main holds.
+      # No token: the repository is public, and this job runs third-party install scripts.
+      - name: Tag is on main
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags --filter=tree:0 origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "Tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on main. Tag main's merge commit."; exit 1; }
+
       # The draft's notes are the app version's section of CHANGELOG.md. Without one, stop
       # here, before any build. A manual run checks the same.
       - run: node scripts/release.mjs notes

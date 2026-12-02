@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Changed
+
+- For maintainers: a release stops before it builds anything if its tag is not on `main`.
+
 ## [0.2.2] - 2026-12-01
 
 A small update: tick tasks in Read view, bigger find bars, and fixes for printing, the status bar and the lint list.
