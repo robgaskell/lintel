@@ -403,6 +403,15 @@ test('the check job fails a tag run whose tag is not v<app version>', () => {
   assert.ok(stepIndex('check', /^node scripts\/notices\.mjs --check$/m) >= 0);
 });
 
+test('the check job fails a tag run whose commit is not on main', () => {
+  const step = runOf('check', /merge-base --is-ancestor/);
+  assert.equal(step.if, "github.event_name == 'push'");
+  assert.equal(step.env, undefined, 'no token');
+  assert.match(step.run, /^git fetch --no-tags --filter=tree:0 origin main$/m);
+  assert.match(step.run, /git merge-base --is-ancestor "\$GITHUB_SHA" FETCH_HEAD \|\| \{[^}]*exit 1; \}/);
+  assert.ok(stepIndex('check', /merge-base/) < stepIndex('check', /^node scripts\/release\.mjs notes$/m), 'before any build');
+});
+
 test('build jobs build without updater signing: --no-sign, or no updater artifacts on macOS', () => {
   assert.equal(runOf('build', /pnpm tauri build --no-sign$/m).if, "runner.os != 'macOS'");
   const mac = runOf('build', /--target universal-apple-darwin/);

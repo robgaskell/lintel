@@ -86,8 +86,12 @@ gh run watch "$(gh run list --workflow ci.yml --limit 1 --json databaseId --jq '
 
 ## 2. Tag it
 
-The tag must be `v` followed by the `version` in `src-tauri/tauri.conf.json`. Set `new` to
-that version once, such as `0.2.0`, and use it in steps 2 to 4:
+The tag must be `v` followed by the `version` in `src-tauri/tauri.conf.json`, and it must
+be on `main`. A pull request reaches `main` as one squashed commit, so tag that commit (the
+`$sha` above), never the pull request branch's last commit. The release stops before any
+build if the tag is not on `main`.
+
+Set `new` to the version once, such as `0.2.0`, and use it in steps 2 to 4:
 
 ```sh
 new=0.2.0
