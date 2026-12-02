@@ -11,6 +11,8 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Added
 
+- For contributors: a contributing guide, a security policy, a code of conduct, issue forms
+  and a pull request template.
 - A code signing policy, which also says what Lintel sends over the network. The README and
   each release's notes link to it.
 - The README explains how to uninstall Lintel and remove its settings on each system.
