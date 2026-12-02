@@ -8,6 +8,8 @@ Lintel is a desktop app for reading and editing Markdown files, for macOS, Windo
 Linux. Each file opens in a tab, which you can show as the raw Markdown, the rendered page,
 or both side by side. It checks your Markdown as you type and can fix what it finds.
 
+![Lintel showing a document in Split view: Markdown on the left, the rendered page with a diagram on the right](docs/images/lintel-split.png)
+
 ## What it does
 
 - **Edit, Read and Split.** Show a tab as Markdown, as the rendered page, or both. Split
@@ -15,7 +17,7 @@ or both side by side. It checks your Markdown as you type and can fix what it fi
   edit another.
 - **Lint as you type.** 53 rules, each with its fixes, and **Fix all**. Set them up in
   Settings or with a `.markdownlint` file.
-- **Rich pages.** Mermaid diagrams, maths, code highlighting, front matter, and an outline
+- **Rich pages.** Mermaid diagrams, code highlighting, front matter, and an outline
   of headings down the side.
 - **Task lists.** Tick a task in Read view and the document changes with it.
 - **Find** in both Edit and Read.
@@ -78,6 +80,43 @@ The command returns to the prompt at once, and closing the terminal leaves Linte
 On Linux the package also puts the program itself at `/usr/bin/lintel`. Running that from
 a terminal keeps Lintel attached to it: closing the terminal closes Lintel without asking
 about unsaved changes. Use the installed command instead.
+
+## Uninstall
+
+### macOS
+
+1. Quit Lintel, then drag it from your Applications folder to the Trash.
+2. To remove your settings, recent files and saved windows too, delete these. In Finder,
+   choose **Go > Go to Folder** and paste each path:
+   - `~/Library/Application Support/com.robgaskell.lintel`
+   - `~/Library/Caches/com.robgaskell.lintel`
+   - `~/Library/WebKit/com.robgaskell.lintel`
+   - `~/Library/Preferences/com.robgaskell.lintel.plist`
+
+### Windows
+
+1. On Windows 11, open **Settings > Apps > Installed apps**, choose **...** next to Lintel,
+   then **Uninstall**. On Windows 10, open **Settings > Apps > Apps & features**, choose
+   Lintel, then **Uninstall**. This also removes Lintel from **Open with**.
+2. To remove your settings too, delete these folders. Paste each path into File
+   Explorer's address bar:
+   - `%APPDATA%\com.robgaskell.lintel`
+   - `%LOCALAPPDATA%\com.robgaskell.lintel`
+
+### Linux
+
+```sh
+sudo apt remove lintel      # installed from the .deb
+sudo dnf remove lintel      # installed from the .rpm
+```
+
+To remove your settings too, delete `~/.config/com.robgaskell.lintel`,
+`~/.local/share/com.robgaskell.lintel` and `~/.cache/com.robgaskell.lintel`.
+
+### The `lintel` command
+
+If you installed the command, delete it too: `~/.local/bin/lintel` on macOS and Linux, or
+`%LOCALAPPDATA%\Microsoft\WindowsApps\lintel.cmd` on Windows.
 
 ## Updates
 
