@@ -1,0 +1,69 @@
+# Working on Lintel
+
+Lintel is a desktop Markdown editor with a linter: Tauri 2 (Rust) around a Svelte 5 and CodeMirror 6 front end. It runs on macOS, Windows and Linux.
+
+## Layout
+
+- `src/` — the front end. `App.svelte` is a document window; `src/settings/` is the Settings window.
+- `src/lib/` — `editor` (CodeMirror), `render` (preview, find in Read), `lint`, `layout` (dockview panes), `os` (menus, keys, updater, print), `export`, `ui`, `theme`, `settings`.
+- `src-tauri/src/` — the Rust side: windows, menus, files, session, updater, single-instance and startup.
+- `scripts/` — release and third-party notice scripts, with their own tests.
+- `docs/` — `releasing.md`, `smoke-test.md` and `known-issues.md`. Update them in the same commit as any change they describe.
+- `CHANGELOG.md` — every change a user or maintainer would notice adds a line under `## [Unreleased]`, in plain words. Each release's notes are made from its section.
+
+## Versions
+
+Use the pinned versions: node 24.16.0, pnpm 12.21.0 (`packageManager` in package.json), Rust 1.97.1, Tauri 2.12.7. Do not add an npm package or a crate unless the task asks for it. If a build used a different tool version, its result proves nothing.
+
+## Before every push
+
+All of these must exit 0:
+
+```
+pnpm test
+pnpm svelte-check
+pnpm test:scripts
+node scripts/notices.mjs --check
+cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
+```
+
+CI runs the same checks on macOS, Windows and Ubuntu for every pull request.
+
+## Rules
+
+- Work on a branch and open a pull request against `main`. Never push to `main` directly. A pull request merges only when CI passes and the maintainer has approved it.
+- Only the maintainer makes tags and releases, and runs `release.yml`. Never read or print a secret, and never touch the signing key.
+- CI must cost nothing: standard runners only, and no scheduled jobs apart from CodeQL's default setup.
+- Never commit `docs/specs`, `docs/plans`, `docs/research` or `.plan-execution`. They are git-ignored on purpose; never use `git add -f`.
+- Settings and session files from earlier versions must still load.
+- Never widen the Content Security Policy (CSP) in `src-tauri/tauri.conf.json`. It controls which scripts, styles and network sources the app's web view may load. Add a Tauri capability permission only when the change needs it, and say why in the pull request.
+- Keep code comments short. Comment only on a reason, a rule or a trap.
+- Show every new test failing before you add the fix it guards.
+
+## Traps already found
+
+- No test may reach a real exit, restart or `open`. Updater and relaunch code goes through a trait with a fake in tests. A mutant once made `cargo test` relaunch its own binary in a loop for 11 hours. In test builds the real AppHandle exit and restart panic, so a change in tauri's mock cannot start a real relaunch.
+- `emit_to` sent from inside a Rust event listener loses its target for Rust listeners. Route through a function, not a nested emit.
+- macOS 14 and later only lets an app come to the front if the app in front gives way. For the update relaunch, the old run exits and frees the single-instance lock, then runs `/usr/bin/open -n <bundle>`. A one-shot marker file tells the new run it was relaunched. The real exit adapter in `updater.rs` (freeing the lock, `exit`, `open`) is never built into tests. After any change there, update a real build through a local feed and check that the app relaunches and comes to the front.
+- Put helpers used only on macOS behind `#[cfg(target_os = "macos")]`, or clippy fails on Linux and Windows with dead code.
+- Windows checks out CRLF. Tests that read source files must handle `\r\n`.
+- Ctrl+P and File > Print use Lintel's own print. On Windows, `browser_keys.rs` turns WebView2's browser keys off, so WebView2 no longer prints, finds, reloads or zooms by itself. A print the browser still starts (WebKitGTK on Linux, a right-click menu) goes through `listenBrowserPrint`, which fills `.print-root` on `beforeprint`; `print.css` hides everything else.
+- On Windows and Linux a shortcut can reach Lintel twice: once from the page and once as the native menu's echo. `runOncePerPress` in `src/lib/os/menuKeys.ts` lets each press run once. Keep that true for any new menu item with a shortcut.
+- Only the preview in a document pane renders task boxes as clickable (`renderMarkdown(text, { interactiveTasks: true })`). Export and print must not, or they carry `data-task-offset`.
+- jsdom has no CSS Highlight API and no `scrollIntoView`. Test both the Highlight path and the `<mark>` fallback.
+- The preview's patch replaces its children, so anything holding preview DOM nodes must re-run after each patch.
+
+## Running the app
+
+Build a debug bundle under its own app identifier, so it can never hand a launch to an installed Lintel through the single-instance lock:
+
+```
+pnpm tauri build --debug --bundles app --no-sign -c '{"identifier":"com.robgaskell.lintel.dev","bundle":{"createUpdaterArtifacts":false}}'
+```
+
+Launch the binary inside the bundle with a scratch `HOME`.
+
+- Never touch an installed copy of Lintel.
+- Do not change the system's default app for `.md` files or click "Make default".
+- An agent driving the app takes screenshots of the Lintel window only, never the full screen.
+- Before a build, check free disk space with `df -h`. Delete scratch `target/` and `node_modules` folders when you are done.
