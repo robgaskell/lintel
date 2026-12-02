@@ -183,7 +183,7 @@ export function changelogSection(text, version) {
   return section;
 }
 
-/** The draft release's notes: the version's section, then the install, known-issues and compare links. */
+/** The draft release's notes: the version's section, then the install, known-issues, signing-policy and compare links. */
 export function releaseNotes(text, version) {
   const section = changelogSection(text, version);
   const versions = text.split(/\r?\n/).map((line) => line.match(VERSION_HEADING)?.[1]).filter(Boolean);
@@ -191,7 +191,8 @@ export function releaseNotes(text, version) {
   const previous = versions[versions.indexOf(version) + 1];
   const links = [
     `Install steps for each system are in the [README](https://github.com/${REPO}#readme). ` +
-      `Known issues: [docs/known-issues.md](https://github.com/${REPO}/blob/main/docs/known-issues.md).`,
+      `Known issues: [docs/known-issues.md](https://github.com/${REPO}/blob/main/docs/known-issues.md). ` +
+      `Code signing policy: [CODE_SIGNING_POLICY.md](https://github.com/${REPO}/blob/main/CODE_SIGNING_POLICY.md).`,
   ];
   if (previous) links.push(`**Full changelog:** https://github.com/${REPO}/compare/v${previous}...v${version}`);
   return `${[section, ...links].join('\n\n')}\n`;
