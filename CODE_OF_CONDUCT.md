@@ -20,8 +20,8 @@ requests, the wiki, and messages to people you met through Lintel.
 
 ## If something goes wrong
 
-Open the comment's **...** menu, choose **Report content**, then choose to report it to the
-repository's maintainers. Only the maintainer sees the report.
+Open the comment's **...** menu and choose **Report content**. The report goes to GitHub's
+staff, not to other users.
 
 The maintainer may edit or delete comments, lock threads, or block people who break these
 rules. A first problem usually gets a warning. Harassment gets a block straight away.
