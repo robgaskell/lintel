@@ -28,6 +28,9 @@ or both side by side. It checks your Markdown as you type and can fix what it fi
 - **Live reload.** If another app changes an open file, Lintel shows the new version. If
   you have unsaved edits, it keeps them and lets you choose which version to keep.
 
+To see all of it at once, download [examples/village-fete.md](examples/village-fete.md)
+and its `images` folder, and open the file in Lintel.
+
 ## Install
 
 Download the installer for your system from the
