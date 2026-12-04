@@ -2,8 +2,9 @@
  * The maths syntax contract: the preview's markdown-it rule and Word's micromark extension must
  * both find exactly these formulas, in this order, and keep the same text around them.
  * `source` is the formula as markdown-it sees it: container prefixes and the block opener's
- * indent removed, a table cell's `\|` as `|`, and a line break with the spaces and tabs around it
- * as one `\n`. `display` is true only for a `$$` block or a math fence. `text` is the document's
+ * indent removed, and a table cell's `\|` as `|`. In an inline formula a line break with the spaces
+ * and tabs around it is one `\n`; a display block keeps its lines as written.
+ * `display` is true only for a `$$` block or a math fence. `text` is the document's
  * plain text with each formula as `[[M]]` and each run of spaces, tabs and line breaks as one space.
  */
 export const MATH_CASES: MathCase[] = [
@@ -41,6 +42,8 @@ export const MATH_CASES: MathCase[] = [
   { input: '\\$5', formulas: [], text: '$5' },
   { input: '\\$x\\$', formulas: [], text: '$x$' },
   { input: '$a\\$b$', formulas: [i('a\\$b')], text: '[[M]]' },
+  // An escaped backtick is TeX, so it does not cancel the formula (Ruling 17).
+  { input: '$a\\`b$', formulas: [i('a\\`b')], text: '[[M]]' },
   { input: '$\\{a\\} \\, \\\\$', formulas: [i('\\{a\\} \\, \\\\')], text: '[[M]]' },
   { input: '$a*b*c$', formulas: [i('a*b*c')], text: '[[M]]' },
   { input: '$a&amp;b$', formulas: [i('a&amp;b')], text: '[[M]]' },

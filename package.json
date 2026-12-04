@@ -42,6 +42,7 @@
     "markdown-it": "15.0.3",
     "markdown-it-task-lists": "2.1.1",
     "markdownlint": "0.42.2",
+    "mdast-util-math": "3.0.0",
     "mermaid": "12.3.0",
     "remark-docx": "0.5.3",
     "remark-gfm": "4.0.1",

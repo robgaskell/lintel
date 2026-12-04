@@ -46,12 +46,20 @@ export async function exportDocx(doc: DocState): Promise<void> {
 
 /** `unembedded`: an untitled doc has relative images, which are left out. */
 async function build(doc: ExportDoc): Promise<{ bytes: Uint8Array; unembedded: boolean }> {
-  const [{ unified }, { default: remarkParse }, { default: remarkGfm }, { default: remarkDocx }, docx] =
-    await Promise.all([import('unified'), import('remark-parse'), import('remark-gfm'), import('remark-docx'), import('docx')]);
+  const [{ unified }, { default: remarkParse }, { default: remarkGfm }, { remarkLintelMath }, { default: remarkDocx }, docx] =
+    await Promise.all([
+      import('unified'),
+      import('remark-parse'),
+      import('remark-gfm'),
+      import('./mathMicromark'),
+      import('remark-docx'),
+      import('docx'),
+    ]);
   const images = imageLoader(doc.path);
   const file = await unified()
     .use(remarkParse)
     .use(remarkGfm)
+    .use(remarkLintelMath)
     .use(() => pointAnchorsAtHeadings)
     .use(() => (tree: Root) => makeRawHtmlSafe(tree, images.inline))
     .use(remarkDocx, {
@@ -214,7 +222,7 @@ function pointAnchorsAtHeadings(tree: Root) {
 
 // As remark-docx reads a heading: no raw HTML, no image alt text.
 function plainText(node: Nodes): string {
-  if (node.type === 'text' || node.type === 'inlineCode') return node.value;
+  if (node.type === 'text' || node.type === 'inlineCode' || node.type === 'inlineMath') return node.value;
   return 'children' in node ? node.children.map(plainText).join('') : '';
 }
 

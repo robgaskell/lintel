@@ -3,6 +3,7 @@ import { inflateRawSync } from 'node:zlib';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { createDoc, docs, opening, type DocState } from '../docs/store.svelte';
 import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeBinaryFile } from '../ipc';
+import { renderMarkdown } from '../render/markdown';
 import { renderMermaidToSvg } from '../render/mermaid';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { buildDocx, exportDocx } from './docx';
@@ -856,6 +857,57 @@ describe('raw HTML the input layer cannot rewrite safely (Ruling 339)', () => {
     const xml = (await parts(text)).get('word/document.xml')!;
     expect(svgToPng).toHaveBeenCalledTimes(1);
     expect(count(xml, /<w:drawing>/g)).toBe(1);
+  });
+});
+
+describe('buildDocx maths (spec item 10)', () => {
+  const MATHS = [
+    'Half is $\\frac{a}{b}$, a set is $\\{a\\}$ and $a*b*c$ stays whole; \\$x\\$ is text.',
+    '',
+    '$$',
+    'x',
+    '- y',
+    '$$',
+    '',
+    '```math',
+    'z',
+    '```',
+    '',
+  ].join('\n');
+
+  it('writes one Word equation per formula, a math fence included', async () => {
+    const xml = (await parts(MATHS)).get('word/document.xml')!;
+    expect(count(xml, /<m:oMath>/g)).toBe(5);
+    expect(xml).not.toContain('<w:numPr>');
+  });
+
+  it('guard: writes no equation for escaped dollars', async () => {
+    const xml = (await parts('Costs \\$x\\$ each.\n')).get('word/document.xml')!;
+    expect(count(xml, /<m:oMath>/g)).toBe(0);
+    expect(xml).toContain('$x$');
+  });
+
+  it('writes a formula the converter rejects as its source text, and still exports', async () => {
+    const xml = (await parts('Bad $\\frac{1}{$ and good $x$.\n\n$$\n\\frac{2}{\n$$\n')).get('word/document.xml')!;
+    expect(count(xml, /<m:oMath>/g)).toBe(1);
+    expect(xml).toContain('>\\frac{1}{<');
+    expect(xml).toContain('>\\frac{2}{<');
+    expect(xml).not.toContain('$');
+  });
+
+  it('writes a table cell\'s \\| as | in the equation (Ruling 45)', async () => {
+    const xml = (await parts('| a |\n| - |\n| $x\\|y$ |\n\nOutside: $x|y$\n')).get('word/document.xml')!;
+    const [inCell, outside] = [...xml.matchAll(/<m:oMath>.*?<\/m:oMath>/gs)].map(([m]) => m);
+    expect(outside).toBeDefined();
+    expect(inCell).toBe(outside);
+  });
+
+  it('points a link with the preview\'s id at a heading with maths (Ruling 48)', async () => {
+    expect(renderMarkdown('## Energy $E=mc^2$').headings[0]?.id).toBe('h-energy-emc2');
+    const xml = (await parts('## Energy $E=mc^2$\n\nSee [it](#h-energy-emc2).\n')).get('word/document.xml')!;
+    const anchor = /<w:hyperlink [^>]*w:anchor="([^"]+)"/.exec(xml)?.[1];
+    expect(anchor).toBeTruthy();
+    expect(xml).toContain(`<w:bookmarkStart w:name="${anchor}"`);
   });
 });
 
