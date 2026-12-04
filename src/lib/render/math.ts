@@ -2,7 +2,10 @@ import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
 
 // Must not import markdown.ts or headings.ts: both import this file (Ruling 7).
 
-/** Where an inline formula sits in its inline source, `$` signs included. A type, not an interface, to fit token.meta. */
+/**
+ * Where an inline formula sits in its inline source, `$` signs included.
+ * A type, not an interface, so it fits token.meta.
+ */
 export type MathRange = { from: number; to: number };
 
 /**
@@ -11,8 +14,8 @@ export type MathRange = { from: number; to: number };
  */
 export function mathPlugin(md: MarkdownIt): void {
   md.inline.ruler.after('escape', 'math_inline', mathInline);
-  // A `$$` line ends a paragraph, as a code fence does (Ruling 4).
-  md.block.ruler.before('fence', 'math_block', mathBlock, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
+  // No `alt` list: a `$$` line never interrupts a paragraph, table or lazy line (Ruling 9).
+  md.block.ruler.before('fence', 'math_block', mathBlock);
   md.renderer.rules.math_inline = (tokens, idx) => {
     const token = tokens[idx];
     const cls = token.markup === '$$' ? 'math-inline math-display-style' : 'math-inline';
@@ -53,24 +56,25 @@ function mathInline(state: StateInline, silent: boolean): boolean {
   if (!silent) {
     const token = state.push('math_inline', 'span', 0);
     token.markup = '$'.repeat(size);
-    token.content = state.src.slice(start + size, close);
+    token.content = state.src.slice(start + size, close).replace(/[ \t]*\n[ \t]*/g, '\n');
     token.meta = { from: start, to: close + size } satisfies MathRange;
   }
   state.pos = close + size;
   return true;
 }
 
-// Only the next `$` run on the line may close; a backtick first means a code span wins.
+// Only the next `$` run may close. Any backtick before it cancels the formula, even one that
+// starts no code span (Ruling 12). `\` skips the next character, a line end included (Ruling 13).
 function findCloser(src: string, from: number, max: number, size: number): number {
-  if (from >= max || isBlank(src[from])) return -1;
+  if (from >= max || isBlank(src[from], size)) return -1;
   for (let i = from; i < max; i++) {
     const ch = src[i];
-    if (ch === '\n' || ch === '`') return -1;
-    if (ch === '\\' && i + 1 < max && src[i + 1] !== '\n') {
+    if (ch === '`') return -1;
+    if (ch === '\\') {
       i += 1;
     } else if (ch === '$') {
       const run = runLength(src, i, max);
-      const ok = run === size && !isBlank(src[i - 1]) && !/[0-9]/.test(src[i + run] ?? '');
+      const ok = run === size && !isBlank(src[i - 1], size) && !/[0-9]/.test(src[i + run] ?? '');
       return ok ? i : -1;
     }
   }
@@ -83,8 +87,9 @@ function runLength(src: string, at: number, max: number): number {
   return end - at;
 }
 
-function isBlank(ch: string | undefined): boolean {
-  return ch === ' ' || ch === '\t' || ch === '\n';
+// ASCII only (Ruling 11). A line end may touch `$$`, so a `$$` line inside a paragraph pairs (Ruling 9).
+function isBlank(ch: string | undefined, size: number): boolean {
+  return ch === ' ' || ch === '\t' || (ch === '\n' && size === 1);
 }
 
 // Modelled on markdown-it's fence rule, so containers and indents behave the same.
@@ -98,7 +103,7 @@ function mathBlock(state: StateBlock, startLine: number, endLine: number, silent
     if (nextLine >= endLine) break;
     const start = state.bMarks[nextLine] + state.tShift[nextLine];
     if (start < state.eMarks[nextLine] && state.sCount[nextLine] < state.blkIndent) break;
-    if (state.sCount[nextLine] - state.blkIndent < 4 && isDollarLine(state, nextLine)) {
+    if (state.sCount[nextLine] - state.blkIndent < 4 && /\$\$[ \t]*$/.test(lineText(state, nextLine))) {
       closed = true;
       break;
     }
@@ -108,12 +113,17 @@ function mathBlock(state: StateBlock, startLine: number, endLine: number, silent
   const token = state.push('math_block', 'div', 0);
   token.block = true;
   token.markup = '$$';
-  token.content = state.getLines(startLine + 1, nextLine, indent, false);
+  // Text before a closing `$$` is part of the formula (Ruling 10).
+  const lines = state.getLines(startLine + 1, state.line, indent, false);
+  token.content = closed ? lines.replace(/\n?[ \t]*\$\$[ \t]*$/, '') : lines;
   token.map = [startLine, state.line];
   return true;
 }
 
 function isDollarLine(state: StateBlock, line: number): boolean {
-  const start = state.bMarks[line] + state.tShift[line];
-  return /^\$\$[ \t]*$/.test(state.src.slice(start, state.eMarks[line]));
+  return /^\$\$[ \t]*$/.test(lineText(state, line));
+}
+
+function lineText(state: StateBlock, line: number): string {
+  return state.src.slice(state.bMarks[line] + state.tShift[line], state.eMarks[line]);
 }

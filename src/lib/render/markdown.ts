@@ -196,7 +196,7 @@ purify.addHook('uponSanitizeElement', (node, data) => {
 });
 
 // A document must not restyle the app or draw fake UI over it (Rulings 67, 85).
-// Anchors a document can still forge (h- ids, line numbers) are untrusted in later steps.
+// What a document can still forge (h- ids, line numbers, math placeholders) is untrusted in later steps.
 const RENDERER_CLASS =
   /^(hljs|hljs-[a-z0-9_-]+|language-.+|task-list-item(-checkbox)?|contains-task-list|mermaid-src|math-inline|math-display-style|math-display)$/;
 purify.addHook('uponSanitizeAttribute', (_node, data) => {

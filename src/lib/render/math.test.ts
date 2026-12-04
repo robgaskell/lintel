@@ -15,12 +15,15 @@ function placeholders(src: string): Element[] {
 }
 
 describe('maths: the shared case table', () => {
-  it.each(MATH_CASES)('finds the formulas in $input', ({ input, formulas }) => {
-    const found = placeholders(input).map((el) => ({
-      source: el.textContent,
-      display: el.classList.contains('math-display'),
-    }));
+  it.each(MATH_CASES)('finds the formulas in $input', ({ input, formulas, text }) => {
+    const doc = dom(renderMarkdown(input).html);
+    const found = [...doc.querySelectorAll('.math-inline, .math-display')].map((el) => {
+      const formula = { source: el.textContent, display: el.classList.contains('math-display') };
+      el.replaceWith('[[M]]');
+      return formula;
+    });
     expect(found).toEqual(formulas);
+    expect(doc.textContent?.replace(/[ \t\n]+/g, ' ').trim()).toBe(text);
   });
 });
 
@@ -59,6 +62,11 @@ describe('maths: placeholders', () => {
   it('keeps a formula\'s source, $ signs included, in an image\'s alt text', () => {
     const img = dom(renderMarkdown('![Area $\\pi r^2$ and $$x$$](i.png)').html).querySelector('img');
     expect(img?.getAttribute('alt')).toBe('Area $\\pi r^2$ and $$x$$');
+  });
+
+  it('never opens a block on a $$ line indented 4 spaces, even with indented code turned off', () => {
+    const html = new MarkdownIt().disable('code').use(mathPlugin).render('    $$\nx\n    $$\n');
+    expect(html).not.toContain('math-display');
   });
 
   it('gives nested display formulas no source line, like other nested blocks', () => {
