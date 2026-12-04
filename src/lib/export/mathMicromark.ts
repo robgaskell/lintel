@@ -263,9 +263,9 @@ function tokenizeMathFlow(this: Context, effects: Effects, ok: State, nok: State
   let size = 0;
   return start;
 
-  // Never inside a paragraph or a table, and never indented as code (Rulings 9, 46).
+  // Never inside a paragraph or a table (Rulings 9, 46, 52).
   function start(code: Code): State | undefined {
-    if (self.interrupt || indent >= 4 || continuesTable(self)) return nok(code);
+    if (self.interrupt || continuesBlock(self)) return nok(code);
     enter(effects, 'mathFlow');
     enter(effects, 'mathFlowFence');
     enter(effects, 'mathFlowFenceSequence');
@@ -370,10 +370,11 @@ function tokenizeMathFlow(this: Context, effects: Effects, ok: State, nok: State
   }
 }
 
-// markdown-it reads a `$$` line after a table row as one more row.
-function continuesTable(self: Context): boolean {
+// markdown-it reads a `$$` line after a table row as one more row. A paragraph straight above
+// means a table header interrupted it here, which markdown-it does not see: it stays text.
+function continuesBlock(self: Context): boolean {
   let i = self.events.length - 1;
   while (i >= 0 && ['lineEnding', 'linePrefix'].includes(typeOf(self.events[i]) ?? '')) i -= 1;
   const type = typeOf(self.events[i]);
-  return type === 'tableHead' || type === 'tableRow';
+  return type === 'tableHead' || type === 'tableRow' || type === 'content';
 }

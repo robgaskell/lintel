@@ -44,6 +44,8 @@ export const MATH_CASES: MathCase[] = [
   { input: '$a\\$b$', formulas: [i('a\\$b')], text: '[[M]]' },
   // An escaped backtick is TeX, so it does not cancel the formula (Ruling 17).
   { input: '$a\\`b$', formulas: [i('a\\`b')], text: '[[M]]' },
+  { input: '$a\\|b$', formulas: [i('a\\|b')], text: '[[M]]' },
+  { input: '\\$$x$', formulas: [i('x')], text: '$[[M]]' },
   { input: '$\\{a\\} \\, \\\\$', formulas: [i('\\{a\\} \\, \\\\')], text: '[[M]]' },
   { input: '$a*b*c$', formulas: [i('a*b*c')], text: '[[M]]' },
   { input: '$a&amp;b$', formulas: [i('a&amp;b')], text: '[[M]]' },
@@ -58,6 +60,8 @@ export const MATH_CASES: MathCase[] = [
   { input: 'see https://a.com/$x$ now', formulas: [], text: 'see https://a.com/$x$ now' },
   { input: 'see <https://a.com/$x$> now', formulas: [], text: 'see https://a.com/$x$ now' },
   { input: 'see www.a.com/$x$ now', formulas: [i('x')], text: 'see www.a.com/[[M]] now' },
+  { input: 'a http://$x$ b', formulas: [], text: 'a http://$x$ b' },
+  { input: '| a | b |\n| - | - |\n| $a \\\\| b$ | y |', formulas: [i('a \\| b')], text: 'a b [[M]] y' },
 
   // `$$…$$` in a line is inline, drawn in display style; runs must match.
   { input: 'Sum $$a$$ here', formulas: [i('a')], text: 'Sum [[M]] here' },
@@ -88,6 +92,7 @@ export const MATH_CASES: MathCase[] = [
   { input: '$$\n$$', formulas: [d('')], text: '[[M]]' },
   { input: '$$  \nx\n$$ ', formulas: [d('x')], text: '[[M]]' },
   { input: '  $$\n  x\n  $$', formulas: [d('x')], text: '[[M]]' },
+  { input: '  $$\n  x$$', formulas: [d('x')], text: '[[M]]' },
   { input: '    $$\n    x\n    $$', formulas: [], text: '$$ x $$' },
   { input: '$$\nx\n    $$\ny\n$$', formulas: [d('x\n    $$\ny')], text: '[[M]]' },
   { input: '$$\n# Title\n$$', formulas: [d('# Title')], text: '[[M]]' },
@@ -98,6 +103,10 @@ export const MATH_CASES: MathCase[] = [
   { input: '$$$ to be won!', formulas: [], text: '$$$ to be won!' },
   { input: '$$ total', formulas: [], text: '$$ total' },
   { input: '| a |\n| - |\n| b |\n$$\nx\n$$', formulas: [], text: 'a b $$ x $$' },
+  // A `$$` line GFM would read as a table header still does not start a block (Ruling 52).
+  { input: 'Let\n$$\n|-|\n\nAfter $y$.', formulas: [i('y')], text: 'Let $$ |-| After [[M]].' },
+  { input: '- a\n  $$\n  |-|\n  x\n  $$', formulas: [i('\n|-|\nx\n')], text: 'a [[M]]' },
+  { input: '> a\n> $$\n> |-|\n> x', formulas: [], text: 'a $$ |-| x' },
   { input: '- $$\n  x\n  $$', formulas: [d('x')], text: '[[M]]' },
   { input: '- a\n\n  $$\n  x\n  $$', formulas: [d('x')], text: 'a [[M]]' },
   { input: '> $$\n> x\n> $$', formulas: [d('x')], text: '[[M]]' },
@@ -110,6 +119,7 @@ export const MATH_CASES: MathCase[] = [
   // Math fences, whatever the case of `math`.
   { input: '```math\nx\n```', formulas: [d('x')], text: '[[M]]' },
   { input: '~~~Math\na\nb\n~~~', formulas: [d('a\nb')], text: '[[M]]' },
+  { input: '```math\n  x \n```', formulas: [d('  x ')], text: '[[M]]' },
 ];
 
 export type MathCase = { input: string; formulas: { source: string; display: boolean }[]; text: string };

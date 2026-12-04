@@ -1,12 +1,13 @@
 import { message, save } from '@tauri-apps/plugin-dialog';
 import type { ParagraphChild } from 'docx';
-import type { Code, Nodes, Root } from 'mdast';
+import type { Code, Nodes, PhrasingContent, Root } from 'mdast';
 import type { RemarkDocxPlugin } from 'remark-docx';
 import type { DocState } from '../docs/store.svelte';
 import { readImageAsDataUri, writeBinaryFile } from '../ipc';
 import { splitFrontMatter } from '../render/frontMatter';
 import { classifyHref, classifyImageSrc, headingIdFor, resolveTarget } from '../render/links';
 import { slugify } from '../render/markdown';
+import { MAX_FORMULA_LENGTH } from '../render/math';
 import { renderMermaidToSvg } from '../render/mermaid';
 import { settings } from '../settings/settings.svelte';
 import { bytesToBase64, dataUriToBytes } from './bytes';
@@ -60,6 +61,7 @@ async function build(doc: ExportDoc): Promise<{ bytes: Uint8Array; unembedded: b
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkLintelMath)
+    .use(() => longFormulasAsText)
     .use(() => pointAnchorsAtHeadings)
     .use(() => (tree: Root) => makeRawHtmlSafe(tree, images.inline))
     .use(remarkDocx, {
@@ -224,6 +226,21 @@ function pointAnchorsAtHeadings(tree: Root) {
 function plainText(node: Nodes): string {
   if (node.type === 'text' || node.type === 'inlineCode' || node.type === 'inlineMath') return node.value;
   return 'children' in node ? node.children.map(plainText).join('') : '';
+}
+
+// remark-docx would hand these to latexToMath, which can take seconds on one long formula.
+function longFormulasAsText(tree: Root) {
+  walk(tree, (node) => {
+    if (!('children' in node)) return;
+    const children = node.children as Nodes[];
+    children.forEach((child, i) => {
+      if ((child.type !== 'math' && child.type !== 'inlineMath') || child.value.length <= MAX_FORMULA_LENGTH) return;
+      const lines = child.value.split('\n').flatMap((value, n): PhrasingContent[] =>
+        n === 0 ? [{ type: 'text', value }] : [{ type: 'break' }, { type: 'text', value }],
+      );
+      children[i] = child.type === 'math' ? { type: 'paragraph', children: lines } : { type: 'text', value: child.value };
+    });
+  });
 }
 
 function walk(node: Nodes, visit: (node: Nodes) => void) {

@@ -902,6 +902,21 @@ describe('buildDocx maths (spec item 10)', () => {
     expect(inCell).toBe(outside);
   });
 
+  it('writes a formula over 4,000 characters as text without converting it (Ruling 51)', async () => {
+    const image = `![photo](data:image/png;base64,${'A'.repeat(80_000)})`;
+    const started = performance.now();
+    const xml = (await parts(`Before.\n\n$$\n${image}\n`)).get('word/document.xml')!;
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(count(xml, /<m:oMath>/g)).toBe(0);
+    expect(xml).toContain('AAAA)');
+  });
+
+  it('converts an inline formula of exactly 4,000 characters, and not one longer (Ruling 51)', async () => {
+    const xml = (await parts(`$${'a'.repeat(4000)}$ and $${'b'.repeat(4001)}$\n`)).get('word/document.xml')!;
+    expect(count(xml, /<m:oMath>/g)).toBe(1);
+    expect(xml).toContain('b'.repeat(4001));
+  });
+
   it('points a link with the preview\'s id at a heading with maths (Ruling 48)', async () => {
     expect(renderMarkdown('## Energy $E=mc^2$').headings[0]?.id).toBe('h-energy-emc2');
     const xml = (await parts('## Energy $E=mc^2$\n\nSee [it](#h-energy-emc2).\n')).get('word/document.xml')!;

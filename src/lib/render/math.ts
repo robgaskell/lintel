@@ -8,6 +8,10 @@ import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
  */
 export type MathRange = { from: number; to: number };
 
+// Drawing and Word's converter both cost more than the source grows, so longer formulas stay text
+// (Rulings 26, 51). Here, not in mathDraw.ts, so Word export does not load KaTeX.
+export const MAX_FORMULA_LENGTH = 4000;
+
 /**
  * Adds `$…$`, `$$…$$` and `$$` block maths, drawn later from placeholders.
  * The rules are pinned by MATH_CASES in mathCases.ts.

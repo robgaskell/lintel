@@ -1,4 +1,5 @@
 import katex from 'katex';
+import { MAX_FORMULA_LENGTH } from './math';
 
 // trust: false draws \href, \url, \includegraphics and \html… as red command text.
 // strict: 'ignore' keeps KaTeX's LaTeX-compatibility warnings off the console.
@@ -10,9 +11,6 @@ const OPTIONS = {
   maxExpand: 1000,
   strict: 'ignore',
 } as const;
-
-// KaTeX's cost grows faster than the source, so long formulas are refused (Ruling 26).
-const MAX_SOURCE = 4000;
 
 // Drawing cost grows with nesting depth. 40 parse levels fit a 12-level \cfrac (38)
 // and 16 nested \sqrt (33) (Rulings 32, 35).
@@ -96,9 +94,9 @@ function draw(el: HTMLElement) {
 }
 
 function drawFresh(source: string, displayMode: boolean): Drawn {
-  if (source.length > MAX_SOURCE) {
+  if (source.length > MAX_FORMULA_LENGTH) {
     const count = source.length.toLocaleString('en');
-    return { error: `This formula is too long to draw: ${count} characters. The limit is ${MAX_SOURCE.toLocaleString('en')}.` };
+    return { error: `This formula is too long to draw: ${count} characters. The limit is ${MAX_FORMULA_LENGTH.toLocaleString('en')}.` };
   }
   const defines = definedMacro(source);
   if (defines) return { error: `Lintel does not run macro definitions (\\${defines}).` };
