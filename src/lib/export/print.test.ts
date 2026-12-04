@@ -115,6 +115,18 @@ describe('printDoc', () => {
     expect(page.querySelector('img')!.getAttribute('src')).toBe(`data:image/png;base64,${btoa('/notes/img/c.png')}`);
   });
 
+  it('keeps a maths error box on one page, and lets a wide formula print past its box (Rulings 22, 30)', async () => {
+    const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
+      readFileSync(path: string, encoding: 'utf8'): string;
+    };
+    const css = readFileSync('src/lib/export/print.css', 'utf8').replace(/\r\n/g, '\n');
+    const unbroken = css.match(/\.print-root :is\(([^)]*)\) \{\s*break-inside: avoid !important;/)?.[1] ?? '';
+    expect(unbroken.split(',').map((s) => s.trim())).toContain('.math-error');
+    const preview = readFileSync('src/lib/ui/Preview.svelte', 'utf8').replace(/\r\n/g, '\n');
+    const visible = preview.match(/\.print \.content :global\(:is\(([^)]*)\)\) \{\s*overflow: visible;/)?.[1] ?? '';
+    expect(visible.split(',').map((s) => s.trim())).toEqual(expect.arrayContaining(['pre', 'table', '.math-display']));
+  });
+
   it('prints formulas drawn, and renderFrozen holds them drawn (M1.2)', async () => {
     const text = 'Area $\\pi r^2$.\n\n$$\nx^2\n$$\n';
     await printDoc(doc(text), { pdfHint: false });

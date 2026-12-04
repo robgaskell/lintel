@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import katex from 'katex';
 import { readSource } from '../../test/source';
 import { renderMarkdown } from './markdown';
 import { renderMathIn } from './mathDraw';
@@ -81,12 +82,122 @@ describe('renderMathIn: errors', () => {
     expect(box.querySelector('.math-inline, .katex')).toBeNull();
   });
 
-  it('stops a macro that never ends expanding (maxExpand)', () => {
-    const box = preview('$$\n\\def\\a{\\a\\a}\\a\n$$\n');
+  it('stops a formula whose built-in macros expand too often (maxExpand)', () => {
+    const box = preview(`$$\n${'\\iff'.repeat(300)}\n$$\n`);
 
     renderMathIn(box);
 
     expect(box.querySelector('.math-error strong')!.textContent).toMatch(/Too many expansions/);
+  });
+});
+
+describe('renderMathIn: what it refuses to draw (Ruling 26)', () => {
+  it('draws a formula of 4,000 characters, but not one longer', () => {
+    const at = 'y'.repeat(3999) + '1';
+    const over = 'y'.repeat(4000) + '2';
+    const box = preview(`$${at}$\n\n$$\n${over}\n$$\n\n$${over}$\n`);
+    const render = vi.spyOn(katex, 'render');
+
+    expect(renderMathIn(box)).toBe(3);
+
+    expect(render).toHaveBeenCalledTimes(1);
+    render.mockRestore();
+    expect(box.querySelector('.math-inline .katex')).not.toBeNull();
+    const message = 'This formula is too long to draw: 4,001 characters. The limit is 4,000.';
+    expect(box.querySelector('.math-error strong')!.textContent).toBe(message);
+    expect(box.querySelector('.math-error pre')!.textContent).toBe(over);
+    expect(box.querySelector<HTMLElement>('.math-inline-error')!.title).toBe(message);
+  });
+
+  it.each([
+    '\\def\\a{x}\\a',
+    '\\gdef\\a{x}',
+    '\\edef\\a{x}',
+    '\\xdef\\a{x}',
+    '\\let\\a=x',
+    '\\futurelet\\a\\b c',
+    '\\newcommand{\\a}{x}',
+    '\\renewcommand{\\frac}{x}',
+    '\\providecommand{\\a}{x}',
+    '\\DeclareMathOperator{\\a}{x}',
+    '\\global\\def\\a{x}',
+    'x \\\\\\def\\a{x}',
+  ])('does not run the macro definition in %s', (formula) => {
+    const box = preview(`$$\n${formula}\n$$\n`);
+    const render = vi.spyOn(katex, 'render');
+
+    renderMathIn(box);
+
+    expect(render).not.toHaveBeenCalled();
+    render.mockRestore();
+    expect(box.querySelector('.math-error strong')!.textContent).toMatch(/^Lintel does not run macro definitions \(\\[a-zA-Z]+\)\.$/);
+  });
+
+  it.each(['\\left( x \\right)', 'a \\\\def', '\\text{def}'])('draws %s, which defines nothing', (formula) => {
+    const box = preview(`$$\n${formula}\n$$\n`);
+
+    renderMathIn(box);
+
+    expect(box.querySelector('.math-error')).toBeNull();
+    expect(box.querySelector('.katex')).not.toBeNull();
+  });
+
+  it('reads \\letter as its own command, not \\let', () => {
+    const box = preview('$$\n\\letter\n$$\n');
+
+    renderMathIn(box);
+
+    expect(box.querySelector('.math-error strong')!.textContent).toMatch(/Undefined control sequence: \\letter/);
+  });
+});
+
+describe('renderMathIn: KaTeX options (Ruling 28)', () => {
+  it('passes exactly the agreed options, display mode set per placeholder', () => {
+    const box = preview('$q_{opt1}$ and $$q_{opt2}$$\n\n$$\nq_{opt3}\n$$\n');
+    const render = vi.spyOn(katex, 'render');
+    const parse = vi.spyOn(katex as unknown as { __parse: (s: string, o: object) => unknown }, '__parse');
+
+    renderMathIn(box);
+
+    const options = (displayMode: boolean) => ({
+      displayMode,
+      trust: false,
+      throwOnError: true,
+      output: 'htmlAndMathml',
+      maxSize: 10,
+      maxExpand: 1000,
+      strict: 'ignore',
+    });
+    expect(render.mock.calls.map(([source, , opts]) => [source, opts])).toEqual([
+      ['q_{opt1}', options(false)],
+      ['q_{opt2}', options(true)],
+      ['q_{opt3}', options(true)],
+    ]);
+    expect(parse.mock.calls.map(([, opts]) => opts)).toEqual([options(false), options(true), options(true)]);
+    render.mockRestore();
+    parse.mockRestore();
+  });
+});
+
+describe('renderMathIn: placeholders a document writes itself (Ruling 28)', () => {
+  it('draws a raw-HTML placeholder from its text only, under the same rules', () => {
+    const box = preview('<span class="math-inline katex"><b>\\href{https://example.com}{x}</b></span>\n');
+
+    expect(box.querySelector('.katex')).toBeNull(); // the sanitiser drops a forged class
+    expect(renderMathIn(box)).toBe(1);
+
+    const html = box.querySelector('.math-inline > .katex .katex-html')!;
+    expect(html.querySelector('a, b')).toBeNull();
+    expect(html.textContent).toContain('\\href');
+  });
+
+  it('draws nested placeholders once, as one formula', () => {
+    const box = preview('<div class="math-display">a<span class="math-inline">b_{nest}</span></div>\n');
+
+    expect(renderMathIn(box)).toBe(1);
+
+    expect(box.querySelectorAll('.katex')).toHaveLength(1);
+    expect(box.querySelector('.math-display .katex-mathml annotation')!.textContent).toBe('ab_{nest}');
   });
 });
 
@@ -109,15 +220,132 @@ describe('renderMathIn: safety', () => {
     expect(red?.style.color).toBe('rgb(204, 0, 0)');
   });
 
-  it('caps sizes at maxSize', () => {
-    const box = preview('$\\rule{1000em}{1000em}$\n');
+});
+
+describe('renderMathIn: sizes (Ruling 27)', () => {
+  it.each([
+    ['\\kern{-1000em} x', '-1000em'],
+    ['\\kern-11em x', '-11em'],
+    ['\\hskip -200pt x', '-200pt'],
+    ['\\mkern-18000mu x', '-18000mu'],
+    ['\\hspace{-2in} x', '-2in'],
+    ['\\raisebox{-1000em}{x}', '-1000em'],
+    ['\\raisebox{11em}{x}', '11em'],
+    ['\\rule[-1000em]{1em}{1em}', '-1000em'],
+    ['\\rule{-1000em}{1em}', '-1000em'],
+    ['\\rule{1000em}{1000em}', '1000em'],
+    ['\\begin{aligned}a\\\\[-50em]b\\end{aligned}', '-50em'],
+    ['a \\above 20em b', '20em'],
+  ])('draws %s as an error: a size of %s is over 10em', (formula, size) => {
+    const box = preview(`$$\n${formula}\n$$\n`);
 
     renderMathIn(box);
 
-    const html = box.querySelector('.math-inline .katex-html')!.outerHTML;
-    expect(html).not.toMatch(/1000em/);
-    expect(html).toMatch(/border-right-width:\s*10em/);
+    expect(box.querySelector('.katex')).toBeNull();
+    expect(box.querySelector('.math-error strong')!.textContent).toBe(
+      `This formula uses a size of ${size}, and Lintel draws sizes up to 10em only.`,
+    );
   });
+
+  it('reports \\vskip, which KaTeX does not know, as a parse error', () => {
+    const box = preview('$$\n\\vskip -1000em x\n$$\n');
+
+    renderMathIn(box);
+
+    expect(box.querySelector('.math-error strong')!.textContent).toMatch(/^KaTeX parse error: Undefined control sequence: \\vskip/);
+  });
+
+  it.each(['\\kern{10em} x', '\\kern-10em x', '\\hskip 100pt x', '\\raisebox{0.5ex}{x}', '\\rule{2cm}{1mm}', '\\mkern-180mu x'])(
+    'draws %s: every size is within 10em',
+    (formula) => {
+      const box = preview(`$$\n${formula}\n$$\n`);
+
+      renderMathIn(box);
+
+      expect(box.querySelector('.math-error')).toBeNull();
+      expect(box.querySelector('.katex')).not.toBeNull();
+    },
+  );
+});
+
+describe('renderMathIn: cache (Ruling 29)', () => {
+  it('draws an unchanged formula again from the cache, not with KaTeX', () => {
+    const src = 'Cached $c_{one}$ and $$c_{two}$$ and $c_{bad}{$\n\n$$\nc_{three}\n$$\n';
+    const first = preview(src);
+    renderMathIn(first);
+    const render = vi.spyOn(katex, 'render');
+
+    const second = preview(src);
+    expect(renderMathIn(second)).toBe(4);
+
+    expect(render).not.toHaveBeenCalled();
+    render.mockRestore();
+    expect(second.innerHTML).toBe(first.innerHTML);
+    // A copy, never the node already on the page.
+    expect(second.querySelector('.katex')).not.toBe(first.querySelector('.katex'));
+  });
+
+  it('keys the cache by display mode as well as source', () => {
+    const box = preview('$c_{mode}$ and $$c_{mode}$$\n\n$$\nc_{mode}\n$$\n');
+    const render = vi.spyOn(katex, 'render');
+
+    renderMathIn(box);
+
+    expect(render).toHaveBeenCalledTimes(3);
+    render.mockRestore();
+    expect(box.querySelector('.math-display-style .katex-display')).not.toBeNull();
+  });
+
+  it('keeps the 500 most recently drawn formulas', () => {
+    const many = (from: number, to: number) =>
+      preview(Array.from({ length: to - from }, (_, i) => `$e_{${from + i}}$`).join(' ') + '\n');
+    renderMathIn(many(0, 501));
+    const render = vi.spyOn(katex, 'render');
+
+    renderMathIn(many(1, 501));
+    expect(render).not.toHaveBeenCalled();
+    renderMathIn(many(0, 1));
+    expect(render).toHaveBeenCalledTimes(1);
+    render.mockRestore();
+  });
+});
+
+describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
+  // Each shape filled to the 4,000-character limit. KaTeX's own work is small; jsdom's node
+  // insertion grows with nesting depth, so nested \sqrt takes about 1.7 s alone, 2.6 s in a full run.
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  // Shared CI runners are often 2-3x slower than a laptop (Ruling 86).
+  const slower = env?.CI ? 3 : 1;
+  const fill = (make: (n: number) => string) => {
+    let n = 1;
+    while (make(n + 1).length <= 4000) n += 1;
+    return make(n);
+  };
+  const shapes: [string, string][] = [
+    ['x repeated', 'x'.repeat(4000)],
+    ['nested braces', fill((n) => '{'.repeat(n) + 'x' + '}'.repeat(n))],
+    ['nested \\sqrt', fill((n) => '\\sqrt{'.repeat(n) + 'x' + '}'.repeat(n))],
+    ['nested \\frac', fill((n) => '\\frac{'.repeat(n) + 'x' + '}{x}'.repeat(n))],
+    ['a wide matrix', fill((n) => '\\begin{matrix}' + 'x&'.repeat(n) + 'x\\end{matrix}')],
+  ];
+
+  it.each(shapes)('lays out %s at the limit in KaTeX in under 100 ms, and draws it under jsdom in under 4 s', (_, formula) => {
+    expect(formula.length).toBeLessThanOrEqual(4000);
+    expect(formula.length).toBeGreaterThan(3980);
+    const box = preview(`$$\n${formula}\n$$\n`);
+    const tree = (katex as unknown as { __renderToDomTree(s: string, o: object): unknown }).__renderToDomTree;
+
+    let start = performance.now();
+    tree(formula, { displayMode: true, maxSize: 10, maxExpand: 1000, strict: 'ignore' });
+    const katexTook = performance.now() - start;
+    start = performance.now();
+    renderMathIn(box);
+    const drawTook = performance.now() - start;
+
+    expect(box.querySelector('.katex, .math-error')).not.toBeNull();
+    expect(katexTook).toBeLessThan(100 * slower);
+    expect(drawTook).toBeLessThan(4000 * slower);
+  }, 60_000);
 });
 
 describe('renderMathIn: speed', () => {

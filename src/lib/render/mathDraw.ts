@@ -11,10 +11,55 @@ const OPTIONS = {
   strict: 'ignore',
 } as const;
 
+// KaTeX's cost grows faster than the source, so long formulas are refused (Ruling 26).
+const MAX_SOURCE = 4000;
+
+// A macro definition can make a short formula expand into a huge one (Ruling 26).
+const DEFINES = new Set([
+  'def',
+  'gdef',
+  'edef',
+  'xdef',
+  'let',
+  'futurelet',
+  'global',
+  'long',
+  'newcommand',
+  'renewcommand',
+  'providecommand',
+  'DeclareMathOperator',
+]);
+
+// KaTeX caps only positive sizes at maxSize; a large negative one still moves content (Ruling 27).
+const MAX_EM = OPTIONS.maxSize;
+// Approximate, from KaTeX's own table: 1em is 10pt at normal size.
+const EM_PER_UNIT: Record<string, number> = {
+  em: 1,
+  ex: 0.431,
+  mu: 1 / 18,
+  pt: 1 / 10,
+  mm: 7227 / 25400,
+  cm: 7227 / 2540,
+  in: 72.27 / 10,
+  bp: 803 / 8000,
+  pc: 12 / 10,
+  dd: 1238 / 11570,
+  cc: 14856 / 11570,
+  nd: 685 / 6420,
+  nc: 1370 / 1070,
+  sp: 1 / 655360,
+  px: 803 / 8000,
+};
+
+// Drawn formulas by mode and source, so a re-render does not run KaTeX again (Ruling 29).
+const CACHED = 500;
+type Drawn = { node: Node } | { error: string };
+const cache = new Map<string, Drawn>();
+
 /**
  * Draws each maths placeholder in `container` that is not drawn yet, from its text.
- * A formula KaTeX cannot parse becomes an error box (display) or red source (inline).
- * Synchronous, so a patch never shows raw TeX. Returns how many it drew.
+ * A formula Lintel will not draw, or KaTeX cannot parse, becomes an error box (display)
+ * or red source (inline). Synchronous, so a patch never shows raw TeX. Returns how many it drew.
  */
 export function renderMathIn(container: ParentNode): number {
   let drawn = 0;
@@ -30,14 +75,73 @@ export function renderMathIn(container: ParentNode): number {
 function draw(el: HTMLElement) {
   const source = el.textContent ?? '';
   const block = el.classList.contains('math-display');
-  const displayMode = block || el.classList.contains('math-display-style');
-  try {
-    // Builds nodes, not markup: no HTML parse, and faster than innerHTML.
-    katex.render(source, el, { ...OPTIONS, displayMode });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    el.replaceWith(block ? errorBox(el, message, source) : inlineError(el, message, source));
+  const displayStyle = !block && el.classList.contains('math-display-style');
+  const key = `${block ? 'block' : displayStyle ? 'style' : 'inline'}\n${source}`;
+  const cached = cache.get(key);
+  const drawn = cached ?? drawFresh(source, block || displayStyle);
+  cache.delete(key);
+  cache.set(key, drawn);
+  if (cache.size > CACHED) cache.delete(cache.keys().next().value!);
+  if ('error' in drawn) {
+    el.replaceWith(block ? errorBox(el, drawn.error, source) : inlineError(el, drawn.error, source));
+  } else {
+    // The first draw places the cached node itself, as a clone there doubles the cost. So
+    // nothing may change a drawn formula on the page (find skips .katex, M1.3), or copies would.
+    el.replaceChildren(cached ? drawn.node.cloneNode(true) : drawn.node);
   }
+}
+
+function drawFresh(source: string, displayMode: boolean): Drawn {
+  if (source.length > MAX_SOURCE) {
+    const count = source.length.toLocaleString('en');
+    return { error: `This formula is too long to draw: ${count} characters. The limit is ${MAX_SOURCE.toLocaleString('en')}.` };
+  }
+  const defines = definedMacro(source);
+  if (defines) return { error: `Lintel does not run macro definitions (\\${defines}).` };
+  const options = { ...OPTIONS, displayMode };
+  const holder = document.createElement('span');
+  try {
+    const tooBig = sizeOverMax(katexParse(source, options));
+    if (tooBig) return { error: `This formula uses a size of ${tooBig}, and Lintel draws sizes up to ${MAX_EM}em only.` };
+    // Builds nodes, not markup: no HTML parse, and faster than innerHTML.
+    katex.render(source, holder, options);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+  return { node: holder.firstChild! };
+}
+
+// KaTeX's parser, exported but untyped. Called through the module object, so tests can watch it.
+function katexParse(source: string, options: object): unknown {
+  return (katex as unknown as { __parse(source: string, options: object): unknown }).__parse(source, options);
+}
+
+// Control words, read as TeX does: `\\def` is a line break, then the text "def".
+function definedMacro(source: string): string | null {
+  for (const [, name] of source.matchAll(/\\([a-zA-Z@]+|[^a-zA-Z@])/g)) {
+    if (DEFINES.has(name)) return name;
+  }
+  return null;
+}
+
+// Every size in the parse tree is a {number, unit} object, whatever command holds it.
+function sizeOverMax(tree: unknown): string | null {
+  const stack: unknown[] = [tree];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value !== 'object' || value === null || seen.has(value)) continue;
+    seen.add(value);
+    const { number, unit } = value as { number?: unknown; unit?: unknown };
+    if (typeof number === 'number' && typeof unit === 'string') {
+      if (Math.abs(number * (EM_PER_UNIT[unit] ?? 1)) > MAX_EM) return `${number}${unit}`;
+      continue;
+    }
+    for (const [name, child] of Object.entries(value)) {
+      if (name !== 'loc') stack.push(child);
+    }
+  }
+  return null;
 }
 
 function errorBox(el: HTMLElement, message: string, source: string): HTMLElement {

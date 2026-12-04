@@ -457,7 +457,7 @@
     padding: 0;
   }
 
-  .print .content :global(:is(pre, table, .mermaid-diagram)) {
+  .print .content :global(:is(pre, table, .mermaid-diagram, .math-display)) {
     overflow: visible;
   }
 

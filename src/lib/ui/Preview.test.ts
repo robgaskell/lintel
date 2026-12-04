@@ -13,6 +13,7 @@ import { applyTheme } from '../theme/theme';
 import { fakePreviewLayout } from '../../test/layout';
 import { stubHighlightApi } from '../../test/highlight';
 import { readSource } from '../../test/source';
+import katex from 'katex';
 import Preview from './Preview.svelte';
 
 vi.mock('../ipc', () => ({
@@ -574,6 +575,18 @@ describe('Preview maths (M1.2)', () => {
     flushSync();
     expect(container.querySelector('.math-inline > .katex')!.textContent).toContain('y');
     expect(container.querySelector('.math-inline-error')!.textContent).toBe('$\\frac{1}{$');
+  });
+
+  it('does not run KaTeX again for formulas a new patch leaves unchanged (Ruling 29)', () => {
+    const { container, rerender } = show('Kept $k_{patch}$.\n\n$$\nk_{block}\n$$\n');
+    const render = vi.spyOn(katex, 'render');
+
+    void rerender({ result: renderMarkdown('Kept $k_{patch}$, more text.\n\n$$\nk_{block}\n$$\n\nNew $k_{new}$.\n') });
+    flushSync();
+
+    expect(render.mock.calls.map(([source]) => source)).toEqual(['k_{new}']);
+    render.mockRestore();
+    expect(container.querySelectorAll('.content .katex')).toHaveLength(3);
   });
 
   it("imports math.css itself; article.css stays without it (exports inline article.css)", () => {
