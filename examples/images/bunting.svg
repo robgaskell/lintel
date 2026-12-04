@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="120" viewBox="0 0 480 120">
+  <title>A string of bunting</title>
+  <path d="M10 20 Q240 70 470 20" fill="none" stroke="#7a6a58" stroke-width="3"/>
+  <polygon points="30,26 70,38 44,86" fill="#e4572e"/>
+  <polygon points="90,43 130,52 104,100" fill="#f3a712"/>
+  <polygon points="150,55 190,60 166,110" fill="#29b6a8"/>
+  <polygon points="210,60 250,61 230,112" fill="#5b8def"/>
+  <polygon points="270,60 310,57 294,108" fill="#e4572e"/>
+  <polygon points="330,54 370,48 356,98" fill="#f3a712"/>
+  <polygon points="390,44 430,34 420,84" fill="#29b6a8"/>
+</svg>
