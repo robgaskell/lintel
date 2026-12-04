@@ -219,6 +219,19 @@ export class Workspace {
     return this.closeUnpinned(this.groupPanelIds(panelId).filter((other) => other !== panelId));
   }
 
+  /** Closes the unpinned tabs on one side of `panelId` in its group's tab strip, as closeOthers does. */
+  closeToSide(panelId: string, side: 'left' | 'right'): Promise<void> {
+    return this.closeUnpinned(this.panelIdsToSide(panelId, side));
+  }
+
+  /** The tabs on one side of `panelId` in its group's tab strip, pinned ones included. */
+  panelIdsToSide(panelId: string, side: 'left' | 'right'): string[] {
+    const ids = this.groupPanelIds(panelId);
+    const at = ids.indexOf(panelId);
+    if (at < 0) return [];
+    return side === 'left' ? ids.slice(0, at) : ids.slice(at + 1);
+  }
+
   /** Closes the unpinned tabs in the group of `panelId`, or of the active tab, as closeOthers does. */
   closeAll(panelId?: string): Promise<void> {
     return this.closeUnpinned(this.groupPanelIds(panelId));
