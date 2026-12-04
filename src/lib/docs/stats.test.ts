@@ -33,6 +33,18 @@ describe('countWords', () => {
     expect(countWords('one\n```a`b\ntwo\n')).toBe(3);
   });
 
+  it('does not count the source of a $$ block or a math fence', () => {
+    expect(countWords('one\n\n$$\na + b = c\n$$\n\ntwo')).toBe(2);
+    expect(countWords('one\n$$\nx y z\n$$\ntwo')).toBe(2);
+    expect(countWords('one\n\n```math\nx y z\n```\n\ntwo')).toBe(2);
+  });
+
+  it('does not count the source of an inline formula, but counts the words around it', () => {
+    expect(countWords('Energy $E = mc^2$ is famous')).toBe(3);
+    expect(countWords('# Sum $$a + b$$ here\n\n- see $x$')).toBe(3);
+    expect(countWords('costs $5 and $10 today, not `$x$`')).toBe(7);
+  });
+
   it('counts 0 for an empty document', () => {
     expect(countWords('')).toBe(0);
   });

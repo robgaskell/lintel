@@ -4,6 +4,7 @@ import taskLists from 'markdown-it-task-lists';
 import type { StateCore, Token } from 'markdown-it';
 import { parseFrontMatter, splitFrontMatter } from './frontMatter';
 import { highlightCode } from './highlight';
+import { displayPlaceholder, mathPlugin } from './math';
 
 /** Output of the markdown renderer. */
 export interface RenderResult {
@@ -96,7 +97,7 @@ type RenderEnv = {
 /** Shared with extractHeadings, so both parsers see the same headings. */
 export const MARKDOWN_OPTIONS = { html: true, linkify: true, typographer: false } as const;
 
-const md = new MarkdownIt(MARKDOWN_OPTIONS).use(taskLists);
+const md = new MarkdownIt(MARKDOWN_OPTIONS).use(taskLists).use(mathPlugin);
 
 md.core.ruler.push('lintel_blocks', (state: StateCore) => {
   const env = state.env as RenderEnv;
@@ -167,6 +168,7 @@ md.renderer.rules.fence = (tokens, idx) => {
   if (lang.toLowerCase() === 'mermaid') {
     return `<pre class="mermaid-src"${lineAttr}>${md.utils.escapeHtml(token.content)}</pre>\n`;
   }
+  if (lang.toLowerCase() === 'math') return displayPlaceholder(md, token.content.replace(/\n$/, ''), line);
   const cls = lang ? `hljs language-${md.utils.escapeHtml(lang)}` : 'hljs';
   return `<pre${lineAttr}><code class="${cls}">${highlightCode(token.content, lang)}</code></pre>\n`;
 };
@@ -175,6 +177,7 @@ md.renderer.rules.fence = (tokens, idx) => {
 export function headingText(inline: Token | undefined): string {
   const parts = (inline?.children ?? []).map((child): string => {
     if (child.type === 'text' || child.type === 'code_inline') return child.content;
+    if (child.type === 'math_inline') return child.markup + child.content + child.markup;
     if (child.type === 'softbreak' || child.type === 'hardbreak') return ' ';
     if (child.type === 'image') return headingText(child);
     return '';
@@ -195,7 +198,7 @@ purify.addHook('uponSanitizeElement', (node, data) => {
 // A document must not restyle the app or draw fake UI over it (Rulings 67, 85).
 // Anchors a document can still forge (h- ids, line numbers) are untrusted in later steps.
 const RENDERER_CLASS =
-  /^(hljs|hljs-[a-z0-9_-]+|language-.+|task-list-item(-checkbox)?|contains-task-list|mermaid-src)$/;
+  /^(hljs|hljs-[a-z0-9_-]+|language-.+|task-list-item(-checkbox)?|contains-task-list|mermaid-src|math-inline|math-display-style|math-display)$/;
 purify.addHook('uponSanitizeAttribute', (_node, data) => {
   if (data.attrName === 'class') {
     data.attrValue = data.attrValue.split(/\s+/).filter((c) => RENDERER_CLASS.test(c)).join(' ');

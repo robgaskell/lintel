@@ -45,6 +45,20 @@ describe('extractHeadings', () => {
     expect(extracted.length).toBeGreaterThan(8);
   });
 
+  it('guard: keeps a formula\'s source, $ signs included, in the outline text and id', () => {
+    const src = '## Energy $E=mc^2$\n';
+    const expected = [{ level: 2, text: 'Energy $E=mc^2$', id: 'h-energy-emc2', line: 1 }];
+    expect(extractHeadings(src)).toEqual(expected);
+    expect(renderMarkdown(src).headings).toEqual(expected);
+  });
+
+  it('does not report a # line inside a $$ block as a heading', () => {
+    const src = '# T\n\n$$\n# Title\n$$\n';
+    const expected = [{ level: 1, text: 'T', id: 'h-t', line: 1 }];
+    expect(extractHeadings(src)).toEqual(expected);
+    expect(renderMarkdown(src).headings).toEqual(expected);
+  });
+
   it('finds no headings in an empty document', () => {
     expect(extractHeadings('')).toEqual([]);
   });
