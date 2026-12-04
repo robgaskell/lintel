@@ -11,6 +11,9 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Added
 
+- **Close Tabs to the Left and Close Tabs to the Right** in a tab's right-click menu. They
+  close the tabs on that side of it in its group, leave pinned tabs open, and ask about
+  unsaved changes first, as Close Others does. Each is greyed out when no tab is on its side.
 - For contributors: a contributing guide, a security policy, a code of conduct, issue forms
   and a pull request template.
 - A code signing policy, which also says what Lintel sends over the network. The README and
@@ -20,6 +23,12 @@ Each version's section becomes the notes of its GitHub release. See
 ### Changed
 
 - For maintainers: a release stops before it builds anything if its tag is not on `main`.
+
+### Fixed
+
+- Right-clicking outside the editor, the tabs and text fields no longer shows the browser's
+  own menu, with Back, Refresh, Save as and Print. Selected text can still be copied from
+  the right-click menu.
 
 ## [0.2.2] - 2026-12-01
 

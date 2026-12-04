@@ -2033,6 +2033,30 @@ describe('Workspace views of one buffer (M4.2)', () => {
     expect(ws.activePanelId()).toBe(a.id);
   });
 
+  it('Close Tabs to the Right closes a later view of a doc shown elsewhere, with no prompt', async () => {
+    const c = fileDoc('c.md');
+    const { a } = twoViews({ right: c });
+    type(editorOf(a.id), 'edit');
+
+    await ws.closeToSide(c.id, 'right');
+
+    expect(ws.panelIdsInOrder()).toEqual([a.id, c.id]);
+    expect(docs.has(a.id)).toBe(true);
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('Close Tabs to the Left from one view closes the other view of its doc in the same group, with no prompt', async () => {
+    const { a, panel2 } = twoViews({ sameGroup: true });
+    ws.activate(a.id);
+    type(editorOf(a.id), 'edit');
+
+    await ws.closeToSide(panel2, 'left');
+
+    expect(ws.panelIdsInOrder()).toEqual([panel2]);
+    expect(docs.has(a.id)).toBe(true);
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
   it('Close All on a group holding every view of a doc closes the doc, prompting once', async () => {
     const { a } = twoViews({ sameGroup: true });
     ws.activate(a.id);

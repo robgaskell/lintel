@@ -17,7 +17,16 @@ export interface TabMenuItem {
   enabled: boolean;
 }
 
-type TabActions = Pick<Workspace, 'closeView' | 'closeOthers' | 'closeAll' | 'setPinned' | 'split'>;
+type TabActions = Pick<
+  Workspace,
+  'closeView' | 'closeOthers' | 'closeToSide' | 'panelIdsToSide' | 'closeAll' | 'setPinned' | 'split'
+>;
+
+/** Whether the tab has any tab to its left and to its right in its group. */
+export interface TabsBeside {
+  left: boolean;
+  right: boolean;
+}
 
 const REVEAL_LABEL: Record<Platform, string> = {
   macos: 'Reveal in Finder',
@@ -26,12 +35,18 @@ const REVEAL_LABEL: Record<Platform, string> = {
 };
 
 /** The tab menu's items for `doc`, in order. Separators exist only in the native menu. */
-export function tabMenuItems(doc: DocState, platform: Platform): TabMenuItem[] {
+export function tabMenuItems(
+  doc: DocState,
+  platform: Platform,
+  beside: TabsBeside = { left: true, right: true },
+): TabMenuItem[] {
   const onDisk = doc.path !== null;
   const tooLarge = tooLargeToMove(doc);
   return [
     { id: 'tab-close', label: 'Close', enabled: true },
     { id: 'tab-close-others', label: 'Close Others', enabled: true },
+    { id: 'tab-close-left', label: 'Close Tabs to the Left', enabled: beside.left },
+    { id: 'tab-close-right', label: 'Close Tabs to the Right', enabled: beside.right },
     { id: 'tab-close-all', label: 'Close All', enabled: true },
     { id: 'tab-copy-contents', label: 'Copy Contents', enabled: true },
     { id: 'tab-copy-path', label: 'Copy Path', enabled: onDisk },
@@ -53,6 +68,8 @@ export function tabMenuItems(doc: DocState, platform: Platform): TabMenuItem[] {
 const ACTIONS: Record<string, (tabs: TabActions, doc: DocState, panelId: string) => unknown> = {
   'tab-close': (tabs, _, panelId) => tabs.closeView(panelId),
   'tab-close-others': (tabs, _, panelId) => tabs.closeOthers(panelId),
+  'tab-close-left': (tabs, _, panelId) => tabs.closeToSide(panelId, 'left'),
+  'tab-close-right': (tabs, _, panelId) => tabs.closeToSide(panelId, 'right'),
   'tab-close-all': (tabs, _, panelId) => tabs.closeAll(panelId),
   // The live buffer, so unsaved edits are copied too.
   'tab-copy-contents': (_, doc) => writeText(doc.text),
@@ -116,7 +133,7 @@ export async function showTabMenu(panelId: string, released: Promise<boolean> = 
   showing = true;
   try {
     targetId = panelId;
-    const wanted = tabMenuItems(doc, currentPlatform());
+    const wanted = tabMenuItems(doc, currentPlatform(), tabsBeside(panelId));
     const { menu, items } = await sharedMenu(wanted);
     await Promise.all(
       wanted.map(async ({ id, label, enabled }) => {
@@ -137,6 +154,15 @@ export async function showTabMenu(panelId: string, released: Promise<boolean> = 
 export function tabPanelId(target: EventTarget | null): string | undefined {
   const tab = target instanceof Element ? target.closest('.dv-tab') : null;
   return tab?.querySelector<HTMLElement>('.lintel-tab')?.dataset.panelId;
+}
+
+// No workspace to ask: leave both on, like every other item.
+function tabsBeside(panelId: string): TabsBeside {
+  if (!tabs) return { left: true, right: true };
+  return {
+    left: tabs.panelIdsToSide(panelId, 'left').length > 0,
+    right: tabs.panelIdsToSide(panelId, 'right').length > 0,
+  };
 }
 
 function sharedMenu(first: TabMenuItem[]): Promise<SharedMenu> {
