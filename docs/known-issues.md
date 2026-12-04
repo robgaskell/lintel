@@ -125,12 +125,6 @@ wry issue #1300.
 File > Print and Export as PDF on Linux use WebKitGTK's print dialog, which has not been
 tried yet. The release smoke test checks it.
 
-### Windows: browser keys in the Settings window are not checked yet
-
-Lintel turns off WebView2's own browser keys in every window. In a document window this is
-checked. The Settings window is not checked yet: there, Ctrl+P, Ctrl+F, F5 and Ctrl+plus
-should do nothing. If one does something, WebView2 still handles its keys in Settings.
-
 ### Windows and Linux: a print the browser starts
 
 Ctrl+P and File > Print use Lintel's own print, which waits for diagrams and images. The
