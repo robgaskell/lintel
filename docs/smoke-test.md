@@ -140,3 +140,15 @@ Run on 0.2.2 builds, on Windows, Linux and macOS. "Cmd" is "Ctrl" on Windows and
 - [ ] Windows and Linux (browser print): open a document with a Mermaid diagram and an image, in Read, with the light theme. Select some preview text, right-click it and choose Print, if the menu offers it (on Linux, Ctrl+P may also start one). The print shows the whole document over as many pages as it needs, with nothing cut off at the right or bottom, and the diagram and image drawn, not source text. Note in docs/known-issues.md whether the menu offers Print; right-clicking the preview with nothing selected shows no menu.
 - [ ] Windows and Linux (shortcut echo): press Ctrl+S, then within 1 second choose File > Save. Note whether both ran (two saves) or only one. Do the same with Ctrl+N and File > New. Add the result to docs/known-issues.md.
 - [ ] Windows, Linux and macOS (update): on 0.2.1, once 0.2.2 has downloaded, the update bar shows "Lintel 0.2.2 is ready to install" once in each window. **Restart now** restarts into 0.2.2, and the bar does not show again.
+
+## Maths checks
+
+Run on the first build with maths, on Windows, Linux and macOS. Open
+examples/village-fete.md, with its `images` folder next to it. "Cmd" is "Ctrl" on Windows
+and Linux.
+
+- [ ] Windows, Linux and macOS (maths preview): in Read, in light and then in dark, the section "Sums in the tea tent" shows its inline formula, its `$$` block and its `math` block drawn, not as source with dollar signs. Each formula is the colour of the text around it. In Split, scroll the editor past the formulas: the preview keeps in step.
+- [ ] Windows, Linux and macOS (find over a formula): in Read, press Cmd/Ctrl+F and type `m`. Words around the formulas, such as "metres", are highlighted. Nothing inside a formula is highlighted, not even the m in m². Enter and Shift+Enter step through the matches and never stop on a formula. Then type `frac`: no match is found, though the `math` block's source has it.
+- [ ] Windows, Linux and macOS (maths print): File > Print and File > Export as PDF each show the three formulas drawn as in Read, not as source text.
+- [ ] Windows, Linux and macOS (maths in HTML): File > Export as HTML…, then turn off the network and open the saved file in a browser. The three formulas show drawn, in KaTeX's fonts, with no missing letters or empty boxes.
+- [ ] Windows, Linux and macOS (maths in Word): File > Export as Word…, then open the file in Word (on Linux, LibreOffice). It opens without a repair prompt. The inline formula sits in its line, and the other two each sit on a line of their own. Each is an equation you can click into and edit, not a picture or source text.

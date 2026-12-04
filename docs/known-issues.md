@@ -153,6 +153,11 @@ On Windows, Print from the preview's right-click menu in 0.2.2 printed its diagr
 images correctly. Not yet checked on a real Linux machine. The release smoke test is to
 check it.
 
+### A wide formula is cut off when a browser prints an exported HTML file
+
+Printing an exported HTML file from a browser cuts off a very wide formula at the right
+edge of the page, as it already does for wide code blocks and tables.
+
 ## Word export
 
 ### Journey diagrams may lose their labels
