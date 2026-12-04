@@ -121,10 +121,12 @@ afterEach(() => {
 });
 
 describe('tabMenuItems', () => {
-  it('lists the ten items in order, ending with Reveal in Finder on macOS', () => {
+  it('lists the twelve items in order, ending with Reveal in Finder on macOS', () => {
     expect(tabMenuItems(fileDoc('a.md'), 'macos').map((item) => item.label)).toEqual([
       'Close',
       'Close Others',
+      'Close Tabs to the Left',
+      'Close Tabs to the Right',
       'Close All',
       'Copy Contents',
       'Copy Path',
@@ -361,6 +363,90 @@ describe('Close Others and Close All', () => {
   });
 });
 
+describe('Close Tabs to the Left and Right', () => {
+  it("closes the tabs on that side in the tab's own group only", async () => {
+    const [a1, a2, a3, a4, b1, b2] = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'b1.md', 'b2.md'].map(fileDoc);
+    open(a1, a2, a3, a4);
+    ws.openDoc(b1, { referenceId: a1.id, direction: 'right' });
+    ws.openDoc(b2, { referenceId: b1.id });
+
+    await ws.closeToSide(a3.id, 'left');
+    expect(ws.docIdsInOrder()).toEqual([a3.id, a4.id, b1.id, b2.id]);
+
+    await ws.closeToSide(a3.id, 'right');
+    expect(ws.docIdsInOrder()).toEqual([a3.id, b1.id, b2.id]);
+    expect([...docs.keys()].sort()).toEqual([a3.id, b1.id, b2.id].sort());
+  });
+
+  it('leaves pinned tabs open, as Close Others does', async () => {
+    const [p, a, b] = ['p.md', 'a.md', 'b.md'].map(fileDoc);
+    open(p, a, b);
+    ws.setPinned(p.id, true);
+
+    await ws.closeToSide(b.id, 'left');
+
+    expect(ws.docIdsInOrder()).toEqual([p.id, b.id]);
+  });
+
+  it("closes the dirty tabs on that side after Don't Save, asking once each", async () => {
+    const [a, b, c, d] = ['a.md', 'b.md', 'c.md', 'd.md'].map(fileDoc);
+    open(a, b, c, d);
+    c.text = 'unsaved c';
+    d.text = 'unsaved d';
+    messageDialog.mockResolvedValue("Don't Save");
+
+    await ws.closeToSide(b.id, 'right');
+
+    expect(messageDialog).toHaveBeenCalledTimes(2);
+    expect(ws.docIdsInOrder()).toEqual([a.id, b.id]);
+  });
+
+  it('closes nothing when a prompt is cancelled, as Close Others does', async () => {
+    const [a, b, c, d] = ['a.md', 'b.md', 'c.md', 'd.md'].map(fileDoc);
+    open(a, b, c, d);
+    c.text = 'unsaved c';
+    d.text = 'unsaved d';
+    messageDialog.mockResolvedValueOnce("Don't Save").mockResolvedValueOnce('Cancel');
+
+    await ws.closeToSide(b.id, 'right');
+
+    expect(messageDialog).toHaveBeenCalledTimes(2);
+    expect(ws.docIdsInOrder()).toEqual([a.id, b.id, c.id, d.id]);
+    expect(docs.size).toBe(4);
+  });
+
+  it('disables each item when no tab is on its side in the group', async () => {
+    const [a, b, c, solo] = ['a.md', 'b.md', 'c.md', 'solo.md'].map(fileDoc);
+    open(a, b, c);
+    ws.openDoc(solo, { referenceId: a.id, direction: 'right' });
+    const sides = () =>
+      ['Close Tabs to the Left', 'Close Tabs to the Right'].map((label) => native.items.get(idOf(label))?.enabled);
+
+    await showTabMenu(a.id);
+    expect(sides()).toEqual([false, true]);
+    await showTabMenu(b.id);
+    expect(sides()).toEqual([true, true]);
+    await showTabMenu(c.id);
+    expect(sides()).toEqual([true, false]);
+    await showTabMenu(solo.id);
+    expect(sides()).toEqual([false, false]);
+  });
+
+  it('closes beside the tab right-clicked, not the active one', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    open(a, b, c);
+    ws.activate(a.id);
+
+    await showTabMenu(b.id);
+    choose(idOf('Close Tabs to the Right'));
+    await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([a.id, b.id]));
+
+    await showTabMenu(b.id);
+    choose(idOf('Close Tabs to the Left'));
+    await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id]));
+  });
+});
+
 describe('showTabMenu', () => {
   it('builds one shared menu with separators and only the bound shortcut hints (Rulings 164, 179)', async () => {
     const a = fileDoc('a.md');
@@ -375,6 +461,8 @@ describe('showTabMenu', () => {
     expect(menu.items.map((item) => item.item ?? item.text)).toEqual([
       'Close',
       'Close Others',
+      'Close Tabs to the Left',
+      'Close Tabs to the Right',
       'Close All',
       'Separator',
       'Copy Contents',

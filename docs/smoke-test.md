@@ -99,6 +99,7 @@ built. Mark each line pass or fail, and note what happened on a fail.
 - [ ] Windows and Linux (v0.2 Ruling 61): right-click a tab, then the editor. Each menu opens at the pointer, not above it. Choose Split Right from the tab menu, then click once on a tab's close mark: the tab closes on that first click.
 - [ ] Windows and Linux (browser menu), in a document window and in Settings: right-click the lint list and an empty part of the window. No menu shows: no Back, Refresh, Reload, Save as or Print. Right-click a tab, then the editor: Lintel's own menus open. Right-click in a find field: Cut, Copy and Paste show. Select text in the preview and right-click it: a menu with Copy shows, and Copy copies the text.
 - [ ] Windows (v0.2 Ruling 56): open README.md, drag CLAUDE.md in from Explorer, choose Split Right from the tab menu, close CLAUDE.md, drag CLAUDE.md in again, then right-click README.md's tab. The menu works and Lintel does not hang.
+- [ ] Open four documents in one group and edit the fourth without saving. Right-click the first tab: Close Tabs to the Left is greyed out. Right-click the second tab and choose Close Tabs to the Right: Lintel asks about the edited one, and Cancel closes nothing. Choose it again and answer Don't Save: only the first two tabs stay. Choose Close Tabs to the Left on the second: only it stays.
 
 ## Updating (M8.3)
 
