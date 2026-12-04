@@ -1,12 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFindPaint } from './findPaint';
 import { findMatches } from './findText';
+import { renderMarkdown } from './markdown';
+import { renderMathIn } from './mathDraw';
 import { stubHighlightApi } from '../../test/highlight';
 
 function root(html: string): HTMLElement {
   const el = document.createElement('div');
   el.innerHTML = html;
   document.body.append(el);
+  return el;
+}
+
+function drawn(src: string): HTMLElement {
+  const el = root(renderMarkdown(src).html);
+  renderMathIn(el);
   return el;
 }
 
@@ -83,6 +91,21 @@ describe('find highlights without the Highlight API', () => {
       expect(paint.currentRange()?.toString()).toBe(query);
     }
   });
+
+  it('puts no mark inside a drawn formula and leaves it as drawn', () => {
+    const el = drawn('area $A$ is here\n');
+    const formula = el.querySelector('.katex')!;
+    const before = formula.innerHTML;
+    const paint = createFindPaint(document.body);
+
+    paint.show(findMatches(el, 'a'));
+    paint.select(0);
+
+    expect([...el.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['a', 'a']);
+    expect(formula.innerHTML).toBe(before);
+    paint.show(findMatches(el, 'area aaa is'));
+    expect(el.querySelectorAll('mark')).toHaveLength(0);
+  });
 });
 
 describe('find highlights with the Highlight API', () => {
@@ -138,6 +161,20 @@ describe('find highlights with the Highlight API', () => {
     b.clear();
     expect(api.texts('lintel-find')).toEqual(['apple']);
     expect(api.texts('lintel-find-current')).toEqual([]);
+  });
+
+  it('highlights no range inside a drawn formula', () => {
+    const el = drawn('area $A$ is here\n');
+    const paint = createFindPaint(document.body);
+
+    paint.show(findMatches(el, 'a'));
+    paint.select(0);
+
+    expect(api.texts('lintel-find-current')).toEqual(['a']);
+    expect(api.texts('lintel-find')).toEqual(['a']);
+    expect(api.rangesIn(el.querySelector('.katex')!)).toEqual([]);
+    paint.show(findMatches(el, 'area aaa is'));
+    expect(api.texts('lintel-find')).toEqual([]);
   });
 });
 
