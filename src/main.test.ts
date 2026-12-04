@@ -15,6 +15,8 @@ const adoption = vi.hoisted(() => ({ resolve: () => {}, promise: Promise.resolve
 vi.mock('./lib/os/windows', () => ({ whenAdopted: () => adoption.promise }));
 const restoration = vi.hoisted(() => ({ resolve: () => {}, promise: Promise.resolve() }));
 vi.mock('./lib/os/session', () => ({ whenRestored: () => restoration.promise }));
+const blockBrowserMenu = vi.hoisted(() => vi.fn(() => () => {}));
+vi.mock('./lib/os/browserMenu', () => ({ blockBrowserMenu }));
 
 // Frames run only when the test says so.
 let frames: FrameRequestCallback[] = [];
@@ -36,6 +38,7 @@ async function start(search: string, label = 'main', { restored = label === 'mai
   vi.mocked(mount).mockClear();
   vi.mocked(restoreTheme).mockClear();
   vi.mocked(setsWindowAppearance).mockClear();
+  blockBrowserMenu.mockClear();
   win.show.mockClear();
   frames = [];
   // main.ts sets a show timer; fake timers keep one test's timer out of the next.
@@ -83,6 +86,14 @@ describe('main', () => {
 
     await start('');
     expect(setsWindowAppearance).not.toHaveBeenCalled();
+  });
+
+  it("blocks the web engine's own right-click menu in document and Settings windows", async () => {
+    await start('');
+    expect(blockBrowserMenu).toHaveBeenCalledOnce();
+
+    await start('?view=settings');
+    expect(blockBrowserMenu).toHaveBeenCalledOnce();
   });
 
   it('shows the hidden window two frames after the theme is restored (Ruling 154)', async () => {
