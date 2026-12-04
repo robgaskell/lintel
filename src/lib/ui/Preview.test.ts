@@ -579,7 +579,7 @@ describe('Preview maths (M1.2)', () => {
 
   it('does not run KaTeX again for formulas a new patch leaves unchanged (Ruling 29)', () => {
     const { container, rerender } = show('Kept $k_{patch}$.\n\n$$\nk_{block}\n$$\n');
-    const render = vi.spyOn(katex, 'render');
+    const render = vi.spyOn(katex as unknown as { __renderToDomTree: (s: string, o: object) => unknown }, '__renderToDomTree');
 
     void rerender({ result: renderMarkdown('Kept $k_{patch}$, more text.\n\n$$\nk_{block}\n$$\n\nNew $k_{new}$.\n') });
     flushSync();

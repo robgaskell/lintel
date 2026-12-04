@@ -14,8 +14,9 @@ const OPTIONS = {
 // KaTeX's cost grows faster than the source, so long formulas are refused (Ruling 26).
 const MAX_SOURCE = 4000;
 
-// Under jsdom, drawing cost grows with nesting depth; real formulas rarely pass 10 (Ruling 32).
-const MAX_DEPTH = 25;
+// Drawing cost grows with nesting depth. 40 parse levels fit a 12-level \cfrac (38)
+// and 16 nested \sqrt (33) (Rulings 32, 35).
+const MAX_DEPTH = 40;
 
 // A macro definition can make a short formula expand into a huge one (Ruling 26).
 const DEFINES = new Set([
@@ -54,9 +55,12 @@ const EM_PER_UNIT: Record<string, number> = {
   px: 803 / 8000,
 };
 
-// Drawn formulas by mode and source, so a re-render does not run KaTeX again (Ruling 29).
+// Laid-out formulas by mode and source, so a re-render does not run KaTeX again (Ruling 29).
+// Each is KaTeX's build tree, a template that never goes on the page: every draw builds new
+// nodes from it, so find's <mark> fallback on the page cannot reach later draws (Ruling 34).
 const CACHED = 500;
-type Drawn = { node: Node } | { error: string };
+type BuildTree = { toNode(): Node };
+type Drawn = { tree: BuildTree } | { error: string };
 const cache = new Map<string, Drawn>();
 
 /**
@@ -80,17 +84,14 @@ function draw(el: HTMLElement) {
   const block = el.classList.contains('math-display');
   const displayStyle = !block && el.classList.contains('math-display-style');
   const key = `${block ? 'block' : displayStyle ? 'style' : 'inline'}\n${source}`;
-  const cached = cache.get(key);
-  const drawn = cached ?? drawFresh(source, block || displayStyle);
+  const drawn = cache.get(key) ?? drawFresh(source, block || displayStyle);
   cache.delete(key);
   cache.set(key, drawn);
   if (cache.size > CACHED) cache.delete(cache.keys().next().value!);
   if ('error' in drawn) {
     el.replaceWith(block ? errorBox(el, drawn.error, source) : inlineError(el, drawn.error, source));
   } else {
-    // The first draw places the cached node itself, as a clone there doubles the cost. So
-    // nothing may change a drawn formula on the page (find skips .katex, M1.3), or copies would.
-    el.replaceChildren(cached ? drawn.node.cloneNode(true) : drawn.node);
+    el.replaceChildren(drawn.tree.toNode());
   }
 }
 
@@ -102,21 +103,22 @@ function drawFresh(source: string, displayMode: boolean): Drawn {
   const defines = definedMacro(source);
   if (defines) return { error: `Lintel does not run macro definitions (\\${defines}).` };
   const options = { ...OPTIONS, displayMode };
-  const holder = document.createElement('span');
   try {
-    const refused = treeRefusal(katexParse(source, options));
+    const refused = treeRefusal(katexInternals().__parse(source, options));
     if (refused) return { error: refused };
-    // Builds nodes, not markup: no HTML parse, and faster than innerHTML.
-    katex.render(source, holder, options);
+    // What katex.render draws, kept before it becomes nodes; nodes, not markup, skip an HTML parse.
+    return { tree: katexInternals().__renderToDomTree(source, options) };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
-  return { node: holder.firstChild! };
 }
 
-// KaTeX's parser, exported but untyped. Called through the module object, so tests can watch it.
-function katexParse(source: string, options: object): unknown {
-  return (katex as unknown as { __parse(source: string, options: object): unknown }).__parse(source, options);
+// Exported by katex but untyped. Read through the module object each time, so tests can watch it.
+function katexInternals() {
+  return katex as unknown as {
+    __parse(source: string, options: object): unknown;
+    __renderToDomTree(source: string, options: object): BuildTree;
+  };
 }
 
 // Control words, read as TeX does: `\\def` is a line break, then the text "def".

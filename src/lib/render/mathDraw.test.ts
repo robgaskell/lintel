@@ -10,6 +10,11 @@ function preview(src: string): HTMLElement {
   return box;
 }
 
+// KaTeX's parse and layout; each call is one formula laid out afresh.
+function spyLayout() {
+  return vi.spyOn(katex as unknown as { __renderToDomTree: (s: string, o: object) => unknown }, '__renderToDomTree');
+}
+
 let consoleSpies: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
   consoleSpies = (['error', 'warn', 'log'] as const).map((name) => vi.spyOn(console, name));
@@ -96,7 +101,7 @@ describe('renderMathIn: what it refuses to draw (Ruling 26)', () => {
     const at = 'y'.repeat(3999) + '1';
     const over = 'y'.repeat(4000) + '2';
     const box = preview(`$${at}$\n\n$$\n${over}\n$$\n\n$${over}$\n`);
-    const render = vi.spyOn(katex, 'render');
+    const render = spyLayout();
 
     expect(renderMathIn(box)).toBe(3);
 
@@ -124,7 +129,7 @@ describe('renderMathIn: what it refuses to draw (Ruling 26)', () => {
     'x \\\\\\def\\a{x}',
   ])('does not run the macro definition in %s', (formula) => {
     const box = preview(`$$\n${formula}\n$$\n`);
-    const render = vi.spyOn(katex, 'render');
+    const render = spyLayout();
 
     renderMathIn(box);
 
@@ -155,9 +160,9 @@ describe('renderMathIn: nesting (Ruling 32)', () => {
   // Each parse node is one level: `{x}` is 2 (group, x), `\sqrt{x}` is 3 (root, group, x).
   const braces = (levels: number) => '{'.repeat(levels - 1) + 'x' + '}'.repeat(levels - 1);
 
-  it('draws a formula 25 levels deep, but not one 26 deep', () => {
-    const box = preview(`$$\n${braces(25)}\n$$\n\n$$\n${braces(26)}\n$$\n\n$${braces(26)}$\n`);
-    const render = vi.spyOn(katex, 'render');
+  it('draws a formula 40 levels deep, but not one 41 deep', () => {
+    const box = preview(`$$\n${braces(40)}\n$$\n\n$$\n${braces(41)}\n$$\n\n$${braces(41)}$\n`);
+    const render = spyLayout();
 
     expect(renderMathIn(box)).toBe(3);
 
@@ -166,7 +171,7 @@ describe('renderMathIn: nesting (Ruling 32)', () => {
     expect(box.querySelectorAll('.math-display .katex')).toHaveLength(1);
     const message = 'This formula is nested too deeply to draw.';
     expect(box.querySelector('.math-error strong')!.textContent).toBe(message);
-    expect(box.querySelector('.math-error pre')!.textContent).toBe(braces(26));
+    expect(box.querySelector('.math-error pre')!.textContent).toBe(braces(41));
     expect(box.querySelector<HTMLElement>('.math-inline-error')!.title).toBe(message);
   });
 
@@ -180,9 +185,28 @@ describe('renderMathIn: nesting (Ruling 32)', () => {
     expect(box.querySelector('.math-error strong')!.textContent).toBe('This formula is nested too deeply to draw.');
   });
 
-  it('counts the levels of commands too: 12 nested \\sqrt draw, 13 do not', () => {
+  it('draws a 12-level \\cfrac continued fraction and 16 nested \\sqrt (Ruling 35)', () => {
+    const cfrac = (n: number): string => (n === 0 ? 'a_0' : `a_{${n}}+\\cfrac{1}{${cfrac(n - 1)}}`);
+    const roots = '\\sqrt{'.repeat(16) + 'x' + '}'.repeat(16);
+    const box = preview(`$$\n${cfrac(12)}\n$$\n\n$$\n${roots}\n$$\n`);
+
+    renderMathIn(box);
+
+    expect(box.querySelector('.math-error strong')?.textContent).toBeUndefined();
+    expect(box.querySelectorAll('.math-display > .katex-display')).toHaveLength(2);
+  });
+
+  it('refuses the 4,000-character nested \\frac that froze the window', () => {
+    const box = preview(`$$\n${'\\frac{'.repeat(399)}x${'}{x}'.repeat(399)}\n$$\n`);
+
+    renderMathIn(box);
+
+    expect(box.querySelector('.math-error strong')!.textContent).toBe('This formula is nested too deeply to draw.');
+  });
+
+  it('counts the levels of commands too: 19 nested \\sqrt draw, 20 do not', () => {
     const roots = (n: number) => '\\sqrt{'.repeat(n) + 'x' + '}'.repeat(n);
-    const box = preview(`$$\n${roots(12)}\n$$\n\n$$\n${roots(13)}\n$$\n`);
+    const box = preview(`$$\n${roots(19)}\n$$\n\n$$\n${roots(20)}\n$$\n`);
 
     renderMathIn(box);
 
@@ -194,7 +218,7 @@ describe('renderMathIn: nesting (Ruling 32)', () => {
 describe('renderMathIn: KaTeX options (Ruling 28)', () => {
   it('passes exactly the agreed options, display mode set per placeholder', () => {
     const box = preview('$q_{opt1}$ and $$q_{opt2}$$\n\n$$\nq_{opt3}\n$$\n');
-    const render = vi.spyOn(katex, 'render');
+    const render = spyLayout();
     const parse = vi.spyOn(katex as unknown as { __parse: (s: string, o: object) => unknown }, '__parse');
 
     renderMathIn(box);
@@ -208,7 +232,7 @@ describe('renderMathIn: KaTeX options (Ruling 28)', () => {
       maxExpand: 1000,
       strict: 'ignore',
     });
-    expect(render.mock.calls.map(([source, , opts]) => [source, opts])).toEqual([
+    expect(render.mock.calls.map(([source, opts]) => [source, opts])).toEqual([
       ['q_{opt1}', options(false)],
       ['q_{opt2}', options(true)],
       ['q_{opt3}', options(true)],
@@ -309,11 +333,29 @@ describe('renderMathIn: sizes (Ruling 27)', () => {
 });
 
 describe('renderMathIn: cache (Ruling 29)', () => {
+  it('never copies what the page did to a drawn formula, such as a find mark (Ruling 34)', () => {
+    const first = preview('Leak $m_{leak}=c^2$\n');
+    renderMathIn(first);
+    // What find's <mark> fallback does on a webview without the Highlight API.
+    const text = [...first.querySelectorAll('.katex-html *')].flatMap((el) => [...el.childNodes]).find((n) => n.nodeType === 3)!;
+    const mark = document.createElement('mark');
+    mark.className = 'lintel-find';
+    text.parentNode!.replaceChild(mark, text);
+    mark.append(text);
+
+    const second = preview('Again $m_{leak}=c^2$\n');
+    renderMathIn(second);
+
+    expect(first.querySelector('.katex mark')).not.toBeNull();
+    expect(second.querySelector('.katex')).not.toBeNull();
+    expect(second.querySelector('mark')).toBeNull();
+  });
+
   it('draws an unchanged formula again from the cache, not with KaTeX', () => {
     const src = 'Cached $c_{one}$ and $$c_{two}$$ and $c_{bad}{$\n\n$$\nc_{three}\n$$\n';
     const first = preview(src);
     renderMathIn(first);
-    const render = vi.spyOn(katex, 'render');
+    const render = spyLayout();
 
     const second = preview(src);
     expect(renderMathIn(second)).toBe(4);
@@ -327,7 +369,7 @@ describe('renderMathIn: cache (Ruling 29)', () => {
 
   it('keys the cache by display mode as well as source', () => {
     const box = preview('$c_{mode}$ and $$c_{mode}$$\n\n$$\nc_{mode}\n$$\n');
-    const render = vi.spyOn(katex, 'render');
+    const render = spyLayout();
 
     renderMathIn(box);
 
@@ -340,7 +382,7 @@ describe('renderMathIn: cache (Ruling 29)', () => {
     const many = (from: number, to: number) =>
       preview(Array.from({ length: to - from }, (_, i) => `$e_{${from + i}}$`).join(' ') + '\n');
     renderMathIn(many(0, 501));
-    const render = vi.spyOn(katex, 'render');
+    const render = spyLayout();
 
     renderMathIn(many(1, 501));
     expect(render).not.toHaveBeenCalled();
@@ -351,8 +393,8 @@ describe('renderMathIn: cache (Ruling 29)', () => {
 });
 
 describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
-  // Each shape filled to the 4,000-character limit. Measured alone: KaTeX 3-18 ms, drawing
-  // under jsdom 24-263 ms; the wide matrix (about 33,000 nodes) is the slowest.
+  // Each shape filled to the 4,000-character limit. Measured in a full run: KaTeX 2-20 ms,
+  // drawing under jsdom 17-303 ms; the wide matrix (about 33,000 nodes) is the slowest.
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
   // Shared CI runners are often 2-3x slower than a laptop (Ruling 86).
   const slower = env?.CI ? 3 : 1;
@@ -361,15 +403,15 @@ describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
     while (make(n + 1).length <= 4000) n += 1;
     return make(n);
   };
-  // The deepest each shape may go: 25 levels (Ruling 32), repeated to fill the limit.
+  // The deepest each shape may go: 40 levels (Rulings 32, 35), repeated to fill the limit.
   const deep = (open: string, inner: string, close: string, n: number) => open.repeat(n) + inner + close.repeat(n);
   const shapes: [string, string][] = [
     ['x repeated', 'x'.repeat(4000)],
-    ['braces 24 deep, repeated', fill((n) => deep('{', 'x', '}', 24).repeat(n))],
-    ['\\sqrt 12 deep, repeated', fill((n) => deep('\\sqrt{', 'x', '}', 12).repeat(n))],
-    ['\\frac 12 deep, repeated', fill((n) => deep('\\frac{', 'x', '}{x}', 12).repeat(n))],
-    ['x^ 12 deep, repeated', fill((n) => deep('x^{', 'x', '}', 12).repeat(n))],
-    ['\\underbrace 8 deep, repeated', fill((n) => deep('\\underbrace{', 'x', '}_{x}', 8).repeat(n))],
+    ['braces 39 deep, repeated', fill((n) => deep('{', 'x', '}', 39).repeat(n))],
+    ['\\sqrt 19 deep, repeated', fill((n) => deep('\\sqrt{', 'x', '}', 19).repeat(n))],
+    ['\\frac 19 deep, repeated', fill((n) => deep('\\frac{', 'x', '}{x}', 19).repeat(n))],
+    ['x^ 19 deep, repeated', fill((n) => deep('x^{', 'x', '}', 19).repeat(n))],
+    ['\\underbrace 13 deep, repeated', fill((n) => deep('\\underbrace{', 'x', '}_{x}', 13).repeat(n))],
     ['a wide matrix', fill((n) => '\\begin{matrix}' + 'x&'.repeat(n) + 'x\\end{matrix}')],
     ['a tall matrix', fill((n) => '\\begin{matrix}' + 'x\\\\'.repeat(n) + 'x\\end{matrix}')],
     ['flat \\frac', fill((n) => '\\frac{a}{b}'.repeat(n))],
@@ -377,7 +419,7 @@ describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
 
   it.each(shapes)('lays out %s at the limit in KaTeX in under 50 ms, and draws it under jsdom in under 500 ms', (_, formula) => {
     expect(formula.length).toBeLessThanOrEqual(4000);
-    expect(formula.length).toBeGreaterThan(3900);
+    expect(formula.length).toBeGreaterThan(3800);
     const box = preview(`$$\n${formula}\n$$\n`);
     const tree = (katex as unknown as { __renderToDomTree(s: string, o: object): unknown }).__renderToDomTree;
 

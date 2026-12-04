@@ -127,6 +127,31 @@ describe('printDoc', () => {
     expect(visible.split(',').map((s) => s.trim())).toEqual(expect.arrayContaining(['pre', 'table', '.math-display']));
   });
 
+  it("prints and exports a formula without the marks find left in the shown one (Ruling 34)", async () => {
+    const text = 'Find $E_{frozen}=mc^2$ here.\n';
+    const shown = document.createElement('div');
+    document.body.append(shown);
+    const live = mount(Preview, { target: shown, props: { result: renderMarkdown(text), docId: 'doc-marks', docPath: null } });
+    const host = document.createElement('div');
+    document.body.append(host);
+    try {
+      flushSync();
+      // What find's <mark> fallback does on a webview without the Highlight API.
+      const letter = [...shown.querySelectorAll('.katex-html span')].find((el) => el.textContent === 'E')!;
+      letter.innerHTML = '<mark class="lintel-find">E</mark>';
+
+      const html = await renderFrozen(doc(text), host);
+
+      expect(shown.querySelector('.katex mark')).not.toBeNull();
+      expect(html).toContain('class="katex"');
+      expect(html).not.toContain('<mark');
+    } finally {
+      void unmount(live);
+      shown.remove();
+      host.remove();
+    }
+  });
+
   it('prints formulas drawn, and renderFrozen holds them drawn (M1.2)', async () => {
     const text = 'Area $\\pi r^2$.\n\n$$\nx^2\n$$\n';
     await printDoc(doc(text), { pdfHint: false });
