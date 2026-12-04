@@ -5,7 +5,8 @@ import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeText
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
-import { buildStandaloneHtml, exportHtml } from './html';
+import { readSource } from '../../test/source';
+import { buildStandaloneHtml, exportHtml, inlineFonts, mathCss } from './html';
 
 vi.mock('../ipc', () => ({
   readImageAsDataUri: vi.fn(),
@@ -193,6 +194,150 @@ describe('buildStandaloneHtml', () => {
   it('escapes the title', async () => {
     const html = await buildStandaloneHtml(doc('x', '/n/a<b>&.md', 'a<b>&.md'), { theme: 'light' });
     expect(html).toContain('<title>a&lt;b&gt;&amp;</title>');
+  });
+});
+
+// No diagrams, whose ids count up per process, and no `$` pair, which would be maths.
+const NO_MATHS = [
+  '---',
+  'title: Plain',
+  '---',
+  '# Costs',
+  '',
+  'Ten pounds with `code`, **bold**, a [link](#costs) and [the web](https://example.com/).',
+  '',
+  '```js',
+  'const total = 10;',
+  '```',
+  '',
+  '| Item | Price |',
+  '|---|---:|',
+  '| Tea | 2 |',
+  '',
+  '- [ ] Book the hall',
+  '- [x] Print posters',
+  '',
+  '> A quote.',
+  '',
+  '![Chart](img/a.png)',
+  '',
+].join('\n');
+
+describe('buildStandaloneHtml without maths', () => {
+  // Taken at c961dad, byte-equal to main's export (Ruling 58). Windows checks out CRLF.
+  it('exports exactly as before maths existed: the same bytes and CSP (Ruling 58)', async () => {
+    const lf = (text: string) => text.replace(/\r\n/g, '\n');
+    const html = await buildStandaloneHtml(doc(NO_MATHS), { theme: 'light' });
+
+    expect(lf(html)).toBe(lf(readSource('src/lib/export/fixtures/no-maths.html')));
+  });
+});
+
+describe('buildStandaloneHtml with maths (spec item 9)', () => {
+  const MATHS = 'Area $\\pi r^2$.\n\n$$\nx^2\n$$\n';
+  const csp = (page: Document) => page.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute('content');
+  const fontUrls = (html: string) => [...html.matchAll(/url\(\s*['"]?([^'")]*)/gi)].map((m) => m[1]);
+
+  it('draws the formulas and carries KaTeX\'s styles, with every font inside the file', async () => {
+    const html = await buildStandaloneHtml(doc(MATHS), { theme: 'light' });
+    const page = parse(html);
+
+    expect(page.querySelectorAll('.content .katex')).toHaveLength(2);
+    expect(page.head.querySelectorAll('style')).toHaveLength(1);
+    const css = page.head.querySelector('style')!.textContent!;
+    expect(css).toContain('.katex');
+    expect(css).toContain('.article .content .math-display');
+    const faces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
+    expect(faces).toHaveLength(20);
+    for (const face of faces) expect(face).toMatch(/src:\s*url\(data:font\/woff2;base64,[A-Za-z0-9+/]+=*\) format\("woff2"\)\s*[;}]/);
+    // Only woff2 data: URLs: no woff, ttf, http, relative, /@fs or /assets one (Ruling 60).
+    expect(fontUrls(html)).toHaveLength(20);
+    for (const url of fontUrls(html)) expect(url).toMatch(/^data:font\/woff2;base64,/);
+    expect(css).not.toMatch(/@import|https?:|\/@fs\/|\/assets\//);
+  });
+
+  it('lets its CSP load fonts from inside the file only', async () => {
+    const page = parse(await buildStandaloneHtml(doc(MATHS), { theme: 'light' }));
+    expect(csp(page)).toBe("default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:");
+  });
+
+  it('inlines 20 different fonts, each real woff2', async () => {
+    const urls = fontUrls(await buildStandaloneHtml(doc(MATHS), { theme: 'light' }));
+
+    expect(new Set(urls).size).toBe(20);
+    for (const url of urls) expect(atob(url.split(',')[1]).slice(0, 4)).toBe('wOF2');
+  });
+
+  it('styles a document whose formulas all fail, though nothing drew (Ruling 59)', async () => {
+    const page = parse(await buildStandaloneHtml(doc('$$\n\\frac{1}{\n$$\n\nHalf $\\frac{1}{$ done.\n'), { theme: 'light' }));
+
+    expect(page.querySelector('.content .katex')).toBeNull();
+    expect(page.querySelector('.content .math-error')).not.toBeNull();
+    expect(page.querySelector('.content .math-inline-error')).not.toBeNull();
+    const css = page.head.querySelector('style')!.textContent!;
+    expect(css).toContain('.article .content .math-error {');
+    expect(css).toContain('.article .content .math-inline-error {');
+    expect(csp(page)).toContain('font-src data:');
+  });
+});
+
+describe('inlineFonts (Ruling 60)', () => {
+  const fonts = new Map([
+    ['KaTeX_AMS-Regular', 'data:font/woff2;base64,QU1T'],
+    ['KaTeX_Main-Bold', 'data:font/woff2;base64,Qk9MRA=='],
+    ['KaTeX_Main-BoldItalic', 'data:font/woff2;base64,Qkk='],
+    ['KaTeX_Size3-Regular', 'data:font/woff2;base64,U0laRTM='],
+  ]);
+  const face = (family: string, src: string) => `@font-face{font-family:${family};src:${src}}`;
+
+  it.each([
+    ['the build\'s hashed /assets/ names', '/assets/KaTeX_AMS-Regular-BqX_b4-u.woff2', '/assets/KaTeX_AMS-Regular-Dq9a_1Lx.woff', '/assets/KaTeX_AMS-Regular-a1-B2c3D.ttf'],
+    ['vitest\'s /@fs/ paths', '/@fs/repo/node_modules/katex/dist/fonts/KaTeX_AMS-Regular.woff2', '/@fs/repo/node_modules/katex/dist/fonts/KaTeX_AMS-Regular.woff', '/@fs/repo/node_modules/katex/dist/fonts/KaTeX_AMS-Regular.ttf'],
+    ['KaTeX\'s own relative names, quoted', '"fonts/KaTeX_AMS-Regular.woff2"', "'fonts/KaTeX_AMS-Regular.woff'", 'fonts/KaTeX_AMS-Regular.ttf'],
+  ])('keeps only the woff2 data: URL for %s', (_name, woff2, woff, ttf) => {
+    const css = face('KaTeX_AMS', `url(${woff2}) format("woff2"),url(${woff}) format("woff"),url(${ttf}) format("truetype")`);
+    expect(inlineFonts(css, fonts)).toBe('@font-face{font-family:KaTeX_AMS;src:url(data:font/woff2;base64,QU1T) format("woff2")}');
+  });
+
+  it('names a font already inlined by the build from its woff and ttf entries', () => {
+    const css = face(
+      'KaTeX_Size3',
+      'url(data:font/woff2;base64,c2l6ZTM=) format("woff2"),url(/assets/KaTeX_Size3-Regular-CrX1.woff) format("woff"),url(/assets/KaTeX_Size3-Regular-Zz9.ttf) format("truetype")',
+    );
+    expect(inlineFonts(css, fonts)).toBe('@font-face{font-family:KaTeX_Size3;src:url(data:font/woff2;base64,U0laRTM=) format("woff2")}');
+  });
+
+  it('tells Main-Bold from Main-BoldItalic, and leaves other rules alone', () => {
+    const css = [
+      '.katex{font:normal 1.21em KaTeX_Main}',
+      face('KaTeX_Main', 'url(/assets/KaTeX_Main-BoldItalic-x1.woff2) format("woff2")'),
+      face('KaTeX_Main', 'url(/assets/KaTeX_Main-Bold-x2.woff2) format("woff2");font-weight:700'),
+    ].join('\n');
+    expect(inlineFonts(css, fonts)).toBe(
+      [
+        '.katex{font:normal 1.21em KaTeX_Main}',
+        face('KaTeX_Main', 'url(data:font/woff2;base64,Qkk=) format("woff2")'),
+        face('KaTeX_Main', 'url(data:font/woff2;base64,Qk9MRA==) format("woff2");font-weight:700'),
+      ].join('\n'),
+    );
+  });
+
+  it('fails rather than leave a font that loads from outside the file', () => {
+    expect(() => inlineFonts(face('KaTeX_New', 'url(/assets/KaTeX_New-Regular-x.woff2) format("woff2")'), fonts)).toThrow(
+      'No woff2 font for KaTeX_New-Regular-x.woff2',
+    );
+  });
+});
+
+describe('mathCss', () => {
+  it('is the whole of math.css, with KaTeX\'s 20 fonts inlined as woff2', async () => {
+    const css = await mathCss();
+
+    expect(css).toContain('.katex-display');
+    expect(css).toContain('.article .content .math-display-style > .katex-display');
+    expect(css.match(/@font-face/g)).toHaveLength(20);
+    expect(css.match(/url\(/g)).toHaveLength(20);
+    expect(css.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(20);
   });
 });
 

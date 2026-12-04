@@ -1,4 +1,4 @@
-/* Formulas drawn by renderMathIn (mathDraw.ts). Only the preview loads this file. */
+/* Formulas drawn by renderMathIn (mathDraw.ts). The preview loads it; the HTML export inlines it. */
 @import 'katex/dist/katex.min.css';
 
 /* No colour here: formulas take the text colour of either theme. */

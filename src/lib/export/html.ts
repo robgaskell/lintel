@@ -16,6 +16,10 @@ import { exportName, withoutMarkdownExtension, writeUnlessOpen } from './target'
 
 // The file loads nothing. stripRemote is the first guard and this CSP the second (Ruling 320).
 const CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+// Only a doc with maths gets font-src; one without exports exactly as before (spec item 9).
+const MATHS_CSP = `${CSP}; font-src data:`;
+// Lazy, so the ~347 KB of base64 loads on export, not at start (Ruling 61).
+const KATEX_FONTS = import.meta.glob<string>('/node_modules/katex/dist/fonts/*.woff2', { query: '?inline', import: 'default' });
 // Attributes that load something whatever their value looks like.
 const REMOTE_ATTRS = ['srcset', 'poster', 'background', 'ping'];
 // The alt box's own reason can name a local path, and the file is shared (Ruling 319).
@@ -57,6 +61,8 @@ async function build(doc: ExportDoc, theme: DiagramTheme): Promise<{ html: strin
   unlinkNetworkPaths(template.content);
   // Before the page sees it, so nothing even tries to load.
   stripRemote(template.content);
+  // Placeholders, not .katex: a doc whose formulas all fail still needs the error styles (Ruling 59).
+  const maths = template.content.querySelector('.math-inline, .math-display') ? await mathCss() : null;
   // Mermaid draws only in the page.
   const host = document.createElement('div');
   host.hidden = true;
@@ -64,23 +70,24 @@ async function build(doc: ExportDoc, theme: DiagramTheme): Promise<{ html: strin
   try {
     await renderFrozen(doc, host, { result: { ...result, html: template.innerHTML }, theme });
     for (const box of host.querySelectorAll('.image-alt')) box.setAttribute('title', ALT_BOX_TITLE);
-    return { html: page(withoutMarkdownExtension(doc.title), theme, host.innerHTML), unembedded };
+    return { html: page(withoutMarkdownExtension(doc.title), theme, host.innerHTML, maths), unembedded };
   } finally {
     host.remove();
   }
 }
 
-function page(title: string, theme: DiagramTheme, body: string): string {
+function page(title: string, theme: DiagramTheme, body: string, maths: string | null): string {
   const variables = Object.entries(cssVariables(settings, theme))
     .map(([name, value]) => `  ${name}: ${value};`)
     .join('\n');
   // The light token block, or the dark one through data-theme, as in the app.
-  const css = [`:root {\n${variables}\n}`, tokensCss, hljsCss, articleCss, pageCss].join('\n');
+  const sheets = [`:root {\n${variables}\n}`, tokensCss, hljsCss, articleCss, ...(maths === null ? [] : [maths]), pageCss];
+  const css = sheets.join('\n');
   return `<!doctype html>
 <html data-theme="${theme}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${CSP}">
+<meta http-equiv="Content-Security-Policy" content="${maths === null ? CSP : MATHS_CSP}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>
@@ -92,6 +99,34 @@ ${body}
 </body>
 </html>
 `;
+}
+
+/** The whole of math.css, KaTeX's CSS included, with each font as a woff2 `data:` URL. */
+export async function mathCss(): Promise<string> {
+  const [{ default: css }, fonts] = await Promise.all([
+    import('../render/math.css?inline'),
+    Promise.all(Object.entries(KATEX_FONTS).map(async ([path, load]) => [fileName(path).replace(/\.woff2$/, ''), await load()] as const)),
+  ]);
+  return inlineFonts(css, new Map(fonts));
+}
+
+/**
+ * Sets each @font-face `src` to its woff2 from `fonts` (keyed by file name, no extension),
+ * dropping the woff and ttf. The URLs are /@fs/ paths in vitest, hashed /assets/ names in
+ * the build, or already `data:` for a small font, so the name comes from any of them (Ruling 60).
+ */
+export function inlineFonts(css: string, fonts: Map<string, string>): string {
+  return css.replace(/@font-face\s*\{[^}]*\}/g, (face) => {
+    const urls = [...face.matchAll(/url\(\s*['"]?([^'")]*)/g)].map((m) => m[1]).filter((url) => !/^data:/i.test(url));
+    const file = urls.length > 0 ? fileName(urls[0]) : '';
+    const name = [...fonts.keys()].find((key) => file.startsWith(`${key}.`) || file.startsWith(`${key}-`));
+    if (name === undefined) throw new Error(`No woff2 font for ${file || face}`);
+    return face.replace(/src\s*:\s*(url\([^)]*\)(\s*format\([^)]*\))?\s*,?\s*)+/, `src:url(${fonts.get(name)}) format("woff2")`);
+  });
+}
+
+function fileName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
 }
 
 // Never fetched: the link shows the alt text, or the address. Inside a link, the text alone.

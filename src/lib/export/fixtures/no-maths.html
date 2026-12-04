@@ -1,0 +1,437 @@
+<!doctype html>
+<html data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>doc</title>
+<style>
+:root {
+  --bg: #FFFFFF;
+  --text: #1F1F1E;
+  --accent: #2563EB;
+  --link: #2563EB;
+  --code-bg: #F4F4F3;
+  --chrome: #F6F6F6;
+  --border: #E0E0E0;
+  --muted: #70706F;
+  --font-read: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-edit: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --size-read: 16px;
+  --size-edit: 14px;
+  --active-line: #F4F7FE;
+  --muted-strong: #484847;
+  --inset: #E9E9E9;
+  --accent-tint: #DDE4F5;
+  --hover: rgba(31, 31, 30, 0.06);
+  --selection: #D3E0FB;
+  --selection-unfocused: #E9E9E9;
+  --search-match: #FDDC87;
+  --search-match-current: #FBC53A;
+  --scheme: light;
+}
+/*
+ * The palette variables and the surfaces derived from them are set on <html> by the theme
+ * engine (src/lib/theme/theme.ts). Everything below maps onto them, except the syntax
+ * colours and a shadow, which have a fixed set per theme (Rulings 129, 148). The print
+ * root takes the light set, mapped onto its own light palette (Ruling 293).
+ */
+:root,
+.print-root {
+  --editor-bg: var(--bg);
+  --editor-text: var(--text);
+  --preview-text: var(--text);
+  --preview-link: var(--link);
+  --preview-code-bg: var(--code-bg);
+  --toolbar-border: var(--border);
+  --toolbar-divider: var(--border);
+  --toolbar-icon: var(--text);
+  --toolbar-hover: var(--hover);
+  --mode-bg: var(--inset);
+  --mode-text: var(--muted-strong);
+  --mode-selected-bg: var(--accent-tint);
+  --tab-strip: var(--chrome);
+  --tab-close: var(--muted);
+  --tab-close-hover-bg: var(--hover);
+  /* Live reload's tab marks: the green and red that each theme already has. */
+  --tab-updated: var(--preview-code-string);
+  --tab-deleted: var(--editor-code);
+  --preview-code-border: var(--border);
+  --preview-quote-border: var(--border);
+  --preview-quote-text: var(--muted-strong);
+  --preview-rule: var(--border);
+  --preview-table-border: var(--border);
+  --preview-table-head: var(--chrome);
+  --card-bg: var(--chrome);
+  --card-border: var(--border);
+  --card-label: var(--muted);
+  --pill-bg: var(--inset);
+  --outline-bg: var(--chrome);
+  --outline-label: var(--muted);
+  --outline-text-2: var(--muted-strong);
+  --outline-text-3: var(--muted);
+  --outline-active: var(--accent-tint);
+
+  --editor-code: #b42318;
+  --preview-code-keyword: #1d4ed8;
+  --preview-code-string: #15803d;
+  --preview-code-title: #9a3412;
+  --preview-code-comment: #6b6b67;
+  --lint-warning: #b45309;
+  --lint-active: var(--search-match);
+  --lint-card-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  --mode-selected-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  color-scheme: light;
+}
+
+/* Keyed on the resolved theme, not the OS, so a forced Light or Dark holds (Ruling 131). */
+:root[data-theme='dark'] {
+  --editor-code: #ff9e8a;
+  --preview-code-keyword: #8ab4ff;
+  --preview-code-string: #86c99a;
+  --preview-code-title: #f0b37e;
+  --preview-code-comment: #9a9a95;
+  --lint-warning: #f0b37e;
+  --lint-card-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --mode-selected-shadow: none;
+  color-scheme: dark;
+}
+
+/* highlight.js token colours for preview code blocks; values switch with [data-theme] in tokens.css. */
+.hljs-keyword,
+.hljs-built_in,
+.hljs-literal,
+.hljs-type,
+.hljs-selector-tag,
+.hljs-name {
+  color: var(--preview-code-keyword);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--preview-code-string);
+}
+
+.hljs-comment,
+.hljs-meta,
+.hljs-quote {
+  color: var(--preview-code-comment);
+}
+
+.hljs-number,
+.hljs-title,
+.hljs-attr,
+.hljs-attribute,
+.hljs-symbol,
+.hljs-variable,
+.hljs-section {
+  color: var(--preview-code-title);
+}
+
+.hljs-deletion {
+  color: var(--lint-warning);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
+}
+
+/*
+ * How a rendered document looks: the preview, Read mode, print and the HTML export
+ * (Ruling 306). Everything sits under .article, the preview's scroller.
+ */
+.article {
+  color-scheme: var(--scheme);
+  background: var(--editor-bg);
+  color: var(--preview-text);
+  font-family: var(--font-read);
+  font-size: var(--size-read);
+  line-height: 1.6;
+}
+
+.article .page {
+  padding: 22px 32px 48px;
+}
+
+.article.reading .page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 32px 24px 48px;
+  line-height: 1.65;
+}
+
+.article .content {
+  overflow-wrap: break-word;
+}
+
+.article .content > :first-child {
+  margin-top: 0;
+}
+
+.article .content :is(h1, h2, h3, h4, h5, h6) {
+  margin: 24px 0 8px;
+  line-height: 1.25;
+  font-weight: 700;
+}
+
+/* Split and Read keep the artboards' ratios: 26/19/16 px on 15 px, 30/21 px on 16 px. */
+.article .content h1 {
+  font-size: 1.73em;
+}
+
+.article.reading .content h1 {
+  font-size: 1.875em;
+}
+
+.article .content h2 {
+  font-size: 1.27em;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--preview-rule);
+}
+
+.article.reading .content h2 {
+  font-size: 1.3125em;
+  padding-bottom: 6px;
+}
+
+.article .content h3 {
+  font-size: 1.07em;
+}
+
+.article .content :is(p, ul, ol, pre, table, blockquote, details, figure) {
+  margin: 0 0 16px;
+}
+
+.article .content :is(ul, ol) {
+  padding-left: 22px;
+}
+
+.article .content .contains-task-list {
+  padding-left: 0;
+  list-style: none;
+}
+
+.article .content .task-list-item-checkbox {
+  margin: 0 8px 0 0;
+  accent-color: var(--accent);
+}
+
+.article .content a {
+  color: var(--preview-link);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.article .content a:hover {
+  text-decoration: underline;
+}
+
+.article .content code {
+  font-family: var(--font-edit);
+  font-size: 0.87em;
+  background: var(--preview-code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.article .content pre {
+  padding: 12px 14px;
+  background: var(--preview-code-bg);
+  border: 1px solid var(--preview-code-border);
+  border-radius: 6px;
+  overflow-x: auto;
+  font-family: var(--font-edit);
+  font-size: 0.87em;
+  line-height: 1.5;
+}
+
+.article .content pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.article .content blockquote {
+  padding: 4px 16px;
+  border-left: 3px solid var(--preview-quote-border);
+  color: var(--preview-quote-text);
+}
+
+.article .content table {
+  border-collapse: collapse;
+  font-size: 0.93em;
+  display: block;
+  overflow-x: auto;
+}
+
+.article .content :is(th, td) {
+  padding: 6px 12px;
+  border: 1px solid var(--preview-table-border);
+  text-align: left;
+}
+
+.article .content th {
+  background: var(--preview-table-head);
+}
+
+.article .content hr {
+  border: 0;
+  border-top: 1px solid var(--preview-rule);
+  margin: 24px 0;
+}
+
+.article .content img {
+  max-width: 100%;
+}
+
+.article .content .image-alt {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  color: var(--muted-strong);
+  font-size: 13px;
+}
+
+.article .content :is(.mermaid-diagram, .mermaid-error) {
+  margin: 0 0 24px;
+  padding: 20px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+}
+
+.article .content .mermaid-diagram {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+}
+
+.article .content .mermaid-diagram svg {
+  height: auto;
+}
+
+.article .content .mermaid-error {
+  padding: 12px 16px;
+  font-size: 13px;
+}
+
+.article .content .mermaid-error pre {
+  margin: 8px 0 0;
+  max-height: 200px;
+  overflow: auto;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+/* The front matter card (FrontMatterCard.svelte). */
+.article .front-matter {
+  margin-bottom: 28px;
+  padding: 14px 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.article .fm-title {
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--card-label);
+}
+
+.article .fm-grid {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  row-gap: 6px;
+  column-gap: 12px;
+}
+
+.article .fm-key {
+  color: var(--card-label);
+  overflow-wrap: anywhere;
+}
+
+.article .fm-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.article :is(.fm-code, .fm-yaml) {
+  font-family: var(--font-edit);
+}
+
+.article .fm-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.article .fm-pill {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  font-size: 12px;
+}
+
+.article .fm-yaml {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.article .fm-error {
+  color: var(--card-label);
+}
+
+/* The exported page: the article (article.css) scrolls as an ordinary web page. */
+html {
+  background: var(--editor-bg);
+}
+
+body {
+  margin: 0;
+}
+
+</style>
+</head>
+<body>
+<div class="preview-frame svelte-1t122ui print"><!---->  <div tabindex="0" role="region" aria-label="Preview" class="preview article svelte-1t122ui reading print"><div class="page svelte-1t122ui"><!----><section class="front-matter" aria-label="Front matter"><div class="fm-title">Front matter</div> <div class="fm-grid"><span class="fm-key">title</span> <span class="fm-value fm-code">Plain</span><!----></div><!----></section><!----> <div class="content svelte-1t122ui"><h1 data-source-line="4" id="h-costs">Costs</h1>
+<p data-source-line="6">Ten pounds with <code>code</code>, <strong>bold</strong>, a <a href="#h-costs">link</a> and <a href="https://example.com/">the web</a>.</p>
+<pre data-source-line="8"><code class="hljs language-js"><span class="hljs-keyword">const</span> total = <span class="hljs-number">10</span>;
+</code></pre>
+<table data-source-line="12">
+<thead>
+<tr>
+<th>Item</th>
+<th>Price</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tea</td>
+<td>2</td>
+</tr>
+</tbody>
+</table>
+<ul class="contains-task-list" data-source-line="16">
+<li class="task-list-item"><input class="task-list-item-checkbox" disabled="" type="checkbox"> Book the hall</li>
+<li class="task-list-item"><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> Print posters</li>
+</ul>
+<blockquote data-source-line="19">
+<p>A quote.</p>
+</blockquote>
+<p data-source-line="21"><img alt="Chart" src="data:image/png;base64,L25vdGVzL2ltZy9hLnBuZw=="></p>
+</div></div></div> <!----></div>
+</body>
+</html>

@@ -127,6 +127,15 @@ describe('printDoc', () => {
     expect(visible.split(',').map((s) => s.trim())).toEqual(expect.arrayContaining(['pre', 'table', '.math-display']));
   });
 
+  it('never splits a display formula across pages (Ruling 62)', async () => {
+    const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
+      readFileSync(path: string, encoding: 'utf8'): string;
+    };
+    const css = readFileSync('src/lib/export/print.css', 'utf8').replace(/\r\n/g, '\n');
+    const unbroken = css.match(/\.print-root :is\(([^)]*)\) \{\s*break-inside: avoid !important;/)?.[1] ?? '';
+    expect(unbroken.split(',').map((s) => s.trim())).toContain('.math-display');
+  });
+
   it("prints and exports a formula without the marks find left in the shown one (Ruling 34)", async () => {
     const text = 'Find $E_{frozen}=mc^2$ here.\n';
     const shown = document.createElement('div');
