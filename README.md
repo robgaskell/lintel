@@ -98,8 +98,8 @@ about unsaved changes. Use the installed command instead.
 1. On Windows 11, open **Settings > Apps > Installed apps**, choose **...** next to Lintel,
    then **Uninstall**. On Windows 10, open **Settings > Apps > Apps & features**, choose
    Lintel, then **Uninstall**. This also removes Lintel from **Open with**.
-2. To remove your settings too, delete these folders. Paste each path into File
-   Explorer's address bar:
+2. To remove your settings too, tick **Delete the application data** in the uninstaller.
+   If you didn't, delete these folders. Paste each path into File Explorer's address bar:
    - `%APPDATA%\com.robgaskell.lintel`
    - `%LOCALAPPDATA%\com.robgaskell.lintel`
 
