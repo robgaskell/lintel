@@ -249,6 +249,9 @@ importers:
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1
+      katex:
+        specifier: 0.18.10
+        version: 0.18.10
       markdown-it:
         specifier: 15.0.3
         version: 15.0.3

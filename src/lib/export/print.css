@@ -27,7 +27,7 @@
     display: block !important;
   }
 
-  .print-root :is(pre, table, tr, blockquote, img, .mermaid-diagram, .mermaid-error, .front-matter) {
+  .print-root :is(pre, table, tr, blockquote, img, .mermaid-diagram, .mermaid-error, .math-error, .front-matter) {
     break-inside: avoid !important;
   }
 

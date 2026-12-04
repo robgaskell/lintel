@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS, settings, updateSettings, type Settings } from '../se
 import { applyTheme } from '../theme/theme';
 import { fakePreviewLayout } from '../../test/layout';
 import { stubHighlightApi } from '../../test/highlight';
+import { readSource } from '../../test/source';
 import Preview from './Preview.svelte';
 
 vi.mock('../ipc', () => ({
@@ -548,6 +549,40 @@ describe('Preview diagrams', () => {
 
     await vi.waitFor(() => expect(container.querySelector('svg')?.textContent).toBe('dark:graph TD; Late'));
     expect(mermaid.render).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Preview maths (M1.2)', () => {
+  let restoreLayout: () => void;
+  beforeEach(() => (restoreLayout = fakePreviewLayout()));
+  afterEach(() => restoreLayout());
+
+  it('draws formulas during the patch, before diagrams, with no wait', async () => {
+    const real = vi.mocked(renderMermaidIn).getMockImplementation()!;
+    let drawnFirst: boolean | undefined;
+    vi.mocked(renderMermaidIn).mockImplementationOnce((el, theme) => {
+      drawnFirst = el.querySelector('.math-inline .katex') !== null;
+      return real(el, theme);
+    });
+    const { container, rerender } = show('Area $\\pi r^2$.\n\n$$\nx^2\n$$\n');
+
+    expect(container.querySelector('.content .math-inline > .katex')).not.toBeNull();
+    expect(container.querySelector('.content > .math-display[data-source-line="3"] .katex-display')).not.toBeNull();
+    expect(drawnFirst).toBe(true);
+
+    void rerender({ result: renderMarkdown('Now $y$ and $\\frac{1}{$.\n') });
+    flushSync();
+    expect(container.querySelector('.math-inline > .katex')!.textContent).toContain('y');
+    expect(container.querySelector('.math-inline-error')!.textContent).toBe('$\\frac{1}{$');
+  });
+
+  it("imports math.css itself; article.css stays without it (exports inline article.css)", () => {
+    const source = readSource('src/lib/ui/Preview.svelte').replace(/\r\n/g, '\n');
+    expect(source).toMatch(/^\s*import '\.\.\/render\/math\.css';$/m);
+    expect(readSource('src/lib/render/article.css')).not.toMatch(/math|katex/i);
+    show('$x$\n');
+    const sheets = [...document.querySelectorAll('style')].map((style) => style.textContent ?? '');
+    expect(sheets.some((css) => css.includes('.katex-display') && css.includes('.math-error'))).toBe(true);
   });
 });
 

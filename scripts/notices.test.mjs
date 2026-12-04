@@ -120,6 +120,12 @@ test('MPL-2.0 is allowed for option-ext only, and EPL-2.0 for elkjs only', () =>
   assert.equal(chooseLicence('EPL-2.0 OR GPL-3.0-or-later', 'not-elkjs'), null);
 });
 
+test('OFL-1.1 is allowed for the KaTeX fonts only (maths Ruling 20)', () => {
+  assert.deepEqual(chooseLicence('OFL-1.1', 'KaTeX fonts'), ['OFL-1.1']);
+  assert.equal(chooseLicence('OFL-1.1', 'katex'), null);
+  assert.equal(chooseLicence('OFL-1.1', 'other-font'), null);
+});
+
 test('the evaluator reads OR, AND, WITH, / and parentheses, and prefers MIT', () => {
   assert.deepEqual(chooseLicence('MIT OR Apache-2.0', 'x'), ['MIT']);
   assert.deepEqual(chooseLicence('Apache-2.0 OR MIT', 'x'), ['MIT']);
@@ -377,4 +383,6 @@ test('the real notices name the licences the spec and rulings require', () => {
   assert.match(text, /Copyright 2019-2023 Tauri Programme within The Commons Conservancy\n\nPermission/);
   assert.match(text, /JamaJS/);
   assert.match(text, /This software incorporates material from third parties/); // WebView2 SDK NOTICE
+  assert.match(text, /^- \*\*KaTeX fonts [^*]+ \(inside katex@0\.18\.10\)\*\*: OFL-1\.1\./m);
+  assert.match(text, /Copyright \(c\) 2009-2010, Design Science, Inc\.[^`]*\n\nSIL OPEN FONT LICENSE\n\nVersion 1\.1 - 26 February 2007/);
 });
