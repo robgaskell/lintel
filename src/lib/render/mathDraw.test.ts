@@ -15,6 +15,23 @@ function spyLayout() {
   return vi.spyOn(katex as unknown as { __renderToDomTree: (s: string, o: object) => unknown }, '__renderToDomTree');
 }
 
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+// Shared CI runners are often 2-3x slower than a laptop (Ruling 86).
+const slower = env?.CI ? 3 : 1;
+
+// The spec's item 11 document: 500 inline and 50 display formulas. N makes each differ,
+// and `from` keeps one test's formulas out of another's cache.
+const SPEC_INLINE = ['x_{N}', 'N^2', '\\alpha_{N}', 'a + b = c_{N}', '\\frac{a}{b_{N}}', '\\sqrt{x_{N}}', 'e^{i\\pi N}', 'f(x_{N})', '\\sum_i a_{N}', '|v_{N}|'];
+function specBlock(n: number): string {
+  return (
+    SPEC_INLINE.map((f) => `then $${f.replaceAll('N', String(n))}$`).join(' ') +
+    `\n\n$$\n\\int_0^{${n}} f(x)\\,dx = \\frac{1}{${n}}\n$$\n\n`
+  );
+}
+function specDocument(from = 0): string {
+  return Array.from({ length: 50 }, (_, n) => specBlock(from + n)).join('');
+}
+
 let consoleSpies: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
   consoleSpies = (['error', 'warn', 'log'] as const).map((name) => vi.spyOn(console, name));
@@ -181,7 +198,7 @@ describe('renderMathIn: nesting (Ruling 32)', () => {
     const start = performance.now();
     renderMathIn(box);
 
-    expect(performance.now() - start).toBeLessThan(100);
+    expect(performance.now() - start).toBeLessThan(100 * slower);
     expect(box.querySelector('.math-error strong')!.textContent).toBe('This formula is nested too deeply to draw.');
   });
 
@@ -378,13 +395,24 @@ describe('renderMathIn: cache (Ruling 29)', () => {
     expect(box.querySelector('.math-display-style .katex-display')).not.toBeNull();
   });
 
-  it('keeps the 500 most recently drawn formulas', () => {
-    const many = (from: number, to: number) =>
-      preview(Array.from({ length: to - from }, (_, i) => `$e_{${from + i}}$`).join(' ') + '\n');
-    renderMathIn(many(0, 501));
+  it('draws the spec\'s 550-formula document again from the cache on the next patch (Ruling 69)', () => {
+    const text = specDocument(100);
+    renderMathIn(preview(text));
     const render = spyLayout();
 
-    renderMathIn(many(1, 501));
+    expect(renderMathIn(preview(text))).toBe(550);
+
+    expect(render).not.toHaveBeenCalled();
+    render.mockRestore();
+  });
+
+  it('keeps the 2,000 most recently drawn formulas', () => {
+    const many = (from: number, to: number) =>
+      preview(Array.from({ length: to - from }, (_, i) => `$e_{${from + i}}$`).join(' ') + '\n');
+    renderMathIn(many(0, 2001));
+    const render = spyLayout();
+
+    renderMathIn(many(1, 2001));
     expect(render).not.toHaveBeenCalled();
     renderMathIn(many(0, 1));
     expect(render).toHaveBeenCalledTimes(1);
@@ -395,9 +423,6 @@ describe('renderMathIn: cache (Ruling 29)', () => {
 describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
   // Each shape filled to the 4,000-character limit. Measured in a full run: KaTeX 2-20 ms,
   // drawing under jsdom 17-303 ms; the wide matrix (about 33,000 nodes) is the slowest.
-  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
-  // Shared CI runners are often 2-3x slower than a laptop (Ruling 86).
-  const slower = env?.CI ? 3 : 1;
   const fill = (make: (n: number) => string) => {
     let n = 1;
     while (make(n + 1).length <= 4000) n += 1;
@@ -437,28 +462,22 @@ describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
 });
 
 describe('renderMathIn: speed', () => {
-  it('draws 500 inline and 50 display formulas in under 250 ms', () => {
-    // A mix of short and larger formulas; N makes each one differ, so none is a repeat.
-    const inline = ['x_{N}', 'N^2', '\\alpha_{N}', 'a + b = c_{N}', '\\frac{a}{b_{N}}', '\\sqrt{x_{N}}', 'e^{i\\pi N}', 'f(x_{N})', '\\sum_i a_{N}', '|v_{N}|'];
-    const block = (n: number) =>
-      inline.map((f) => `then $${f.replaceAll('N', String(n))}$`).join(' ') +
-      `\n\n$$\n\\int_0^{${n}} f(x)\\,dx = \\frac{1}{${n}}\n$$\n\n`;
-    const box = document.createElement('div');
-    box.innerHTML = renderMarkdown(Array.from({ length: 50 }, (_, n) => block(n)).join('')).html;
-    // One block first, so the time is the drawing and not KaTeX's and jsdom's first-call set-up.
+  it('parses and draws 500 inline and 50 display formulas in under 250 ms', () => {
+    const text = specDocument();
+    // One block first, so the time is the work and not the parser's, KaTeX's and jsdom's first-call set-up.
     const warm = document.createElement('div');
-    warm.innerHTML = renderMarkdown(block(99)).html;
+    warm.innerHTML = renderMarkdown(specBlock(99)).html;
     renderMathIn(warm);
 
     const start = performance.now();
+    const box = document.createElement('div');
+    box.innerHTML = renderMarkdown(text).html;
     const drawn = renderMathIn(box);
     const took = performance.now() - start;
 
     expect(drawn).toBe(550);
     expect(box.querySelectorAll('.katex')).toHaveLength(550);
-    // Shared CI runners are often 2-3x slower than a laptop (Ruling 86).
-    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
-    expect(took).toBeLessThan(env?.CI ? 750 : 250);
+    expect(took).toBeLessThan(250 * slower);
   });
 });
 

@@ -139,6 +139,13 @@ describe('renderMarkdown: sanitising', () => {
     expect(dom(html).firstElementChild?.getAttribute('class')).toBe('hljs hljs-x task-list-item-checkbox');
   });
 
+  it('drops a document\'s own maths error classes, so it cannot forge an error box (Ruling 72)', () => {
+    const html = renderMarkdown('<div class="math-error math-display">a</div>\n\n<span class="math-inline-error">b</span>\n').html;
+    const [div, p] = [...dom(html).children];
+    expect(div?.getAttribute('class')).toBe('math-display');
+    expect(p?.querySelector('span')?.hasAttribute('class')).toBe(false);
+  });
+
   it('refuses to render when DOMPurify cannot run', async () => {
     vi.resetModules();
     vi.doMock('dompurify', () => ({

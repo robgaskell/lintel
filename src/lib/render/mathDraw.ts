@@ -56,7 +56,8 @@ const EM_PER_UNIT: Record<string, number> = {
 // Laid-out formulas by mode and source, so a re-render does not run KaTeX again (Ruling 29).
 // Each is KaTeX's build tree, a template that never goes on the page: every draw builds new
 // nodes from it, so find's <mark> fallback on the page cannot reach later draws (Ruling 34).
-const CACHED = 500;
+// Read in document order, so a document with more formulas than this misses every time (Ruling 69).
+const CACHED = 2000;
 type BuildTree = { toNode(): Node };
 type Drawn = { tree: BuildTree } | { error: string };
 const cache = new Map<string, Drawn>();

@@ -881,6 +881,14 @@ describe('buildDocx maths (spec item 10)', () => {
     expect(xml).not.toContain('<w:numPr>');
   });
 
+  it('puts each display formula in a paragraph of its own', async () => {
+    const xml = (await parts(MATHS)).get('word/document.xml')!;
+    const paragraphs = xml.match(/<w:p>.*?<\/w:p>/gs) ?? [];
+    const alone = paragraphs.filter((p) => /^<w:p>(?:<w:pPr>.*<\/w:pPr>)?<m:oMath>(?:(?!<m:oMath>).)*<\/m:oMath><\/w:p>$/s.test(p));
+    const text = (p: string) => [...p.matchAll(/<m:t>([^<]*)<\/m:t>/g)].map(([, t]) => t).join('');
+    expect(alone.map(text)).toEqual(['x−y', 'z']);
+  });
+
   it('guard: writes no equation for escaped dollars', async () => {
     const xml = (await parts('Costs \\$x\\$ each.\n')).get('word/document.xml')!;
     expect(count(xml, /<m:oMath>/g)).toBe(0);
