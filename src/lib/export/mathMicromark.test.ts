@@ -32,6 +32,13 @@ const DIFFERENCES: { input: string; reason: string; formulas: Formula[]; text: s
   { input: 'Let\n$$\n|-|\n\nAfter $y$.', reason: HEADER, formulas: [{ source: 'y', display: false }], text: 'Let $$ After [[M]].' },
   { input: '- a\n  $$\n  |-|\n  x\n  $$', reason: HEADER, formulas: [], text: 'a $$ x $$' },
   { input: '> a\n> $$\n> |-|\n> x', reason: HEADER, formulas: [], text: 'a $$ x' },
+  {
+    input: '[a]: u\n$$\nx\n$$',
+    reason: 'micromark reads the definition and the `$$` lines as one paragraph (Ruling 56, parked)',
+    formulas: [{ source: '\nx\n', display: false }],
+    text: '[[M]]',
+  },
+  { input: '[a]: u\n$$\n  |-|', reason: `${HEADER}; the equation is lost (Ruling 57, parked)`, formulas: [], text: '$$' },
 ];
 
 // Other parents hold blocks or cells, so a space goes between their children.

@@ -107,6 +107,9 @@ export const MATH_CASES: MathCase[] = [
   { input: 'Let\n$$\n|-|\n\nAfter $y$.', formulas: [i('y')], text: 'Let $$ |-| After [[M]].' },
   { input: '- a\n  $$\n  |-|\n  x\n  $$', formulas: [i('\n|-|\nx\n')], text: 'a [[M]]' },
   { input: '> a\n> $$\n> |-|\n> x', formulas: [], text: 'a $$ |-| x' },
+  // A link definition straight above a `$$` block (Rulings 56, 57).
+  { input: '[a]: u\n$$\nx\n$$', formulas: [d('x')], text: '[[M]]' },
+  { input: '[a]: u\n$$\n  |-|', formulas: [d('  |-|')], text: '[[M]]' },
   { input: '- $$\n  x\n  $$', formulas: [d('x')], text: '[[M]]' },
   { input: '- a\n\n  $$\n  x\n  $$', formulas: [d('x')], text: 'a [[M]]' },
   { input: '> $$\n> x\n> $$', formulas: [d('x')], text: '[[M]]' },

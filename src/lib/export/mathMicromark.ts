@@ -370,8 +370,8 @@ function tokenizeMathFlow(this: Context, effects: Effects, ok: State, nok: State
   }
 }
 
-// markdown-it reads a `$$` line after a table row as one more row. A paragraph straight above
-// means a table header interrupted it here, which markdown-it does not see: it stays text.
+// markdown-it reads a `$$` line after a table row as one more row. `content` straight above (a
+// paragraph or link definition) means a table header interrupted it here; markdown-it keeps text.
 function continuesBlock(self: Context): boolean {
   let i = self.events.length - 1;
   while (i >= 0 && ['lineEnding', 'linePrefix'].includes(typeOf(self.events[i]) ?? '')) i -= 1;
