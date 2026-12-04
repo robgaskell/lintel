@@ -24,6 +24,12 @@ Each version's section becomes the notes of its GitHub release. See
 
 - For maintainers: a release stops before it builds anything if its tag is not on `main`.
 
+### Fixed
+
+- Right-clicking outside the editor, the tabs and text fields no longer shows the browser's
+  own menu, with Back, Refresh, Save as and Print. Selected text can still be copied from
+  the right-click menu.
+
 ## [0.2.2] - 2026-12-01
 
 A small update: tick tasks in Read view, bigger find bars, and fixes for printing, the status bar and the lint list.
