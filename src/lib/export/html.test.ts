@@ -268,6 +268,19 @@ describe('buildStandaloneHtml with maths (spec item 9)', () => {
     for (const url of urls) expect(atob(url.split(',')[1]).slice(0, 4)).toBe('wOF2');
   });
 
+  it('carries the maths styles, fonts and CSP for a document with inline formulas only (Ruling 63)', async () => {
+    const html = await buildStandaloneHtml(doc('Area $\\pi r^2$ and $x$.\n'), { theme: 'light' });
+    const page = parse(html);
+
+    expect(page.querySelector('.content .math-display, .content .katex-display')).toBeNull();
+    expect(page.querySelectorAll('.content .katex')).toHaveLength(2);
+    const css = page.head.querySelector('style')!.textContent!;
+    expect(css).toContain('.article .content .math-inline-error {');
+    expect(fontUrls(html)).toHaveLength(20);
+    for (const url of fontUrls(html)) expect(url).toMatch(/^data:font\/woff2;base64,/);
+    expect(csp(page)).toContain('font-src data:');
+  });
+
   it('styles a document whose formulas all fail, though nothing drew (Ruling 59)', async () => {
     const page = parse(await buildStandaloneHtml(doc('$$\n\\frac{1}{\n$$\n\nHalf $\\frac{1}{$ done.\n'), { theme: 'light' }));
 
@@ -338,6 +351,21 @@ describe('mathCss', () => {
     expect(css.match(/@font-face/g)).toHaveLength(20);
     expect(css.match(/url\(/g)).toHaveLength(20);
     expect(css.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(20);
+  });
+});
+
+describe('maths CSS loading (Ruling 64)', () => {
+  // A build would show it; this keeps the ~347 KB of fonts out of every app start without one.
+  it('reaches math.css?inline and the woff2 fonts only through import(), never eagerly', () => {
+    const source = readSource('src/lib/export/html.ts').replace(/\r\n/g, '\n');
+    const globs = [...source.matchAll(/import\.meta\.glob\b[^(]*\(([^)]*)\)/g)].map((m) => m[1]);
+
+    expect(globs).toHaveLength(1);
+    expect(globs[0]).toContain('katex/dist/fonts/*.woff2');
+    expect(globs[0]).not.toMatch(/\beager\b/);
+    expect(source).not.toMatch(/^import\b[^;]*(math\.css|\.woff2)/m);
+    const inlines = [...source.matchAll(/(\S*)['"][^'"\s]*math\.css\?inline['"]/g)].map((m) => m[1]);
+    expect(inlines).toEqual(['import(']);
   });
 });
 
