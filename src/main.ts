@@ -5,6 +5,7 @@ import SettingsApp from './settings/SettingsApp.svelte';
 import { restoreTheme, setsWindowAppearance } from './lib/theme/theme';
 import { whenRestored } from './lib/os/session';
 import { whenAdopted } from './lib/os/windows';
+import { blockBrowserMenu } from './lib/os/browserMenu';
 import './app.css';
 
 // The Settings window loads the same page with ?view=settings (settingsWindow.ts).
@@ -15,6 +16,7 @@ const view = new URLSearchParams(location.search).get('view');
 // Nor may it call app commands; the document windows set its appearance (Rulings 160, 195).
 if (view === 'settings') setsWindowAppearance(false);
 restoreTheme({ defaultPalettes: view === 'settings' });
+blockBrowserMenu();
 
 const app = mount(view === 'settings' ? SettingsApp : App, { target: document.getElementById('app')! });
 
