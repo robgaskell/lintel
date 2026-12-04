@@ -151,6 +151,46 @@ describe('renderMathIn: what it refuses to draw (Ruling 26)', () => {
   });
 });
 
+describe('renderMathIn: nesting (Ruling 32)', () => {
+  // Each parse node is one level: `{x}` is 2 (group, x), `\sqrt{x}` is 3 (root, group, x).
+  const braces = (levels: number) => '{'.repeat(levels - 1) + 'x' + '}'.repeat(levels - 1);
+
+  it('draws a formula 25 levels deep, but not one 26 deep', () => {
+    const box = preview(`$$\n${braces(25)}\n$$\n\n$$\n${braces(26)}\n$$\n\n$${braces(26)}$\n`);
+    const render = vi.spyOn(katex, 'render');
+
+    expect(renderMathIn(box)).toBe(3);
+
+    expect(render).toHaveBeenCalledTimes(1);
+    render.mockRestore();
+    expect(box.querySelectorAll('.math-display .katex')).toHaveLength(1);
+    const message = 'This formula is nested too deeply to draw.';
+    expect(box.querySelector('.math-error strong')!.textContent).toBe(message);
+    expect(box.querySelector('.math-error pre')!.textContent).toBe(braces(26));
+    expect(box.querySelector<HTMLElement>('.math-inline-error')!.title).toBe(message);
+  });
+
+  it('refuses a 4,000-character nested \\sqrt at once, which took 1.7 s to draw before the cap', () => {
+    const box = preview(`$$\n${'\\sqrt{'.repeat(570)}x${'}'.repeat(570)}\n$$\n`);
+
+    const start = performance.now();
+    renderMathIn(box);
+
+    expect(performance.now() - start).toBeLessThan(100);
+    expect(box.querySelector('.math-error strong')!.textContent).toBe('This formula is nested too deeply to draw.');
+  });
+
+  it('counts the levels of commands too: 12 nested \\sqrt draw, 13 do not', () => {
+    const roots = (n: number) => '\\sqrt{'.repeat(n) + 'x' + '}'.repeat(n);
+    const box = preview(`$$\n${roots(12)}\n$$\n\n$$\n${roots(13)}\n$$\n`);
+
+    renderMathIn(box);
+
+    expect(box.querySelectorAll('.katex')).toHaveLength(1);
+    expect(box.querySelectorAll('.math-error')).toHaveLength(1);
+  });
+});
+
 describe('renderMathIn: KaTeX options (Ruling 28)', () => {
   it('passes exactly the agreed options, display mode set per placeholder', () => {
     const box = preview('$q_{opt1}$ and $$q_{opt2}$$\n\n$$\nq_{opt3}\n$$\n');
@@ -311,8 +351,8 @@ describe('renderMathIn: cache (Ruling 29)', () => {
 });
 
 describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
-  // Each shape filled to the 4,000-character limit. KaTeX's own work is small; jsdom's node
-  // insertion grows with nesting depth, so nested \sqrt takes about 1.7 s alone, 2.6 s in a full run.
+  // Each shape filled to the 4,000-character limit. Measured alone: KaTeX 3-18 ms, drawing
+  // under jsdom 24-263 ms; the wide matrix (about 33,000 nodes) is the slowest.
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
   // Shared CI runners are often 2-3x slower than a laptop (Ruling 86).
   const slower = env?.CI ? 3 : 1;
@@ -321,17 +361,23 @@ describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
     while (make(n + 1).length <= 4000) n += 1;
     return make(n);
   };
+  // The deepest each shape may go: 25 levels (Ruling 32), repeated to fill the limit.
+  const deep = (open: string, inner: string, close: string, n: number) => open.repeat(n) + inner + close.repeat(n);
   const shapes: [string, string][] = [
     ['x repeated', 'x'.repeat(4000)],
-    ['nested braces', fill((n) => '{'.repeat(n) + 'x' + '}'.repeat(n))],
-    ['nested \\sqrt', fill((n) => '\\sqrt{'.repeat(n) + 'x' + '}'.repeat(n))],
-    ['nested \\frac', fill((n) => '\\frac{'.repeat(n) + 'x' + '}{x}'.repeat(n))],
+    ['braces 24 deep, repeated', fill((n) => deep('{', 'x', '}', 24).repeat(n))],
+    ['\\sqrt 12 deep, repeated', fill((n) => deep('\\sqrt{', 'x', '}', 12).repeat(n))],
+    ['\\frac 12 deep, repeated', fill((n) => deep('\\frac{', 'x', '}{x}', 12).repeat(n))],
+    ['x^ 12 deep, repeated', fill((n) => deep('x^{', 'x', '}', 12).repeat(n))],
+    ['\\underbrace 8 deep, repeated', fill((n) => deep('\\underbrace{', 'x', '}_{x}', 8).repeat(n))],
     ['a wide matrix', fill((n) => '\\begin{matrix}' + 'x&'.repeat(n) + 'x\\end{matrix}')],
+    ['a tall matrix', fill((n) => '\\begin{matrix}' + 'x\\\\'.repeat(n) + 'x\\end{matrix}')],
+    ['flat \\frac', fill((n) => '\\frac{a}{b}'.repeat(n))],
   ];
 
-  it.each(shapes)('lays out %s at the limit in KaTeX in under 100 ms, and draws it under jsdom in under 4 s', (_, formula) => {
+  it.each(shapes)('lays out %s at the limit in KaTeX in under 50 ms, and draws it under jsdom in under 500 ms', (_, formula) => {
     expect(formula.length).toBeLessThanOrEqual(4000);
-    expect(formula.length).toBeGreaterThan(3980);
+    expect(formula.length).toBeGreaterThan(3900);
     const box = preview(`$$\n${formula}\n$$\n`);
     const tree = (katex as unknown as { __renderToDomTree(s: string, o: object): unknown }).__renderToDomTree;
 
@@ -342,10 +388,10 @@ describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
     renderMathIn(box);
     const drawTook = performance.now() - start;
 
-    expect(box.querySelector('.katex, .math-error')).not.toBeNull();
-    expect(katexTook).toBeLessThan(100 * slower);
-    expect(drawTook).toBeLessThan(4000 * slower);
-  }, 60_000);
+    expect(box.querySelector('.math-error strong')?.textContent).toBeUndefined();
+    expect(katexTook).toBeLessThan(50 * slower);
+    expect(drawTook).toBeLessThan(500 * slower);
+  });
 });
 
 describe('renderMathIn: speed', () => {

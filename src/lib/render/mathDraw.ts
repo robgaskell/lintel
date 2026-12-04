@@ -14,6 +14,9 @@ const OPTIONS = {
 // KaTeX's cost grows faster than the source, so long formulas are refused (Ruling 26).
 const MAX_SOURCE = 4000;
 
+// Under jsdom, drawing cost grows with nesting depth; real formulas rarely pass 10 (Ruling 32).
+const MAX_DEPTH = 25;
+
 // A macro definition can make a short formula expand into a huge one (Ruling 26).
 const DEFINES = new Set([
   'def',
@@ -101,8 +104,8 @@ function drawFresh(source: string, displayMode: boolean): Drawn {
   const options = { ...OPTIONS, displayMode };
   const holder = document.createElement('span');
   try {
-    const tooBig = sizeOverMax(katexParse(source, options));
-    if (tooBig) return { error: `This formula uses a size of ${tooBig}, and Lintel draws sizes up to ${MAX_EM}em only.` };
+    const refused = treeRefusal(katexParse(source, options));
+    if (refused) return { error: refused };
     // Builds nodes, not markup: no HTML parse, and faster than innerHTML.
     katex.render(source, holder, options);
   } catch (err) {
@@ -125,20 +128,25 @@ function definedMacro(source: string): string | null {
 }
 
 // Every size in the parse tree is a {number, unit} object, whatever command holds it.
-function sizeOverMax(tree: unknown): string | null {
-  const stack: unknown[] = [tree];
+// Every parse node has a `type`, and each one counts as a level.
+function treeRefusal(tree: unknown): string | null {
+  const stack: [unknown, number][] = [[tree, 0]];
   const seen = new Set<object>();
   while (stack.length > 0) {
-    const value = stack.pop();
+    const [value, depth] = stack.pop()!;
     if (typeof value !== 'object' || value === null || seen.has(value)) continue;
     seen.add(value);
-    const { number, unit } = value as { number?: unknown; unit?: unknown };
+    const { number, unit, type } = value as { number?: unknown; unit?: unknown; type?: unknown };
     if (typeof number === 'number' && typeof unit === 'string') {
-      if (Math.abs(number * (EM_PER_UNIT[unit] ?? 1)) > MAX_EM) return `${number}${unit}`;
+      if (Math.abs(number * (EM_PER_UNIT[unit] ?? 1)) > MAX_EM) {
+        return `This formula uses a size of ${number}${unit}, and Lintel draws sizes up to ${MAX_EM}em only.`;
+      }
       continue;
     }
+    const level = typeof type === 'string' ? depth + 1 : depth;
+    if (level > MAX_DEPTH) return 'This formula is nested too deeply to draw.';
     for (const [name, child] of Object.entries(value)) {
-      if (name !== 'loc') stack.push(child);
+      if (name !== 'loc') stack.push([child, level]);
     }
   }
   return null;
