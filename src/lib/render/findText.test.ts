@@ -144,6 +144,38 @@ describe('findMatches', () => {
       expect(el.querySelector('.math-display .katex')).not.toBeNull();
 
       expect(findMatches(el, 'A').filter(inFormula)).toEqual([]);
+      expect(findMatches(el, 'area').map(text)).toEqual(['area']);
+      expect(findMatches(el, 'is here').map(text)).toEqual(['is here']);
+    });
+
+    it('skips formulas in a table cell, a list item and a heading, and never matches across them', () => {
+      for (const src of [
+        '| one $A$ two | x |\n| - | - |\n| y | z |\n',
+        '- one $A$ two\n- other\n',
+        '# one $A$ two\n',
+      ]) {
+        const el = drawn(src);
+        expect(el.querySelector('.katex')).not.toBeNull();
+
+        expect(findMatches(el, 'one').map(text)).toEqual(['one']);
+        expect(findMatches(el, 'two').map(text)).toEqual(['two']);
+        expect(findMatches(el, 'A').filter(inFormula)).toEqual([]);
+        expect(findMatches(el, 'one aaa two')).toEqual([]);
+        expect(findMatches(el, 'one two')).toEqual([]);
+      }
+    });
+
+    it('finds text inside a display error box, but never across its edge', () => {
+      const el = drawn('area\n\n$$\n\\frac{1}{\n$$\n\nis here\n');
+      const box = el.querySelector('.math-error');
+      expect(box?.querySelector('pre')?.textContent).toContain('frac');
+
+      expect(findMatches(el, 'frac').map((m) => m[0].node.parentElement?.localName)).toEqual(['strong', 'pre']);
+      expect(findMatches(el, 'frac').every((m) => box?.contains(m[0].node))).toBe(true);
+      expect(findMatches(el, 'area \\frac')).toEqual([]);
+      expect(findMatches(el, '{ is')).toEqual([]);
+      expect(findMatches(el, 'area').map(text)).toEqual(['area']);
+      expect(findMatches(el, 'is here').map(text)).toEqual(['is here']);
     });
 
     it('finds text inside an inline error box, but never across its edge', () => {

@@ -998,6 +998,24 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     expect(findMatches).toHaveBeenCalledOnce();
   });
 
+  it('searches again after the patch draws formulas, so their TeX is never counted or marked', async () => {
+    const view = show('Edge $e^2$ here.\n');
+    const { type, key, count } = openFind(view);
+    const inFormula = () => view.container.querySelectorAll('.math-inline mark').length;
+    type('e');
+    key('Enter');
+    expect(count()).toBe('2 of 4');
+
+    // The same document twice: the second patch redraws from the cache.
+    for (const src of ['Edge $e^2$ here.\n\nMore $e$.\n', 'Edge $e^2$ here.\n\nMore $e$.\n']) {
+      await view.rerender({ result: renderMarkdown(src) });
+      expect(count()).toBe('2 of 5');
+      expect(marks(view.container)).toEqual(['E', 'e', 'e', 'e', 'e']);
+      expect(currentIndex(view.container)).toBe(1);
+      expect(inFormula()).toBe(0);
+    }
+  });
+
   it('skips the search after a draw that a newer draw replaced', async () => {
     const view = show('# A\n\n```mermaid\ngraph TD; Both\n```\n');
     await vi.waitFor(() => expect(view.container.querySelector('.mermaid-diagram')).not.toBeNull());
