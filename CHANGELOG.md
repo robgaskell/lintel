@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Added
+
+- A spell checker for English (UK) and English (US). Misspelt words get a wavy underline; right-click one, or press Alt+Enter, to fix it. Choose the language and see your saved words in Settings > Spelling.
+
 ### Changed
 
 - In Edit, text inside maths is no longer styled as Markdown: the b in `$a*b*c$` is not italic, and a `#` line inside a `$$` block is not a heading. This matches Read.

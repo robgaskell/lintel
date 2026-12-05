@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import ts from 'typescript';
+import { parse } from 'svelte/compiler';
 import { mathSyntax } from '../editor/mathSyntax';
 import { spellStrings } from './strings';
 
-// Spec item 15. StatusBar.test.ts checks the status bar's picker words; a later step adds
-// src/settings/SpellingSection.svelte here.
+// Spec item 15. StatusBar.test.ts checks the status bar's picker words.
 const SCANNED = {
   ...import.meta.glob<string>(['./*.ts', '!./*.test.ts', '!./strings.ts'], { query: '?raw', import: 'default', eager: true }),
   ...import.meta.glob<string>('../editor/issueCard.ts', { query: '?raw', import: 'default', eager: true }),
 };
+const SCANNED_SVELTE = import.meta.glob<string>('../../settings/SpellingSection.svelte', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
 
 // Syntax node names, such as 'Link', which words.ts compares with.
 const { parser } = markdown({ base: markdownLanguage, extensions: mathSyntax }).language;
@@ -26,6 +31,27 @@ function inlineEnglish(source: string): string[] {
     ts.forEachChild(node, visit);
   };
   visit(file);
+  return found;
+}
+
+type SvelteNode = { type: string; data?: string; value?: unknown; [key: string]: unknown };
+
+/** As inlineEnglish, for a component: its script, its text and its attribute values. */
+function svelteEnglish(source: string): string[] {
+  const ast = parse(source, { modern: true });
+  const script = ast.instance?.content as unknown as { start: number; end: number } | undefined;
+  const found = script ? inlineEnglish(source.slice(script.start, script.end)) : [];
+  const visit = (node: SvelteNode): void => {
+    if (node.type === 'Text' && readsAsEnglish(node.data!.trim())) found.push(node.data!.trim());
+    if (node.type === 'ExpressionTag' || node.type === 'Script' || node.type === 'StyleSheet') return;
+    if (node.type === 'Attribute' && node.name === 'class') return;
+    for (const value of Object.values(node)) {
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child === 'object' && typeof (child as SvelteNode).type === 'string') visit(child as SvelteNode);
+      }
+    }
+  };
+  visit(ast.fragment as unknown as SvelteNode);
   return found;
 }
 
@@ -63,6 +89,31 @@ describe('spelling strings (spec item 15, Rulings 69 and 70)', () => {
     ].join('\n');
 
     expect(inlineEnglish(source)).toEqual(['Add to Dictionary', 'Replace with  x ', 'Ignore']);
+  });
+
+  it('finds inline English in a component and lets code and expressions pass', () => {
+    const source = [
+      '<script lang="ts">',
+      "  const a = 'Saved words';",
+      "  const b = spellStrings.ignore;",
+      '</script>',
+      '<label class="switch-row field-label"><input type="checkbox" role="switch" /> Check spelling</label>',
+      '<button aria-label="Remove this word" title={b}>{a}</button>',
+      '<p class="hint empty">{spellStrings.ignore}</p>',
+      '<style>.hint::after { content: "Not this"; }</style>',
+    ].join('\n');
+
+    expect(svelteEnglish(source)).toEqual(['Saved words', 'Check spelling', 'Remove this word']);
+  });
+
+  it('scans the Settings section', () => {
+    expect(Object.keys(SCANNED_SVELTE)).toEqual(['../../settings/SpellingSection.svelte']);
+  });
+
+  it('has no inline English in the Settings section', () => {
+    const found = Object.entries(SCANNED_SVELTE).flatMap(([path, source]) => svelteEnglish(source).map((s) => `${path}: ${s}`));
+
+    expect(found).toEqual([]);
   });
 
   it('scans the spelling modules and the issue card', () => {

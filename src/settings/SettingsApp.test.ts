@@ -4,6 +4,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { OS_ACTION, OS_ACTION_RESULT, type OsActionEvent } from '../lib/ipc';
 import { resetFakes, updateState } from '../test/fakes';
 import { readSource } from '../test/source';
+import { spellStrings } from '../lib/spell/strings';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
@@ -101,14 +102,20 @@ describe('SettingsApp', () => {
     expect(getComputedStyle(container.querySelector('main')!).overflowY).toBe('auto');
   });
 
-  it('lists Appearance, Editor, Files, Lint and Updates', () => {
+  it('lists Appearance, Editor, Files, Lint, Spelling and Updates', () => {
     expect(sections.map((s) => [s.id, s.label])).toEqual([
       ['appearance', 'Appearance'],
       ['editor', 'Editor'],
       ['files', 'Files'],
       ['lint', 'Lint'],
+      ['spelling', 'Spelling'],
       ['updates', 'Updates'],
     ]);
+  });
+
+  it('takes the Spelling label from spellStrings (Ruling 106)', () => {
+    expect(sections.find((s) => s.id === 'spelling')?.label).toBe(spellStrings.settingsSection);
+    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/label: spellStrings\.settingsSection/);
   });
 
   // Ruling 359: the section's own warning colour must beat the shared hint grey.

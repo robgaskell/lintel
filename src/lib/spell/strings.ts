@@ -33,4 +33,18 @@ export const spellStrings = {
   pickerListLabel: 'Spelling language',
   useAppDefault: 'Use the app default',
   langNotChanged: 'Could not write the language into this front matter',
+  // Settings > Spelling (spec items 5, 10 and 11).
+  settingsSection: 'Spelling',
+  checkSpelling: 'Check spelling',
+  checkSpellingHint: 'Marks misspelt words in Edit. This is separate from lint.',
+  languageLabel: 'Language',
+  langAutomatic: 'Automatic',
+  languageHint: 'Automatic follows your system language. A lang: key in front matter sets the language of one document.',
+  wordsLabel: 'Your words',
+  wordsHint: 'Words you add to the dictionary, for every language.',
+  noWords: 'You have no saved words. Add to Dictionary saves a word here.',
+  remove: 'Remove',
+  removeLabel: (word: string) => `Remove “${word}” from your words`,
+  wordsNotLoaded: 'Could not load your words.',
+  wordNotRemoved: (word: string) => `Could not remove “${word}” from your words.`,
 };
