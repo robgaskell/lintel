@@ -1,0 +1,134 @@
+import { StateEffect } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
+import { untrack } from 'svelte';
+import { docs } from '../docs/store.svelte';
+import { onSpellingWordsChanged, spellCheck, type SpellLang, type SpellingWordsChange } from '../ipc';
+import { settings } from '../settings/settings.svelte';
+import { refreshSpelling, spellExtension, type SpellLookup } from './spellExtension';
+
+/**
+ * Checks the spelling in `view`, the editor of `docId`, and follows the spelling setting and
+ * the personal word list. Returns the undo. Same trap as attachLint: replacing the editor's
+ * state drops the appended extension.
+ */
+export function attachSpelling(docId: string, view: EditorView): () => void {
+  if (attached.size === 0) stopFollowing = follow();
+  let views = attached.get(docId);
+  if (!views) attached.set(docId, (views = new Set()));
+  views.add(view);
+  const extension = spellExtension({
+    enabled: () => settings.spelling.enabled,
+    language: () => settings.spelling.language,
+    lookup: cachedLookup,
+    ignored: () => ignoredByDoc.get(docId) ?? NO_WORDS,
+    onError: warnOnce,
+  });
+  view.dispatch({ effects: StateEffect.appendConfig.of(extension) });
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    views.delete(view);
+    if (views.size === 0 && attached.get(docId) === views) {
+      attached.delete(docId);
+      // A pane move takes the last view away while the document stays open.
+      if (!docs.has(docId)) ignoredByDoc.delete(docId);
+    }
+    if (attached.size === 0) {
+      stopFollowing?.();
+      stopFollowing = null;
+    }
+  };
+}
+
+/** Stops marking `word` in every view of the document, until it closes (spec item 10). */
+export function ignoreWordInDoc(docId: string, word: string): void {
+  let words = ignoredByDoc.get(docId);
+  if (!words) ignoredByDoc.set(docId, (words = new Set()));
+  words.add(word);
+  for (const view of attached.get(docId) ?? []) refresh(view);
+}
+
+const NO_WORDS: ReadonlySet<string> = new Set();
+const attached = new Map<string, Set<EditorView>>();
+const ignoredByDoc = new Map<string, Set<string>>();
+// The engine's answers by language, for every view in this window.
+const answers = new Map<SpellLang, Map<string, boolean>>();
+// Bumped when the word list changes, so an answer asked for before then is not kept.
+let listVersion = 0;
+let stopFollowing: (() => void) | null = null;
+let warned = false;
+
+// One call per pass, for only the words with no answer yet.
+function cachedLookup(lang: SpellLang): SpellLookup {
+  return async (words) => {
+    let known = answers.get(lang);
+    if (!known) answers.set(lang, (known = new Map()));
+    const result = words.map((word) => known.get(word));
+    const missing = [...new Set(words.filter((_, i) => result[i] === undefined))];
+    if (missing.length === 0) return result as boolean[];
+    const version = listVersion;
+    const fresh = await spellCheck(lang, missing);
+    if (!Array.isArray(fresh) || fresh.length !== missing.length) {
+      throw new Error(`spell_check answered for ${fresh?.length} of ${missing.length} words`);
+    }
+    const asked = new Map(missing.map((word, i) => [word, fresh[i] === true]));
+    if (version === listVersion) for (const [word, right] of asked) known.set(word, right);
+    return words.map((word, i) => result[i] ?? asked.get(word)!);
+  };
+}
+
+function follow(): () => void {
+  let active = true;
+  const unlisten = new Promise<() => void>((resolve) =>
+    resolve(onSpellingWordsChanged((change) => active && wordsChanged(change))),
+  ).catch((err) => {
+    warnOnce(err);
+    return () => {};
+  });
+  let last = settingKey();
+  const stopEffect = $effect.root(() => {
+    $effect(() => {
+      const key = settingKey();
+      if (key === last) return;
+      last = key;
+      untrack(refreshAll);
+    });
+  });
+  return () => {
+    active = false;
+    stopEffect();
+    void unlisten.then((stop) => stop());
+    // Unheard word list changes would leave answers out of date.
+    answers.clear();
+  };
+}
+
+function settingKey(): string {
+  return `${settings.spelling.enabled} ${settings.spelling.language}`;
+}
+
+// Saved words also match their Title and ALL-CAPS forms, so every case is asked again.
+function wordsChanged({ added, removed }: SpellingWordsChange): void {
+  listVersion++;
+  const changed = new Set([...(added ?? []), ...(removed ?? [])].map((word) => word.toLowerCase()));
+  for (const known of answers.values()) {
+    for (const word of known.keys()) if (changed.has(word.toLowerCase())) known.delete(word);
+  }
+  refreshAll();
+}
+
+function refreshAll(): void {
+  for (const views of attached.values()) for (const view of views) refresh(view);
+}
+
+function refresh(view: EditorView): void {
+  view.dispatch({ effects: refreshSpelling.of(null) });
+}
+
+// Ruling 40: no marks and nothing thrown when the engine fails; one warning per window.
+function warnOnce(err: unknown): void {
+  if (warned) return;
+  warned = true;
+  console.warn('Spelling is not checked: the spell checker did not answer.', err);
+}

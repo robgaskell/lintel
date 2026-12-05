@@ -153,3 +153,11 @@ and Linux.
 - [ ] Windows, Linux and macOS (maths in HTML): File > Export as HTML…, then turn off the network and open the saved file in a browser. The three formulas show drawn, in KaTeX's fonts, with no missing letters or empty boxes.
 - [ ] Windows, Linux and macOS (maths in Word): File > Export as Word…, then open the file in Word (on Linux, LibreOffice). It opens without a repair prompt. The inline formula sits in its line, and the other two each sit on a line of their own. Each is an equation you can click into and edit, not a picture or source text.
 - [ ] Windows, Linux and macOS (maths in Edit): in Edit, type `$a*b*c$ and *d*`, then a blank line, then on four lines of their own `$$`, `# h`, `- l` and `$$`. The b is not italic but the d is, and `# h` and `- l` are not styled as a heading or a list.
+
+## Spelling checks
+
+Run on the first build with spelling, on Windows, Linux and macOS. Use a new document with no
+front matter, and set Settings > Spelling > language to English (UK) unless a check says otherwise.
+
+- [ ] Windows, Linux and macOS (underline): in Edit, type `the colur and the colour`. About a third of a second after you stop typing, `colur` gets a wavy underline in its own colour, not lint's, and `colour` does not. Check it in the light and the dark theme. In Split, the editor half shows the underline and the preview does not; Read shows none. Paste 300 lines of text with a misspelt word at the end, then scroll to the end: the word is underlined soon after the scroll stops. Turn Settings > Spelling > Check spelling off: every underline goes at once; turn it on and they come back. Turning lint off does not remove them.
+- [ ] Windows, Linux and macOS (Automatic follows the system language): set the language to Automatic. With the system language set to English (United States), type `the color and the colour`: `colour` is underlined. Change the system language to English (United Kingdom) and restart Lintel: `color` is underlined instead. On Linux, note in docs/known-issues.md what the system language setting gave.

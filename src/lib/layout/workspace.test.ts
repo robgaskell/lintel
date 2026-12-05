@@ -23,6 +23,8 @@ import { PANE_MOVED } from './DocPane.svelte';
 import { Workspace } from './workspace';
 
 vi.mock('../ipc', () => ({
+  spellCheck: vi.fn(async (_lang: string, words: string[]) => words.map(() => true)),
+  onSpellingWordsChanged: vi.fn(async () => () => {}),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
   normalizePath: vi.fn(async (path: string) => path),

@@ -54,6 +54,8 @@ vi.mock('@tauri-apps/api/menu', () => ({
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: vi.fn(async () => {}) }));
 vi.mock('../ipc', () => ({
+  spellCheck: vi.fn(async (_lang: string, words: string[]) => words.map(() => true)),
+  onSpellingWordsChanged: vi.fn(async () => () => {}),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
   normalizePath: vi.fn(async (path: string) => path),

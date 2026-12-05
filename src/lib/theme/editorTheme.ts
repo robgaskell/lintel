@@ -71,6 +71,15 @@ const view = EditorView.theme({
     textDecorationSkipInk: 'none',
     textUnderlineOffset: '4px',
   },
+  // Spelling: wavy as lint's, so it differs by shape as well as colour (spec item 14). The
+  // smaller offset keeps both lines in view on a word that has both.
+  '.cm-spellError': {
+    textDecorationLine: 'underline',
+    textDecorationStyle: 'wavy',
+    textDecorationColor: 'var(--spell-error)',
+    textDecorationSkipInk: 'none',
+    textUnderlineOffset: '2px',
+  },
   '.cm-lintRange-active': { backgroundColor: 'var(--lint-active)' },
   '.cm-lintPoint-warning:after': { borderBottomColor: 'var(--lint-warning)' },
   '.cm-gutterElement.cm-lintLine': { color: 'var(--lint-warning)', fontWeight: '700' },

@@ -63,6 +63,11 @@ export function followDoc(doc: DocState, parent: HTMLElement, extensions: Extens
   return view;
 }
 
+/** The document a view made by followDoc shows, or null for any other view. */
+export function docIdOf(view: EditorView): string | null {
+  return docIdOfView.get(view) ?? null;
+}
+
 /** Destroys a view made by followDoc. The document keeps its state while it stays open. */
 export function closeFollower(view: EditorView): void {
   view.destroy();
