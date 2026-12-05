@@ -191,7 +191,47 @@ export function frontendReady(): Promise<string[]> {
   return invoke<string[]>('frontend_ready');
 }
 
-// Settings has no app commands (Ruling 160), so it asks Rust for these by event (Ruling 245).
+export type SpellLang = 'en-GB' | 'en-US';
+
+/** Whether each word is spelt right, in the same order. Send a whole pass in one call. */
+export function spellCheck(lang: SpellLang, words: string[]): Promise<boolean[]> {
+  return invoke<boolean[]>('spell_check', { lang, words });
+}
+
+/** Up to five spellings for `word`, best first. */
+export function spellSuggest(lang: SpellLang, word: string): Promise<string[]> {
+  return invoke<string[]>('spell_suggest', { lang, word });
+}
+
+/** Saves `word` to the personal word list, for every language and window. */
+export function spellAddWord(word: string): Promise<void> {
+  return invoke<void>('spell_add_word', { word });
+}
+
+export function spellRemoveWord(word: string): Promise<void> {
+  return invoke<void>('spell_remove_word', { word });
+}
+
+/** The personal word list, sorted. */
+export function spellWords(): Promise<string[]> {
+  return invoke<string[]>('spell_words');
+}
+
+/** Sent by Rust to every window after a word is saved or removed. */
+export const SPELLING_WORDS_CHANGED = 'lintel://spelling-words-changed';
+
+export interface SpellingWordsChange {
+  added: string[];
+  removed: string[];
+}
+
+export function onSpellingWordsChanged(
+  cb: (change: SpellingWordsChange) => void,
+): Promise<() => void> {
+  return listen<SpellingWordsChange>(SPELLING_WORDS_CHANGED, ({ payload }) => cb(payload));
+}
+
+// Settings has no app commands for these (Ruling 160), so it asks Rust by event (Ruling 245).
 export const OS_ACTION = 'lintel://os-action';
 export const OS_ACTION_RESULT = 'lintel://os-action-result';
 const OS_ACTION_TIMEOUT_MS = 30_000;

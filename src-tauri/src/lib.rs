@@ -10,6 +10,7 @@ mod os_integration;
 mod remote;
 mod session;
 mod settings;
+mod spelling;
 mod startup;
 #[cfg(test)]
 mod test_support;
@@ -51,6 +52,7 @@ pub fn run() {
         .manage(Mutex::new(OpenQueue::default()))
         .manage(settings::SettingsLock::default())
         .manage(lint_config::Searches::default())
+        .manage(spelling::PersonalWords::default())
         .on_window_event(windows::on_doc_window_event)
         .setup(|app| {
             app.manage(watch::Watcher::for_app(app.handle().clone()));
@@ -81,6 +83,11 @@ pub fn run() {
             lint_config::find_lint_config,
             notices::copy_notices,
             settings::update_settings,
+            spelling::spell_check,
+            spelling::spell_suggest,
+            spelling::spell_add_word,
+            spelling::spell_remove_word,
+            spelling::spell_words,
             updater::update_state,
             updater::install_update
         ])
@@ -484,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_capability_grants_no_files_dialogs_links_or_app_commands() {
+    fn settings_capability_grants_no_files_dialogs_links_or_other_app_commands() {
         let capability: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/settings.json")).unwrap();
         assert_eq!(capability["windows"], serde_json::json!([SETTINGS]));
@@ -494,8 +501,10 @@ mod tests {
             .iter()
             .map(|p| p.as_str().expect("plain permission ids only"))
             .collect();
-        // Writing settings is the one app command it may call (Ruling 271).
-        for id in granted.iter().filter(|id| **id != "allow-update-settings") {
+        // Writing settings (Ruling 271), and listing and removing saved words (spelling
+        // Ruling 1), are the only app commands it may call.
+        let app_commands = ["allow-update-settings", "allow-spell-words", "allow-spell-remove-word"];
+        for id in granted.iter().filter(|id| !app_commands.contains(id)) {
             let plugin = id.split(':').next().unwrap();
             assert!(
                 matches!(plugin, "core" | "store"),

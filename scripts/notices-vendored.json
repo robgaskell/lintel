@@ -1,0 +1,14 @@
+[
+  {
+    "name": "SCOWL Hunspell dictionaries",
+    "version": "2026.02.25",
+    "license": "LicenseRef-SCOWL",
+    "source": "https://github.com/en-wl/wordlist/releases/tag/rel-2026.02.25",
+    "dir": "src-tauri/dictionaries",
+    "files": ["README_en_GB-ise.txt", "README_en_US.txt", "en_GB-ise.aff", "en_GB-ise.dic", "en_US.aff", "en_US.dic"],
+    "textFrom": ["README_en_GB-ise.txt", "README_en_US.txt"],
+    "textStart": "COPYRIGHT, SOURCES, and CREDITS:",
+    "textEnd": "Build Date:",
+    "note": "en_GB-ise and en_US, embedded in the Rust binary for the spell checker."
+  }
+]

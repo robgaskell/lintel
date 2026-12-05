@@ -3,3 +3,5 @@ THIRD_PARTY_NOTICES.md text eol=lf
 scripts/licence-texts/** text eol=lf
 # Signed release fixtures are compared byte for byte.
 scripts/fixtures/release/** -text
+# Embedded with include_str!: a CRLF checkout would put `\r` in every dictionary entry.
+src-tauri/dictionaries/** text eol=lf

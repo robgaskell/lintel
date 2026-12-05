@@ -1,6 +1,7 @@
 // Writes THIRD_PARTY_NOTICES.md: every npm package in the built app (from Vite's module
-// graph, lazy chunks included), every Rust crate linked on macOS, Windows or Linux, and the
-// code other packages carry inside their own files (scripts/notices-inlined.json).
+// graph, lazy chunks included), every Rust crate linked on macOS, Windows or Linux, the
+// code other packages carry inside their own files (scripts/notices-inlined.json), and
+// files copied into this repo (scripts/notices-vendored.json).
 // Run: node scripts/notices.mjs. With --check it writes nothing and exits 1 when a licence
 // is off the allow-list or the file is out of date.
 import { execFileSync } from 'node:child_process';
@@ -29,7 +30,9 @@ export const ALLOWED = [
 /** Weak-copyleft licences allowed only for the packages named (spec; human answer 6). */
 export const NAMED_EXCEPTIONS = {
   'EPL-2.0': ['elkjs'],
-  'MPL-2.0': ['option-ext'],
+  'MPL-2.0': ['option-ext', 'spellbook'],
+  // SCOWL's own licence, which has no SPDX id (spell checker spec).
+  'LicenseRef-SCOWL': ['SCOWL Hunspell dictionaries'],
   // Unicode's older data licence, for the tables generated into regex-syntax.
   'Unicode-DFS-2016': ['Unicode Character Database tables'],
   // A font licence, for the fonts KaTeX's CSS loads (maths Ruling 20).
@@ -315,6 +318,45 @@ function inlinedEntry(item, hostDirs, problems) {
   };
 }
 
+// ---------- files copied into the repo ----------
+
+// `dir` must hold exactly `files`, so a copied-in file cannot ship without a notice.
+function vendoredEntry(item, root, problems) {
+  const label = `${item.name} ${item.version}`;
+  const dir = join(root, item.dir);
+  // Hidden files such as .DS_Store are never embedded.
+  const present = existsSync(dir) ? readdirSync(dir).filter((f) => !f.startsWith('.')).sort() : [];
+  for (const file of present) {
+    if (!item.files.includes(file)) problems.push(`${item.dir}/${file} is not listed in notices-vendored.json -- add it to ${label}`);
+  }
+  for (const file of item.files) {
+    if (!present.includes(file)) problems.push(`${item.dir}/${file} is listed in notices-vendored.json but is not there`);
+  }
+  return {
+    kind: 'vendored',
+    name: item.name,
+    version: item.version,
+    expression: item.license,
+    source: item.source ?? null,
+    holders: [],
+    sections: item.textFrom.map((file) => ({ dir, rel: `${item.dir}/${file}`, file, start: item.textStart, end: item.textEnd })),
+    note: item.note ?? null,
+  };
+}
+
+// The part of a file from the line `start` up to, not including, the line `end`.
+function sectionText(entry, { dir, rel, file, start, end }, problems) {
+  if (!existsSync(join(dir, file))) return null;
+  const text = read(dir, file);
+  const from = text.indexOf(start);
+  if (from === -1) {
+    problems.push(`${entryLabel(entry)}: ${rel} has no "${start}" -- check its licence section and update notices-vendored.json`);
+    return null;
+  }
+  const to = end ? text.indexOf(end, from) : -1;
+  return normalise(to === -1 ? text.slice(from) : text.slice(from, to));
+}
+
 // ---------- licence texts ----------
 
 const LICENCE_NAME = /^(licen[cs]e|copying|copyright)/i;
@@ -329,6 +371,7 @@ const SKIP_FILES = {
   dompurify: ['src/license_header'], // the banner template its build stamps on dist files
   petgraph: ['assets'], // images for its docs
   'libdbus-sys': ['vendor'], // dbus sources, built only with the "vendored" feature Lintel leaves off
+  spellbook: ['vendor'], // dictionaries for its own tests, one under GPL-2.0; not compiled into Lintel
   'security-framework': ['THIRD_PARTY'], // Apple's licence for adapted doc comments, which are not compiled
 };
 
@@ -422,6 +465,7 @@ const read = (dir, file) => normalise(readFileSync(join(dir, file), 'utf8'));
 function textsFor(entry, holders, problems) {
   const label = entryLabel(entry);
   if (entry.textFiles?.length > 0) return entry.textFiles.map((f) => read(TEXTS_DIR, f));
+  if (entry.sections) return entry.sections.map((s) => sectionText(entry, s, problems)).filter((t) => t !== null);
   if (entry.hostFile) {
     const { dir, file } = entry.hostFile;
     if (!dir) return [];
@@ -477,8 +521,11 @@ function entryLabel(e) {
 const byName = (a, b) =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : a.version > b.version ? 1 : 0;
 
-/** Builds the notices text and lists every problem found. Pure apart from reading licence files. */
-export function buildNotices({ npm, crates, inlined, holders = {} }) {
+/**
+ * Builds the notices text and lists every problem found. Pure apart from reading licence
+ * files and listing the folders of copied-in files, which are relative to `root`.
+ */
+export function buildNotices({ npm, crates, inlined, vendored = [], holders = {}, root = '.' }) {
   const problems = [];
   const entries = [
     ...npm.map(npmEntry).sort(byName),
@@ -488,7 +535,8 @@ export function buildNotices({ npm, crates, inlined, holders = {} }) {
   const inner = inlined
     .map((item) => inlinedEntry(item, hostDirs, problems))
     .sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : byName(a, b)));
-  const all = [...entries, ...inner];
+  const copied = vendored.map((item) => vendoredEntry(item, root, problems)).sort(byName);
+  const all = [...entries, ...inner, ...copied];
 
   const texts = new Map(); // text -> { n, users }
   for (const e of all) {
@@ -544,6 +592,7 @@ export function buildNotices({ npm, crates, inlined, holders = {} }) {
     ...section('JavaScript packages', all.filter((e) => e.kind === 'npm')),
     ...section('Rust crates', all.filter((e) => e.kind === 'crate')),
     ...section('Code inside other packages', inner),
+    ...section('Files copied into Lintel', copied),
     '## Licence texts',
     '',
   ];
@@ -558,6 +607,7 @@ export function buildNotices({ npm, crates, inlined, holders = {} }) {
       npm: entries.filter((e) => e.kind === 'npm').length,
       crates: entries.filter((e) => e.kind === 'crate').length,
       inlined: inner.length,
+      vendored: copied.length,
       texts: texts.size,
     },
   };
@@ -587,11 +637,12 @@ export async function main(args, log = console) {
   const optional = (file) => (existsSync(join(root, 'scripts', file)) ? readJson(join(root, 'scripts', file)) : null);
   const inlined = optional('notices-inlined.json') ?? [];
   const holders = optional('notices-holders.json') ?? {};
+  const vendored = optional('notices-vendored.json') ?? [];
 
-  const result = buildNotices({ npm, crates, inlined, holders });
+  const result = buildNotices({ npm, crates, inlined, vendored, holders, root });
   problems.push(...result.problems);
   const target = join(root, NOTICES_FILE);
-  const { npm: n, crates: c, inlined: i, texts: t } = result.counts;
+  const { npm: n, crates: c, inlined: i, vendored: v, texts: t } = result.counts;
   if (check) {
     const current = existsSync(target) ? readFileSync(target, 'utf8') : null;
     if (current !== result.markdown) {
@@ -603,10 +654,12 @@ export async function main(args, log = console) {
     }
   } else {
     writeFileSync(target, result.markdown);
-    log.log(`Wrote ${NOTICES_FILE}: ${n} npm packages, ${c} crates, ${i} inlined, ${t} texts.`);
+    log.log(`Wrote ${NOTICES_FILE}: ${n} npm packages, ${c} crates, ${i} inlined, ${v} copied in, ${t} texts.`);
   }
   for (const p of problems) log.error(`notices: ${p}`);
-  if (check && problems.length === 0) log.log(`${NOTICES_FILE} is up to date: ${n} npm packages, ${c} crates, ${i} inlined.`);
+  if (check && problems.length === 0) {
+    log.log(`${NOTICES_FILE} is up to date: ${n} npm packages, ${c} crates, ${i} inlined, ${v} copied in.`);
+  }
   return problems.length > 0 ? 1 : 0;
 }
 
