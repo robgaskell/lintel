@@ -233,12 +233,15 @@ fn check_words(lang: &str, list: Option<&WordList>, words: &[String]) -> Result<
 }
 
 /// spellbook ranks "The" 9th for "Teh" but "the" 1st for "teh", so a Title-case
-/// word gets its lowercase form's suggestions first, capitalised.
+/// word (one leading capital, no other) gets its lowercase form's suggestions
+/// first, capitalised. "TEH" and "McDonlad" are not Title case.
 fn suggest(lang: &str, word: &str) -> Result<Vec<String>, String> {
     let dictionary = Lang::parse(lang)?.dictionary()?;
     let lower = word.to_lowercase();
     let mut ranked = Vec::new();
-    if word.chars().next().is_some_and(char::is_uppercase) && lower != word {
+    let mut chars = word.chars();
+    let title_case = chars.next().is_some_and(char::is_uppercase) && !chars.any(char::is_uppercase);
+    if title_case && lower != word {
         let mut from_lower = Vec::new();
         dictionary.suggest(&lower, &mut from_lower);
         ranked.extend(from_lower.iter().map(|s| capitalise(s)));
@@ -401,7 +404,11 @@ mod tests {
     fn a_title_case_word_gets_its_lowercase_suggestions_first() {
         for lang in ["en-GB", "en-US"] {
             let found = suggest(lang, "Teh").unwrap();
-            assert_eq!(found.first().map(String::as_str), Some("The"), "{lang}: {found:?}");
+            assert_eq!(
+                found.first().map(String::as_str),
+                Some("The"),
+                "{lang}: {found:?}"
+            );
             assert!(found.len() <= MAX_SUGGESTIONS, "{lang}: {found:?}");
         }
     }
@@ -410,7 +417,11 @@ mod tests {
     fn a_lowercase_word_gets_the_dictionary_suggestions_unchanged() {
         for lang in ["en-GB", "en-US"] {
             let mut raw = Vec::new();
-            Lang::parse(lang).unwrap().dictionary().unwrap().suggest("teh", &mut raw);
+            Lang::parse(lang)
+                .unwrap()
+                .dictionary()
+                .unwrap()
+                .suggest("teh", &mut raw);
             raw.truncate(MAX_SUGGESTIONS);
             assert_eq!(suggest(lang, "teh").unwrap(), raw, "{lang}");
         }
@@ -422,6 +433,22 @@ mod tests {
             let found = suggest("en-GB", word).unwrap();
             let mut seen = std::collections::HashSet::new();
             assert!(found.iter().all(|s| seen.insert(s)), "{word}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_with_more_than_one_capital_gets_the_dictionary_suggestions_unchanged() {
+        for lang in ["en-GB", "en-US"] {
+            for word in ["TEH", "McDonlad"] {
+                let mut raw = Vec::new();
+                Lang::parse(lang)
+                    .unwrap()
+                    .dictionary()
+                    .unwrap()
+                    .suggest(word, &mut raw);
+                raw.truncate(MAX_SUGGESTIONS);
+                assert_eq!(suggest(lang, word).unwrap(), raw, "{lang} {word}");
+            }
         }
     }
 
