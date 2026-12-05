@@ -115,6 +115,11 @@ export function spellLanguageOf(state: EditorState): SpellLang | null {
   return config ? langOf(state, config.language()) : null;
 }
 
+/** False when spelling is switched off, or in an editor without spelling. */
+export function spellingIsOn(state: EditorState): boolean {
+  return state.facet(spellConfig)?.enabled() ?? false;
+}
+
 /** At most 5 suggestions for `word`; none when the engine fails (Ruling 40). */
 export async function spellingSuggestions(state: EditorState, word: string): Promise<string[]> {
   const config = state.facet(spellConfig);

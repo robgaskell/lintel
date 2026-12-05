@@ -32,6 +32,9 @@ import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './l
 import { eventModule, updateState } from './test/fakes';
 import { readSource } from './test/source';
 import { applyTheme } from './lib/theme/theme';
+import { nextMisspelling } from './lib/spell/nextMisspelling';
+import { spellExtension } from './lib/spell/spellExtension';
+import { spellStrings } from './lib/spell/strings';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
@@ -1857,5 +1860,37 @@ describe('App with two panels of one doc (M4.1)', () => {
 
     setActive(a.id);
     expect(statusText(container)).toContain('Ln 1, Col 2 · 2 words · Saved');
+  });
+});
+
+describe('App Next Misspelling (M2.2)', () => {
+  const spelling = (enabled: boolean) =>
+    spellExtension({
+      enabled: () => enabled,
+      language: () => 'en-GB',
+      lookup: () => async (words) => words.map(() => true),
+      ignored: () => new Set(),
+      onError: () => {},
+      suggest: async () => [],
+      addWord: async () => {},
+      ignore: () => {},
+    });
+
+  it.each([
+    [true, 'noMoreMisspellings'],
+    [false, 'spellingOff'],
+  ] as const)('shows why it found no word in the status bar, as a status a screen reader reads (spelling on: %s)', async (on, key) => {
+    const a = createDoc({ path: '/a.md', raw: 'the cat', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    const view = new EditorView({ doc: 'the cat', extensions: [editorExtensions(() => {}), spelling(on)], parent: document.body });
+    onTestFinished(() => view.destroy());
+
+    expect(await nextMisspelling(view)).toBe(false);
+    flushSync();
+
+    const status = container.querySelector('footer [role="status"]');
+    expect(status?.textContent).toBe(spellStrings[key]);
+    expect(status?.textContent).toMatch(/^[A-Z]/);
   });
 });

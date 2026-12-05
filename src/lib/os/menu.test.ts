@@ -26,6 +26,8 @@ import {
 import { listenMenuKeys, PAIR_MS } from './menuKeys';
 import { getRecent, knownRecent } from './recent';
 import { focusedSettingsWindow } from '../../settings/settingsWindow';
+import { nextMisspelling } from '../spell/nextMisspelling';
+import { spellStrings } from '../spell/strings';
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
@@ -100,6 +102,7 @@ vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) =>
 vi.mock('@tauri-apps/api/event', () => import('../../test/fakes').then((f) => f.eventModule));
 vi.mock('@tauri-apps/api/core', () => import('../../test/fakes').then((f) => f.coreModule));
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '9.8.7') }));
+vi.mock('../spell/nextMisspelling', () => ({ nextMisspelling: vi.fn(async () => true) }));
 const recentList = vi.hoisted(() => ({ changed: new Set<() => void>() }));
 vi.mock('./recent', () => ({
   getRecent: vi.fn(),
@@ -561,6 +564,55 @@ describe('menuEntries', () => {
 
     forget();
     setActiveDocSource(null);
+  });
+
+  it.each([
+    ['macos', 'Cmd+;'],
+    ['windows', 'F7'],
+    ['linux', 'F7'],
+  ] as const)('puts Next Misspelling in Edit > Spelling, after Find and Replace, with %s key %s', (platform, key) => {
+    const edit = (menuEntries(handlers(), [], platform) as Entry[]).find((e) => e.text === 'Edit')!;
+    const texts = edit.items!.map((e) => e.text ?? e.item);
+    expect(texts.slice(-3)).toEqual(['Find and Replace…', 'Separator', spellStrings.spellingMenu]);
+    const spelling = edit.items!.at(-1)!;
+    expect(spelling.items!.map((e) => [e.id, e.text, e.accelerator])).toEqual([
+      ['next-misspelling', spellStrings.nextMisspelling, key],
+    ]);
+    expect([spellStrings.spellingMenu, spellStrings.nextMisspelling]).toEqual(['Spelling', 'Next Misspelling']);
+  });
+
+  it('runs Next Misspelling on the active editor, but not in Read, with no document or while Settings is focused', async () => {
+    const doc = createDoc({ path: '/n.md', raw: 'teh', hash: 'h', mode: 'edit' });
+    const view = new EditorView({ parent: document.body, doc: 'teh' });
+    onTestFinished(() => view.destroy());
+    const forget = registerView(doc.id, doc.id, view);
+    onTestFinished(forget);
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    const next = vi.mocked(nextMisspelling);
+    next.mockClear();
+    // Never answers: the menu action must not wait for the search (Ruling 86).
+    next.mockReturnValue(new Promise(() => {}));
+    onTestFinished(() => void next.mockImplementation(async () => true));
+    const item = byId(menuEntries(handlers(), [], 'windows') as Entry[], 'next-misspelling');
+
+    item.action!();
+    await settle();
+    expect(next).toHaveBeenCalledOnce();
+    expect(next).toHaveBeenCalledWith(view);
+
+    doc.mode = 'read';
+    item.action!();
+    await settle();
+    doc.mode = 'split';
+    vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
+    item.action!();
+    await settle();
+    vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
+    forget();
+    item.action!();
+    await settle();
+    expect(next).toHaveBeenCalledOnce();
   });
 
   it('lists recent paths, and disables Open Recent when there are none', () => {

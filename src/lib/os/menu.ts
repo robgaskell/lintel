@@ -22,6 +22,8 @@ import { activeDocId, activeFind, activeView } from '../editor/views';
 import { outline } from '../layout/outline.svelte';
 import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
+import { nextMisspelling } from '../spell/nextMisspelling';
+import { spellStrings } from '../spell/strings';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
 import { getRecent, knownRecent, onRecentChanged } from './recent';
@@ -459,6 +461,18 @@ function menuItems(
         accelerator: 'CmdOrCtrl+Alt+F',
         action: () => void onActive(openFindReplace),
       },
+      separator,
+      {
+        text: spellStrings.spellingMenu,
+        items: [
+          {
+            id: 'next-misspelling',
+            text: spellStrings.nextMisspelling,
+            accelerator: mac ? 'Cmd+;' : 'F7',
+            action: () => void onActive(startNextMisspelling),
+          },
+        ],
+      },
     ],
   };
 
@@ -605,6 +619,12 @@ function onActiveNow(command: (view: EditorView) => boolean): void {
   if (activeIsRead()) return;
   const view = activeView();
   if (view) command(view);
+}
+
+// onActive takes a synchronous command; the search answers through its notice (Ruling 86).
+function startNextMisspelling(view: EditorView): boolean {
+  void nextMisspelling(view);
+  return true;
 }
 
 function activeIsRead(): boolean {

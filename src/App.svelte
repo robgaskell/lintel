@@ -66,6 +66,7 @@
   import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
+  import { setSpellNoticeShower } from './lib/spell/nextMisspelling';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import EmptyState from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
@@ -264,6 +265,7 @@
     const stopAdoption = listenForAdoption(fileEvents.ready);
     const stopDrops = listenForDrops();
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
+    setSpellNoticeShower((text) => showNotice(text));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
     activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {
