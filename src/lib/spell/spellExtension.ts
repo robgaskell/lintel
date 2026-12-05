@@ -163,6 +163,8 @@ async function search(
     for (const leg of legs) {
       for (let pos = leg.from; pos < leg.to && !found; ) {
         const end = Math.min(pos + SEARCH_CHUNK, leg.to);
+        // Cached answers come back without a task, so without this a long search blocks the editor.
+        if (checked.length > 0) await nextTask();
         await parseTo(view, end);
         if (!watch.changes.empty || watch.refreshed) return AGAIN;
         const result = await spellPass(view.state, pos, end, lookup, ignored);
@@ -204,12 +206,16 @@ async function search(
   return stalled ? { kind: 'unfinished' } : NONE;
 }
 
-// forceParsing stops after its timeout but keeps its place; a task between tries lets the editor breathe.
+// forceParsing stops after its timeout but keeps its place; the search yields between tries and between chunks.
 async function parseTo(view: EditorView, upto: number): Promise<void> {
   for (let i = 0; i < PARSE_TRIES; i++) {
-    if (i > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (i > 0) await nextTask();
     if (forceParsing(view, upto, PARSE_MS)) return;
   }
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 // Only from..parsedTo: wordsToCheck widens to whole lines but returns only the words in range,

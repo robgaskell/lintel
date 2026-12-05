@@ -11,6 +11,7 @@ import {
   spellExtension,
   spellPass,
   type SpellConfig,
+  type NextMisspelling,
   type SpellLookup,
 } from './spellExtension';
 
@@ -90,6 +91,14 @@ async function wait(ms: number): Promise<void> {
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
+}
+
+// Runs a search to its end, letting the tasks it waits for between chunks run.
+async function find(v: EditorView, from: number): Promise<NextMisspelling> {
+  let result: NextMisspelling | null = null;
+  void findNextMisspelling(v, from).then((r) => (result = r));
+  for (let i = 0; i < 100 && result === null; i++) await wait(1);
+  return result!;
 }
 
 // Answers every held lookup, including those asked by a search that started again.
@@ -491,11 +500,13 @@ describe('findNextMisspelling', () => {
   it('finds a word beyond the visible text and the first parse, and marks it', async () => {
     const doc = 'the start\n\n' + LONG + 'zebar here';
     const v = mount(doc);
+    // The editor's first check, a refresh, would otherwise drop marks out of view.
+    await wait(0);
     const at = doc.indexOf('zebar');
     expect(syntaxTree(v.state).length).toBeLessThan(at);
     expect(v.visibleRanges.at(-1)!.to).toBeLessThan(at);
 
-    const found = await findNextMisspelling(v, 0);
+    const found = await find(v, 0);
 
     expect(found).toEqual({ kind: 'found', from: at, to: at + 5, word: 'zebar' });
     expect(misspellingAt(v.state, at)).toEqual({ from: at, to: at + 5, word: 'zebar' });
@@ -514,14 +525,14 @@ describe('findNextMisspelling', () => {
     const doc = 'a teh cat\n\n' + LONG + 'the end';
     const v = mount(doc);
 
-    expect(await findNextMisspelling(v, doc.length - 3)).toEqual({ kind: 'found', from: 2, to: 5, word: 'teh' });
-    expect(await findNextMisspelling(v, doc.length)).toEqual({ kind: 'found', from: 2, to: 5, word: 'teh' });
+    expect(await find(v, doc.length - 3)).toEqual({ kind: 'found', from: 2, to: 5, word: 'teh' });
+    expect(await find(v, doc.length)).toEqual({ kind: 'found', from: 2, to: 5, word: 'teh' });
   });
 
   it('wraps to a word that holds `from`, marking it once though both legs check it (Ruling 51)', async () => {
     const v = mount('so wrold is it');
 
-    expect(await findNextMisspelling(v, 5)).toEqual({ kind: 'found', from: 3, to: 8, word: 'wrold' });
+    expect(await find(v, 5)).toEqual({ kind: 'found', from: 3, to: 8, word: 'wrold' });
     expect(marked()).toEqual(['wrold']);
   });
 
@@ -549,7 +560,7 @@ describe('findNextMisspelling', () => {
     await wait(0);
     expect(marked()).toEqual(['teh']);
 
-    expect(await findNextMisspelling(v, 4)).toEqual({ kind: 'found', from: doc.length - 5, to: doc.length, word: 'wrold' });
+    expect(await find(v, 4)).toEqual({ kind: 'found', from: doc.length - 5, to: doc.length, word: 'wrold' });
     expect(marked()).toEqual(['teh', 'wrold']);
   });
 
@@ -557,7 +568,7 @@ describe('findNextMisspelling', () => {
     expect(await findNextMisspelling(mount(''), 0)).toEqual({ kind: 'none' });
     view!.destroy();
     const v = mount('the start\n\n' + LONG + 'the end');
-    expect(await findNextMisspelling(v, 100)).toEqual({ kind: 'none' });
+    expect(await find(v, 100)).toEqual({ kind: 'none' });
     expect(marked()).toEqual([]);
   });
 
@@ -604,13 +615,26 @@ describe('findNextMisspelling', () => {
     await flush();
     expect(held).toHaveLength(1);
 
-    type(v, 0, 'so ');
+    // Long enough to move `teh` past the end of the text as it was checked.
+    type(v, 0, 'so then, ');
     held.shift()!();
     await flush();
 
-    expect(await search).toEqual({ kind: 'found', from: 13, to: 16, word: 'teh' });
+    expect(await search).toEqual({ kind: 'found', from: 19, to: 22, word: 'teh' });
     expect(asked).toHaveLength(1);
     expect(marked()).toEqual(['teh']);
+  });
+
+  it('starts again when an edit changes the word it found (Ruling 59)', async () => {
+    holding = true;
+    const v = mount('a cat and teh dog');
+    const search = findNextMisspelling(v, 0);
+    await flush();
+
+    v.dispatch({ changes: { from: 10, to: 13, insert: 'wrold' } });
+    await release();
+
+    expect(await search).toEqual({ kind: 'found', from: 10, to: 15, word: 'wrold' });
   });
 
   it('starts again from `from` moved by the edits, after a refresh during the search (Ruling 59)', async () => {
@@ -699,6 +723,19 @@ describe('findNextMisspelling', () => {
     await release();
 
     expect(await search).toEqual({ kind: 'found', from: 12, to: 17, word: 'wrold' });
+  });
+
+  it('lets other tasks run between chunks when every answer is ready at once', async () => {
+    vi.useRealTimers();
+    const doc = PROSE.repeat(1000) + 'zebar';
+    const v = mount(doc);
+    forceParsing(v, doc.length, 5000);
+    expect(syntaxTree(v.state).length).toBe(doc.length);
+    let ran = false;
+    setTimeout(() => (ran = true), 0);
+
+    expect(await findNextMisspelling(v, 0)).toMatchObject({ kind: 'found', word: 'zebar' });
+    expect(ran).toBe(true);
   });
 
   it('says it is unfinished when the parse stalls, rather than wrapping (Ruling 56)', async () => {
