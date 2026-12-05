@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-05
+
+Maths in the page, print and exports, two new ways to close tabs, and no more browser menu on right-click.
+
 ### Added
 
 - **Maths.** Write a formula between `$` signs, or as a block between `$$` lines or in a
@@ -124,7 +128,8 @@ an early preview.
 - Light and dark themes.
 - A daily check for updates, which you can turn off in Settings > Updates.
 
-[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/robgaskell/lintel/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/robgaskell/lintel/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/robgaskell/lintel/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/robgaskell/lintel/compare/v0.1.0...v0.2.0
