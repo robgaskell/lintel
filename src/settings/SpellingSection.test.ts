@@ -187,6 +187,21 @@ describe('SpellingSection: your words (spec item 10)', () => {
     expect(removeButton(view, 'organise')).toBeTruthy();
   });
 
+  // Keyboard and assistive-tech clicks have detail 0, so only the running-remove guard stops them.
+  it('ignores a second Remove while one is running', async () => {
+    saved.words = ['colour', 'Lintel'];
+    const view = render(SpellingSection);
+    await vi.waitFor(() => removeButton(view, 'Lintel'));
+    const finish = holdNextRemove();
+
+    await fireEvent.click(removeButton(view, 'Lintel'), { detail: 0 });
+    await fireEvent.click(removeButton(view, 'Lintel'), { detail: 0 });
+    finish();
+    await vi.waitFor(() => expect(view.queryByRole('button', { name: 'Remove “Lintel” from your words' })).toBeNull());
+
+    expect(vi.mocked(spellRemoveWord).mock.calls).toEqual([['Lintel']]);
+  });
+
   // The second click of a double click lands on the next row's button, which moved up.
   it('removes only one word on a double click', async () => {
     saved.words = ['colour', 'Lintel', 'organise'];
