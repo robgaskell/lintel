@@ -28,6 +28,7 @@ import { getRecent, knownRecent } from './recent';
 import { focusedSettingsWindow } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { spellStrings } from '../spell/strings';
+import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
@@ -599,12 +600,16 @@ describe('menuEntries', () => {
     item.action!();
     await settle();
     expect(next).toHaveBeenCalledOnce();
-    expect(next).toHaveBeenCalledWith(view);
+    expect(next).toHaveBeenCalledWith(view, expect.any(Function));
+    const shown = next.mock.calls[0][1]!;
+    expect(shown()).toBe(true);
 
     doc.mode = 'read';
+    expect(shown()).toBe(false);
     item.action!();
     await settle();
     doc.mode = 'split';
+    expect(shown()).toBe(true);
     vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
     item.action!();
     await settle();
@@ -613,6 +618,71 @@ describe('menuEntries', () => {
     item.action!();
     await settle();
     expect(next).toHaveBeenCalledOnce();
+  });
+
+  describe('Next Misspelling with the real search', () => {
+    // Each lookup waits until the test lets it answer.
+    const waiting: (() => void)[] = [];
+    const config: SpellConfig = {
+      enabled: () => true,
+      language: () => 'en-GB',
+      lookup: () => async (words) => {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+        return words.map((word) => word !== 'teh');
+      },
+      ignored: () => new Set(),
+      onError: () => {},
+      suggest: async () => [],
+      addWord: async () => {},
+      ignore: () => {},
+    };
+
+    async function setup(mode: 'split' | 'edit') {
+      const real = await vi.importActual<typeof import('../spell/nextMisspelling')>('../spell/nextMisspelling');
+      vi.mocked(nextMisspelling).mockImplementation(real.nextMisspelling);
+      onTestFinished(() => void vi.mocked(nextMisspelling).mockImplementation(async () => true));
+      const doc = createDoc({ path: '/s.md', raw: 'a teh', hash: 'h', mode });
+      const view = new EditorView({
+        state: EditorState.create({ doc: 'a teh', extensions: [editorExtensions(), spellExtension(config)] }),
+        parent: document.body,
+      });
+      onTestFinished(() => view.destroy());
+      onTestFinished(registerView(doc.id, doc.id, view));
+      setActiveDocSource({ activePanelId: () => doc.id });
+      onTestFinished(() => setActiveDocSource(null));
+      const item = byId(menuEntries(handlers(), [], 'macos') as Entry[], 'next-misspelling');
+      // Answers every lookup asked so far, the editor's own check and the search's.
+      const release = async () => {
+        for (let i = 0; i < 20; i++) {
+          while (waiting.length > 0) waiting.shift()!();
+          await settle();
+        }
+      };
+      return { doc, view, item, release };
+    }
+
+    it('guard: selects the word and opens its card in the editor pane in Split (Ruling 93)', async () => {
+      const { view, item, release } = await setup('split');
+
+      item.action!();
+      await release();
+
+      expect(view.state.selection.main).toMatchObject({ from: 2, to: 5 });
+      expect(misspellingAt(view.state, 2)).not.toBeNull();
+      expect(view.dom.querySelector('.cm-lintCard-keyboard')?.textContent).toContain(spellStrings.cardMessage('teh'));
+    });
+
+    it('drops the result when the tab switches to Read during the search (Ruling 90)', async () => {
+      const { doc, view, item, release } = await setup('split');
+
+      item.action!();
+      await settle();
+      doc.mode = 'read';
+      await release();
+
+      expect(view.state.selection.main.head).toBe(0);
+      expect(view.dom.querySelector('.cm-lintCard-keyboard')).toBeNull();
+    });
   });
 
   it('lists recent paths, and disables Open Recent when there are none', () => {

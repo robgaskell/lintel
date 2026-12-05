@@ -322,7 +322,7 @@ describe('matching a key press to a chord', () => {
 
       expect(press.defaultPrevented).toBe(true);
       expect(nextMisspelling).toHaveBeenCalledOnce();
-      expect(nextMisspelling).toHaveBeenCalledWith(view);
+      expect(nextMisspelling).toHaveBeenCalledWith(view, expect.any(Function));
     },
   );
 
@@ -514,7 +514,8 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     ['open', 'CmdOrCtrl+O'],
     ['save-as', 'CmdOrCtrl+Shift+S'],
     ['settings', 'CmdOrCtrl+,'],
-  ] as const)('a held key does not re-run the %s dialog, and is still stopped', (id, accelerator) => {
+    ['next-misspelling', 'F7'],
+  ] as const)('a held key does not re-run %s, and is still stopped', (id, accelerator) => {
     const h = handlers();
     const table = menuShortcuts(h, 'windows');
     const action = vi.fn();

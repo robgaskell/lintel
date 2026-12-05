@@ -38,6 +38,9 @@ import { spellStrings } from './lib/spell/strings';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
+// App's one live region for notices, apart from the text shown (Ruling 91).
+const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.notice-live[role="status"]');
+
 // App's own wiring is under test; everything it calls out to is faked.
 const fake = vi.hoisted(() => ({
   active: null as string | null,
@@ -1100,7 +1103,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     show({ text: 'Could not open 1 file: b.bin', details: 'Could not open /b.bin: not UTF-8' });
     flushSync();
 
-    const status = container.querySelector('footer [role="status"]');
+    const status = container.querySelector('footer .notice-text');
     expect(status?.textContent).toBe('Could not open 1 file: b.bin');
     expect(status?.getAttribute('title')).toBe('Could not open /b.bin: not UTF-8');
   });
@@ -1110,8 +1113,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     vi.mocked(setOpenNoticeShower).mock.calls[0][0]({ text: 'Could not open 1 file: b.bin', details: 'why' });
     flushSync();
 
-    expect(container.querySelector('.notice-bar [role="status"]')?.getAttribute('title')).toBe('why');
-    expect(container.querySelector('.notice-bar [role="status"]')?.classList).toContain('notice-text');
+    expect(container.querySelector('.notice-bar .notice-text')?.getAttribute('title')).toBe('why');
   });
 
   it('opens dropped files, and stops listening when the window goes', () => {
@@ -1257,7 +1259,7 @@ describe('App live reload (M5.3)', () => {
     vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
     flushSync();
 
-    const status = container.querySelector('footer [role="status"]');
+    const status = container.querySelector('footer .notice-text');
     expect(status?.textContent).toBe('a.md reloaded from disk');
     expect(status?.hasAttribute('title')).toBe(false);
   });
@@ -1889,8 +1891,62 @@ describe('App Next Misspelling (M2.2)', () => {
     expect(await nextMisspelling(view)).toBe(false);
     flushSync();
 
-    const status = container.querySelector('footer [role="status"]');
-    expect(status?.textContent).toBe(spellStrings[key]);
-    expect(status?.textContent).toMatch(/^[A-Z]/);
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings[key]);
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(spellStrings[key]));
+  });
+});
+
+describe('App notice live region (Ruling 91)', () => {
+  it('stays in the page, empty while there is no notice, with or without a document', () => {
+    const empty = render(App);
+    expect(empty.container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(live(empty.container)?.textContent).toBe('');
+    empty.unmount();
+
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(live(container)?.textContent).toBe('');
+  });
+
+  it('empties, then fills a moment later, so the same notice twice is read again; a key empties it', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    const show = vi.mocked(setReloadNoticeShower).mock.calls[0][0];
+    const region = live(container)!;
+
+    show('a.md reloaded from disk');
+    flushSync();
+    expect(region.textContent).toBe('');
+    vi.advanceTimersByTime(0);
+    flushSync();
+    expect(region.textContent).toBe('a.md reloaded from disk');
+
+    show('a.md reloaded from disk');
+    flushSync();
+    expect(region.textContent).toBe('');
+    vi.advanceTimersByTime(0);
+    flushSync();
+    expect(region.textContent).toBe('a.md reloaded from disk');
+    expect(live(container)).toBe(region);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    flushSync();
+    expect(region.textContent).toBe('');
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe('Markdown · UTF-8');
+  });
+
+  it('never fills with a notice already gone', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { container } = render(App);
+
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    vi.advanceTimersByTime(0);
+    flushSync();
+    expect(live(container)?.textContent).toBe('');
   });
 });

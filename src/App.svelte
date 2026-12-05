@@ -195,13 +195,19 @@
   let notice = $state<string | null>(null);
   let noticeDetails = $state<string | null>(null);
   let clearNotice = () => {};
+  // What the live region holds: empty, then the text a task later, so a screen reader
+  // reads the same notice again when it comes twice (Ruling 91).
+  let spokenNotice = $state('');
   function showNotice(text: string, details: string | null = null) {
     clearNotice();
     notice = text;
     noticeDetails = details;
+    const speak = setTimeout(() => (spokenNotice = text), 0);
     const clear = () => {
       notice = null;
       noticeDetails = null;
+      spokenNotice = '';
+      clearTimeout(speak);
       clearTimeout(timer);
       window.removeEventListener('keydown', clear, true);
       window.removeEventListener('pointerdown', clear, true);
@@ -473,7 +479,7 @@
   {:else if notice || updateReady}
     <!-- With nothing restored there is no status bar, but the notice still shows (Ruling 235). -->
     <footer class="notice-bar">
-      {#if notice}<span class="notice-text" role="status" title={noticeDetails}>{notice}</span>{/if}
+      {#if notice}<span class="notice-text" title={noticeDetails}>{notice}</span>{/if}
       {#if updateReady}
         <button type="button" class="update" onclick={restartForUpdate}>Update ready: restart</button>
       {/if}
@@ -482,6 +488,8 @@
   {#if installing}
     <div class="installing" role="status">Installing update…</div>
   {/if}
+  <!-- Always in the page: a live region added with its text already in it may not be read. -->
+  <div class="notice-live visually-hidden" role="status">{spokenNotice}</div>
 </div>
 
 <style>
@@ -533,6 +541,15 @@
     color: var(--text);
     font-size: 15px;
     font-weight: 600;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* As in the status bar: the notice gives way, the link never shrinks or clips. */

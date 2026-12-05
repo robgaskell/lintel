@@ -14,10 +14,15 @@ vi.mock('./spellExtension', async (importOriginal) => {
 
 const WRONG = new Set(['teh', 'wrold', 'zebar']);
 let enabled = true;
+// Milliseconds each lookup takes, so a test can act while a search runs.
+let delay = 0;
 const config: SpellConfig = {
   enabled: () => enabled,
   language: () => 'en-GB',
-  lookup: () => async (words) => words.map((word) => !WRONG.has(word)),
+  lookup: () => async (words) => {
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    return words.map((word) => !WRONG.has(word));
+  },
   ignored: () => new Set(),
   onError: () => {},
   suggest: async () => [],
@@ -46,14 +51,19 @@ function mount(doc: string, cursor = 0): EditorView {
 const selected = (v: EditorView) => v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to);
 const cardText = () => document.querySelector('.cm-lintCard-keyboard')?.textContent ?? null;
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 beforeEach(() => {
   enabled = true;
+  delay = 0;
+  vi.mocked(findNextMisspelling).mockClear();
   notices.length = 0;
   setSpellNoticeShower((text) => notices.push(text));
 });
 
 afterEach(() => {
   view?.destroy();
+  document.querySelectorAll('.cm-editor').forEach((el) => el.remove());
   view = null;
   setSpellNoticeShower(() => {});
 });
@@ -140,5 +150,112 @@ describe('nextMisspelling', () => {
     await nextMisspelling(v);
 
     expect(findNextMisspelling).toHaveBeenLastCalledWith(v, 9);
+  });
+
+  it('guard: scrolls the found word into view (spec item 9)', async () => {
+    const doc = 'the start\n\n' + LONG + 'zebar here';
+    const scrolled: string[] = [];
+    view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [
+          editorExtensions(() => {}),
+          spellExtension(config),
+          EditorView.updateListener.of((update) => {
+            for (const tr of update.transactions) {
+              const { from, to } = tr.state.selection.main;
+              if (tr.scrollIntoView) scrolled.push(tr.state.sliceDoc(from, to));
+            }
+          }),
+        ],
+      }),
+      parent: document.body,
+    });
+
+    expect(await nextMisspelling(view)).toBe(true);
+    expect(scrolled).toEqual(['zebar']);
+  });
+
+  it('drops the result when the cursor moved during the search (Ruling 90)', async () => {
+    delay = 50;
+    const v = mount('teh cat sat on the mat and more words here');
+
+    const search = nextMisspelling(v);
+    await sleep(10);
+    v.dispatch({ selection: { anchor: 30 } });
+
+    expect(await search).toBe(false);
+    expect(v.state.selection.main).toMatchObject({ from: 30, to: 30 });
+    expect(cardText()).toBeNull();
+    expect(notices).toEqual([]);
+  });
+
+  it('guard: keeps the result when the text changed under the search, which maps it', async () => {
+    delay = 50;
+    const v = mount('teh cat wrold', 4);
+
+    const search = nextMisspelling(v);
+    await sleep(10);
+    v.dispatch({ changes: { from: 0, insert: 'so ' } });
+
+    expect(await search).toBe(true);
+    expect(selected(v)).toBe('wrold');
+  });
+
+  it('drops a press while a search runs, so two quick presses move once (Ruling 90)', async () => {
+    delay = 20;
+    const v = mount('teh cat wrold');
+
+    const first = nextMisspelling(v);
+    const second = nextMisspelling(v);
+    expect(await second).toBe(false);
+    expect(await first).toBe(true);
+    expect(findNextMisspelling).toHaveBeenCalledOnce();
+    expect(selected(v)).toBe('teh');
+    expect(document.querySelectorAll('.cm-lintCard-keyboard')).toHaveLength(1);
+
+    expect(await nextMisspelling(v)).toBe(true);
+    expect(selected(v)).toBe('wrold');
+    expect(notices).toEqual([]);
+  });
+
+  it('guard: searches each editor on its own', async () => {
+    delay = 20;
+    const a = mount('teh cat');
+    const b = new EditorView({
+      state: EditorState.create({ doc: 'a wrold', extensions: [editorExtensions(() => {}), spellExtension(config)] }),
+      parent: document.body,
+    });
+
+    const [inA, inB] = await Promise.all([nextMisspelling(a), nextMisspelling(b)]);
+    expect([inA, inB]).toEqual([true, true]);
+    expect([selected(a), selected(b)]).toEqual(['teh', 'wrold']);
+    b.destroy();
+  });
+
+  it('drops the result when the editor was hidden during the search (Ruling 90)', async () => {
+    const v = mount('teh cat', 4);
+
+    expect(await nextMisspelling(v, () => false)).toBe(false);
+    expect(v.state.selection.main.head).toBe(4);
+    expect(cardText()).toBeNull();
+
+    v.destroy();
+    mount('the cat');
+    expect(await nextMisspelling(view!, () => false)).toBe(false);
+    expect(notices).toEqual([]);
+  });
+
+  it('drops the result, throwing nothing, when the editor closed during the search', async () => {
+    delay = 30;
+    const v = mount('teh cat');
+
+    const search = nextMisspelling(v);
+    await sleep(5);
+    v.destroy();
+
+    expect(await search).toBe(false);
+    expect(cardText()).toBeNull();
+    expect(notices).toEqual([]);
   });
 });

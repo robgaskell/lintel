@@ -32,8 +32,9 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
 
-// A held key must not reopen a dialog the first press already opened.
-const NO_REPEAT = new Set(['print', 'open', 'save-as', 'settings']);
+// A held key must not reopen a dialog the first press already opened, nor skip past the
+// card Next Misspelling just opened.
+const NO_REPEAT = new Set(['print', 'open', 'save-as', 'settings', 'next-misspelling']);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
 // Find and Replace is not here: opening it twice is harmless (v0.2 Ruling 62).

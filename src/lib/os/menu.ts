@@ -623,7 +623,7 @@ function onActiveNow(command: (view: EditorView) => boolean): void {
 
 // onActive takes a synchronous command; the search answers through its notice (Ruling 86).
 function startNextMisspelling(view: EditorView): boolean {
-  void nextMisspelling(view);
+  void nextMisspelling(view, () => activeView() === view && !activeIsRead());
   return true;
 }
 

@@ -79,7 +79,8 @@
   </span>
   <span class="group right">
     {#if notice}
-      <span class="notice-text" role="status" title={noticeDetails}>{notice}</span>
+      <!-- App's live region reads it out (Ruling 91). -->
+      <span class="notice-text" title={noticeDetails}>{notice}</span>
     {:else}
       <span class="notice-text">Markdown · UTF-8</span>
     {/if}

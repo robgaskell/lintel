@@ -228,7 +228,11 @@ describe('StatusBar: nothing overlaps and the update link is never clipped (spec
   });
 
   it('puts the notice and the file type in the cut-short span', () => {
-    expect(bar({ notice: 'a.md reloaded from disk' }).getByRole('status').classList).toContain('notice-text');
+    expect(bar({ notice: 'a.md reloaded from disk' }).getByText('a.md reloaded from disk').classList).toContain('notice-text');
     expect(bar({}).getByText('Markdown · UTF-8').classList).toContain('notice-text');
+  });
+
+  it("leaves reading the notice out to App's live region, so it is not read twice (Ruling 91)", () => {
+    expect(bar({ notice: 'a.md reloaded from disk' }).queryByRole('status')).toBeNull();
   });
 });
