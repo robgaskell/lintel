@@ -111,6 +111,10 @@ describe("the editor's maths syntax: containers", () => {
     ]);
   });
 
+  it('ends a closed $$ block at its closing line', () => {
+    expect(blocks('$$\nx\n$$\nnext')).toEqual(['Document > BlockMath "$$\\nx\\n$$"', 'Document > Paragraph "next"']);
+  });
+
   it('ends a $$ block with its quote', () => {
     expect(blocks('> $$\n> x\nrest\n\nafter')).toEqual([
       'Blockquote > BlockMath "$$\\n> x"',
@@ -127,5 +131,32 @@ describe("the editor's maths syntax: a `$$` that starts a later line of a paragr
 
   it('does not close when indented past its list item', () => {
     expect(read('- a\n  $$\n  x\n    $$').formulas).toEqual([]);
+  });
+
+  // markdown-it drops up to the list item's indent from a lazy line, but nothing in a quote.
+  it('closes on a lazy line of a list item', () => {
+    expect(read('- a $$x\n $$').formulas).toEqual([{ source: 'x\n', display: false }]);
+    expect(read('1.  y$$\n   $$').formulas).toEqual([{ source: '\n', display: false }]);
+  });
+
+  it('guard: does not close on a lazy line past the item indent, or in a quote', () => {
+    expect(read('- a $$x\n   $$').formulas).toEqual([]);
+    expect(read('> a $$x\n  $$').formulas).toEqual([]);
+  });
+});
+
+describe("the editor's maths syntax: no markdown inside maths", () => {
+  function names(markdown: string): string[] {
+    const out: string[] = [];
+    treeOf(markdown).iterate({ enter: (node) => void out.push(node.name) });
+    return out;
+  }
+
+  it('guard: makes no emphasis inside inline maths', () => {
+    expect(names('$a*b*c$')).toEqual(['Document', 'Paragraph', 'InlineMath']);
+  });
+
+  it('guard: makes no heading, list or rule inside a $$ block', () => {
+    expect(names('$$\n# h\n- l\n---\n$$')).toEqual(['Document', 'BlockMath', 'MathMark', 'MathMark']);
   });
 });

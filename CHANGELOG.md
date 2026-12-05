@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Changed
+
+- In Edit, text inside maths is no longer styled as Markdown: the b in `$a*b*c$` is not italic, and a `#` line inside a `$$` block is not a heading. This matches Read.
+
 ## [0.2.3] - 2026-12-05
 
 Maths in the page, print and exports, two new ways to close tabs, and no more browser menu on right-click.

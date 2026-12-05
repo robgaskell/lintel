@@ -22,18 +22,28 @@ export const mathSyntax: MarkdownConfig = {
   parseBlock: [
     // No endLeaf: a `$$` line never interrupts a paragraph, table or lazy line.
     { name: 'BlockMath', before: 'FencedCode', parse: parseBlockMath },
-    { name: 'MathLineStarts', before: 'LinkReference', leaf: trackLineStarts },
+    { name: 'MathLineStarts', before: 'LinkReference', parse: noteBlockIndent, leaf: trackLineStarts },
   ],
 };
 
-// Where each later line of the paragraph being parsed starts after its list or quote prefix.
-// lezer keeps that prefix as spaces in the inline text; markdown-it drops it. Inline parsing
-// runs as soon as a paragraph's lines are read, so this never holds another paragraph's lines.
+// Content start of each later paragraph line: markdown-it drops list and quote prefixes, lezer blanks them.
 const contentStarts = new Map<number, number>();
+let blockIndent = 0;
+
+// Runs first on every line that starts a block, so the last value is the paragraph's indent.
+function noteBlockIndent(_cx: BlockContext, line: Line): boolean {
+  blockIndent = line.baseIndent;
+  return false;
+}
 
 const lineStartTracker: LeafBlockParser = {
   nextLine(cx, line) {
-    contentStarts.set(cx.lineStart, cx.lineStart + line.basePos);
+    let start = line.basePos;
+    // markdown-it drops up to a list item's indent from a lazy line, but nothing in a quote.
+    if (containerEnded(cx, line) && cx.parentType().name === 'ListItem') {
+      start = Math.max(start, Math.min(line.findColumn(blockIndent), line.pos));
+    }
+    contentStarts.set(cx.lineStart, cx.lineStart + start);
     return false;
   },
   finish: () => false,
@@ -91,7 +101,7 @@ function isBlank(ch: number, size: number): boolean {
 }
 
 function parseBlockMath(cx: BlockContext, line: Line): boolean {
-  if (line.indent - line.baseIndent >= 4 || !/^\$\$[ \t]*$/.test(line.text.slice(line.pos))) return false;
+  if (!/^\$\$[ \t]*$/.test(line.text.slice(line.pos))) return false;
   const from = cx.lineStart + line.pos;
   const children = [cx.elt('MathMark', from, from + 2)];
   while (cx.nextLine() && !containerEnded(cx, line)) {

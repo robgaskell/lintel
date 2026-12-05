@@ -152,3 +152,4 @@ and Linux.
 - [ ] Windows, Linux and macOS (maths print): File > Print and File > Export as PDF each show the three formulas drawn as in Read, not as source text.
 - [ ] Windows, Linux and macOS (maths in HTML): File > Export as HTML…, then turn off the network and open the saved file in a browser. The three formulas show drawn, in KaTeX's fonts, with no missing letters or empty boxes.
 - [ ] Windows, Linux and macOS (maths in Word): File > Export as Word…, then open the file in Word (on Linux, LibreOffice). It opens without a repair prompt. The inline formula sits in its line, and the other two each sit on a line of their own. Each is an equation you can click into and edit, not a picture or source text.
+- [ ] Windows, Linux and macOS (maths in Edit): in Edit, type `$a*b*c$ and *d*`, then on four lines of their own `$$`, `# h`, `- l` and `$$`. The b is not italic but the d is, and `# h` and `- l` are not styled as a heading or a list.
