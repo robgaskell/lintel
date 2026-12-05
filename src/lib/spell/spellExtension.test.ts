@@ -4,11 +4,20 @@ import { EditorView } from '@codemirror/view';
 import { ensureSyntaxTree, forceParsing, syntaxTree } from '@codemirror/language';
 import { editorExtensions } from '../editor/setup';
 import type { SpellLang } from '../ipc';
-import { misspellingAt, refreshSpelling, spellExtension, spellPass, type SpellConfig, type SpellLookup } from './spellExtension';
+import {
+  findNextMisspelling,
+  misspellingAt,
+  refreshSpelling,
+  spellExtension,
+  spellPass,
+  type SpellConfig,
+  type SpellLookup,
+} from './spellExtension';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
 
-// The fake engine: these words fail, every other word passes.
+// The fake engine: these words fail, and so does any word ending 's (no possessives, so only
+// the stem rule passes them); every other word passes.
 const WRONG: Record<SpellLang, Set<string>> = {
   'en-GB': new Set(['color', 'teh', 'wrold', 'releese', 'zebar']),
   'en-US': new Set(['colour', 'teh', 'wrold', 'releese', 'zebar']),
@@ -30,7 +39,7 @@ const config: SpellConfig = {
   lookup: (lang) => async (words) => {
     asked.push({ lang, words });
     if (failing) throw new Error('no engine');
-    const answer = words.map((word) => !WRONG[lang].has(word));
+    const answer = words.map((word) => !WRONG[lang].has(word) && !/['’]s$/.test(word));
     if (holding) await new Promise<void>((resolve) => held.push(resolve));
     return answer;
   },
@@ -68,6 +77,10 @@ async function wait(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
   for (let i = 0; i < 10; i++) await Promise.resolve();
 }
+
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+// Shared CI runners are often 2-3x slower than a laptop.
+const slower = env?.CI ? 3 : 1;
 
 const PROSE = 'The quick brown fox jumps over the lazy dog and keeps running far away. ';
 // Long single-line paragraphs, so the view shows far less than the whole document.
@@ -164,6 +177,36 @@ describe('spellPass', () => {
 
     expect(result.parsedTo).toBe(parsed);
     expect(result.misspelt).toEqual([]);
+  });
+
+  it('checks a whole 11,000-word document in under 50 ms (spec item 12)', async () => {
+    // Distinct words to the end, so a pass that stops early cannot have asked for them all.
+    const name = (i: number) => [...i.toString(26).padStart(4, '0')].map((d) => String.fromCharCode(97 + parseInt(d, 26))).join('');
+    const words = Array.from({ length: 11_000 }, (_, i) => name(i));
+    const lines = Array.from({ length: 110 }, (_, i) => words.slice(i * 100, i * 100 + 100).join(' '));
+    const doc = lines.join('\n\n') + '\n';
+    let state = EditorState.create({ doc, extensions: editorExtensions(() => {}) });
+    ensureSyntaxTree(state, doc.length, 5000);
+    // The parse is kept in the state's parse context; a new state takes its tree.
+    state = state.update({}).state;
+    expect(syntaxTree(state).length).toBe(doc.length);
+    const heard = new Set<string>();
+    const fn: SpellLookup = async (asked) => {
+      for (const word of asked) heard.add(word);
+      return asked.map(() => true);
+    };
+    // A small pass first, so the time is the work and not the segmenter's first-call set-up.
+    await spellPass(stateOf('warm up the words'), 0, 17, fn);
+    heard.clear();
+
+    const start = performance.now();
+    const result = await spellPass(state, 0, doc.length, fn);
+    const took = performance.now() - start;
+
+    expect(heard.has(words.at(-1)!)).toBe(true);
+    expect(heard.size).toBe(11_000);
+    expect(result.misspelt).toEqual([]);
+    expect(took).toBeLessThan(50 * slower);
   });
 });
 
@@ -408,5 +451,128 @@ describe('misspellingAt', () => {
     expect(misspellingAt(v.state, 5)).toEqual({ from: 2, to: 5, word: 'teh' });
     expect(misspellingAt(v.state, 7)).toBeNull();
     expect(misspellingAt(EditorState.create({ doc: 'teh' }), 1)).toBeNull();
+  });
+});
+
+describe('findNextMisspelling', () => {
+  it('finds a word beyond the visible text and the first parse, and marks it', async () => {
+    const doc = 'the start\n\n' + LONG + 'zebar here';
+    const v = mount(doc);
+    const at = doc.indexOf('zebar');
+    expect(syntaxTree(v.state).length).toBeLessThan(at);
+    expect(v.visibleRanges.at(-1)!.to).toBeLessThan(at);
+
+    const found = await findNextMisspelling(v, 0);
+
+    expect(found).toEqual({ from: at, to: at + 5, word: 'zebar' });
+    expect(misspellingAt(v.state, at)).toEqual(found);
+  });
+
+  it('takes the first misspelt word starting at or after `from`', async () => {
+    const v = mount('teh cat\nand wrold');
+
+    expect(await findNextMisspelling(v, 0)).toEqual({ from: 0, to: 3, word: 'teh' });
+    expect(await findNextMisspelling(v, 1)).toEqual({ from: 12, to: 17, word: 'wrold' });
+    expect(await findNextMisspelling(v, 3)).toEqual({ from: 12, to: 17, word: 'wrold' });
+    expect(await findNextMisspelling(v, 12)).toEqual({ from: 12, to: 17, word: 'wrold' });
+  });
+
+  it('wraps to the start when nothing is misspelt after `from`', async () => {
+    const doc = 'a teh cat\n\n' + LONG + 'the end';
+    const v = mount(doc);
+
+    expect(await findNextMisspelling(v, doc.length - 3)).toEqual({ from: 2, to: 5, word: 'teh' });
+    expect(await findNextMisspelling(v, doc.length)).toEqual({ from: 2, to: 5, word: 'teh' });
+  });
+
+  it('wraps to a word that holds `from`', async () => {
+    const v = mount('so wrold is it');
+
+    expect(await findNextMisspelling(v, 5)).toEqual({ from: 3, to: 8, word: 'wrold' });
+  });
+
+  it('marks a word once when the wrap checks its line again (Ruling 51)', async () => {
+    const v = mount('teh cat');
+
+    expect(await findNextMisspelling(v, 5)).toEqual({ from: 0, to: 3, word: 'teh' });
+    expect(marked()).toEqual(['teh']);
+  });
+
+  it('keeps the marks before `from` on its line', async () => {
+    const v = mount('teh cat wrold');
+    await wait(0);
+    expect(marked()).toEqual(['teh', 'wrold']);
+
+    expect(await findNextMisspelling(v, 5)).toEqual({ from: 8, to: 13, word: 'wrold' });
+    expect(marked()).toEqual(['teh', 'wrold']);
+  });
+
+  it('keeps every mark it found on a line longer than one chunk', async () => {
+    const doc = 'teh ' + PROSE.repeat(400) + 'wrold';
+    const v = mount(doc);
+    expect(doc.length).toBeGreaterThan(25_000);
+
+    expect(await findNextMisspelling(v, doc.length - 5)).toEqual({ from: doc.length - 5, to: doc.length, word: 'wrold' });
+    expect(marked()).toEqual(['teh', 'wrold']);
+  });
+
+  it('returns null for an empty or all-correct document', async () => {
+    expect(await findNextMisspelling(mount(''), 0)).toBeNull();
+    view!.destroy();
+    const v = mount('the start\n\n' + LONG + 'the end');
+    expect(await findNextMisspelling(v, 100)).toBeNull();
+    expect(marked()).toEqual([]);
+  });
+
+  it('skips ignored words, and passes a possessive whose stem passes', async () => {
+    ignored = new Set(['teh']);
+    const v = mount("teh release's notes and the releese's bug");
+
+    expect(await findNextMisspelling(v, 0)).toEqual({ from: 28, to: 37, word: "releese's" });
+  });
+
+  it("asks in the document's language", async () => {
+    const v = mount('---\nlang: en-US\n---\nthe color and the colour');
+
+    expect(await findNextMisspelling(v, 0)).toMatchObject({ word: 'colour' });
+    expect(asked.every((call) => call.lang === 'en-US')).toBe(true);
+  });
+
+  it('returns null and asks nothing when spelling is off', async () => {
+    enabled = false;
+    const v = mount('teh cat');
+
+    expect(await findNextMisspelling(v, 0)).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it('returns null, throwing nothing, when the engine fails', async () => {
+    failing = true;
+    const v = mount('teh cat');
+
+    expect(await findNextMisspelling(v, 0)).toBeNull();
+    expect(errors).toHaveLength(1);
+  });
+
+  it('returns null in an editor without spelling', async () => {
+    view = new EditorView({ state: EditorState.create({ doc: 'teh' }), parent: document.body });
+
+    expect(await findNextMisspelling(view, 0)).toBeNull();
+  });
+
+  it('gives the place in the text as it is after an edit made during the search', async () => {
+    holding = true;
+    const v = mount('a cat and teh dog');
+    const search = findNextMisspelling(v, 0);
+    expect(held).toHaveLength(1);
+
+    type(v, 0, 'so ');
+    for (let i = 0; i < 5; i++) {
+      while (held.length > 0) held.shift()!();
+      await wait(0);
+    }
+
+    expect(await search).toEqual({ from: 13, to: 16, word: 'teh' });
+    expect(marked()).toEqual(['teh']);
   });
 });

@@ -1,5 +1,5 @@
-import { syntaxTree } from '@codemirror/language';
-import { ChangeSet, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
+import { forceParsing, syntaxTree } from '@codemirror/language';
+import { ChangeSet, Facet, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import type { SpellLang } from '../ipc';
 import { docLangOf, resolveSpellLang } from './language';
@@ -33,6 +33,13 @@ const DELAY_MS = 300;
 // Characters checked either side of the visible text.
 const MARGIN = 2000;
 const NO_WORDS: ReadonlySet<string> = new Set();
+// Characters checked per lookup by findNextMisspelling, which parses a chunk at a time.
+const SEARCH_CHUNK = 20_000;
+// forceParsing stops after its timeout but keeps its place, so it is called again.
+const PARSE_MS = 100;
+const PARSE_TRIES = 10;
+// Searches started again when the text keeps changing under them.
+const SEARCH_TRIES = 3;
 const POSSESSIVE = /['’]s$/u;
 
 /**
@@ -80,9 +87,77 @@ export function misspellingAt(state: EditorState, pos: number): { from: number; 
   return found;
 }
 
+/**
+ * The first misspelt word starting at or after `from`, wrapping to the start, or null. It
+ * parses and checks text as it goes and marks what it checked (spec item 9).
+ */
+export async function findNextMisspelling(
+  view: EditorView,
+  from: number,
+): Promise<{ from: number; to: number; word: string } | null> {
+  const config = view.state.facet(spellConfig);
+  if (!config?.enabled()) return null;
+  // After an edit the search starts again from the same offset, which may have moved a little.
+  for (let i = 0; i < SEARCH_TRIES; i++) {
+    const found = await search(view, config, Math.max(0, Math.min(from, view.state.doc.length)));
+    if (found !== EDITED) return found;
+  }
+  return null;
+}
+
 /** Spelling marks for one editor: a field holding them and a plugin that checks the text. */
 export function spellExtension(config: SpellConfig): Extension {
-  return [spellMarks, ViewPlugin.define((view) => new SpellChecker(view, config))];
+  return [spellMarks, spellConfig.of(config), ViewPlugin.define((view) => new SpellChecker(view, config))];
+}
+
+const spellConfig = Facet.define<SpellConfig, SpellConfig | null>({ combine: (configs) => configs[0] ?? null });
+const EDITED = Symbol('edited');
+
+// Positions found before an edit would point at the wrong text, so an edit ends the search.
+async function search(view: EditorView, config: SpellConfig, from: number): Promise<Word | null | typeof EDITED> {
+  const doc = view.state.doc;
+  const lookup = config.lookup(langOf(view.state, config.language()));
+  const ignored = config.ignored();
+  const checked: { from: number; to: number }[] = [];
+  // By `from`: neighbouring chunks share a line, and the wrap checks the cursor's line again (Ruling 51).
+  const misspelt = new Map<number, Word>();
+  // Whole lines, or marks before `from` on its line would be dropped unchecked.
+  const legs = [
+    { from: doc.lineAt(from).from, to: doc.length, hit: (word: Word) => word.from >= from },
+    { from: 0, to: from, hit: (word: Word) => word.from < from },
+  ];
+  let found: Word | null = null;
+  try {
+    for (const leg of legs) {
+      for (let pos = leg.from; pos < leg.to && !found; ) {
+        const end = Math.min(pos + SEARCH_CHUNK, leg.to);
+        parseTo(view, end);
+        const result = await spellPass(view.state, pos, end, lookup, ignored);
+        if (view.state.doc !== doc) return EDITED;
+        checked.push(result);
+        for (const word of result.misspelt) misspelt.set(word.from, word);
+        found = result.misspelt.find(leg.hit) ?? null;
+        // The parser stalled: stop rather than loop.
+        if (result.parsedTo <= pos) break;
+        pos = result.parsedTo;
+      }
+      if (found) break;
+    }
+  } catch (err) {
+    config.onError(err);
+    return null;
+  }
+  // Each update drops the marks in its range, so each re-adds every word found there.
+  const words = [...misspelt.values()];
+  const effects = checked.map((range) =>
+    setMarks.of({ ...range, misspelt: words.filter((w) => w.from >= range.from && w.from < range.to), all: false }),
+  );
+  if (effects.length > 0) view.dispatch({ effects });
+  return found && { from: found.from, to: found.to, word: found.word };
+}
+
+function parseTo(view: EditorView, upto: number): void {
+  for (let i = 0; i < PARSE_TRIES; i++) if (forceParsing(view, upto, PARSE_MS)) return;
 }
 
 // As wordsToCheck widens its range: whole lines, never past the parsed tree.
