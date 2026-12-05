@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { mathSyntax } from '../editor/mathSyntax';
 import { spellStrings } from './strings';
 
-// Spec item 15. Later steps add the spelling parts of StatusBar.svelte and
+// Spec item 15. StatusBar.test.ts checks the status bar's picker words; a later step adds
 // src/settings/SpellingSection.svelte here.
 const SCANNED = {
   ...import.meta.glob<string>(['./*.ts', '!./*.test.ts', '!./strings.ts'], { query: '?raw', import: 'default', eager: true }),
@@ -83,7 +83,7 @@ describe('spelling strings (spec item 15, Rulings 69 and 70)', () => {
     expect(spellStrings.cardMessage('teh')).toBe('“teh” is not in the dictionary.');
     expect(spellStrings.replaceWith('the')).toBe('Replace with “the”');
     for (const value of Object.values(spellStrings)) {
-      const text = typeof value === 'function' ? value('teh') : value;
+      const text = typeof value === 'function' ? (value as (...args: string[]) => string)('teh') : value;
       expect(text.trim()).toBe(text);
       expect(text.length).toBeGreaterThan(0);
     }

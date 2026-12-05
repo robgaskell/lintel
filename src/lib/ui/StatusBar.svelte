@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { readingMinutes } from '../docs/stats';
+  import type { SpellLang } from '../ipc';
+  import { spellStrings } from '../spell/strings';
 
   let {
     line,
@@ -17,6 +20,9 @@
     update,
     onUpdate,
     reading = false,
+    spellLang = null,
+    onSpellLang,
+    locked = false,
   }: {
     line: number;
     col: number;
@@ -33,11 +39,105 @@
     update: 'none' | 'ready';
     onUpdate?: () => void;
     reading?: boolean; // Read mode shows reading time instead of cursor and save state
+    spellLang?: { lang: SpellLang; source: 'document' | 'app'; unknownDocLang: string | null } | null;
+    onSpellLang?: (lang: SpellLang | null) => void; // null: use the app default
+    locked?: boolean; // editors are read-only while an update installs
   } = $props();
 
   const SAVE_LABEL = { saved: 'Saved', unsaved: 'Unsaved', untitled: 'Not saved yet' } as const;
 
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+  const langShown = $derived(
+    spellLang === null
+      ? ''
+      : spellLang.unknownDocLang === null
+        ? spellStrings.langName(spellLang.lang)
+        : spellStrings.unknownDocLang(spellLang.unknownDocLang, spellLang.lang),
+  );
+  const langChoices = $derived(
+    spellLang === null
+      ? []
+      : [
+          ...(['en-GB', 'en-US'] as const).map((lang) => ({
+            lang,
+            label: spellStrings.langName(lang),
+            checked: spellLang.source === 'document' && spellLang.lang === lang,
+          })),
+          { lang: null, label: spellStrings.useAppDefault, checked: spellLang.source === 'app' },
+        ],
+  );
+
+  let langOpen = $state(false);
+  let langButton = $state<HTMLButtonElement>();
+  let langList = $state<HTMLElement>();
+  // Fixed above the button, as the status bar clips what overflows it.
+  let langRight = $state(0);
+
+  $effect(() => {
+    if ((locked || !spellLang || !onSpellLang) && langOpen) langOpen = false;
+  });
+
+  async function toggleLangList() {
+    if (langOpen) {
+      langOpen = false;
+      return;
+    }
+    if (locked || !langButton) return;
+    langRight = Math.max(0, window.innerWidth - langButton.getBoundingClientRect().right);
+    langOpen = true;
+    await tick();
+    const checked = langChoices.findIndex((choice) => choice.checked);
+    focusChoice(Math.max(checked, 0));
+  }
+
+  function focusChoice(index: number) {
+    langList?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[index]?.focus();
+  }
+
+  function closeLangList() {
+    langOpen = false;
+    langButton?.focus();
+  }
+
+  function chooseLang(lang: SpellLang | null) {
+    if (locked) return;
+    closeLangList();
+    onSpellLang?.(lang);
+  }
+
+  function onLangKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      // Handled, so App's Escape does not close the lint list too.
+      event.preventDefault();
+      closeLangList();
+      return;
+    }
+    const items = [...(langList?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])];
+    const index = items.indexOf(event.target as HTMLElement);
+    const next = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1 : null;
+    if (index === -1 || next === null) return;
+    event.preventDefault();
+    focusChoice(Math.min(Math.max(next, 0), items.length - 1));
+  }
+
+  // Tab out of the list closes it. A removed element gives no target, so focus counts as still here.
+  function onLangFocusOut(event: FocusEvent) {
+    const next = event.relatedTarget as Node | null;
+    if (next && !langList?.contains(next) && next !== langButton) langOpen = false;
+  }
+
+  $effect(() => {
+    if (!langOpen) return;
+    // The button's own click closes the list, so its press is not outside.
+    const onPress = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (langList?.contains(target) || langButton?.contains(target)) return;
+      langOpen = false;
+    };
+    window.addEventListener('pointerdown', onPress, true);
+    return () => window.removeEventListener('pointerdown', onPress, true);
+  });
 </script>
 
 <footer class="status-bar">
@@ -84,10 +184,48 @@
     {:else}
       <span class="notice-text">Markdown · UTF-8</span>
     {/if}
+    {#if spellLang && onSpellLang}
+      <button
+        type="button"
+        class="link spell-lang"
+        aria-label={spellStrings.pickerLabel(langShown)}
+        title={langShown}
+        aria-haspopup="menu"
+        aria-expanded={langOpen}
+        aria-controls={langOpen ? 'spell-lang-list' : undefined}
+        disabled={locked}
+        bind:this={langButton}
+        onclick={toggleLangList}>{langShown}</button
+      >
+    {/if}
     {#if update === 'ready'}
       <button type="button" class="link update" onclick={onUpdate}>Update ready: restart</button>
     {/if}
   </span>
+  {#if langOpen}
+    <div
+      id="spell-lang-list"
+      class="lang-list"
+      role="menu"
+      aria-label={spellStrings.pickerListLabel}
+      tabindex="-1"
+      style:right="{langRight}px"
+      bind:this={langList}
+      onkeydown={onLangKeydown}
+      onfocusout={onLangFocusOut}
+    >
+      {#each langChoices as choice (choice.lang)}
+        <button
+          type="button"
+          class="lang-choice"
+          role="menuitemradio"
+          aria-checked={choice.checked}
+          tabindex="-1"
+          onclick={() => chooseLang(choice.lang)}>{choice.label}</button
+        >
+      {/each}
+    </div>
+  {/if}
 </footer>
 
 <style>
@@ -188,5 +326,78 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
     border-radius: 2px;
+  }
+
+  /* 24 px tall in the 28 px bar (spec item 14). The min-width keeps "English (UK)" whole; a
+     long message is cut short first. */
+  .spell-lang {
+    flex: 0 1 auto;
+    box-sizing: border-box;
+    min-width: 7.5em;
+    max-width: 20em;
+    min-height: 24px;
+    padding: 0 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .spell-lang:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  /* No offset, so the bar's overflow: hidden does not cut the ring off. */
+  .spell-lang:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 0;
+  }
+
+  /* The lint list's look (LintList.svelte), as a small menu just above the bar. */
+  .lang-list {
+    position: fixed;
+    bottom: 28px;
+    z-index: 210;
+    display: flex;
+    flex-direction: column;
+    min-width: 12em;
+    padding: 4px 0;
+    color-scheme: var(--scheme);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: var(--lint-card-shadow);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-read);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .lang-list:focus {
+    outline: none;
+  }
+
+  .lang-choice {
+    min-height: 24px;
+    padding: 6px 12px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .lang-choice:hover,
+  .lang-choice[aria-checked='true'] {
+    background: var(--toolbar-hover);
+  }
+
+  .lang-choice[aria-checked='true'] {
+    font-weight: 600;
+  }
+
+  .lang-choice:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 </style>

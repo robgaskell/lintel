@@ -31,6 +31,20 @@ describe('FrontMatterCard', () => {
     expect(card({}).children).toHaveLength(0);
   });
 
+  it('leaves out the lang key in any case, and shows no card when it is the only key (spec item 7)', () => {
+    for (const key of ['lang', 'LANG', 'Lang']) {
+      expect(card({ [key]: 'en-GB' }).children, key).toHaveLength(0);
+      const keys = [...card({ title: 'Notes', [key]: 'en-GB', tags: ['a'] }).querySelectorAll('.fm-key')];
+      expect(keys.map((k) => k.textContent), key).toEqual(['title', 'tags']);
+    }
+  });
+
+  it('guard: shows a lang key that is not top level as before', () => {
+    const container = card({ meta: { lang: 'en-GB' } });
+
+    expect(container.querySelector('.fm-yaml')?.textContent).toBe('lang: en-GB');
+  });
+
   it('shows nested values as compact YAML', () => {
     const container = card({ meta: { owner: 'rob', tags: [{ a: 1 }] } });
 

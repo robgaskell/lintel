@@ -105,6 +105,13 @@ describe('docLangOf', () => {
     expect(docLangOf('---\ntitle: Notes\nlang: EN-us\n---\nthe color\n')).toBe('EN-us');
   });
 
+  it('reads the key in any case, taking the first top-level one (Ruling 97)', () => {
+    expect(docLangOf('---\nLANG: en-GB\n---\n')).toBe('en-GB');
+    expect(docLangOf('---\nLang: en-US\n---\n')).toBe('en-US');
+    expect(docLangOf('---\nLang: en-US\nlang: en-GB\n---\n')).toBe('en-US');
+    expect(docLangOf('---\nmeta:\n  lang: en-GB\n---\n')).toBeNull();
+  });
+
   it('is null with no front matter, no lang key or an empty lang', () => {
     expect(docLangOf('lang: en-GB\n\ntext')).toBeNull();
     expect(docLangOf('---\ntitle: Notes\n---\ntext')).toBeNull();

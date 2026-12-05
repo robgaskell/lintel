@@ -21,13 +21,27 @@ export function resolveSpellLang(
 
 /** The front matter `lang` value as text, or null if there is none. */
 export function docLangOf(text: string): string | null {
-  const { yaml } = splitFrontMatter(text);
+  const { yaml } = splitFrontMatter(frontMatterHead(text));
   if (yaml === null) return null;
-  const lang = parseFrontMatter(yaml).frontMatter?.lang;
+  const frontMatter = parseFrontMatter(yaml).frontMatter ?? {};
+  const key = langKeyOf(frontMatter);
+  const lang = key === undefined ? undefined : frontMatter[key];
   if (lang === undefined || lang === null) return null;
   // A list or number is kept as text, so the status bar can say it was not understood.
   const value = (typeof lang === 'object' ? asJson(lang) : String(lang)).trim();
   return value === '' ? null : value;
+}
+
+/** The first top-level key that reads `lang` in any case (Ruling 97). */
+export function langKeyOf(frontMatter: Record<string, unknown>): string | undefined {
+  return Object.keys(frontMatter).find((key) => key.toLowerCase() === 'lang');
+}
+
+// The App reads this on every keystroke, so a long body is never split into lines.
+function frontMatterHead(text: string): string {
+  if (!/^\uFEFF?---/.test(text)) return '';
+  const close = /\n---[ \t]*\r?(?:\n|$)/.exec(text);
+  return close ? text.slice(0, close.index + close[0].length) : '';
 }
 
 // A YAML alias can make a value contain itself, which JSON.stringify throws on.

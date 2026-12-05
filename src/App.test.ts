@@ -1865,6 +1865,85 @@ describe('App with two panels of one doc (M4.1)', () => {
   });
 });
 
+describe('App spelling language picker (M2.3, spec item 7)', () => {
+  function app(raw: string, mode: ViewMode = 'edit') {
+    const a = createDoc({ path: '/a.md', raw, hash: 'h', mode });
+    const view = followDoc(a, document.body, editorExtensions());
+    onTestFinished(() => closeFollower(view));
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const rendered = render(App);
+    const picker = () => rendered.getByRole('button', { name: /^Spelling language: / }) as HTMLButtonElement;
+    return { ...rendered, a, view, picker };
+  }
+
+  it('writes the chosen language into the open document, and the status bar then shows it', async () => {
+    settings.spelling.language = 'en-GB';
+    const { a, picker, getByRole, container } = app('# Notes\n');
+    expect(picker().textContent).toBe('English (UK)');
+
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'English (US)' }));
+
+    expect(a.text).toBe('---\nlang: en-US\n---\n# Notes\n');
+    flushSync();
+    expect(picker().textContent).toBe('English (US)');
+    expect(statusText(container)).toContain('Unsaved');
+
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'Use the app default' }));
+    expect(a.text).toBe('# Notes\n');
+    flushSync();
+    expect(picker().textContent).toBe('English (UK)');
+  });
+
+  it('follows the system language for Automatic, and says so for a lang it does not know', () => {
+    const { picker } = app('---\nlang: de\n---\n');
+
+    expect(picker().textContent).toBe(spellStrings.unknownDocLang('de', navigator.language === 'en-US' ? 'en-US' : 'en-GB'));
+  });
+
+  it('works in Read, where the editor stays behind the preview (Ruling 100)', async () => {
+    const { a, picker, getByRole } = app('Text\n', 'read');
+
+    expect(picker().disabled).toBe(false);
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'English (UK)' }));
+    expect(a.text).toBe('---\nlang: en-GB\n---\nText\n');
+  });
+
+  it('is disabled while an update installs', () => {
+    const { picker } = app('Text\n');
+    expect(picker().disabled).toBe(false);
+
+    updates.send(updateState({ status: 'installing', version: '0.1.1', lastChecked: 1 }));
+    flushSync();
+
+    expect(picker().disabled).toBe(true);
+  });
+
+  it('shows no picker while spelling is off', () => {
+    settings.spelling.enabled = false;
+    const { queryByRole } = app('Text\n');
+
+    expect(queryByRole('button', { name: /^Spelling language: / })).toBeNull();
+    settings.spelling.enabled = true;
+    flushSync();
+    expect(queryByRole('button', { name: /^Spelling language: / })).not.toBeNull();
+  });
+
+  it('tells the user when the front matter cannot take the language, and leaves it alone', async () => {
+    const raw = '---\ntitle: [oops\n---\nText\n';
+    const { a, picker, getByRole, container } = app(raw);
+
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'English (US)' }));
+
+    expect(a.text).toBe(raw);
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings.langNotChanged);
+  });
+});
+
 describe('App Next Misspelling (M2.2)', () => {
   const spelling = (enabled: boolean) =>
     spellExtension({
