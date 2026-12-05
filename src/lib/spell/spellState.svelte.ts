@@ -97,8 +97,8 @@ function remember(known: Map<string, boolean>, asked: Map<string, boolean>): voi
   }
 }
 
-// Heard for the window's life, so cached answers are never left out of date (Ruling 53).
-// After a failed listen, cached answers can miss word list changes until the next editor tries again.
+// Heard for the window's life, so the cache follows word list changes (Ruling 53).
+// After a failed listen, cached answers can miss them until the next editor tries again.
 function listenForWordList(): void {
   listening ??= new Promise((resolve) => resolve(onSpellingWordsChanged(wordsChanged))).catch((err) => {
     listening = null;
