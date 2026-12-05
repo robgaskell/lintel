@@ -232,11 +232,32 @@ fn check_words(lang: &str, list: Option<&WordList>, words: &[String]) -> Result<
     Ok(right)
 }
 
+/// spellbook ranks "The" 9th for "Teh" but "the" 1st for "teh", so a Title-case
+/// word gets its lowercase form's suggestions first, capitalised.
 fn suggest(lang: &str, word: &str) -> Result<Vec<String>, String> {
-    let mut found = Vec::new();
-    Lang::parse(lang)?.dictionary()?.suggest(word, &mut found);
-    found.truncate(MAX_SUGGESTIONS);
-    Ok(found)
+    let dictionary = Lang::parse(lang)?.dictionary()?;
+    let lower = word.to_lowercase();
+    let mut ranked = Vec::new();
+    if word.chars().next().is_some_and(char::is_uppercase) && lower != word {
+        let mut from_lower = Vec::new();
+        dictionary.suggest(&lower, &mut from_lower);
+        ranked.extend(from_lower.iter().map(|s| capitalise(s)));
+    }
+    let mut own = Vec::new();
+    dictionary.suggest(word, &mut own);
+    ranked.extend(own);
+    let mut seen = std::collections::HashSet::new();
+    ranked.retain(|s| seen.insert(s.clone()));
+    ranked.truncate(MAX_SUGGESTIONS);
+    Ok(ranked)
+}
+
+fn capitalise(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// The app's word list, opened from the config folder on first use.
@@ -373,6 +394,42 @@ mod tests {
             let found = suggest(lang, "teh").unwrap();
             assert!(found.contains(&"the".to_string()), "{lang}: {found:?}");
             assert_eq!(found.len(), MAX_SUGGESTIONS, "{lang}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_title_case_word_gets_its_lowercase_suggestions_first() {
+        for lang in ["en-GB", "en-US"] {
+            let found = suggest(lang, "Teh").unwrap();
+            assert_eq!(found.first().map(String::as_str), Some("The"), "{lang}: {found:?}");
+            assert!(found.len() <= MAX_SUGGESTIONS, "{lang}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_lowercase_word_gets_the_dictionary_suggestions_unchanged() {
+        for lang in ["en-GB", "en-US"] {
+            let mut raw = Vec::new();
+            Lang::parse(lang).unwrap().dictionary().unwrap().suggest("teh", &mut raw);
+            raw.truncate(MAX_SUGGESTIONS);
+            assert_eq!(suggest(lang, "teh").unwrap(), raw, "{lang}");
+        }
+    }
+
+    #[test]
+    fn a_title_case_word_gets_no_duplicate_suggestions() {
+        for word in ["Teh", "Recieve", "Colour", "Wich"] {
+            let found = suggest("en-GB", word).unwrap();
+            let mut seen = std::collections::HashSet::new();
+            assert!(found.iter().all(|s| seen.insert(s)), "{word}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_non_ascii_capital_does_not_panic() {
+        for word in ["Éclair", "Élan", "Ünïcode", "İstanbul"] {
+            let found = suggest("en-GB", word).unwrap();
+            assert!(found.len() <= MAX_SUGGESTIONS, "{word}: {found:?}");
         }
     }
 
