@@ -3,8 +3,16 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { createDoc, removeDoc } from '../docs/store.svelte';
 import { editorExtensions } from '../editor/setup';
-import { onSpellingWordsChanged, spellCheck, type SpellLang, type SpellingWordsChange } from '../ipc';
+import {
+  onSpellingWordsChanged,
+  spellAddWord,
+  spellCheck,
+  spellSuggest,
+  type SpellLang,
+  type SpellingWordsChange,
+} from '../ipc';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
+import { addToDictionary, ignoreWord, spellingSuggestions } from './spellExtension';
 import { attachSpelling, cachedLookup, ignoredWordsOf, ignoreWordInDoc, SPELL_CACHE_LIMIT } from './spellState.svelte';
 
 const engine = vi.hoisted(() => {
@@ -20,6 +28,8 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
   spellCheck: vi.fn(engine.check),
+  spellSuggest: vi.fn(async () => ['the', 'ten']),
+  spellAddWord: vi.fn(async () => {}),
   onSpellingWordsChanged: vi.fn(async (cb: (change: { added: string[]; removed: string[] }) => void) => {
     engine.listeners.push(cb);
     return () => engine.listeners.splice(engine.listeners.indexOf(cb), 1);
@@ -294,5 +304,38 @@ describe('ignoreWordInDoc', () => {
     const reopened = attached(doc.id, 'teh');
     await wait(0);
     expect(marked(reopened)).toEqual(['teh']);
+  });
+});
+
+describe('the card and menu actions attachSpelling gives (Ruling 66)', () => {
+  it('asks the engine for suggestions in the language in force, saves words, and ignores in this document only', async () => {
+    settings.spelling = { enabled: true, language: 'en-US' };
+    const a = attached('doc-actions-a', 'teh cat');
+    const b = attached('doc-actions-b', 'teh cat');
+    await wait(0);
+
+    expect(await spellingSuggestions(a.state, 'teh')).toEqual(['the', 'ten']);
+    await addToDictionary(a.state, 'teh');
+    ignoreWord(a.state, 'teh');
+    await wait(0);
+
+    expect(spellSuggest).toHaveBeenCalledWith('en-US', 'teh');
+    expect(spellAddWord).toHaveBeenCalledWith('teh');
+    expect(marked(a)).toEqual([]);
+    expect(marked(b)).toEqual(['teh']);
+  });
+
+  it('warns once and throws nothing when suggestions and Add to Dictionary fail (Rulings 40, 73)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(spellSuggest).mockRejectedValueOnce(new Error('no engine'));
+    vi.mocked(spellAddWord).mockRejectedValueOnce(new Error('dictionary.txt unreadable'));
+    const v = attached('doc-actions-fail', 'teh cat');
+    await wait(0);
+
+    expect(await spellingSuggestions(v.state, 'teh')).toEqual([]);
+    await addToDictionary(v.state, 'teh');
+
+    expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(marked(v)).toEqual(['teh']);
   });
 });

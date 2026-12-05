@@ -1,5 +1,6 @@
 import { forceParsing, syntaxTree } from '@codemirror/language';
 import { ChangeSet, Facet, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
+import { isolateHistory } from '@codemirror/commands';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import type { SpellLang } from '../ipc';
 import { docLangOf, resolveSpellLang } from './language';
@@ -15,7 +16,14 @@ export interface SpellConfig {
   lookup(lang: SpellLang): SpellLookup;
   ignored(): ReadonlySet<string>;
   onError(err: unknown): void;
+  // What the card and the right-click menu do (Ruling 66).
+  suggest(lang: SpellLang, word: string): Promise<string[]>;
+  addWord(word: string): Promise<void>;
+  ignore(word: string): void;
 }
+
+/** A misspelt word and where it is. */
+export type Misspelling = { from: number; to: number; word: string };
 
 /** One check: the whole lines it covered, how far the parse let it go, and the misspelt words. */
 export interface SpellPassResult {
@@ -53,6 +61,8 @@ const PARSE_TRIES = 10;
 // Searches started again after an edit or a refresh, before giving up as busy.
 const SEARCH_TRIES = 3;
 const POSSESSIVE = /['’]s$/u;
+// The engine gives at most 5 too (Ruling 5).
+const MAX_SUGGESTIONS = 5;
 
 /**
  * Checks the prose words in `from`..`to` with one call to `lookup`. A word ending in 's or ’s
@@ -89,14 +99,65 @@ export async function spellPass(
 }
 
 /** The misspelt word marked at `pos`, ends included, or null. */
-export function misspellingAt(state: EditorState, pos: number): { from: number; to: number; word: string } | null {
+export function misspellingAt(state: EditorState, pos: number): Misspelling | null {
   const marks = state.field(spellMarks, false);
-  let found: { from: number; to: number; word: string } | null = null;
+  let found: Misspelling | null = null;
   marks?.between(pos, pos, (from, to) => {
     found = { from, to, word: state.sliceDoc(from, to) };
     return false;
   });
   return found;
+}
+
+/** The language the state's spelling is checked in, or null in an editor without spelling. */
+export function spellLanguageOf(state: EditorState): SpellLang | null {
+  const config = state.facet(spellConfig);
+  return config ? langOf(state, config.language()) : null;
+}
+
+/** At most 5 suggestions for `word`; none when the engine fails (Ruling 40). */
+export async function spellingSuggestions(state: EditorState, word: string): Promise<string[]> {
+  const config = state.facet(spellConfig);
+  if (!config) return [];
+  try {
+    const found = await config.suggest(langOf(state, config.language()), word);
+    return Array.isArray(found) ? found.slice(0, MAX_SUGGESTIONS) : [];
+  } catch (err) {
+    config.onError(err);
+    return [];
+  }
+}
+
+/** Saves `word` to the personal word list. A failure leaves the word marked (Ruling 73). */
+export async function addToDictionary(state: EditorState, word: string): Promise<void> {
+  const config = state.facet(spellConfig);
+  try {
+    await config?.addWord(word);
+  } catch (err) {
+    config?.onError(err);
+  }
+}
+
+/** Stops marking `word` in this document while it is open. */
+export function ignoreWord(state: EditorState, word: string): void {
+  state.facet(spellConfig)?.ignore(word);
+}
+
+/**
+ * Replaces `at` with `replacement` as one Undo step of its own (Ruling 71). False when the
+ * word has changed since or the editor is locked.
+ */
+export function replaceMisspelling(view: EditorView, at: Misspelling, replacement: string): boolean {
+  const { state } = view;
+  if (state.readOnly || at.to > state.doc.length || state.sliceDoc(at.from, at.to) !== at.word) return false;
+  view.dispatch({
+    changes: { from: at.from, to: at.to, insert: replacement },
+    selection: { anchor: at.from + replacement.length },
+    // Without both, the replace joins the typing before or after it in one Undo step.
+    userEvent: 'input.replace',
+    annotations: isolateHistory.of('full'),
+  });
+  return true;
 }
 
 /**

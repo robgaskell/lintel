@@ -14,7 +14,7 @@ import {
   toggleTaskList,
 } from './commands';
 import { editorExtensions } from './setup';
-import { openLintCardAtCursor } from '../lint/lintExtension';
+import { openCardAtCursor } from './issueCard';
 import { registerView, setEditorsLocked } from './views';
 
 type Command = (view: EditorView) => boolean;
@@ -185,7 +185,7 @@ describe('formattingKeymap', () => {
       'Mod-Shift-t': insertTable,
       'Mod-Shift-c': insertCodeBlock,
       'Mod-Alt-f': openFindReplace,
-      'Alt-Enter': openLintCardAtCursor,
+      'Alt-Enter': openCardAtCursor,
     });
   });
 });

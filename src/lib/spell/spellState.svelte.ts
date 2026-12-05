@@ -2,7 +2,14 @@ import { StateEffect } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { untrack } from 'svelte';
 import { docs } from '../docs/store.svelte';
-import { onSpellingWordsChanged, spellCheck, type SpellLang, type SpellingWordsChange } from '../ipc';
+import {
+  onSpellingWordsChanged,
+  spellAddWord,
+  spellCheck,
+  spellSuggest,
+  type SpellLang,
+  type SpellingWordsChange,
+} from '../ipc';
 import { settings } from '../settings/settings.svelte';
 import { refreshSpelling, spellExtension, type SpellLookup } from './spellExtension';
 
@@ -26,6 +33,9 @@ export function attachSpelling(docId: string, view: EditorView): () => void {
     lookup: cachedLookup,
     ignored: () => ignoredByDoc.get(docId) ?? NO_WORDS,
     onError: warnOnce,
+    suggest: (lang, word) => spellSuggest(lang, word),
+    addWord: (word) => spellAddWord(word),
+    ignore: (word) => ignoreWordInDoc(docId, word),
   });
   view.dispatch({ effects: StateEffect.appendConfig.of(extension) });
   let stopped = false;

@@ -8,7 +8,10 @@ import {
   findNextMisspelling,
   misspellingAt,
   refreshSpelling,
+  replaceMisspelling,
   spellExtension,
+  spellLanguageOf,
+  spellingSuggestions,
   spellPass,
   type SpellConfig,
   type NextMisspelling,
@@ -56,6 +59,9 @@ const config: SpellConfig = {
   },
   ignored: () => ignored,
   onError: (err) => errors.push(err),
+  suggest: async (_lang, word) => (word === 'teh' ? ['the', 'ten', 'tea', 'tee', 'tech', 'thee'] : []),
+  addWord: async () => {},
+  ignore: () => {},
 };
 
 let view: EditorView | null = null;
@@ -493,6 +499,35 @@ describe('misspellingAt', () => {
     expect(misspellingAt(v.state, 5)).toEqual({ from: 2, to: 5, word: 'teh' });
     expect(misspellingAt(v.state, 7)).toBeNull();
     expect(misspellingAt(EditorState.create({ doc: 'teh' }), 1)).toBeNull();
+  });
+});
+
+describe('spellLanguageOf (Ruling 64)', () => {
+  it('gives the language the checker uses: front matter first, then the setting', () => {
+    language = 'en-US';
+    expect(spellLanguageOf(mount('a teh cat').state)).toBe('en-US');
+    view!.destroy();
+    expect(spellLanguageOf(mount('---\nlang: en-GB\n---\nteh').state)).toBe('en-GB');
+    expect(spellLanguageOf(EditorState.create({ doc: 'teh' }))).toBeNull();
+  });
+});
+
+describe('spellingSuggestions', () => {
+  it('gives at most 5, and none without spelling', async () => {
+    expect(await spellingSuggestions(mount('a teh cat').state, 'teh')).toEqual(['the', 'ten', 'tea', 'tee', 'tech']);
+    expect(await spellingSuggestions(EditorState.create({ doc: 'teh' }), 'teh')).toEqual([]);
+  });
+});
+
+describe('replaceMisspelling', () => {
+  it('replaces the word only while it is still there and the editor takes edits', async () => {
+    const v = mount('a teh cat');
+
+    expect(replaceMisspelling(v, { from: 2, to: 5, word: 'tex' }, 'the')).toBe(false);
+    expect(replaceMisspelling(v, { from: 2, to: 5, word: 'teh' }, 'the')).toBe(true);
+
+    expect(v.state.doc.toString()).toBe('a the cat');
+    expect(v.state.selection.main.head).toBe(5);
   });
 });
 

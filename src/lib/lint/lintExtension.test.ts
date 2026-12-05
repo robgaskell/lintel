@@ -22,6 +22,7 @@ import type { LintIssue } from './lint';
 import {
   issuesAt,
   lintExtension,
+  lintIssuesAt,
   lintSource,
   MAX_LINT_BYTES,
   openLintCardAtCursor,
@@ -186,6 +187,27 @@ describe('relint', () => {
     expect(getConfig).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(getConfig).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('lintIssuesAt (M2.1, Ruling 68)', () => {
+  it('gives the issues at a position from a lint of the text as it is now', async () => {
+    const v = editor(TEXT);
+    await lintNow(v);
+
+    expect(lintIssuesAt(v, 9).map((i) => i.rule).sort()).toEqual(['MD004', 'MD032']);
+    expect(lintIssuesAt(v, 1)).toEqual([]);
+  });
+
+  it('gives none, and starts no lint, while the result is older than the text or lint is off', async () => {
+    const v = editor(TEXT);
+    await lintNow(v);
+    v.dispatch({ changes: { from: 0, insert: 'x' } });
+    vi.mocked(forceLinting).mockClear();
+
+    expect(lintIssuesAt(v, 10)).toEqual([]);
+    expect(lintIssuesAt(editor(TEXT, []), 9)).toEqual([]);
+    expect(forceLinting).not.toHaveBeenCalled();
   });
 });
 

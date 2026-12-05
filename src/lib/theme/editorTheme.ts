@@ -105,9 +105,12 @@ const view = EditorView.theme({
   '.cm-lintCard-rule': { color: 'var(--lint-warning)', fontWeight: '700' },
   '.cm-lintCard-message': { margin: '0' },
   '.cm-lintCard-source': { margin: '4px 0 0', color: 'var(--muted-strong)' },
-  '.cm-lintCard-actions': { display: 'flex', gap: '8px', marginTop: '8px' },
+  // Wraps, so five long suggestions stay inside the card.
+  '.cm-lintCard-actions': { display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' },
   '.cm-lintCard-actions button': {
     height: '26px',
+    // Spec item 14 (WCAG 2.5.8): a one-letter suggestion stays 24 px wide.
+    minWidth: '24px',
     padding: '0 10px',
     border: '1px solid var(--border)',
     borderRadius: '5px',
@@ -116,6 +119,7 @@ const view = EditorView.theme({
     font: 'inherit',
     cursor: 'pointer',
   },
+  '.cm-lintCard-actions button:disabled': { opacity: '0.5', cursor: 'default' },
   '.cm-lintCard-actions .cm-lintCard-fix': {
     borderColor: 'var(--accent)',
     backgroundColor: 'var(--accent)',
