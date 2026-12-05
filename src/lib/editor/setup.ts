@@ -28,6 +28,7 @@ import { editorFont } from '../theme/theme';
 import { editorTheme } from '../theme/editorTheme';
 import { formattingKeymap } from './commands';
 import { blockFileDrops } from './imageDrop';
+import { mathSyntax } from './mathSyntax';
 
 /**
  * Holds the editor font and size. Reconfiguring it makes CodeMirror re-measure every line;
@@ -198,7 +199,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     lineNumbers(),
     highlightActiveLine(),
     highlightActiveLineGutter(),
-    markdown({ base: markdownLanguage, codeLanguages: languages }),
+    markdown({ base: markdownLanguage, codeLanguages: languages, extensions: mathSyntax }),
     EditorView.lineWrapping,
     lintListCover,
     escapeFirst,
