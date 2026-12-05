@@ -357,7 +357,9 @@ function sectionText(entry, { dir, rel, file, start, end }, problems) {
     return null;
   }
   const to = end ? text.indexOf(end, from) : -1;
-  return normalise(to === -1 ? text.slice(from) : text.slice(from, to));
+  const section = normalise(to === -1 ? text.slice(from) : text.slice(from, to));
+  // An empty section is no licence text; the caller reports the entry.
+  return section.trim() === '' ? null : section;
 }
 
 // ---------- licence texts ----------

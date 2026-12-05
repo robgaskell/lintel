@@ -356,6 +356,17 @@ test('a missing textFrom file, or an entry left with no licence text, fails --ch
   assert.match(n.err, /SCOWL Hunspell dictionaries 2026\.02\.25: no licence text/);
 });
 
+// Spelling Ruling 12: an empty section is no licence text either.
+test('a copied-in entry whose licence section is empty fails regenerate and --check', () => {
+  const root = fakeTree([mit], { vendored: [{ ...words, textEnd: words.textStart }], files: wordFiles });
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /SCOWL Hunspell dictionaries 2026\.02\.25: no licence text/);
+  const c = run(root, '--check');
+  assert.equal(c.code, 1);
+  assert.match(c.err, /SCOWL Hunspell dictionaries 2026\.02\.25: no licence text/);
+});
+
 test('a text an entry reaches twice is linked once', () => {
   const root = fakeTree([{ ...mit, files: { LICENSE: MIT_TEXT, 'helpers/LICENSE': MIT_TEXT } }]);
   run(root);

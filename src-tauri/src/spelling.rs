@@ -89,11 +89,13 @@ impl WordList {
         })
     }
 
-    /// The saved words, sorted as a person reads them.
-    fn words(&self) -> Vec<String> {
-        let mut words: Vec<String> = self.lock().iter().cloned().collect();
+    /// The saved words as the file holds them now, sorted as a person reads them.
+    fn words(&self) -> Result<Vec<String>, String> {
+        let mut held = self.lock();
+        *held = read_words(&self.file)?;
+        let mut words: Vec<String> = held.iter().cloned().collect();
         words.sort_by_cached_key(|word| (word.to_lowercase(), word.clone()));
-        words
+        Ok(words)
     }
 
     fn add(
@@ -124,8 +126,7 @@ impl WordList {
         })
     }
 
-    // Saves and notifies inside the lock, so the file and the events follow the order
-    // of the changes. The list in memory changes only once the file is saved.
+    // Inside the lock, so file and events keep order; a failed save leaves memory as it was.
     fn change(
         &self,
         notify: impl FnOnce(&WordsChanged) -> Result<(), String>,
@@ -300,7 +301,7 @@ pub async fn spell_words<R: Runtime>(
     app: AppHandle<R>,
     personal: State<'_, PersonalWords>,
 ) -> Result<Vec<String>, String> {
-    Ok(personal.get(&app)?.words())
+    personal.get(&app)?.words()
 }
 
 #[cfg(test)]
@@ -431,7 +432,7 @@ mod tests {
         assert!(passes("en-US", &temp.list, word));
         let reloaded = temp.reopened();
         assert!(passes("en-GB", &reloaded, word));
-        assert_eq!(reloaded.words(), [word]);
+        assert_eq!(reloaded.words().unwrap(), [word]);
 
         temp.list.remove(word, quiet).unwrap();
         assert!(!passes("en-GB", &temp.list, word));
@@ -500,8 +501,8 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
-        assert_eq!(list.words().len(), 50);
-        assert_eq!(temp.reopened().words().len(), 50);
+        assert_eq!(list.words().unwrap().len(), 50);
+        assert_eq!(temp.reopened().words().unwrap().len(), 50);
     }
 
     #[test]
@@ -513,7 +514,7 @@ mod tests {
         )
         .unwrap();
         let list = temp.reopened();
-        assert_eq!(list.words(), ["café", "Qwzzle", "zorbleflax"]);
+        assert_eq!(list.words().unwrap(), ["café", "Qwzzle", "zorbleflax"]);
         assert!(passes("en-GB", &list, "zorbleflax"));
         assert!(passes("en-US", &list, "Qwzzle"));
     }
@@ -557,7 +558,7 @@ mod tests {
         for word in ["", "   ", "two words", "a\nb", "tab\there"] {
             assert!(temp.list.add(word, quiet).is_err(), "{word:?}");
         }
-        assert!(temp.list.words().is_empty());
+        assert!(temp.list.words().unwrap().is_empty());
         assert!(!temp.folder.join(WORDS_FILE).exists());
     }
 
@@ -642,6 +643,28 @@ mod tests {
         assert!(passes("en-GB", &temp.list, "zorbleflax"));
     }
 
+    // Spelling Ruling 6: listing reads the file again, so a file gone bad is reported.
+    #[test]
+    fn listing_words_reports_a_word_list_that_went_unreadable() {
+        use tauri::async_runtime::block_on;
+        let dir = crate::test_support::temp_dir("spelling-list");
+        let app = app_in(&dir);
+        let handle = app.handle().clone();
+        block_on(spell_add_word(
+            handle.clone(),
+            app.state(),
+            "zorbleflax".into(),
+        ))
+        .unwrap();
+        assert_eq!(
+            block_on(spell_words(handle.clone(), app.state())).unwrap(),
+            ["zorbleflax"]
+        );
+        std::fs::write(config_file(&app), b"caf\xe9\nzorbleflax\n").unwrap();
+        assert!(block_on(spell_words(handle, app.state())).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // Spelling Ruling 7: Windows Notepad may save a byte order mark.
     #[test]
     fn a_byte_order_mark_is_dropped_on_read_and_never_written() {
@@ -649,7 +672,7 @@ mod tests {
         let file = temp.folder.join(WORDS_FILE);
         std::fs::write(&file, "\u{FEFF}zorbleflax\r\nQwzzle\r\n").unwrap();
         let list = temp.reopened();
-        assert_eq!(list.words(), ["Qwzzle", "zorbleflax"]);
+        assert_eq!(list.words().unwrap(), ["Qwzzle", "zorbleflax"]);
         assert!(passes("en-GB", &list, "zorbleflax"));
         list.add("café", quiet).unwrap();
         assert_eq!(
@@ -741,8 +764,10 @@ mod tests {
         let removed = temp.list.remove("zorbleflax", count);
         lock(false);
         assert!(added.is_err() && removed.is_err(), "{added:?} {removed:?}");
-        assert_eq!(temp.list.words(), ["zorbleflax"]);
+        // Memory first: listing reads the file again.
         assert!(!passes("en-GB", &temp.list, "Qwzzle"));
+        assert!(passes("en-GB", &temp.list, "zorbleflax"));
+        assert_eq!(temp.list.words().unwrap(), ["zorbleflax"]);
         assert_eq!(*sent.lock().unwrap(), 0);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "zorbleflax\n");
     }
