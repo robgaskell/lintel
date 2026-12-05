@@ -39,6 +39,18 @@ describe('resolveSpellLang: Automatic follows the system language (spec item 5)'
     expect(resolveSpellLang('auto', null, 'en-Latn-US').lang).toBe('en-US');
     expect(resolveSpellLang('auto', null, 'en_GB.UTF-8').lang).toBe('en-GB');
     expect(resolveSpellLang('auto', null, 'en_US.UTF-8').lang).toBe('en-US');
+    expect(resolveSpellLang('auto', null, 'en_GB@euro').lang).toBe('en-GB');
+  });
+
+  it('stops at an extension, so a bare en with one stays US (Ruling 46)', () => {
+    expect(resolveSpellLang('auto', null, 'en-u-ca-gregory').lang).toBe('en-US');
+    expect(resolveSpellLang('auto', null, 'en-u-nu-latn').lang).toBe('en-US');
+    expect(resolveSpellLang('auto', null, 'en-GB-u-ca-gregory').lang).toBe('en-GB');
+  });
+
+  it('gives US for an empty or missing system language, without throwing (Ruling 46)', () => {
+    expect(resolveSpellLang('auto', null, '')).toEqual(app('en-US'));
+    expect(resolveSpellLang('auto', null, undefined as unknown as string)).toEqual(app('en-US'));
   });
 });
 
@@ -112,5 +124,10 @@ describe('docLangOf', () => {
   it('returns a lang that is not a string as text, so it can be reported', () => {
     expect(docLangOf('---\nlang: 42\n---\n')).toBe('42');
     expect(docLangOf('---\nlang: [en-GB, en-US]\n---\n')).toBe('["en-GB","en-US"]');
+  });
+
+  it('never throws on a value that refers to itself (Ruling 46)', () => {
+    expect(docLangOf('---\nlang: &a [*a]\n---\n')).toEqual(expect.any(String));
+    expect(docLangOf('---\nlang: &a {x: *a}\n---\n')).toEqual(expect.any(String));
   });
 });

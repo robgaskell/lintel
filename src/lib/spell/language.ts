@@ -26,8 +26,18 @@ export function docLangOf(text: string): string | null {
   const lang = parseFrontMatter(yaml).frontMatter?.lang;
   if (lang === undefined || lang === null) return null;
   // A list or number is kept as text, so the status bar can say it was not understood.
-  const value = (typeof lang === 'object' ? JSON.stringify(lang) : String(lang)).trim();
+  const value = (typeof lang === 'object' ? asJson(lang) : String(lang)).trim();
   return value === '' ? null : value;
+}
+
+// A YAML alias can make a value contain itself, which JSON.stringify throws on.
+function asJson(value: object): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    // String() gives '' for a list that holds itself, which would read as no lang.
+    return String(value) || '[]';
+  }
 }
 
 function listedLang(code: string): SpellLang | null {
@@ -38,9 +48,11 @@ function listedLang(code: string): SpellLang | null {
 
 // Spec item 5: any English but en-US is UK. A bare `en` is US (Ruling 43).
 function systemSpellLang(code: string): SpellLang {
-  const [language, ...rest] = normalise(code).split(/[-.@]/);
+  const [language, ...rest] = normalise(code ?? '').split(/[-.@]/);
   if (language !== 'en') return 'en-US';
-  const region = rest.find((part) => /^([a-z]{2}|\d{3})$/.test(part));
+  // A one-letter subtag starts an extension such as -u-ca-gregory; no region follows it.
+  const end = rest.findIndex((part) => /^[a-z0-9]$/.test(part));
+  const region = (end === -1 ? rest : rest.slice(0, end)).find((part) => /^([a-z]{2}|\d{3})$/.test(part));
   return region === undefined || region === 'us' ? 'en-US' : 'en-GB';
 }
 

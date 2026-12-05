@@ -317,10 +317,14 @@ const READERS: { [K in Exclude<keyof Settings, 'version'>]: Reader<Settings[K]> 
       : undefined,
   remoteImages: oneOf(['ask', 'load', 'block']),
   showToolbar: (value) => (typeof value === 'boolean' ? value : undefined),
+  // Field by field, unlike lint, so a bad language never undoes a user's "off".
   spelling: (value) => {
-    if (!isRecord(value) || typeof value.enabled !== 'boolean') return undefined;
-    const language = oneOf(['auto', 'en-GB', 'en-US'] as const)(value.language);
-    return language ? { enabled: value.enabled, language } : undefined;
+    if (!isRecord(value)) return undefined;
+    const { enabled, language } = DEFAULT_SETTINGS.spelling;
+    return {
+      enabled: typeof value.enabled === 'boolean' ? value.enabled : enabled,
+      language: oneOf(['auto', 'en-GB', 'en-US'] as const)(value.language) ?? language,
+    };
   },
 };
 
