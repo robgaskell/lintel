@@ -48,7 +48,7 @@ export function wordsToCheck(state: EditorState, from: number, to: number): { wo
       const footnote = node.name === 'Link' && doc.sliceString(node.from, node.from + 2) === '[^';
       const mark = node.name.endsWith('Mark');
       if (footnote || mark || SKIPPED.has(node.name)) {
-        const kind = node.name === 'Entity' ? ENTITY : mark || JOINS_A_WORD.has(node.name) ? JOINS : 0;
+        const kind = WORDLIKE.has(node.name) ? WORDLIKE_KIND : mark || JOINS_A_WORD.has(node.name) ? JOINS : 0;
         blanks.push({ from: Math.max(node.from, start) - start, to: Math.min(node.to, end) - start, kind });
         return false;
       }
@@ -95,10 +95,12 @@ function checkable(word: string): boolean {
 
 type Blank = { from: number; to: number; kind: number };
 
-// Blanks that can sit inside a word, unlike code or a URL. An entity may itself be a letter.
+// Blanks that can sit inside a word, unlike code or a URL. An entity may itself be a letter,
+// and `$n$th` reads as one word.
 const JOINS_A_WORD = new Set(['Escape', 'HTMLTag']);
+const WORDLIKE = new Set(['Entity', 'InlineMath']);
 const JOINS = 1;
-const ENTITY = 2;
+const WORDLIKE_KIND = 2;
 const LETTER = /[\p{L}\p{M}\p{N}]/u;
 
 function blankOut(text: string, blanks: Blank[]): string {
@@ -108,10 +110,10 @@ function blankOut(text: string, blanks: Blank[]): string {
   return chars.join('');
 }
 
-// Whether a run of joining blanks starts at `pos` with an entity in it or a letter past it.
+// Whether a run of joining blanks starts at `pos` with an entity or maths in it, or a letter past it.
 function letterAcross(text: string, joins: Uint8Array, pos: number, step: 1 | -1): boolean {
   let i = pos;
-  for (; i >= 0 && i < text.length && joins[i]; i += step) if (joins[i] === ENTITY) return true;
+  for (; i >= 0 && i < text.length && joins[i]; i += step) if (joins[i] === WORDLIKE_KIND) return true;
   if (i === pos || i < 0 || i >= text.length) return false;
   const code = step === 1 ? text.codePointAt(i)! : codePointBefore(text, i + 1);
   return LETTER.test(String.fromCodePoint(code));

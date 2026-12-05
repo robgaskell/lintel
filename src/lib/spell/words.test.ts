@@ -114,6 +114,21 @@ describe('wordsToCheck: token rules', () => {
     expect(words('*word* cats &amp; dogs')).toEqual(['word', 'cats', 'dogs']);
   });
 
+  it('guard: keeps a word next to a link destination or a code span', () => {
+    expect(words('[link](u)word pre`code`after')).toEqual(['link', 'word', 'pre', 'after']);
+  });
+
+  it.each([
+    ['a digit', 'abc\\_1'],
+    ['a letter outside the Basic Multilingual Plane', 'xy\u{1D49C}\\_cfg'],
+  ])('guard: drops a word an escape joins to %s', (_name, doc) => {
+    expect(words(doc)).toEqual([]);
+  });
+
+  it('drops a word joined to inline maths', () => {
+    expect(words('the $n$th term')).toEqual(['the', 'term']);
+  });
+
   it("keeps apostrophes inside a word and splits at a hyphen", () => {
     expect(words("don't don’t O'Neil's well-known")).toEqual(["don't", 'don’t', "O'Neil's", 'well', 'known']);
   });
