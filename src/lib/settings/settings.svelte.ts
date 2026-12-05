@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { appDataDir, join } from '@tauri-apps/api/path';
 import { load, type Store } from '@tauri-apps/plugin-store';
 import type { ViewMode } from '../docs/store.svelte';
-import { writeTextFile } from '../ipc';
+import { writeTextFile, type SpellLang } from '../ipc';
 import { normaliseRules } from '../lint/ruleNames';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -31,6 +31,7 @@ export interface Settings {
   updates: { autoCheck: boolean };
   remoteImages: RemoteImagesChoice;
   showToolbar: boolean; // false also hides each pane's formatting buttons
+  spelling: { enabled: boolean; language: 'auto' | SpellLang };
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
@@ -61,6 +62,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
   updates: { autoCheck: true },
   remoteImages: 'ask',
   showToolbar: true,
+  spelling: { enabled: true, language: 'auto' },
 } satisfies Settings);
 
 const FILE = 'settings.json';
@@ -315,6 +317,11 @@ const READERS: { [K in Exclude<keyof Settings, 'version'>]: Reader<Settings[K]> 
       : undefined,
   remoteImages: oneOf(['ask', 'load', 'block']),
   showToolbar: (value) => (typeof value === 'boolean' ? value : undefined),
+  spelling: (value) => {
+    if (!isRecord(value) || typeof value.enabled !== 'boolean') return undefined;
+    const language = oneOf(['auto', 'en-GB', 'en-US'] as const)(value.language);
+    return language ? { enabled: value.enabled, language } : undefined;
+  },
 };
 
 function oneOf<T extends string>(allowed: readonly T[]): Reader<T> {

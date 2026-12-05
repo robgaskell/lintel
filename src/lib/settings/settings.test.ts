@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeTextFile } from '../ipc';
 import * as fakes from '../../test/fakes';
+import settings023 from '../../test/settings-0.2.3.json';
 import { calls, eventModule, events, fakeStore, loads, resetFakes } from '../../test/fakes';
 import {
   DEFAULT_SETTINGS,
@@ -728,5 +729,65 @@ describe('DEFAULT_SETTINGS', () => {
     expect(() => (palette.text = '#000000')).toThrow(TypeError);
     expect(() => ((DEFAULT_SETTINGS.lint as { enabled: boolean }).enabled = false)).toThrow(TypeError);
     expect(DEFAULT_SETTINGS.palettes.light.text).toBe('#1F1F1E');
+  });
+});
+
+describe('spelling (spec item 13)', () => {
+  it('defaults to on and Automatic', () => {
+    expect(DEFAULT_SETTINGS.spelling).toEqual({ enabled: true, language: 'auto' });
+  });
+
+  it('loads a 0.2.3 settings file unchanged, with spelling on and Automatic', async () => {
+    resetFakes();
+    for (const [key, value] of Object.entries(settings023)) store().data.set(key, structuredClone(value));
+
+    const loaded = await loadSettings();
+
+    expect(loaded).toEqual({ ...settings023, spelling: { enabled: true, language: 'auto' } });
+    expect(settings.spelling).toEqual({ enabled: true, language: 'auto' });
+    expect(Object.fromEntries(store().data)).toEqual(settings023);
+    expect(store().saves).toBe(0);
+    expect(writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps each valid stored spelling value', async () => {
+    store().data.set('version', 1);
+    for (const language of ['auto', 'en-GB', 'en-US'] as const) {
+      for (const enabled of [true, false]) {
+        store().data.set('spelling', { enabled, language });
+        expect((await loadSettings()).spelling).toEqual({ enabled, language });
+      }
+    }
+  });
+
+  it('falls back to the default for a bad value, and writes the default back', async () => {
+    const bad = [
+      'on',
+      true,
+      [],
+      {},
+      { enabled: 'yes', language: 'auto' },
+      { enabled: false, language: 'fr-FR' },
+      { enabled: false, language: 'en-gb' },
+      { enabled: false },
+      { language: 'en-GB' },
+    ];
+    for (const value of bad) {
+      store().data.set('version', 1);
+      store().data.set('spelling', value);
+      expect((await loadSettings()).spelling, JSON.stringify(value)).toEqual({ enabled: true, language: 'auto' });
+      expect(await store().get('spelling')).toEqual({ enabled: true, language: 'auto' });
+    }
+  });
+
+  it('saves a change to one field and keeps the default for the other', async () => {
+    await updateSettings({ spelling: { language: 'en-GB' } });
+
+    expect(settings.spelling).toEqual({ enabled: true, language: 'en-GB' });
+    expect(await store().get('spelling')).toEqual({ enabled: true, language: 'en-GB' });
+
+    await updateSettings({ spelling: { enabled: false } });
+
+    expect(settings.spelling).toEqual({ enabled: false, language: 'en-GB' });
   });
 });
