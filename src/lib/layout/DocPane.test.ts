@@ -42,6 +42,8 @@ vi.mock('../ipc', async (importOriginal) => ({
   writeTextFile: vi.fn(async () => 'h-saved'),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
+  spellCheck: vi.fn(async (_lang: string, words: string[]) => words.map((word) => word !== 'teh')),
+  onSpellingWordsChanged: vi.fn(async () => () => {}),
 }));
  // Stubbed, so real markdownlint never runs on live 400 ms timers here (Ruling 275).
 vi.mock('../lint/lintExtension', async (importOriginal) => ({
@@ -100,6 +102,15 @@ describe('lint (M6.1)', () => {
 
     unmount();
     expect(lintIssues.has(doc.id)).toBe(false);
+  });
+});
+
+describe('spelling (spec item 1)', () => {
+  it("underlines a misspelt word in the pane's editor (Ruling 48)", async () => {
+    const { q, unmount } = pane('edit', 'teh cat\n');
+
+    await vi.waitFor(() => expect(q('.cm-editor .cm-spellError')?.textContent).toBe('teh'));
+    unmount();
   });
 });
 

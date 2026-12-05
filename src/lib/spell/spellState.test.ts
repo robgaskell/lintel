@@ -5,7 +5,7 @@ import { createDoc, removeDoc } from '../docs/store.svelte';
 import { editorExtensions } from '../editor/setup';
 import { onSpellingWordsChanged, spellCheck, type SpellLang, type SpellingWordsChange } from '../ipc';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
-import { attachSpelling, ignoreWordInDoc } from './spellState.svelte';
+import { attachSpelling, cachedLookup, ignoredWordsOf, ignoreWordInDoc, SPELL_CACHE_LIMIT } from './spellState.svelte';
 
 const engine = vi.hoisted(() => {
   const wrong = { 'en-GB': new Set<string>(), 'en-US': new Set<string>() } as Record<string, Set<string>>;
@@ -75,6 +75,8 @@ beforeEach(() => {
   settings.spelling = { enabled: true, language: 'en-GB' };
   settings.lint = structuredClone(DEFAULT_SETTINGS.lint);
   vi.mocked(spellCheck).mockReset().mockImplementation(engine.check);
+  // Answers last for the window's life, so each test starts by dropping the words it uses.
+  wordsChanged({ added: [], removed: ['teh', 'cat', 'color', 'colour', 'the', 'and', 'dog', 'a', 'said', 'wrold'] });
 });
 
 afterEach(() => {
@@ -159,6 +161,29 @@ describe('attachSpelling', () => {
     expect(marked(v)).toEqual(['teh']);
   });
 
+  it('keeps its answers when the last view goes, as in a pane move (Ruling 53)', async () => {
+    attached('doc-a', 'teh cat');
+    await wait(0);
+    detach.pop()!();
+
+    const moved = attached('doc-a', 'teh cat');
+    await wait(0);
+
+    expect(sent()).toHaveLength(1);
+    expect(marked(moved)).toEqual(['teh']);
+  });
+
+  it('keeps at most SPELL_CACHE_LIMIT answers per language, dropping the oldest (Ruling 53)', async () => {
+    const words = Array.from({ length: SPELL_CACHE_LIMIT + 10 }, (_, i) => `w${i}`);
+    const lookup = cachedLookup('en-US');
+    await lookup(words);
+    vi.mocked(spellCheck).mockClear();
+
+    await lookup([words[0], words.at(-1)!]);
+
+    expect(sent()).toEqual([[words[0]]]);
+  });
+
   it('keeps answers per language', async () => {
     const v = attached('doc-a', 'the colour');
     await wait(0);
@@ -234,6 +259,8 @@ describe('ignoreWordInDoc', () => {
     expect(marked(a1)).toEqual([]);
     expect(marked(a2)).toEqual([]);
     expect(marked(b)).toEqual(['teh']);
+    expect(ignoredWordsOf('doc-a')).toEqual(['teh']);
+    expect(ignoredWordsOf('doc-b')).toEqual([]);
   });
 
   it('lasts while the document stays open, and ends when it closes', async () => {

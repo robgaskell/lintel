@@ -46,8 +46,7 @@ export async function spellPass(
   lookup: SpellLookup,
   ignored: ReadonlySet<string> = NO_WORDS,
 ): Promise<SpellPassResult> {
-  const { words: found, parsedTo } = wordsToCheck(state, from, to);
-  const words = uniqueByFrom(found);
+  const { words, parsedTo } = wordsToCheck(state, from, to);
   const stems = words.map(({ word }) => (POSSESSIVE.test(word) && word.length > 2 ? word.slice(0, -2) : null));
   const ask = new Set<string>();
   words.forEach(({ word }, i) => {
@@ -84,12 +83,6 @@ export function misspellingAt(state: EditorState, pos: number): { from: number; 
 /** Spelling marks for one editor: a field holding them and a plugin that checks the text. */
 export function spellExtension(config: SpellConfig): Extension {
   return [spellMarks, ViewPlugin.define((view) => new SpellChecker(view, config))];
-}
-
-// Ranges from touching lines repeat the words of the line they share (Ruling 36).
-function uniqueByFrom(words: Word[]): Word[] {
-  const seen = new Set<number>();
-  return words.filter(({ from }) => !seen.has(from) && seen.add(from));
 }
 
 // As wordsToCheck widens its range: whole lines, never past the parsed tree.
@@ -159,7 +152,8 @@ class SpellChecker {
     if (update.docChanged) {
       if (this.since) this.since = this.since.compose(update.changes);
       if (this.checked) this.checked = mapRange(this.checked, update.changes);
-      this.parsedTo = update.changes.mapPos(this.parsedTo);
+      // Text typed at the parse's end is parsed with it.
+      this.parsedTo = update.changes.mapPos(this.parsedTo, 1);
     }
     if (update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshSpelling)))) this.schedule(0, true);
     else if (update.docChanged || this.uncheckedShows(update.state)) this.schedule(DELAY_MS, false);
@@ -196,6 +190,7 @@ class SpellChecker {
     this.refreshDue = false;
     const state = this.view.state;
     if (!this.config.enabled()) {
+      this.since = null;
       this.checked = null;
       this.lang = null;
       if (state.field(spellMarks).size > 0) this.send({ from: 0, to: 0, misspelt: [], all: true });

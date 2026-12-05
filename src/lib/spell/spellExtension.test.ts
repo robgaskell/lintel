@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, forceParsing, syntaxTree } from '@codemirror/language';
 import { editorExtensions } from '../editor/setup';
 import type { SpellLang } from '../ipc';
 import { misspellingAt, refreshSpelling, spellExtension, spellPass, type SpellConfig, type SpellLookup } from './spellExtension';
@@ -248,13 +248,20 @@ describe('spelling marks', () => {
   });
 
   it('checks only the visible text and a margin', async () => {
-    const v = mount(LONG + 'zebar');
+    // One letters-only word per paragraph, so each asked word names its place.
+    const mark = (i: number) => 'zz' + [...i.toString(26)].map((d) => String.fromCharCode(97 + parseInt(d, 26))).join('');
+    const doc = Array.from({ length: 400 }, (_, i) => PROSE.repeat(10) + mark(i)).join('\n\n');
+    const v = mount(doc);
+    forceParsing(v, doc.length, 5000);
+    expect(syntaxTree(v.state).length).toBe(doc.length);
+    v.dispatch({ effects: refreshSpelling.of(null) });
     await wait(0);
 
-    const words = asked.flatMap((a) => a.words);
-    expect(words).toContain('quick');
-    expect(words).not.toContain('zebar');
-    expect(v.visibleRanges.at(-1)!.to).toBeLessThan(LONG.length - 5000);
+    const at = asked.at(-1)!.words.filter((w) => w.startsWith('zz')).map((w) => doc.indexOf(w + '\n'));
+    const visibleTo = v.visibleRanges.at(-1)!.to;
+    expect(Math.max(...at)).toBeGreaterThan(visibleTo);
+    expect(Math.max(...at)).toBeLessThanOrEqual(v.state.doc.lineAt(Math.min(doc.length, visibleTo + 2000)).to);
+    expect(visibleTo).toBeLessThan(doc.length - 10000);
   });
 
   it('checks text scrolled into view', async () => {
@@ -315,6 +322,58 @@ describe('spelling marks', () => {
     v.dispatch({ effects: refreshSpelling.of(null) });
     await wait(0);
     expect(marked()).toEqual(['teh', 'color']);
+  });
+
+  it('clears marks out of view when the language changes without a refresh (Ruling 52)', async () => {
+    const v = mount('---\nlang: en-GB\n---\nthe color\n\n' + LONG + 'the colour');
+    await wait(0);
+    expect(marked()).toEqual(['color']);
+    v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.length) });
+    await wait(1000);
+    expect(marked()).toEqual(['color']);
+
+    v.dispatch({ changes: { from: 13, to: 15, insert: 'US' } });
+    await wait(300);
+
+    expect(marked()).toEqual(['colour']);
+  });
+
+  it('sends nothing to an editor that closed while the engine answered (Ruling 52)', async () => {
+    holding = true;
+    const v = mount('teh cat');
+    await wait(0);
+    v.destroy();
+    view = null;
+    const dispatch = vi.spyOn(v, 'dispatch');
+
+    held.shift()!();
+    await wait(0);
+
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('does not let typing put off a refresh that is due (Ruling 52)', async () => {
+    const v = mount('the color and the colour');
+    await wait(0);
+
+    language = 'en-US';
+    v.dispatch({ effects: refreshSpelling.of(null) });
+    type(v, v.state.doc.length, ' x');
+    await wait(0);
+
+    expect(marked()).toEqual(['colour']);
+  });
+
+  it('is not put off by updates that change no text after typing (Ruling 52)', async () => {
+    const v = mount('the ');
+    await wait(0);
+
+    type(v, 4, 'teh');
+    await wait(200);
+    v.dispatch({ selection: { anchor: 2 } });
+    await wait(100);
+
+    expect(marked()).toEqual(['teh']);
   });
 
   it('drops a mark at once when its word is edited', async () => {

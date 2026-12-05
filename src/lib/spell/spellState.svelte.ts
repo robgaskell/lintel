@@ -6,13 +6,17 @@ import { onSpellingWordsChanged, spellCheck, type SpellLang, type SpellingWordsC
 import { settings } from '../settings/settings.svelte';
 import { refreshSpelling, spellExtension, type SpellLookup } from './spellExtension';
 
+/** Answers kept per language; the oldest go first. About 2 MB at the limit. */
+export const SPELL_CACHE_LIMIT = 50_000;
+
 /**
  * Checks the spelling in `view`, the editor of `docId`, and follows the spelling setting and
  * the personal word list. Returns the undo. Same trap as attachLint: replacing the editor's
  * state drops the appended extension.
  */
 export function attachSpelling(docId: string, view: EditorView): () => void {
-  if (attached.size === 0) stopFollowing = follow();
+  listenForWordList();
+  if (attached.size === 0) stopFollowing = followSetting();
   let views = attached.get(docId);
   if (!views) attached.set(docId, (views = new Set()));
   views.add(view);
@@ -49,18 +53,13 @@ export function ignoreWordInDoc(docId: string, word: string): void {
   for (const view of attached.get(docId) ?? []) refresh(view);
 }
 
-const NO_WORDS: ReadonlySet<string> = new Set();
-const attached = new Map<string, Set<EditorView>>();
-const ignoredByDoc = new Map<string, Set<string>>();
-// The engine's answers by language, for every view in this window.
-const answers = new Map<SpellLang, Map<string, boolean>>();
-// Bumped when the word list changes, so an answer asked for before then is not kept.
-let listVersion = 0;
-let stopFollowing: (() => void) | null = null;
-let warned = false;
+/** The words ignored in the document, for a move to another window. */
+export function ignoredWordsOf(docId: string): string[] {
+  return [...(ignoredByDoc.get(docId) ?? [])];
+}
 
-// One call per pass, for only the words with no answer yet.
-function cachedLookup(lang: SpellLang): SpellLookup {
+/** Asks the engine in one call for only the words with no answer yet. */
+export function cachedLookup(lang: SpellLang): SpellLookup {
   return async (words) => {
     let known = answers.get(lang);
     if (!known) answers.set(lang, (known = new Map()));
@@ -73,21 +72,43 @@ function cachedLookup(lang: SpellLang): SpellLookup {
       throw new Error(`spell_check answered for ${fresh?.length} of ${missing.length} words`);
     }
     const asked = new Map(missing.map((word, i) => [word, fresh[i] === true]));
-    if (version === listVersion) for (const [word, right] of asked) known.set(word, right);
+    if (version === listVersion) remember(known, asked);
     return words.map((word, i) => result[i] ?? asked.get(word)!);
   };
 }
 
-function follow(): () => void {
-  let active = true;
-  const unlisten = new Promise<() => void>((resolve) =>
-    resolve(onSpellingWordsChanged((change) => active && wordsChanged(change))),
-  ).catch((err) => {
+const NO_WORDS: ReadonlySet<string> = new Set();
+const attached = new Map<string, Set<EditorView>>();
+const ignoredByDoc = new Map<string, Set<string>>();
+// The engine's answers by language, for every view in this window.
+const answers = new Map<SpellLang, Map<string, boolean>>();
+// Bumped when the word list changes, so an answer asked for before then is not kept.
+let listVersion = 0;
+let listening: Promise<unknown> | null = null;
+let stopFollowing: (() => void) | null = null;
+let warned = false;
+
+// A Map keeps insertion order, so its first keys are the oldest.
+function remember(known: Map<string, boolean>, asked: Map<string, boolean>): void {
+  for (const [word, right] of asked) known.set(word, right);
+  for (const word of known.keys()) {
+    if (known.size <= SPELL_CACHE_LIMIT) break;
+    known.delete(word);
+  }
+}
+
+// Heard for the window's life, so cached answers are never left out of date (Ruling 53).
+// A failed listen is tried again by the next editor.
+function listenForWordList(): void {
+  listening ??= new Promise((resolve) => resolve(onSpellingWordsChanged(wordsChanged))).catch((err) => {
+    listening = null;
     warnOnce(err);
-    return () => {};
   });
+}
+
+function followSetting(): () => void {
   let last = settingKey();
-  const stopEffect = $effect.root(() => {
+  return $effect.root(() => {
     $effect(() => {
       const key = settingKey();
       if (key === last) return;
@@ -95,13 +116,6 @@ function follow(): () => void {
       untrack(refreshAll);
     });
   });
-  return () => {
-    active = false;
-    stopEffect();
-    void unlisten.then((stop) => stop());
-    // Unheard word list changes would leave answers out of date.
-    answers.clear();
-  };
 }
 
 function settingKey(): string {

@@ -8,7 +8,7 @@ import { openSearchPanel } from '@codemirror/search';
 import { lintExtension, lintSource, openLintCardAtCursor, renderLintCard } from '../lint/lintExtension';
 import type { LintIssue } from '../lint/lint';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
-import { contrastRatio, DEFAULT_PALETTES } from './theme';
+import { contrastRatio, cssVariables, DEFAULT_PALETTES } from './theme';
 
 let view: EditorView | null = null;
 const root = document.documentElement;
@@ -345,5 +345,16 @@ describe('spelling underline (spec item 14, Ruling 44)', () => {
       expect(contrastRatio(spell, theme.background), theme.name).toBeGreaterThanOrEqual(3);
     }
     expect(colourIn(THEMES[0].selector, '--spell-error')).not.toBe(colourIn(THEMES[1].selector, '--spell-error'));
+  });
+
+  it('keeps 3:1 on the surfaces a word can sit on: active line, selection and search matches (Ruling 53)', () => {
+    const surfaces = ['--active-line', '--selection', '--selection-unfocused', '--search-match', '--search-match-current'];
+    for (const theme of THEMES) {
+      const spell = colourIn(theme.selector, '--spell-error');
+      const vars = cssVariables(DEFAULT_SETTINGS, theme.name as 'light' | 'dark');
+      for (const surface of surfaces) {
+        expect(contrastRatio(spell, vars[surface]), `${theme.name} ${surface}`).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 });

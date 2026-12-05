@@ -31,6 +31,7 @@ import { unknownWindowOptions } from '../../test/tauriWindowConfig';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { largeFileNotices, openPaths, setWorkspace } from './open';
+import { ignoredWordsOf, ignoreWordInDoc } from '../spell/spellState.svelte';
 import { Workspace } from '../layout/workspace';
 import {
   ADOPT_DOC,
@@ -411,6 +412,15 @@ describe('openDocInNewWindow', () => {
     expect(fake.created[0].destroy).toHaveBeenCalled();
     expect(docs.has(doc.id)).toBe(false);
     expect(workspace.openDoc).not.toHaveBeenCalled();
+  });
+
+  it("carries the document's ignored words (Ruling 50)", async () => {
+    const doc = fileDoc();
+    ignoreWordInDoc(doc.id, 'teh');
+
+    await openDocInNewWindow(doc.id);
+
+    expect(adoptEvent()).toMatchObject({ ignoredWords: ['teh'] });
   });
 
   it('carries the large-file notice and the cursor (Rulings 186, 201)', async () => {
@@ -1172,6 +1182,7 @@ describe('listenForAdoption', () => {
     },
     largeFileNotice: true,
     cursor: { line: 12, col: 5 },
+    ignoredWords: ['teh'],
     handoff: 7,
   };
 
@@ -1208,6 +1219,7 @@ describe('listenForAdoption', () => {
     );
     expect(largeFileNotices.has('moved-1')).toBe(true);
     expect(takeStartCursor('moved-1')).toEqual({ line: 12, col: 5 });
+    expect(ignoredWordsOf('moved-1')).toEqual(['teh']);
     await whenAdopted();
   });
 

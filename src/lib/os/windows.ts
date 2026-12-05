@@ -22,6 +22,7 @@ import { SETTINGS_LABEL } from '../../settings/settingsWindow';
 import { settings } from '../settings/settings.svelte';
 import { resolvedTheme } from '../theme/theme';
 import { largeFileNotices, requireWorkspace, revealAnswered } from './open';
+import { ignoredWordsOf, ignoreWordInDoc } from '../spell/spellState.svelte';
 import { isMac } from './platform';
 
 /** Sent by a document window once its Workspace is mounted and it listens for adoption. */
@@ -73,6 +74,8 @@ interface MovingDoc {
   doc: DocState;
   largeFileNotice: boolean;
   cursor: Cursor | null;
+  // Ignore lasts while the document is open, wherever it is (spec item 10).
+  ignoredWords: string[];
 }
 
 /** The doc travels whole; `handoff` is the id Rust decides the hand-over by (Ruling 213). */
@@ -323,6 +326,7 @@ function takeOut(docId: string, fromPanel?: string): MovingDoc | null {
     doc: { ...doc },
     largeFileNotice: largeFileNotices.has(docId),
     cursor: cursor ? { ...cursor } : null,
+    ignoredWords: ignoredWordsOf(docId),
   };
   removeDoc(docId, { keepClaim: true });
   void requireWorkspace().closeDoc(docId);
@@ -420,10 +424,11 @@ async function adopt(label: string, event: AdoptDocEvent): Promise<void> {
   await emit(DOC_ADOPTED, { label, docId: event.doc.id } satisfies DocAdoptedEvent);
 }
 
-function place({ doc: state, largeFileNotice, cursor }: MovingDoc): void {
+function place({ doc: state, largeFileNotice, cursor, ignoredWords }: MovingDoc): void {
   const doc = adoptDoc(state);
   if (largeFileNotice) largeFileNotices.add(doc.id);
   if (cursor !== null) setStartCursor(doc.id, cursor);
+  for (const word of ignoredWords) ignoreWordInDoc(doc.id, word);
   requireWorkspace().openDoc(doc);
 }
 

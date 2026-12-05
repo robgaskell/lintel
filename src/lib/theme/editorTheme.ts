@@ -71,8 +71,8 @@ const view = EditorView.theme({
     textDecorationSkipInk: 'none',
     textUnderlineOffset: '4px',
   },
-  // Spelling: wavy as lint's, so it differs by shape as well as colour (spec item 14). The
-  // smaller offset keeps both lines in view on a word that has both.
+  // Spelling. The wavy line marks a word by shape, not colour alone (spec item 14); the card
+  // says whether a mark is spelling or lint. The smaller offset keeps both lines in view.
   '.cm-spellError': {
     textDecorationLine: 'underline',
     textDecorationStyle: 'wavy',
