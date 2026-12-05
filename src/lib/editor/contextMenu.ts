@@ -28,9 +28,8 @@ let target: EditorView | null = null;
 // built or the window unloads, not when it closes: that could lose its click (Ruling 63).
 let spellingMenu: { menu: Menu; stopFollowing: () => void } | null = null;
 let spellingMenus = 0;
-// True from a right-click on a misspelt word until its menu closes (Ruling 75).
-let showingSpelling = false;
-// Counts the right-clicks that start a menu; a spelling menu for an older one is dropped (Ruling 81).
+// Counts right-clicks. A spelling menu for an older one is dropped, so at most one shows
+// and the latest always gets its menu (Rulings 81, 82).
 let rightClicks = 0;
 let closesOnUnload = false;
 // Spelling menu ids are app-wide too, so they carry this window's own random part.
@@ -44,7 +43,6 @@ export function attachEditorContextMenu(view: EditorView): () => void {
     // Before any await, or Windows and Linux show the webview's own menu too.
     event.preventDefault();
     const word = misspellingAtMouse(view, event);
-    if (word && showingSpelling) return;
     const released = untilButtonsReleased(event);
     const click = ++rightClicks;
     if (!word) target = view;
@@ -96,25 +94,20 @@ async function showSpellingMenu(
   released: Promise<boolean>,
   click: number,
 ): Promise<void> {
-  showingSpelling = true;
-  try {
-    const before = view.state;
-    const suggestions = await withinLimit(spellingSuggestions(before, at.word));
-    const moved = view.state.doc !== before.doc || !view.state.selection.eq(before.selection);
-    if (moved || click !== rightClicks) return;
-    const built = await buildSpellingMenu(view, at, suggestions);
-    if (click !== rightClicks) {
-      closeSpellingMenu(built);
-      return;
-    }
-    const previous = spellingMenu;
-    spellingMenu = built;
-    closeOnUnload();
-    closeSpellingMenu(previous);
-    if (await released) await popupMenu(built.menu.rid);
-  } finally {
-    showingSpelling = false;
+  const before = view.state;
+  const suggestions = await withinLimit(spellingSuggestions(before, at.word));
+  const moved = view.state.doc !== before.doc || !view.state.selection.eq(before.selection);
+  if (moved || click !== rightClicks) return;
+  const built = await buildSpellingMenu(view, at, suggestions);
+  if (click !== rightClicks) {
+    closeSpellingMenu(built);
+    return;
   }
+  const previous = spellingMenu;
+  spellingMenu = built;
+  closeOnUnload();
+  closeSpellingMenu(previous);
+  if (await released) await popupMenu(built.menu.rid);
 }
 
 // Null when the engine took too long: then no suggestion items show at all.

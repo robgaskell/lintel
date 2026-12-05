@@ -247,6 +247,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     ({ spellStrings: strings } = await import('../spell/strings'));
     suggestions = Promise.resolve(['the', 'ten', 'tech']);
     for (const fn of [config.onError, config.suggest, config.addWord, config.ignore]) fn.mockClear();
+    config.suggest.mockImplementation(() => suggestions);
   });
 
   async function spelt(text: string, extensions: Extension = []): Promise<EditorView> {
@@ -424,7 +425,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
   const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  it('starts no second spelling menu while one is being built (Ruling 75)', async () => {
+  it('shows one spelling menu, the latest, for two quick right-clicks (Rulings 75, 82)', async () => {
     const answer = deferredSuggestions();
     const view = await spelt('a teh b');
     mouseAt(view, 3);
@@ -455,6 +456,50 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     expect(tauri.popupMenu).toHaveBeenCalledOnce();
     expect(names(0)[0]).toBe('Undo');
     expect(Menu.new).toHaveBeenCalledOnce();
+  });
+
+  it('gives the last right-click its spelling menu after misspelt, spelt right, misspelt (Ruling 82)', async () => {
+    const answers: ((words: string[]) => void)[] = [];
+    config.suggest.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const view = await spelt('a teh good wrold');
+    mouseAt(view, 3);
+    contextMenuAt(view);
+    await rightClickAt(view, 8);
+    mouseAt(view, 13);
+    contextMenuAt(view);
+
+    for (const answer of answers) answer(['the']);
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(2));
+    await settle(20);
+
+    expect(tauri.popupMenu).toHaveBeenCalledTimes(2);
+    expect(names(0)[0]).toBe('Undo');
+    expect(names()[0]).toBe(strings.menuHeading('wrold'));
+    expect(tauri.popupMenu).toHaveBeenLastCalledWith(tauri.menus.at(-1)!.rid);
+    expect(Menu.new).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a spelling menu that a right-click overtakes while it is built (Ruling 82)', async () => {
+    const real = vi.mocked(Menu.new).getMockImplementation()!;
+    let build!: () => void;
+    const built = new Promise<void>((resolve) => (build = resolve));
+    vi.mocked(Menu.new).mockImplementationOnce(async (options) => {
+      await built;
+      return real(options);
+    });
+    const view = await spelt('a teh good');
+    mouseAt(view, 3);
+    contextMenuAt(view);
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+
+    await rightClickAt(view, 8);
+    build();
+    await settle(20);
+
+    expect(tauri.popupMenu).toHaveBeenCalledOnce();
+    // The usual menu was built first, while the spelling menu waited.
+    expect(tauri.popupMenu).toHaveBeenCalledWith(tauri.menus[0].rid);
+    expect(tauri.menus[1].close).toHaveBeenCalledOnce();
   });
 
   it('shows the menu without suggestions when the engine takes over 800 ms (Ruling 75)', async () => {
