@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { findMatches, type Match } from './findText';
 import { renderMarkdown } from './markdown';
+import { renderMathIn } from './mathDraw';
 
 function root(html: string): HTMLElement {
   const el = document.createElement('div');
   el.innerHTML = html;
+  return el;
+}
+
+function drawn(src: string): HTMLElement {
+  const el = root(renderMarkdown(src).html);
+  renderMathIn(el);
   return el;
 }
 
@@ -108,5 +115,78 @@ describe('findMatches', () => {
       'word inside',
       'word after',
     ]);
+  });
+
+  describe('formulas', () => {
+    const inFormula = (match: Match) => match.some((p) => p.node.parentElement?.closest('.katex'));
+
+    it('finds the text around a drawn formula but nothing inside it', () => {
+      const el = drawn('area $A$ is here\n');
+
+      expect(findMatches(el, 'area').map(text)).toEqual(['area']);
+      expect(findMatches(el, 'A').length).toBeGreaterThan(0);
+      expect(findMatches(el, 'A').filter(inFormula)).toEqual([]);
+    });
+
+    it('never matches across a drawn formula, inline or display style', () => {
+      for (const src of ['area $A$ is here\n', 'area $$A$$ is here\n']) {
+        const el = drawn(src);
+        expect(el.querySelector('.katex')).not.toBeNull();
+
+        expect(findMatches(el, 'area aaa is')).toEqual([]);
+        expect(findMatches(el, 'area is')).toEqual([]);
+        expect(findMatches(el, 'is here').map(text)).toEqual(['is here']);
+      }
+    });
+
+    it('skips a display formula', () => {
+      const el = drawn('area\n\n$$\nA\n$$\n\nis here\n');
+      expect(el.querySelector('.math-display .katex')).not.toBeNull();
+
+      expect(findMatches(el, 'A').filter(inFormula)).toEqual([]);
+      expect(findMatches(el, 'area').map(text)).toEqual(['area']);
+      expect(findMatches(el, 'is here').map(text)).toEqual(['is here']);
+    });
+
+    it('skips formulas in a table cell, a list item and a heading, and never matches across them', () => {
+      for (const src of [
+        '| one $A$ two | x |\n| - | - |\n| y | z |\n',
+        '- one $A$ two\n- other\n',
+        '# one $A$ two\n',
+      ]) {
+        const el = drawn(src);
+        expect(el.querySelector('.katex')).not.toBeNull();
+
+        expect(findMatches(el, 'one').map(text)).toEqual(['one']);
+        expect(findMatches(el, 'two').map(text)).toEqual(['two']);
+        expect(findMatches(el, 'A').filter(inFormula)).toEqual([]);
+        expect(findMatches(el, 'one aaa two')).toEqual([]);
+        expect(findMatches(el, 'one two')).toEqual([]);
+      }
+    });
+
+    it('finds text inside a display error box, but never across its edge', () => {
+      const el = drawn('area\n\n$$\n\\frac{1}{\n$$\n\nis here\n');
+      const box = el.querySelector('.math-error');
+      expect(box?.querySelector('pre')?.textContent).toContain('frac');
+
+      expect(findMatches(el, 'frac').map((m) => m[0].node.parentElement?.localName)).toEqual(['strong', 'pre']);
+      expect(findMatches(el, 'frac').every((m) => box?.contains(m[0].node))).toBe(true);
+      expect(findMatches(el, 'area \\frac')).toEqual([]);
+      expect(findMatches(el, '{ is')).toEqual([]);
+      expect(findMatches(el, 'area').map(text)).toEqual(['area']);
+      expect(findMatches(el, 'is here').map(text)).toEqual(['is here']);
+    });
+
+    it('finds text inside an inline error box, but never across its edge', () => {
+      const el = drawn('area $\\frac{1}{$ is here\n');
+      const box = el.querySelector('.math-inline-error');
+      expect(box?.textContent).toContain('frac');
+
+      expect(findMatches(el, 'frac').map((m) => m[0].node.parentElement)).toEqual([box]);
+      expect(findMatches(el, 'area $')).toEqual([]);
+      expect(findMatches(el, '{$ is')).toEqual([]);
+      expect(findMatches(el, 'is here').map(text)).toEqual(['is here']);
+    });
   });
 });

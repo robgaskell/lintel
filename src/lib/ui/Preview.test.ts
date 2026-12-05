@@ -12,6 +12,8 @@ import { DEFAULT_SETTINGS, settings, updateSettings, type Settings } from '../se
 import { applyTheme } from '../theme/theme';
 import { fakePreviewLayout } from '../../test/layout';
 import { stubHighlightApi } from '../../test/highlight';
+import { readSource } from '../../test/source';
+import katex from 'katex';
 import Preview from './Preview.svelte';
 
 vi.mock('../ipc', () => ({
@@ -551,6 +553,52 @@ describe('Preview diagrams', () => {
   });
 });
 
+describe('Preview maths (M1.2)', () => {
+  let restoreLayout: () => void;
+  beforeEach(() => (restoreLayout = fakePreviewLayout()));
+  afterEach(() => restoreLayout());
+
+  it('draws formulas during the patch, before diagrams, with no wait', async () => {
+    const real = vi.mocked(renderMermaidIn).getMockImplementation()!;
+    let drawnFirst: boolean | undefined;
+    vi.mocked(renderMermaidIn).mockImplementationOnce((el, theme) => {
+      drawnFirst = el.querySelector('.math-inline .katex') !== null;
+      return real(el, theme);
+    });
+    const { container, rerender } = show('Area $\\pi r^2$.\n\n$$\nx^2\n$$\n');
+
+    expect(container.querySelector('.content .math-inline > .katex')).not.toBeNull();
+    expect(container.querySelector('.content > .math-display[data-source-line="3"] .katex-display')).not.toBeNull();
+    expect(drawnFirst).toBe(true);
+
+    void rerender({ result: renderMarkdown('Now $y$ and $\\frac{1}{$.\n') });
+    flushSync();
+    expect(container.querySelector('.math-inline > .katex')!.textContent).toContain('y');
+    expect(container.querySelector('.math-inline-error')!.textContent).toBe('$\\frac{1}{$');
+  });
+
+  it('does not run KaTeX again for formulas a new patch leaves unchanged (Ruling 29)', () => {
+    const { container, rerender } = show('Kept $k_{patch}$.\n\n$$\nk_{block}\n$$\n');
+    const render = vi.spyOn(katex as unknown as { __renderToDomTree: (s: string, o: object) => unknown }, '__renderToDomTree');
+
+    void rerender({ result: renderMarkdown('Kept $k_{patch}$, more text.\n\n$$\nk_{block}\n$$\n\nNew $k_{new}$.\n') });
+    flushSync();
+
+    expect(render.mock.calls.map(([source]) => source)).toEqual(['k_{new}']);
+    render.mockRestore();
+    expect(container.querySelectorAll('.content .katex')).toHaveLength(3);
+  });
+
+  it("imports math.css itself; article.css stays without it (exports inline article.css)", () => {
+    const source = readSource('src/lib/ui/Preview.svelte').replace(/\r\n/g, '\n');
+    expect(source).toMatch(/^\s*import '\.\.\/render\/math\.css';$/m);
+    expect(readSource('src/lib/render/article.css')).not.toMatch(/math|katex/i);
+    show('$x$\n');
+    const sheets = [...document.querySelectorAll('style')].map((style) => style.textContent ?? '');
+    expect(sheets.some((css) => css.includes('.katex-display') && css.includes('.math-error'))).toBe(true);
+  });
+});
+
 describe('Preview front matter', () => {
   it('shows the card above the document and keeps it through a re-render', async () => {
     const { container, rerender } = show('---\nname: plan-reviewer\ntools: [Bash, Read]\n---\n# Title\n');
@@ -948,6 +996,24 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(findMatches).toHaveBeenCalledOnce();
+  });
+
+  it('searches again after the patch draws formulas, so their TeX is never counted or marked', async () => {
+    const view = show('Edge $e^2$ here.\n');
+    const { type, key, count } = openFind(view);
+    const inFormula = () => view.container.querySelectorAll('.math-inline mark').length;
+    type('e');
+    key('Enter');
+    expect(count()).toBe('2 of 4');
+
+    // The same document twice: the second patch redraws from the cache.
+    for (const src of ['Edge $e^2$ here.\n\nMore $e$.\n', 'Edge $e^2$ here.\n\nMore $e$.\n']) {
+      await view.rerender({ result: renderMarkdown(src) });
+      expect(count()).toBe('2 of 5');
+      expect(marks(view.container)).toEqual(['E', 'e', 'e', 'e', 'e']);
+      expect(currentIndex(view.container)).toBe(1);
+      expect(inFormula()).toBe(0);
+    }
   });
 
   it('skips the search after a draw that a newer draw replaced', async () => {

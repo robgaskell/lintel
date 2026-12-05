@@ -118,6 +118,25 @@ A block without one keeps its spacing exactly:
   Firefighters . 1
 ```
 
+## Sums in the tea tent
+
+A formula goes between dollar signs. Cut a round cake into 12 equal slices, and
+each slice has an angle of $360^\circ \div 12 = 30^\circ$ at the middle.
+
+Two dollar signs on lines of their own make a formula on its own line. The tea
+tent is a circle 8 metres across, so its floor is:
+
+$$
+A = \pi r^2 = \pi \times 4^2 \approx 50.3\,\text{m}^2
+$$
+
+A block marked `math` does the same. If one tombola ticket in five wins a prize,
+your chance of winning something with three tickets is:
+
+```math
+P = 1 - \left(\frac{4}{5}\right)^3 = \frac{61}{125} \approx 49\%
+```
+
 ## Small extras
 
 <!-- markdownlint-disable MD033 -->

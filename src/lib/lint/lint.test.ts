@@ -84,6 +84,40 @@ describe('lintText', () => {
       'MD037 5',
     ]);
   });
+
+  it('guard: gives no warnings for a document using every kind of maths', () => {
+    const fixture = [
+      '# Maths $E=mc^2$',
+      '',
+      'Inline $a*b*c$, display style $$\\sum_i x_i$$ and a price of $5 or \\$10.',
+      '',
+      '$$',
+      '\\frac{a}{b} \\{a\\} \\, \\\\',
+      '- not a list',
+      '$$',
+      '',
+      '```math',
+      'x^2',
+      '```',
+      '',
+      '- item',
+      '',
+      '  $$',
+      '  y',
+      '  $$',
+      '',
+      '> $$',
+      '> z',
+      '> $$',
+      '',
+      '| a | b |',
+      '| - | - |',
+      '| $x$ | $y$ |',
+      '',
+    ].join('\n');
+
+    expect(lintText(fixture, { default: true })).toEqual([]);
+  });
 });
 
 describe('fixAll', () => {

@@ -11,11 +11,13 @@
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
   import { ImageLoader } from '../render/imageLoader';
+  import { renderMathIn } from '../render/mathDraw';
   import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
   import { settings, updateSettings } from '../settings/settings.svelte';
   import { resolvedTheme } from '../theme/theme';
   import '../theme/hljs.css';
   import '../render/article.css';
+  import '../render/math.css';
   import FrontMatterCard from './FrontMatterCard.svelte';
   import PreviewFind from './PreviewFind.svelte';
   import RemoteImagesBanner from './RemoteImagesBanner.svelte';
@@ -229,6 +231,8 @@
     if (focusedTask !== undefined) {
       content.querySelector<HTMLElement>(`input[data-task-offset="${focusedTask}"]`)?.focus({ preventScroll: true });
     }
+    // Formulas draw at once, so print copies and exports hold them (spec item 8).
+    renderMathIn(content);
     // Known diagrams go in now; new ones arrive later and the ResizeObserver re-syncs.
     drawDiagrams();
     anchorsStale = true;
@@ -453,7 +457,7 @@
     padding: 0;
   }
 
-  .print .content :global(:is(pre, table, .mermaid-diagram)) {
+  .print .content :global(:is(pre, table, .mermaid-diagram, .math-display)) {
     overflow: visible;
   }
 

@@ -18,6 +18,9 @@ const BLOCKS = new Set([
 // A <mark> inside SVG would not draw, and a diagram's source is replaced once it draws.
 const SKIPPED = 'svg, script, style, template, .mermaid-src';
 
+// A drawn formula's text is MathML, TeX and glyphs, not what the reader sees as words.
+const FORMULA = '.katex';
+
 /**
  * Every match of `query` in the text under `root`, in document order, without overlaps.
  * Case-insensitive plain text; a space in the query matches any run of white space. A query
@@ -48,7 +51,7 @@ export function rangeOf(match: Match): Range {
   return range;
 }
 
-/** Text nodes in document order, cut wherever a block starts or ends or a line breaks. */
+/** Text nodes in document order, cut wherever a block starts or ends, a line breaks or a formula sits. */
 function textRuns(root: Element): Text[][] {
   const runs: Text[][] = [];
   let run: Text[] = [];
@@ -58,10 +61,16 @@ function textRuns(root: Element): Text[][] {
     run = [];
   };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      (node instanceof Element && node.matches(SKIPPED)) || inClosedDetails(node)
+    acceptNode: (node) => {
+      // A rejected element never reaches the loop below, so the cut must happen here.
+      if (node instanceof Element && node.matches(FORMULA)) {
+        cut();
+        return NodeFilter.FILTER_REJECT;
+      }
+      return (node instanceof Element && node.matches(SKIPPED)) || inClosedDetails(node)
         ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT,
+        : NodeFilter.FILTER_ACCEPT;
+    },
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node instanceof Element) {
@@ -84,9 +93,12 @@ function inClosedDetails(node: Node): boolean {
   return node !== parent.querySelector(':scope > summary');
 }
 
+// An inline formula error stays findable but ends a run, like a drawn formula.
 function blockOf(node: Node, root: Element): Node {
   let at = node.parentElement;
-  while (at && at !== root && !BLOCKS.has(at.localName)) at = at.parentElement;
+  while (at && at !== root && !BLOCKS.has(at.localName) && !at.classList.contains('math-inline-error')) {
+    at = at.parentElement;
+  }
   return at ?? root;
 }
 

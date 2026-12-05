@@ -11,6 +11,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Added
 
+- **Maths.** Write a formula between `$` signs, or as a block between `$$` lines or in a
+  `math` code block, and Read and Split draw it. Formulas also print, show in HTML export
+  with no network, and go into Word export as equations you can edit. Find in Read skips
+  text inside formulas.
 - **Close Tabs to the Left and Close Tabs to the Right** in a tab's right-click menu. They
   close the tabs on that side of it in its group, leave pinned tabs open, and ask about
   unsaved changes first, as Close Others does. Each is greyed out when no tab is on its side.

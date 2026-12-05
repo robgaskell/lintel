@@ -22,11 +22,11 @@ export function stubHighlightApi() {
     setNames,
     ranges,
     texts: (name: string) => ranges(name).map((r) => r.toString()),
-    /** Every registered range that starts inside `node`, as [highlight name, text]. */
+    /** Every registered range that starts or ends inside `node`, as [highlight name, text]. */
     rangesIn: (node: Node) =>
       [...registry].flatMap(([name, highlight]) =>
         [...highlight]
-          .filter((r) => node.contains((r as Range).startContainer))
+          .filter((r) => node.contains((r as Range).startContainer) || node.contains((r as Range).endContainer))
           .map((r) => [name, String(r)] as const),
       ),
     restore() {

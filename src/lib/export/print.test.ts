@@ -11,7 +11,7 @@ import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
 import Preview from '../ui/Preview.svelte';
 import { fakePreviewLayout } from '../../test/layout';
-import { dropStalePrintRoot, listenBrowserPrint, printDoc } from './print';
+import { dropStalePrintRoot, listenBrowserPrint, printDoc, renderFrozen } from './print';
 
 vi.mock('../ipc', () => ({
   readImageAsDataUri: vi.fn(),
@@ -113,6 +113,72 @@ describe('printDoc', () => {
     expect(page.querySelector('pre.mermaid-src')).toBeNull();
     expect(page.querySelector('.mermaid-diagram svg')!.textContent).toBe('default:graph TD; Print');
     expect(page.querySelector('img')!.getAttribute('src')).toBe(`data:image/png;base64,${btoa('/notes/img/c.png')}`);
+  });
+
+  it('keeps a maths error box on one page, and lets a wide formula print past its box (Rulings 22, 30)', async () => {
+    const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
+      readFileSync(path: string, encoding: 'utf8'): string;
+    };
+    const css = readFileSync('src/lib/export/print.css', 'utf8').replace(/\r\n/g, '\n');
+    const unbroken = css.match(/\.print-root :is\(([^)]*)\) \{\s*break-inside: avoid !important;/)?.[1] ?? '';
+    expect(unbroken.split(',').map((s) => s.trim())).toContain('.math-error');
+    const preview = readFileSync('src/lib/ui/Preview.svelte', 'utf8').replace(/\r\n/g, '\n');
+    const visible = preview.match(/\.print \.content :global\(:is\(([^)]*)\)\) \{\s*overflow: visible;/)?.[1] ?? '';
+    expect(visible.split(',').map((s) => s.trim())).toEqual(expect.arrayContaining(['pre', 'table', '.math-display']));
+  });
+
+  it('never splits a display formula across pages (Ruling 62)', async () => {
+    const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
+      readFileSync(path: string, encoding: 'utf8'): string;
+    };
+    const css = readFileSync('src/lib/export/print.css', 'utf8').replace(/\r\n/g, '\n');
+    const unbroken = css.match(/\.print-root :is\(([^)]*)\) \{\s*break-inside: avoid !important;/)?.[1] ?? '';
+    expect(unbroken.split(',').map((s) => s.trim())).toContain('.math-display');
+  });
+
+  it("prints and exports a formula without the marks find left in the shown one (Ruling 34)", async () => {
+    const text = 'Find $E_{frozen}=mc^2$ here.\n';
+    const shown = document.createElement('div');
+    document.body.append(shown);
+    const live = mount(Preview, { target: shown, props: { result: renderMarkdown(text), docId: 'doc-marks', docPath: null } });
+    const host = document.createElement('div');
+    document.body.append(host);
+    try {
+      flushSync();
+      // What find's <mark> fallback does on a webview without the Highlight API.
+      const letter = [...shown.querySelectorAll('.katex-html span')].find((el) => el.textContent === 'E')!;
+      letter.innerHTML = '<mark class="lintel-find">E</mark>';
+
+      const html = await renderFrozen(doc(text), host);
+
+      expect(shown.querySelector('.katex mark')).not.toBeNull();
+      expect(html).toContain('class="katex"');
+      expect(html).not.toContain('<mark');
+    } finally {
+      void unmount(live);
+      shown.remove();
+      host.remove();
+    }
+  });
+
+  it('prints formulas drawn, and renderFrozen holds them drawn (M1.2)', async () => {
+    const text = 'Area $\\pi r^2$.\n\n$$\nx^2\n$$\n';
+    await printDoc(doc(text), { pdfHint: false });
+
+    const page = document.createElement('div');
+    page.innerHTML = printed[0].html;
+    expect(page.querySelector('.math-inline > .katex .katex-mathml')).not.toBeNull();
+    expect(page.querySelector('.math-display > .katex-display > .katex')).not.toBeNull();
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    try {
+      const html = await renderFrozen(doc(text), host);
+      page.innerHTML = html;
+      expect(page.querySelectorAll('.katex')).toHaveLength(2);
+    } finally {
+      host.remove();
+    }
   });
 
   it('uses the light palette on its root while the app is dark', async () => {
@@ -566,6 +632,34 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
     expect(renderMarkdown).toHaveBeenCalledWith(active.text);
     expect(root.querySelector('.preview.print h1')!.textContent).toBe('Fresh');
     expect(root.querySelector('pre.mermaid-src')).not.toBeNull();
+  });
+
+  it('prints formulas drawn on both paths: a copy of the shown preview, or a fresh render (M1.2)', () => {
+    const text = '# Maths\n\nArea $\\pi r^2$.\n\n$$\nx^2\n$$\n';
+    const host = document.createElement('div');
+    document.body.append(host);
+    const live = mount(Preview, {
+      target: host,
+      props: { result: renderMarkdown(text), docId: 'doc-maths', docPath: '/notes/doc.md', reading: true },
+    });
+    try {
+      flushSync();
+      active = doc(text);
+      shownPreview = host.querySelector<HTMLElement>('.preview')!;
+      browserPrint();
+      const copy = document.querySelector('.print-root > .preview')!;
+      expect(copy.querySelectorAll('.katex')).toHaveLength(2);
+      afterBrowserPrint();
+
+      shownPreview = null;
+      active = doc(text);
+      browserPrint();
+      const fresh = document.querySelector('.print-root .preview.print')!;
+      expect(fresh.querySelectorAll('.katex')).toHaveLength(2);
+    } finally {
+      void unmount(live);
+      host.remove();
+    }
   });
 
   afterEach(() => afterBrowserPrint());

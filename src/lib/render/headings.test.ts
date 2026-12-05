@@ -45,6 +45,32 @@ describe('extractHeadings', () => {
     expect(extracted.length).toBeGreaterThan(8);
   });
 
+  it('guard: keeps a formula\'s source, $ signs included, in the outline text and id', () => {
+    const src = '## Energy $E=mc^2$\n';
+    const expected = [{ level: 2, text: 'Energy $E=mc^2$', id: 'h-energy-emc2', line: 1 }];
+    expect(extractHeadings(src)).toEqual(expected);
+    expect(renderMarkdown(src).headings).toEqual(expected);
+  });
+
+  // Ruling 14: these ids differ from 0.2.2's, which read the formula as markdown.
+  it.each([
+    ['## Under $a_1 _b_ c$', 'Under $a_1 _b_ c$', 'h-under-a_1-_b_-c'],
+    ['## Rel $x<y>z$', 'Rel $x<y>z$', 'h-rel-xyz'],
+    ['## Ent $&alpha;$', 'Ent $&alpha;$', 'h-ent-alpha'],
+    ['## Link $[a](b)$', 'Link $[a](b)$', 'h-link-ab'],
+  ])('takes the outline text and id of %s from the formula source', (src, text, id) => {
+    const expected = [{ level: 2, text, id, line: 1 }];
+    expect(extractHeadings(src)).toEqual(expected);
+    expect(renderMarkdown(src).headings).toEqual(expected);
+  });
+
+  it('does not report a # line inside a $$ block as a heading', () => {
+    const src = '# T\n\n$$\n# Title\n$$\n';
+    const expected = [{ level: 1, text: 'T', id: 'h-t', line: 1 }];
+    expect(extractHeadings(src)).toEqual(expected);
+    expect(renderMarkdown(src).headings).toEqual(expected);
+  });
+
   it('finds no headings in an empty document', () => {
     expect(extractHeadings('')).toEqual([]);
   });

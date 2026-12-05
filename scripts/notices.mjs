@@ -32,6 +32,8 @@ export const NAMED_EXCEPTIONS = {
   'MPL-2.0': ['option-ext'],
   // Unicode's older data licence, for the tables generated into regex-syntax.
   'Unicode-DFS-2016': ['Unicode Character Database tables'],
+  // A font licence, for the fonts KaTeX's CSS loads (maths Ruling 20).
+  'OFL-1.1': ['KaTeX fonts'],
 };
 const ALLOWED_WITH = ['LLVM-exception'];
 const RANK = [...ALLOWED, ...Object.keys(NAMED_EXCEPTIONS)];

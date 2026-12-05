@@ -1,17 +1,18 @@
-import { parseBlocks } from '../render/headings';
+import { parseBlocks, withoutInlineMath } from '../render/headings';
 import type { DocState } from './store.svelte';
 
 const HAS_LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /**
  * Words in the document's prose: paragraphs, headings and table cells. Front matter, code
- * at any depth and raw HTML blocks are left out, and so are tokens with no letter or digit.
+ * at any depth, maths and raw HTML blocks are left out, and so are tokens with no letter or digit.
  */
 export function countWords(text: string): number {
   let words = 0;
-  for (const token of parseBlocks(text).tokens) {
+  const { tokens, env } = parseBlocks(text);
+  for (const token of tokens) {
     if (token.type !== 'inline') continue;
-    for (const word of token.content.split(/\s+/)) {
+    for (const word of withoutInlineMath(token.content, env).split(/\s+/)) {
       if (HAS_LETTER_OR_DIGIT.test(word)) words += 1;
     }
   }

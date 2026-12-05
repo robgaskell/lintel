@@ -1,0 +1,37 @@
+/* Formulas drawn by renderMathIn (mathDraw.ts). The preview loads it; the HTML export inlines it. */
+@import 'katex/dist/katex.min.css';
+
+/* No colour here: formulas take the text colour of either theme. */
+.article .content .math-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* `$$…$$` inside a line: display style, but it stays in the line. */
+.article .content .math-display-style > .katex-display {
+  display: inline-block;
+  margin: 0;
+}
+
+/* The same as .mermaid-error in article.css; a test keeps the two in step (Ruling 22). */
+.article .content .math-error {
+  margin: 0 0 24px;
+  padding: 12px 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.article .content .math-error pre {
+  margin: 8px 0 0;
+  max-height: 200px;
+  overflow: auto;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.article .content .math-inline-error {
+  color: var(--editor-code);
+}

@@ -112,6 +112,30 @@ or `.markdownlint.cjs` and `.mjs` files, which would run code. It also ignores a
 key, which could point anywhere, and the status bar's lint area says so. Lintel can
 therefore report different issues from the markdownlint command line on the same files.
 
+## Lint can misread maths after a block that ends on a line of text
+
+The preview ends a `$$` block at a line that ends with `$$`, such as `b$$`. The linter ends
+one only at a line that is `$$` by itself. After such a block, the linter can read later
+formulas as Markdown, warn about them, and change their text on Fix All. It can also stop
+warning for the rest of the document. Put the closing `$$` on a line of its own.
+
+## Formulas Lintel refuses to draw
+
+Some formulas could freeze the window, so Lintel shows an error in their place, with the
+reason:
+
+- a formula that defines a macro, with `\def`, `\newcommand` or a similar command;
+- a formula over 4,000 characters long;
+- a formula nested more than 40 levels deep;
+- a formula with a size past 10em, such as `\kern-11em` or `\raisebox{11em}{x}`.
+
+## Some heading ids change from 0.2.2
+
+Lintel makes a heading's id from its text, formulas included. For a heading whose formula
+holds `<…>`, an entity such as `&amp;`, link syntax such as `[a](b)`, or underscores that
+0.2.2 read as emphasis, such as `$a_b_c$`, the id differs from 0.2.2's. A link to that
+heading written for 0.2.2 then goes nowhere. Update the link to the new id.
+
 ## Printing
 
 ### Windows: printed pages may show "tauri.localhost"
@@ -153,6 +177,11 @@ On Windows, Print from the preview's right-click menu in 0.2.2 printed its diagr
 images correctly. Not yet checked on a real Linux machine. The release smoke test is to
 check it.
 
+### A wide formula is cut off when a browser prints an exported HTML file
+
+Printing an exported HTML file from a browser cuts off a very wide formula at the right
+edge of the page, as it already does for wide code blocks and tables.
+
 ## Word export
 
 ### Journey diagrams may lose their labels
@@ -176,6 +205,26 @@ that changes its own layout or curves this way can look different in Word from t
 
 In Export as Word, a link to a heading whose text is only emoji or punctuation, such as
 `# 🚀`, stays as plain text, because Word names that heading's bookmark differently.
+
+### A formula inside a bare web address
+
+A formula written straight after a web address that is not a link can come out differently
+in Word. After `www.example.com/`, the preview draws `$x$` but Word keeps it as text. After
+`http://` or `https://`, it is the other way round. Put a space between the address and the
+formula.
+
+### A formula with `\\|` in a table cell
+
+In a table cell, a formula's `\|` is written `\\|`, because `\|` stands for a `|` in a cell.
+The preview draws such a formula, but Word splits the cell there and shows the formula as
+text. Write `\Vert` instead, which draws the same double bar.
+
+### A link definition right above a `$$` block
+
+A `$$` block on the line straight after a link definition, such as `[a]: https://example.com`,
+is a display formula in the preview but an inline formula in Word. If the formula's first
+line looks like a table's divider row, such as `|-|`, Word makes a table instead and the
+formula is lost. Put a blank line between the definition and the `$$`.
 
 ## Exports: some links become plain text
 
