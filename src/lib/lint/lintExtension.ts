@@ -329,8 +329,13 @@ function issuesAtCursor(state: EditorState, pos: number): LintIssue[] {
 
 /** The issues at `pos` if the last lint read the text as it is now, else none. Never starts a lint (Ruling 68). */
 export function lintIssuesAt(view: EditorView, pos: number): LintIssue[] {
+  return lintIsBehind(view) ? [] : issuesAtCursor(view.state, pos);
+}
+
+/** True in a linted editor whose last lint did not read the text as it is now. */
+export function lintIsBehind(view: EditorView): boolean {
   const linted = view.state.field(lintedDoc, false);
-  return linted?.eq(view.state.doc) ? issuesAtCursor(view.state, pos) : [];
+  return linted !== undefined && !linted?.eq(view.state.doc);
 }
 
 /** The lint card for `issues`, whose buttons act in `view` and then call `done`. */
@@ -354,6 +359,12 @@ export function lintCardFor(view: EditorView, issues: LintIssue[], done: () => v
 
 let messageIds = 0;
 
+/** Describes `card` by its messages; call again after adding rows. */
+export function describeByMessages(card: HTMLElement): void {
+  const messages = [...card.querySelectorAll<HTMLElement>('.cm-lintCard-message')];
+  card.setAttribute('aria-describedby', messages.map((m) => (m.id ||= `cm-lintCard-message-${++messageIds}`)).join(' '));
+}
+
 /**
  * Makes `card` a keyboard card: a dialog named `label`, described by its messages. Tab goes
  * round its buttons, Escape closes it, and it closes when focus leaves card and editor.
@@ -373,8 +384,7 @@ export function keyboardCardView(
   card.tabIndex = -1;
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', label);
-  const messages = [...card.querySelectorAll<HTMLElement>('.cm-lintCard-message')];
-  card.setAttribute('aria-describedby', messages.map((m) => (m.id = `cm-lintCard-message-${++messageIds}`)).join(' '));
+  describeByMessages(card);
   // Keys pressed in the card never reach CodeMirror's keymaps, which listen on the text only.
   card.addEventListener('keydown', (event) => onCardKey(event, card, closeToEditor));
   let hasFocus = false;

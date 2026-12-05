@@ -76,7 +76,7 @@ export async function spellPass(
   ignored: ReadonlySet<string> = NO_WORDS,
 ): Promise<SpellPassResult> {
   const { words, parsedTo } = wordsToCheck(state, from, to);
-  const stems = words.map(({ word }) => (POSSESSIVE.test(word) && word.length > 2 ? word.slice(0, -2) : null));
+  const stems = words.map(({ word }) => stemOf(word));
   const ask = new Set<string>();
   words.forEach(({ word }, i) => {
     const stem = stems[i];
@@ -128,19 +128,38 @@ export async function spellingSuggestions(state: EditorState, word: string): Pro
   }
 }
 
-/** Saves `word` to the personal word list. A failure leaves the word marked (Ruling 73). */
+/** Saves `word`, or a possessive's stem, to the personal word list. A failure leaves it marked (Ruling 73). */
 export async function addToDictionary(state: EditorState, word: string): Promise<void> {
   const config = state.facet(spellConfig);
   try {
-    await config?.addWord(word);
+    await config?.addWord(stemOf(word) ?? word);
   } catch (err) {
     config?.onError(err);
   }
 }
 
-/** Stops marking `word` in this document while it is open. */
+/** Stops marking `word`, or a possessive's stem, in this document while it is open. */
 export function ignoreWord(state: EditorState, word: string): void {
-  state.facet(spellConfig)?.ignore(word);
+  state.facet(spellConfig)?.ignore(stemOf(word) ?? word);
+}
+
+/**
+ * Follows a marked word through edits. `current` gives it where it is now, or null once its
+ * mark has gone or its text has changed (Ruling 79). Call `stop` when done with it.
+ */
+export function followMisspelling(view: EditorView, at: Misspelling): { current(): Misspelling | null; stop(): void } {
+  const checker = view.plugin(spellChecker);
+  const watch: SearchWatch = { changes: ChangeSet.empty(view.state.doc.length), refreshed: false };
+  checker?.searches.add(watch);
+  return {
+    current: () => {
+      if (!checker || watch.changes.touchesRange(at.from, at.to)) return null;
+      const from = watch.changes.mapPos(at.from, 1);
+      const found = misspellingAt(view.state, from);
+      return found?.from === from && found.word === at.word ? found : null;
+    },
+    stop: () => checker?.searches.delete(watch),
+  };
 }
 
 /**
@@ -273,6 +292,11 @@ async function parseTo(view: EditorView, upto: number): Promise<void> {
     if (i > 0) await nextTask();
     if (forceParsing(view, upto, PARSE_MS)) return;
   }
+}
+
+// A possessive is marked only when its stem fails too, so the stem is what to add or ignore (Ruling 76).
+function stemOf(word: string): string | null {
+  return POSSESSIVE.test(word) && word.length > 2 ? word.slice(0, -2) : null;
 }
 
 function nextTask(): Promise<void> {

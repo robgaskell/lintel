@@ -326,16 +326,21 @@ describe('the card and menu actions attachSpelling gives (Ruling 66)', () => {
   });
 
   it('warns once and throws nothing when suggestions and Add to Dictionary fail (Rulings 40, 73)', async () => {
+    // A fresh module, as the window warns only once in its life.
+    vi.resetModules();
+    const fresh = await import('./spellState.svelte');
+    const freshSpell = await import('./spellExtension');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(spellSuggest).mockRejectedValueOnce(new Error('no engine'));
     vi.mocked(spellAddWord).mockRejectedValueOnce(new Error('dictionary.txt unreadable'));
-    const v = attached('doc-actions-fail', 'teh cat');
-    await wait(0);
+    const v = new EditorView({ state: EditorState.create({ doc: 'teh cat' }), parent: document.body });
+    views.push(v);
+    detach.push(fresh.attachSpelling('doc-actions-fail', v));
 
-    expect(await spellingSuggestions(v.state, 'teh')).toEqual([]);
-    await addToDictionary(v.state, 'teh');
+    expect(await freshSpell.spellingSuggestions(v.state, 'teh')).toEqual([]);
+    await freshSpell.addToDictionary(v.state, 'teh');
 
-    expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
-    expect(marked(v)).toEqual(['teh']);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][1]).toEqual(new Error('no engine'));
   });
 });

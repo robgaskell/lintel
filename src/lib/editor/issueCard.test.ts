@@ -18,7 +18,7 @@ vi.mock('@codemirror/lint', async (importOriginal) => {
   return { ...real, forceLinting: vi.fn(real.forceLinting) };
 });
 
-const WRONG = new Set(['teh', 'Teh', 'wrold']);
+const WRONG = new Set(['teh', 'Teh', 'wrold', 'Lintel', "Lintel's", 'Lintel’s']);
 const LINT_CONFIG = { default: true };
 const ALT_ENTER = { key: 'Enter', keyCode: 13, altKey: true };
 
@@ -226,6 +226,57 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
     expect(document.activeElement).toBe(button('cm-spellCard-add'));
     button('cm-spellCard-ignore').click();
     expect(config.ignore).toHaveBeenCalledWith('teh');
+  });
+
+  it('opens on Alt+Enter in a locked document, with its suggestions greyed out (Rulings 72 and 78)', async () => {
+    const v = await mount('a teh b', 3, lockExtension(true));
+
+    expect(press(v.contentDOM, ALT_ENTER).defaultPrevented).toBe(true);
+    await settle();
+
+    expect(card()!.getAttribute('aria-label')).toBe(spellStrings.cardLabel);
+    expect(suggestionButtons().map((b) => b.disabled)).toEqual([true, true, true]);
+    button('cm-spellCard-add').click();
+    expect(config.addWord).toHaveBeenCalledWith('teh');
+    expect(v.state.doc.toString()).toBe('a teh b');
+  });
+
+  it('adds and ignores the stem of a possessive, with either apostrophe (Ruling 76)', async () => {
+    for (const word of ["Lintel's", 'Lintel’s']) {
+      for (const action of ['cm-spellCard-add', 'cm-spellCard-ignore']) {
+        const v = await mount(`a ${word} b`, 4);
+        press(v.contentDOM, ALT_ENTER);
+        expect(card()!.textContent).toContain(spellStrings.cardMessage(word));
+
+        button(action).click();
+        v.destroy();
+        view = null;
+      }
+    }
+
+    expect(config.addWord.mock.calls).toEqual([['Lintel'], ['Lintel']]);
+    expect(config.ignore.mock.calls).toEqual([['Lintel'], ['Lintel']]);
+  });
+
+  it('adds the lint rows when a lint of the current text lands while it is open (Ruling 77)', async () => {
+    const doc = '# T\n\n**Teh cat**\n';
+    const v = await mount(doc, 8, lintExtension(() => LINT_CONFIG, () => {}));
+    // The text changes after the last lint, so the card opens before the next one.
+    v.dispatch(setDiagnostics(v.state, []));
+    v.dispatch({ changes: { from: doc.length, insert: '\nend\n' }, selection: { anchor: 8 } });
+    press(v.contentDOM, ALT_ENTER);
+    expect(card()!.querySelectorAll('.cm-lintCard-issue')).toHaveLength(1);
+
+    v.dispatch(setDiagnostics(v.state, await lintSource(() => LINT_CONFIG, () => {})(v)));
+
+    expect(card()!.getAttribute('aria-label')).toBe(spellStrings.cardLabelWithLint);
+    expect(card()!.querySelector('.cm-lintCard-rule:not(.cm-spellCard-rule)')!.textContent).toBe(
+      'MD036 no-emphasis-as-heading',
+    );
+    const described = card()!.getAttribute('aria-describedby')!.split(' ');
+    expect(described.map((id) => document.getElementById(id)!.textContent)).toContain(
+      card()!.querySelectorAll('.cm-lintCard-message')[1].textContent,
+    );
   });
 
   it('guard: replaces nothing when the document locks after the suggestions show (Ruling 72)', async () => {

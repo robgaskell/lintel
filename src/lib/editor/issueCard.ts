@@ -1,7 +1,14 @@
 import { StateEffect, StateField } from '@codemirror/state';
-import { closeHoverTooltips, showTooltip, type EditorView, type Tooltip } from '@codemirror/view';
+import { closeHoverTooltips, EditorView, showTooltip, type Tooltip } from '@codemirror/view';
 import type { LintIssue } from '../lint/lint';
-import { keyboardCardView, lintCardFor, lintIssuesAt, openLintCardAtCursor } from '../lint/lintExtension';
+import {
+  describeByMessages,
+  keyboardCardView,
+  lintCardFor,
+  lintIsBehind,
+  lintIssuesAt,
+  openLintCardAtCursor,
+} from '../lint/lintExtension';
 import {
   addToDictionary,
   ignoreWord,
@@ -37,10 +44,18 @@ const spellingCard = StateField.define<Tooltip | null>({
   provide: (field) => showTooltip.from(field),
 });
 
+// For a card opened before the lint caught up: adds the lint rows once it has (Ruling 77).
+const lateLint = new WeakMap<Tooltip, () => void>();
+
+const addLateLint = EditorView.updateListener.of((update) => {
+  const tooltip = update.state.field(spellingCard, false);
+  if (tooltip && !update.docChanged) lateLint.get(tooltip)?.();
+});
+
 // Opens at once; the suggestions fill in when the engine answers (Ruling 67).
 function openSpellingCard(view: EditorView, word: Misspelling, issues: LintIssue[]): void {
   if (view.state.field(spellingCard, false) === undefined) {
-    view.dispatch({ effects: StateEffect.appendConfig.of(spellingCard) });
+    view.dispatch({ effects: StateEffect.appendConfig.of([spellingCard, addLateLint]) });
   }
   const head = view.state.selection.main.head;
   const tooltip: Tooltip = { pos: head, above: false, create: () => card };
@@ -57,6 +72,17 @@ function openSpellingCard(view: EditorView, word: Misspelling, issues: LintIssue
   dom.prepend(row);
   const label = issues.length > 0 ? spellStrings.cardLabelWithLint : spellStrings.cardLabel;
   const card = keyboardCardView(view, dom, label, isOpen, close);
+  if (lintIsBehind(view)) {
+    lateLint.set(tooltip, () => {
+      if (lintIsBehind(view)) return;
+      lateLint.delete(tooltip);
+      const late = lintIssuesAt(view, head);
+      if (late.length === 0) return;
+      dom.append(...lintCardFor(view, late, done).children);
+      dom.setAttribute('aria-label', spellStrings.cardLabelWithLint);
+      describeByMessages(dom);
+    });
+  }
   view.dispatch({ effects: [setSpellingCard.of(tooltip), closeHoverTooltips], scrollIntoView: true });
   // Not on Add: Enter straight after Alt+Enter must not save a word for good.
   dom.focus({ preventScroll: true });
