@@ -22,27 +22,16 @@ export const mathSyntax: MarkdownConfig = {
   parseBlock: [
     // No endLeaf: a `$$` line never interrupts a paragraph, table or lazy line.
     { name: 'BlockMath', before: 'FencedCode', parse: parseBlockMath },
-    { name: 'MathLineStarts', before: 'LinkReference', parse: noteBlockIndent, leaf: trackLineStarts },
+    { name: 'MathLineStarts', before: 'LinkReference', leaf: trackLineStarts },
   ],
 };
 
 // Content start of each later paragraph line: markdown-it drops list and quote prefixes, lezer blanks them.
 const contentStarts = new Map<number, number>();
-let blockIndent = 0;
-
-// Runs first on every line that starts a block, so the last value is the paragraph's indent.
-function noteBlockIndent(_cx: BlockContext, line: Line): boolean {
-  blockIndent = line.baseIndent;
-  return false;
-}
 
 const lineStartTracker: LeafBlockParser = {
   nextLine(cx, line) {
-    let start = line.basePos;
-    // markdown-it drops up to a list item's indent from a lazy line, but nothing in a quote.
-    if (containerEnded(cx, line) && cx.parentType().name === 'ListItem') {
-      start = Math.max(start, Math.min(line.findColumn(blockIndent), line.pos));
-    }
+    const start = containerEnded(cx, line) ? lazyLineStart(cx, line) : line.basePos;
     contentStarts.set(cx.lineStart, cx.lineStart + start);
     return false;
   },
@@ -119,8 +108,33 @@ function parseBlockMath(cx: BlockContext, line: Line): boolean {
   return true;
 }
 
-// Trap: Line.depth is internal and missing from the types, but it is the only way to see that a
-// list item or quote ended on this line. lezer's own FencedCode checks it the same way.
 function containerEnded(cx: BlockContext, line: Line): boolean {
-  return (line as unknown as { depth: number }).depth < cx.depth;
+  return lineDepth(line) < cx.depth;
+}
+
+// Where markdown-it starts a lazy line's text: it drops up to the innermost list item's indent
+// inside the nearest quote, counted from the line start.
+function lazyLineStart(cx: BlockContext, line: Line): number {
+  let quoteEnded = false;
+  for (let depth = lineDepth(line); depth < cx.depth; depth++) {
+    if (cx.parentType(depth).name === 'Blockquote') quoteEnded = true;
+  }
+  // Only lists ended, so the line is indented less than its item and all its indent goes.
+  if (!quoteEnded) return line.pos;
+  let indent = 0;
+  for (let depth = cx.depth - 1; depth >= 0 && cx.parentType(depth).name !== 'Blockquote'; depth--) {
+    if (cx.parentType(depth).name === 'ListItem') indent += itemIndent(cx, depth);
+  }
+  return Math.max(line.basePos, Math.min(line.findColumn(indent), line.pos));
+}
+
+// Trap: Line.depth and the context stack are internal and missing from the types, but they are
+// the only way to see that a list item or quote ended on this line, and how far an item indents.
+// lezer's own FencedCode and list parsers read them the same way.
+function lineDepth(line: Line): number {
+  return (line as unknown as { depth: number }).depth;
+}
+
+function itemIndent(cx: BlockContext, depth: number): number {
+  return (cx as unknown as { stack: { value: number }[] }).stack[depth].value;
 }

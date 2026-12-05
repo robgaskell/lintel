@@ -143,6 +143,26 @@ describe("the editor's maths syntax: a `$$` that starts a later line of a paragr
     expect(read('- a $$x\n   $$').formulas).toEqual([]);
     expect(read('> a $$x\n  $$').formulas).toEqual([]);
   });
+
+  it('does not close on a lazy line that ends a quote around the list', () => {
+    expect(read('> - a $$x\n    $$').formulas).toEqual([]);
+    expect(read('> -  y\n$$\n     $$').formulas).toEqual([]);
+    expect(read('   > -   $$ $    $$\n     $$').formulas).toEqual([]);
+  });
+
+  it('guard: closes when only lists end on the lazy line, and not when a quote inside the list does', () => {
+    expect(read('> - a $$x\n>  $$').formulas).toEqual([{ source: 'x\n', display: false }]);
+    expect(read('- - a $$x\n   $$').formulas).toEqual([{ source: 'x\n', display: false }]);
+    expect(read('- > a $$x\n $$').formulas).toEqual([]);
+  });
+
+  // When a quote ends, markdown-it drops up to the list item's indent inside the quote, from the line start.
+  it('drops up to the item indent inside the quote when a quote ends on the lazy line', () => {
+    expect(read('> - a $$x\n  $$').formulas).toEqual([{ source: 'x\n', display: false }]);
+    expect(read('> - a $$x\n   $$').formulas).toEqual([]);
+    expect(read('- >*   y     * * $$\n   $$').formulas).toEqual([{ source: '\n', display: false }]);
+    expect(read('- > - a $$x\n   $$').formulas).toEqual([]);
+  });
 });
 
 describe("the editor's maths syntax: no markdown inside maths", () => {
