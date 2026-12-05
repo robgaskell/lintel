@@ -82,16 +82,7 @@ impl WordList {
     /// so a later save cannot overwrite words it never read.
     pub fn open(folder: &Path) -> Result<Self, String> {
         let file = folder.join(WORDS_FILE);
-        let words = match std::fs::read_to_string(&file) {
-            Ok(text) => text
-                .lines()
-                .map(str::trim)
-                .filter(|word| !word.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
-            Err(err) => return Err(format!("Could not read {}: {err}", file.display())),
-        };
+        let words = read_words(&file)?;
         Ok(Self {
             file,
             words: Mutex::new(words),
@@ -141,8 +132,10 @@ impl WordList {
         edit: impl FnOnce(&mut BTreeSet<String>) -> Option<WordsChanged>,
     ) -> Result<(), String> {
         let mut words = self.lock();
-        let mut edited = words.clone();
+        // Read again, so words edited into the file by hand while Lintel runs are kept.
+        let mut edited = read_words(&self.file)?;
         let Some(change) = edit(&mut edited) else {
+            *words = edited;
             return Ok(());
         };
         self.save(&edited)?;
@@ -178,6 +171,23 @@ impl WordList {
     }
 }
 
+/// dictionary.txt's words. Missing is empty; any other failure is an error.
+fn read_words(file: &Path) -> Result<BTreeSet<String>, String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(err) => return Err(format!("Could not read {}: {err}", file.display())),
+    };
+    // Windows Notepad may start the file with a byte order mark, which trim keeps.
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
 /// One line of dictionary.txt must hold exactly one word.
 fn clean(word: &str) -> Result<String, String> {
     let word = word.trim();
@@ -207,11 +217,12 @@ fn title_case(lower: &str) -> String {
         .unwrap_or_default()
 }
 
-fn check_words(lang: &str, list: &WordList, words: &[String]) -> Result<Vec<bool>, String> {
+/// With no `list` (it could not be read), the dictionary alone decides (spelling Ruling 6).
+fn check_words(lang: &str, list: Option<&WordList>, words: &[String]) -> Result<Vec<bool>, String> {
     let dictionary = Lang::parse(lang)?.dictionary()?;
     let mut right: Vec<bool> = words.iter().map(|word| dictionary.check(word)).collect();
     // The lock is taken only for words the dictionary does not know.
-    if right.contains(&false) {
+    if let Some(list) = list.filter(|_| right.contains(&false)) {
         let saved = list.lock();
         for (ok, word) in right.iter_mut().zip(words) {
             *ok = *ok || WordList::holds(&saved, word);
@@ -250,7 +261,7 @@ pub async fn spell_check<R: Runtime>(
     lang: String,
     words: Vec<String>,
 ) -> Result<Vec<bool>, String> {
-    check_words(&lang, personal.get(&app)?, &words)
+    check_words(&lang, personal.get(&app).ok(), &words)
 }
 
 /// Up to five spellings for `word`, best first. Saved words are never offered
@@ -327,7 +338,7 @@ mod tests {
     }
 
     fn passes(lang: &str, list: &WordList, word: &str) -> bool {
-        check_words(lang, list, &strings(&[word])).unwrap()[0]
+        check_words(lang, Some(list), &strings(&[word])).unwrap()[0]
     }
 
     fn quiet(_: &WordsChanged) -> Result<(), String> {
@@ -339,7 +350,7 @@ mod tests {
         let temp = TempList::new();
         let words = strings(&["colour", "organise", "color", "organize"]);
         assert_eq!(
-            check_words("en-GB", &temp.list, &words).unwrap(),
+            check_words("en-GB", Some(&temp.list), &words).unwrap(),
             [true, true, false, false]
         );
     }
@@ -349,7 +360,7 @@ mod tests {
         let temp = TempList::new();
         let words = strings(&["colour", "organise", "color", "organize"]);
         assert_eq!(
-            check_words("en-US", &temp.list, &words).unwrap(),
+            check_words("en-US", Some(&temp.list), &words).unwrap(),
             [false, false, true, true]
         );
     }
@@ -369,7 +380,7 @@ mod tests {
         let temp = TempList::new();
         for lang in ["fr", "en", "", "en-gb", "en_GB"] {
             assert!(
-                check_words(lang, &temp.list, &strings(&["colour"])).is_err(),
+                check_words(lang, Some(&temp.list), &strings(&["colour"])).is_err(),
                 "{lang}"
             );
             assert!(suggest(lang, "teh").is_err(), "{lang}");
@@ -565,6 +576,175 @@ mod tests {
             "zorbleflax\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A mock app whose config folder is inside `dir`, with two windows.
+    fn app_in(dir: &Path) -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_builder()
+            .manage(PersonalWords::default())
+            .build(crate::test_support::mock_context_in(dir))
+            .unwrap();
+        crate::test_support::window(&app, "main");
+        crate::test_support::window(&app, "settings");
+        app
+    }
+
+    fn config_file(app: &tauri::App<tauri::test::MockRuntime>) -> PathBuf {
+        app.path().app_config_dir().unwrap().join(WORDS_FILE)
+    }
+
+    // Spelling Ruling 6: a broken word list costs the saved words, not the checker.
+    #[test]
+    fn an_unreadable_word_list_leaves_checking_on_and_is_never_written() {
+        use tauri::async_runtime::block_on;
+        let dir = crate::test_support::temp_dir("spelling-latin1");
+        let app = app_in(&dir);
+        let file = config_file(&app);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let latin1 = b"caf\xe9\nzorbleflax\n";
+        std::fs::write(&file, latin1).unwrap();
+        let handle = app.handle().clone();
+
+        let words = strings(&["colour", "color", "zorbleflax"]);
+        let checked = block_on(spell_check(
+            handle.clone(),
+            app.state(),
+            "en-GB".into(),
+            words,
+        ));
+        assert_eq!(checked.unwrap(), [true, false, false]);
+        let found = block_on(spell_suggest("en-GB".into(), "teh".into())).unwrap();
+        assert!(found.contains(&"the".to_string()));
+
+        assert!(block_on(spell_add_word(handle.clone(), app.state(), "Qwzzle".into())).is_err());
+        assert!(block_on(spell_remove_word(
+            handle.clone(),
+            app.state(),
+            "zorbleflax".into()
+        ))
+        .is_err());
+        assert!(block_on(spell_words(handle, app.state())).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), latin1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Spelling Ruling 6: the file may go bad after it was first read.
+    #[test]
+    fn a_word_list_that_goes_unreadable_is_not_overwritten() {
+        let temp = TempList::new();
+        temp.list.add("zorbleflax", quiet).unwrap();
+        let file = temp.folder.join(WORDS_FILE);
+        let latin1 = b"caf\xe9\nzorbleflax\n";
+        std::fs::write(&file, latin1).unwrap();
+        assert!(temp.list.add("Qwzzle", quiet).is_err());
+        assert!(temp.list.remove("zorbleflax", quiet).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), latin1);
+        assert!(passes("en-GB", &temp.list, "zorbleflax"));
+    }
+
+    // Spelling Ruling 7: Windows Notepad may save a byte order mark.
+    #[test]
+    fn a_byte_order_mark_is_dropped_on_read_and_never_written() {
+        let temp = TempList::new();
+        let file = temp.folder.join(WORDS_FILE);
+        std::fs::write(&file, "\u{FEFF}zorbleflax\r\nQwzzle\r\n").unwrap();
+        let list = temp.reopened();
+        assert_eq!(list.words(), ["Qwzzle", "zorbleflax"]);
+        assert!(passes("en-GB", &list, "zorbleflax"));
+        list.add("café", quiet).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "Qwzzle\ncafé\nzorbleflax\n"
+        );
+    }
+
+    // Spelling Ruling 10: words typed into the file while Lintel runs are kept.
+    #[test]
+    fn adding_and_removing_keep_words_edited_into_the_file_by_hand() {
+        let temp = TempList::new();
+        temp.list.add("zorbleflax", quiet).unwrap();
+        let file = temp.folder.join(WORDS_FILE);
+        std::fs::write(&file, "handword\nzorbleflax\n").unwrap();
+        temp.list.add("Qwzzle", quiet).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "Qwzzle\nhandword\nzorbleflax\n"
+        );
+        assert!(passes("en-GB", &temp.list, "handword"));
+        std::fs::write(&file, "Qwzzle\nhandword\nsecondhand\nzorbleflax\n").unwrap();
+        temp.list.remove("zorbleflax", quiet).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "Qwzzle\nhandword\nsecondhand\n"
+        );
+    }
+
+    // Spelling Ruling 8: the commands' own emit reaches every window.
+    #[test]
+    fn adding_and_removing_through_the_commands_tell_every_window() {
+        use tauri::async_runtime::block_on;
+        let dir = crate::test_support::temp_dir("spelling-emit");
+        let app = app_in(&dir);
+        let main = app.get_webview_window("main").unwrap();
+        let settings = app.get_webview_window("settings").unwrap();
+        let in_main = crate::test_support::heard(&main, SPELLING_WORDS_CHANGED);
+        let in_settings = crate::test_support::heard(&settings, SPELLING_WORDS_CHANGED);
+        let handle = app.handle().clone();
+
+        block_on(spell_add_word(
+            handle.clone(),
+            app.state(),
+            "zorbleflax".into(),
+        ))
+        .unwrap();
+        block_on(spell_remove_word(handle, app.state(), "zorbleflax".into())).unwrap();
+
+        let expected = [
+            r#"{"added":["zorbleflax"],"removed":[]}"#,
+            r#"{"added":[],"removed":["zorbleflax"]}"#,
+        ];
+        assert_eq!(*in_main.lock().unwrap(), expected);
+        assert_eq!(*in_settings.lock().unwrap(), expected);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Spelling Ruling 8: a failed save changes nothing and tells no one.
+    #[test]
+    fn a_failed_save_leaves_the_list_unchanged_and_sends_nothing() {
+        let temp = TempList::new();
+        temp.list.add("zorbleflax", quiet).unwrap();
+        let file = temp.folder.join(WORDS_FILE);
+        let lock = |locked: bool| {
+            // Unix refuses a new temp file in a read-only folder; Windows refuses a
+            // rename over a read-only file.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = if locked { 0o555 } else { 0o755 };
+                std::fs::set_permissions(&temp.folder, std::fs::Permissions::from_mode(mode))
+                    .unwrap();
+            }
+            #[cfg(not(unix))]
+            {
+                let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+                permissions.set_readonly(locked);
+                std::fs::set_permissions(&file, permissions).unwrap();
+            }
+        };
+        lock(true);
+        let sent = Mutex::new(0);
+        let count = |_: &WordsChanged| {
+            *sent.lock().unwrap() += 1;
+            Ok(())
+        };
+        let added = temp.list.add("Qwzzle", count);
+        let removed = temp.list.remove("zorbleflax", count);
+        lock(false);
+        assert!(added.is_err() && removed.is_err(), "{added:?} {removed:?}");
+        assert_eq!(temp.list.words(), ["zorbleflax"]);
+        assert!(!passes("en-GB", &temp.list, "Qwzzle"));
+        assert_eq!(*sent.lock().unwrap(), 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "zorbleflax\n");
     }
 
     // Settings lists and removes saved words, nothing more (spelling Ruling 1).

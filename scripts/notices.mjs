@@ -346,7 +346,10 @@ function vendoredEntry(item, root, problems) {
 
 // The part of a file from the line `start` up to, not including, the line `end`.
 function sectionText(entry, { dir, rel, file, start, end }, problems) {
-  if (!existsSync(join(dir, file))) return null;
+  if (!existsSync(join(dir, file))) {
+    problems.push(`${entryLabel(entry)}: ${rel}, named in textFrom, is not there -- update notices-vendored.json`);
+    return null;
+  }
   const text = read(dir, file);
   const from = text.indexOf(start);
   if (from === -1) {
@@ -564,7 +567,11 @@ export function buildNotices({ npm, crates, inlined, vendored = [], holders = {}
       for (const n of e.textIds) [...texts.values()].find((t) => t.n === n).users.push(entryLabel(e));
       continue;
     }
-    e.textIds = [...new Set(textsFor(e, holders, problems))].map((text) => {
+    const found = textsFor(e, holders, problems);
+    if (e.kind === 'vendored' && found.length === 0) {
+      problems.push(`${entryLabel(e)}: no licence text -- name the file that holds it in textFrom`);
+    }
+    e.textIds = [...new Set(found)].map((text) => {
       if (!texts.has(text)) texts.set(text, { n: texts.size + 1, users: [] });
       const t = texts.get(text);
       t.users.push(entryLabel(e));

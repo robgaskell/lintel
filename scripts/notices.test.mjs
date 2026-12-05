@@ -341,6 +341,21 @@ test('a listed copied-in file that is gone, or a README without its copyright se
   assert.match(c.err, /SCOWL Hunspell dictionaries 2026\.02\.25: dicts\/README_b\.txt has no "COPYRIGHT, SOURCES, and CREDITS:"/);
 });
 
+// Spelling Ruling 9: a copied-in entry never passes with no licence text.
+test('a missing textFrom file, or an entry left with no licence text, fails --check', () => {
+  const missing = fakeTree([mit], { vendored: [{ ...words, textFrom: ['README_a.txt', 'README_c.txt'] }], files: wordFiles });
+  run(missing);
+  const m = run(missing, '--check');
+  assert.equal(m.code, 1);
+  assert.match(m.err, /SCOWL Hunspell dictionaries 2026\.02\.25: dicts\/README_c\.txt, named in textFrom, is not there/);
+
+  const none = fakeTree([mit], { vendored: [{ ...words, textFrom: [] }], files: wordFiles });
+  run(none);
+  const n = run(none, '--check');
+  assert.equal(n.code, 1);
+  assert.match(n.err, /SCOWL Hunspell dictionaries 2026\.02\.25: no licence text/);
+});
+
 test('a text an entry reaches twice is linked once', () => {
   const root = fakeTree([{ ...mit, files: { LICENSE: MIT_TEXT, 'helpers/LICENSE': MIT_TEXT } }]);
   run(root);
