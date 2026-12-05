@@ -39,18 +39,24 @@ export function wordsToCheck(state: EditorState, from: number, to: number): { wo
   if (start >= end || from >= parsedTo) return { words: [], parsedTo };
 
   // Blank skipped nodes and marks so that `_important_` gives "important" (Ruling 27).
-  const blanks: Array<[number, number]> = [];
+  const blanks: Blank[] = [];
   tree.iterate({
     from: start,
     to: end,
     enter(node) {
-      if (SKIPPED.has(node.name) || node.name.endsWith('Mark')) {
-        blanks.push([Math.max(node.from, start), Math.min(node.to, end)]);
+      // The editor has no footnote syntax: `[^note]` parses as a Link (Ruling 35).
+      const footnote = node.name === 'Link' && doc.sliceString(node.from, node.from + 2) === '[^';
+      const mark = node.name.endsWith('Mark');
+      if (footnote || mark || SKIPPED.has(node.name)) {
+        const kind = node.name === 'Entity' ? ENTITY : mark || JOINS_A_WORD.has(node.name) ? JOINS : 0;
+        blanks.push({ from: Math.max(node.from, start) - start, to: Math.min(node.to, end) - start, kind });
         return false;
       }
     },
   });
-  const text = blankOut(doc.sliceString(start, end), blanks, start);
+  const text = blankOut(doc.sliceString(start, end), blanks);
+  const joins = new Uint8Array(text.length);
+  for (const b of blanks) if (b.kind) joins.fill(b.kind, b.from, b.to);
 
   const words: Word[] = [];
   for (const [index, word] of splitWords(text)) {
@@ -58,6 +64,8 @@ export function wordsToCheck(state: EditorState, from: number, to: number): { wo
     const wordTo = wordFrom + word.length;
     if (wordTo <= from || wordFrom >= parsedTo) continue;
     if (text[index - 1] === '@' || text[index + word.length] === '@') continue;
+    // `caf&eacute;` or `isn\'t` would give a fragment such as "caf" (Ruling 32).
+    if (letterAcross(text, joins, index - 1, -1) || letterAcross(text, joins, index + word.length, 1)) continue;
     if (checkable(word)) words.push({ from: wordFrom, to: wordTo, word });
   }
   return { words, parsedTo };
@@ -76,7 +84,8 @@ export function frontMatterEnd(doc: Text): number {
 const NOT_A_WORD = /[\d._@]/u;
 const LOWER = /\p{Ll}/u;
 // iPhone, JavaScript, HTMLParser; not O'Neil, where the apostrophe comes between.
-const CAMEL_CASE = /\p{Ll}\p{Lu}|\p{Lu}{2}\p{Ll}/u;
+// THe and TOday are typos, so a run of capitals needs three (Ruling 34).
+const CAMEL_CASE = /\p{Ll}\p{Lu}|\p{Lu}{3}\p{Ll}/u;
 
 function checkable(word: string): boolean {
   if ([...word].length < 2 || NOT_A_WORD.test(word)) return false;
@@ -84,11 +93,34 @@ function checkable(word: string): boolean {
   return LOWER.test(word) && !CAMEL_CASE.test(word);
 }
 
-function blankOut(text: string, blanks: Array<[number, number]>, offset: number): string {
+type Blank = { from: number; to: number; kind: number };
+
+// Blanks that can sit inside a word, unlike code or a URL. An entity may itself be a letter.
+const JOINS_A_WORD = new Set(['Escape', 'HTMLTag']);
+const JOINS = 1;
+const ENTITY = 2;
+const LETTER = /[\p{L}\p{M}\p{N}]/u;
+
+function blankOut(text: string, blanks: Blank[]): string {
   if (blanks.length === 0) return text;
   const chars = text.split('');
-  for (const [from, to] of blanks) chars.fill(' ', from - offset, to - offset);
+  for (const { from, to } of blanks) chars.fill(' ', from, to);
   return chars.join('');
+}
+
+// Whether a run of joining blanks starts at `pos` with an entity in it or a letter past it.
+function letterAcross(text: string, joins: Uint8Array, pos: number, step: 1 | -1): boolean {
+  let i = pos;
+  for (; i >= 0 && i < text.length && joins[i]; i += step) if (joins[i] === ENTITY) return true;
+  if (i === pos || i < 0 || i >= text.length) return false;
+  const code = step === 1 ? text.codePointAt(i)! : codePointBefore(text, i + 1);
+  return LETTER.test(String.fromCodePoint(code));
+}
+
+function codePointBefore(text: string, end: number): number {
+  const low = text.charCodeAt(end - 1);
+  const isLowSurrogate = low >= 0xdc00 && low <= 0xdfff;
+  return isLowSurrogate && end >= 2 ? text.codePointAt(end - 2)! : low;
 }
 
 let segmenter: Intl.Segmenter | undefined;

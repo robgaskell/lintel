@@ -119,6 +119,12 @@ one only at a line that is `$$` by itself. After such a block, the linter can re
 formulas as Markdown, warn about them, and change their text on Fix All. It can also stop
 warning for the rest of the document. Put the closing `$$` on a line of its own.
 
+## A code fence in front matter makes the rest of the file code
+
+If the front matter at the top of a file has a line that opens a code fence, such as
+` ``` `, the editor treats the rest of the document as code. It is not highlighted as
+Markdown and its spelling is not checked.
+
 ## Formulas Lintel refuses to draw
 
 Some formulas could freeze the window, so Lintel shows an error in their place, with the

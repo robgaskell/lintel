@@ -44,7 +44,12 @@ describe('wordsToCheck: never checked', () => {
     ['processing instruction blocks', '<?php echo wurd ?>', []],
     ['inline processing instructions', 'run <?php echo ?> now', ['run', 'now']],
     ['entities', 'fish &amp; chips &copy;', ['fish', 'chips']],
-    ['escapes', 'snake\\_case', ['snake', 'case']],
+    ['escapes, and an escaped underscore inside a word', 'snake\\_case', []],
+    [
+      'footnote labels, in the text and the definition',
+      'Text with a footnote[^longnote] here.\n\n[^longnote]: Footnote texxt here.',
+      ['Text', 'with', 'footnote', 'here', 'Footnote', 'texxt', 'here'],
+    ],
     ['emoji and emoji shortcodes', 'happy :smile: face 😀 👍🏽 :thumbsup:', ['happy', 'face']],
     ['front matter', '---\ntitle: Hello wurld\nlang: en-GB\n---\n\nBody text', ['Body', 'text']],
     ['front matter after a byte order mark', '\uFEFF---\ntitle: wurld\n---\nBody text', ['Body', 'text']],
@@ -86,7 +91,27 @@ describe('wordsToCheck: token rules', () => {
   });
 
   it('skips one-letter, CamelCase and ALL-CAPS tokens', () => {
-    expect(words('a I iPhone JavaScript HTMLParser NASA OK fine')).toEqual(['fine']);
+    expect(words('a I iPhone JavaScript HTMLParser IOStream PhD NASA OK fine')).toEqual(['fine']);
+  });
+
+  it('checks a word typed with two capitals by mistake', () => {
+    expect(words('THe WHen TOday')).toEqual(['THe', 'WHen', 'TOday']);
+  });
+
+  // Splitting these would check fragments such as "caf" or "isn" (Ruling 32).
+  it.each([
+    ['an entity', 'caf&eacute;'],
+    ['an apostrophe entity', 'isn&rsquo;t'],
+    ['an escaped apostrophe', "isn\\'t"],
+    ['emphasis marks', 'un*believ*able'],
+    ['HTML tags', 'wor<b>dd</b>s'],
+    ['an escaped underscore', 'usr\\_cfg'],
+  ])('drops a word split by %s', (_name, doc) => {
+    expect(words(doc)).toEqual([]);
+  });
+
+  it('guard: keeps a word whose marks or entity sit next to a space', () => {
+    expect(words('*word* cats &amp; dogs')).toEqual(['word', 'cats', 'dogs']);
   });
 
   it("keeps apostrophes inside a word and splits at a hyphen", () => {
