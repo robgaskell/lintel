@@ -195,9 +195,14 @@ describe('buildStandaloneHtml', () => {
     const both = parse(await buildStandaloneHtml(doc('---\nLang: en-GB\ntitle: Plan\n---\n# Intro\n'), { theme: 'light' }));
     expect([...both.querySelectorAll('.front-matter .fm-key')].map((k) => k.textContent)).toEqual(['title']);
 
-    const alone = parse(await buildStandaloneHtml(doc('---\nlang: en-GB\n---\n# Intro\n'), { theme: 'light' }));
+    const two = parse(await buildStandaloneHtml(doc('---\nLang: fr\ntitle: Plan\nlang: en-GB\n---\n# Intro\n'), { theme: 'light' }));
+    expect([...two.querySelectorAll('.front-matter .fm-key')].map((k) => k.textContent)).toEqual(['title']);
+
+    const alone = parse(await buildStandaloneHtml(doc('---\nLang: fr\nlang: en-GB\n---\n# Intro\n'), { theme: 'light' }));
     expect(alone.querySelector('.front-matter')).toBeNull();
     expect(alone.querySelector('h1')?.textContent).toBe('Intro');
+    const plain = parse(await buildStandaloneHtml(doc('---\nlang: en-GB\n---\n# Intro\n'), { theme: 'light' }));
+    expect(plain.querySelector('.front-matter')).toBeNull();
   });
 
   it('escapes the title', async () => {

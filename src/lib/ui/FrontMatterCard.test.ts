@@ -39,6 +39,12 @@ describe('FrontMatterCard', () => {
     }
   });
 
+  it('leaves out every top-level lang key, whatever its case', () => {
+    expect(card({ Lang: 'fr', lang: 'en-GB' }).children).toHaveLength(0);
+    const keys = [...card({ Lang: 'fr', title: 'Notes', LANG: 'de' }).querySelectorAll('.fm-key')];
+    expect(keys.map((k) => k.textContent)).toEqual(['title']);
+  });
+
   it('guard: shows a lang key that is not top level as before', () => {
     const container = card({ meta: { lang: 'en-GB' } });
 

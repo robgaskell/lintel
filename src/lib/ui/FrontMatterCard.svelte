@@ -1,7 +1,6 @@
 <script lang="ts">
   // Styled by article.css, which the HTML export inlines too (Ruling 306).
   import { stringify } from 'yaml';
-  import { langKeyOf } from '../spell/language';
 
   let { data, error }: { data: Record<string, unknown> | null; error: string | null } = $props();
 
@@ -11,12 +10,11 @@
     | { key: string; kind: 'yaml'; text: string };
 
   // The spelling language is for Lintel, not the reader (spec item 7).
-  const rows = $derived.by(() => {
-    const lang = data ? langKeyOf(data) : undefined;
-    return Object.entries(data ?? {})
-      .filter(([key]) => key !== lang)
-      .map(([key, value]) => toRow(key, value));
-  });
+  const rows = $derived(
+    Object.entries(data ?? {})
+      .filter(([key]) => key.toLowerCase() !== 'lang')
+      .map(([key, value]) => toRow(key, value)),
+  );
 
   function isScalar(value: unknown): value is string | number | boolean {
     return ['string', 'number', 'boolean'].includes(typeof value);

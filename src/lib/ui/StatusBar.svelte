@@ -53,7 +53,14 @@
       ? ''
       : spellLang.unknownDocLang === null
         ? spellStrings.langName(spellLang.lang)
-        : spellStrings.unknownDocLang(spellLang.unknownDocLang, spellLang.lang),
+        : spellStrings.langUnknown(spellLang.lang, spellLang.unknownDocLang),
+  );
+  const langLabel = $derived(
+    spellLang === null
+      ? ''
+      : spellLang.unknownDocLang === null
+        ? spellStrings.pickerLabel(spellLang.lang)
+        : spellStrings.pickerLabelUnknown(spellLang.lang, spellLang.unknownDocLang),
   );
   const langChoices = $derived(
     spellLang === null
@@ -188,7 +195,7 @@
       <button
         type="button"
         class="link spell-lang"
-        aria-label={spellStrings.pickerLabel(langShown)}
+        aria-label={langLabel}
         title={langShown}
         aria-haspopup="menu"
         aria-expanded={langOpen}

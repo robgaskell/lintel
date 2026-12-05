@@ -257,7 +257,7 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     const onSpellLang = vi.fn();
     const view = bar({ spellLang: uk, onSpellLang, ...overrides });
     onTestFinished(() => view.unmount());
-    const button = () => view.getByRole('button', { name: spellStrings.pickerLabel(spellStrings.langName('en-GB')) }) as HTMLButtonElement;
+    const button = () => view.getByRole('button', { name: spellStrings.pickerLabel('en-GB') }) as HTMLButtonElement;
     const items = () => view.queryAllByRole('menuitemradio');
     return { ...view, onSpellLang, button, items };
   }
@@ -273,11 +273,13 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
 
   it('says when the front matter lang is not understood', () => {
     const { getByRole } = bar({ spellLang: { lang: 'en-GB', source: 'app', unknownDocLang: 'de' }, onSpellLang: () => {} });
-    const shown = spellStrings.unknownDocLang('de', 'en-GB');
+    const shown = spellStrings.langUnknown('en-GB', 'de');
 
-    expect(getByRole('button', { name: spellStrings.pickerLabel(shown) }).textContent).toBe(shown);
-    expect(shown).toContain('de');
-    expect(shown).toContain('English (UK)');
+    expect(getByRole('button', { name: spellStrings.pickerLabelUnknown('en-GB', 'de') }).textContent).toBe(shown);
+    expect(shown).toBe('English (UK), as “de” is not understood');
+    // WCAG 2.5.3: the name holds the words shown.
+    expect(spellStrings.pickerLabelUnknown('en-GB', 'de')).toBe('Spelling language: English (UK), as “de” is not understood');
+    expect(spellStrings.pickerLabelUnknown('en-US', 'de')).toBe('Spelling language: English (US), as “de” is not understood');
   });
 
   it('shows no picker without a language or a handler', () => {
@@ -370,8 +372,9 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
   it('takes every word it shows from spellStrings (spec item 15, Ruling 99)', async () => {
     Object.assign(stringOverrides, {
       langName: (lang: string) => `name-${lang}`,
-      unknownDocLang: (value: string, lang: string) => `unknown-${value}-${lang}`,
-      pickerLabel: (shown: string) => `label-${shown}`,
+      langUnknown: (lang: string, code: string) => `unknown-${lang}-${code}`,
+      pickerLabel: (lang: string) => `label-${lang}`,
+      pickerLabelUnknown: (lang: string, code: string) => `label-unknown-${lang}-${code}`,
       pickerListLabel: 'list-label',
       useAppDefault: 'app-default',
     });
@@ -380,11 +383,12 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     });
     const { getByRole, getAllByRole, rerender } = bar({ spellLang: uk, onSpellLang: () => {} });
 
-    await fireEvent.click(getByRole('button', { name: 'label-name-en-GB' }));
+    expect(getByRole('button', { name: 'label-en-GB' }).textContent).toBe('name-en-GB');
+    await fireEvent.click(getByRole('button', { name: 'label-en-GB' }));
     expect(getByRole('menu', { name: 'list-label' })).toBeTruthy();
     expect(getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['name-en-GB', 'name-en-US', 'app-default']);
     await rerender({ spellLang: { lang: 'en-US', source: 'app', unknownDocLang: 'xx' } });
-    expect(getByRole('button', { name: 'label-unknown-xx-en-US' })).toBeTruthy();
+    expect(getByRole('button', { name: 'label-unknown-en-US-xx' }).textContent).toBe('unknown-en-US-xx');
   });
 });
 

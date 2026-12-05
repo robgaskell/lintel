@@ -33,7 +33,7 @@ export function docLangOf(text: string): string | null {
 }
 
 /** The first top-level key that reads `lang` in any case (Ruling 97). */
-export function langKeyOf(frontMatter: Record<string, unknown>): string | undefined {
+function langKeyOf(frontMatter: Record<string, unknown>): string | undefined {
   return Object.keys(frontMatter).find((key) => key.toLowerCase() === 'lang');
 }
 

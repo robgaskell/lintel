@@ -314,3 +314,9 @@ If you go back to 0.1.0 by reinstalling it, a document that was open only in a s
 (you split it, then closed the first view) shows as a blank tab. Close it with Cmd+W or
 Ctrl+W. The file is not changed. The updater never goes backwards, so reinstalling is the
 only way back.
+
+## Front matter that ends with `...` is not recognised
+
+Lintel reads front matter only between two `---` lines. A block closed with `...`, as Pandoc
+allows, shows as text, and the status bar language picker will not change it. Close the
+block with `---` instead.

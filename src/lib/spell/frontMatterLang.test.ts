@@ -41,7 +41,6 @@ const CASES: [string, SpellLang | null, string][] = [
   ['---\ntitle: Notes\ntags: [a, b]\n---\ntext', 'en-US', '---\ntitle: Notes\ntags: [a, b]\nlang: en-US\n---\ntext'],
   ['---\n---\ntext', 'en-GB', '---\nlang: en-GB\n---\ntext'],
   ['---\nmeta:\n  lang: fr\n---\n', 'en-US', '---\nmeta:\n  lang: fr\nlang: en-US\n---\n'],
-  ['---\nlang:\n  - en-GB\n  - fr\ntitle: x\n---\n', 'en-US', '---\nlang: en-US\ntitle: x\n---\n'],
   ['---\n"lang": en-GB\n---\n', 'en-US', '---\nlang: en-US\n---\n'],
   ['---\ntitle: Notes\nlang: en-GB\n---\ntext', null, '---\ntitle: Notes\n---\ntext'],
   ['---\nlang: en-GB\n---\ntext', null, 'text'],
@@ -50,6 +49,12 @@ const CASES: [string, SpellLang | null, string][] = [
   ['---\n# kept\nlang: en-GB\n---\ntext', null, '---\n# kept\n---\ntext'],
   ['---\nLang: fr\nlang: en-GB\ntitle: x\n---\n', null, '---\ntitle: x\n---\n'],
   ['text', null, 'text'],
+  ['---\nlang: en-GB # UK spelling\n---\n', 'en-US', '---\nlang: en-US # UK spelling\n---\n'],
+  ['---\nlang: "en-GB"  # quoted\n---\n', 'en-US', '---\nlang: en-US  # quoted\n---\n'],
+  ['---\nlang: # pick one\ntitle: x\n---\n', 'en-GB', '---\nlang: en-GB # pick one\ntitle: x\n---\n'],
+  ['---\nlang: en-GB\n  # note\ntitle: x\n---\n', 'en-US', '---\nlang: en-US\n  # note\ntitle: x\n---\n'],
+  ['---\nlang: en-GB # UK\n  # note\ntitle: x\n---\n', null, '---\n  # note\ntitle: x\n---\n'],
+  ['---\nlang: en-GB\n# note\n---\nx', null, '---\n# note\n---\nx'],
   ['﻿Hello', 'en-US', '﻿---\nlang: en-US\n---\nHello'],
   ['﻿---\nlang: en-GB\n---\nx', 'en-US', '﻿---\nlang: en-US\n---\nx'],
   ['﻿---\nlang: en-GB\n---\nx', null, '﻿x'],
@@ -85,6 +90,55 @@ describe('setDocumentLang (spec item 7)', () => {
     expect(after('---\ntitle: [ok]\n---\nbody', 'en-US')).toBe('---\ntitle: [ok]\nlang: en-US\n---\nbody');
   });
 
+  it('refuses a lang value over more than one line, changing nothing', () => {
+    const multiLine = [
+      '---\nlang:\n  - en-GB\n  - fr\ntitle: x\n---\n',
+      '---\nlang:\n- en-GB\n---\n',
+      '---\nlang: |\n  en-GB\n---\n',
+      '---\nlang: >-\n  en-GB\n---\n',
+      '---\nlang: en\n  GB\n---\n',
+      '---\nlang: "en-\n  GB"\n---\n',
+      '---\nlang: en-GB\nLang:\n  - fr\n---\n',
+    ];
+    for (const before of multiLine) {
+      for (const lang of ['en-US', null] as const) {
+        const view = editor(before);
+        expect(setDocumentLang(view, lang), `${before} ${lang}`).toBe(false);
+        expect(view.state.doc.toString()).toBe(before);
+      }
+    }
+  });
+
+  // These pass the line rules, and only the parse after the edit catches them.
+  it.each([
+    ['---\n{title: x, lang: en-GB}\n---\n', 'en-US'],
+    ['---\ndesc: |+\n  text\n\nlang: en-GB\n---\n', null],
+    ['---\ndesc: |+\n  text\n\n---\n', 'en-GB'],
+    ['---\nlang: &l en-GB\nother: *l\n---\n', 'en-US'],
+    ['---\n? lang\n: en-GB\n---\n', 'en-US'],
+  ] as const)('refuses an edit that would change what the front matter says: %j to %s', (before, lang) => {
+    const view = editor(before);
+
+    expect(setDocumentLang(view, lang)).toBe(false);
+    expect(view.state.doc.toString()).toBe(before);
+  });
+
+  it('refuses to remove a lang key the line rules cannot find', () => {
+    const view = editor('---\n? lang\n: en-GB\n---\n');
+
+    expect(setDocumentLang(view, null)).toBe(false);
+  });
+
+  it('refuses when an opening --- has no closing --- (Ruling 104)', () => {
+    for (const before of ['---\ntitle: x\nbody', '---\nlang: en-GB\n...\nbody']) {
+      for (const lang of ['en-US', null] as const) {
+        const view = editor(before);
+        expect(setDocumentLang(view, lang), `${before} ${lang}`).toBe(false);
+        expect(view.state.doc.toString()).toBe(before);
+      }
+    }
+  });
+
   it('refuses in a locked editor, changing nothing', () => {
     const view = editor('text', true);
 
@@ -108,6 +162,19 @@ describe('setDocumentLang (spec item 7)', () => {
     expect(view.state.doc.toString()).toBe('---\ntitle: x\nlang: en-GB\n---\nabc');
     undo(view);
     expect(view.state.doc.toString()).toBe('---\ntitle: x\n---\nabc');
+  });
+
+  it('keeps typing straight after it out of its Undo step', () => {
+    const view = editor('Hello');
+    setDocumentLang(view, 'en-US');
+    const at = view.state.selection.main.head;
+    view.dispatch({ changes: { from: at, insert: 'X' }, selection: { anchor: at + 1 }, userEvent: 'input.type' });
+    expect(view.state.doc.toString()).toBe('---\nlang: en-US\n---\nXHello');
+
+    undo(view);
+    expect(view.state.doc.toString()).toBe('---\nlang: en-US\n---\nHello');
+    undo(view);
+    expect(view.state.doc.toString()).toBe('Hello');
   });
 
   it('keeps the cursor on the text it was in', () => {

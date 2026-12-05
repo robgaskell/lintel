@@ -1900,7 +1900,7 @@ describe('App spelling language picker (M2.3, spec item 7)', () => {
   it('follows the system language for Automatic, and says so for a lang it does not know', () => {
     const { picker } = app('---\nlang: de\n---\n');
 
-    expect(picker().textContent).toBe(spellStrings.unknownDocLang('de', navigator.language === 'en-US' ? 'en-US' : 'en-GB'));
+    expect(picker().textContent).toBe(spellStrings.langUnknown(navigator.language === 'en-US' ? 'en-US' : 'en-GB', 'de'));
   });
 
   it('works in Read, where the editor stays behind the preview (Ruling 100)', async () => {
@@ -1932,8 +1932,12 @@ describe('App spelling language picker (M2.3, spec item 7)', () => {
     expect(queryByRole('button', { name: /^Spelling language: / })).not.toBeNull();
   });
 
-  it('tells the user when the front matter cannot take the language, and leaves it alone', async () => {
-    const raw = '---\ntitle: [oops\n---\nText\n';
+  it.each([
+    ['does not parse', '---\ntitle: [oops\n---\nText\n'],
+    ['would read differently after the edit', '---\n{title: x, lang: en-GB}\n---\nText\n'],
+    ['has no closing ---', '---\ntitle: x\nText\n'],
+    ['ends with ... (Ruling 104)', '---\ntitle: x\n...\nText\n'],
+  ])('tells the user when the front matter cannot take the language, and leaves it alone: %s', async (_, raw) => {
     const { a, picker, getByRole, container } = app(raw);
 
     await fireEvent.click(picker());
