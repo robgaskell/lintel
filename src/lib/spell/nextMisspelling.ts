@@ -1,4 +1,4 @@
-import type { EditorState } from '@codemirror/state';
+import { StateEffect, StateField } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { openCardAtCursor } from '../editor/issueCard';
 import { findNextMisspelling, spellingIsOn, type NextMisspelling } from './spellExtension';
@@ -20,15 +20,21 @@ export async function nextMisspelling(view: EditorView, shown: () => boolean = (
   // A press while this editor's search runs is dropped, so the selection moves once (Ruling 90).
   if (searching.has(view)) return false;
   searching.add(view);
-  const before = view.state;
+  if (view.state.field(selectionMoves, false) === undefined) {
+    view.dispatch({ effects: StateEffect.appendConfig.of(selectionMoves) });
+  }
+  const movesBefore = view.state.field(selectionMoves);
   let result: NextMisspelling;
   try {
     // From the selection's end, so the next press moves past the word just selected (Ruling 60).
-    result = await findNextMisspelling(view, before.selection.main.to);
+    result = await findNextMisspelling(view, view.state.selection.main.to);
   } finally {
     searching.delete(view);
   }
-  if (movedOn(view, before, shown)) return false;
+  // The user went elsewhere during the search: closed or hid the editor, or moved the
+  // selection at any point, typing after it or not (Rulings 90, 94).
+  if (!view.dom.isConnected || !shown()) return false;
+  if (view.state.field(selectionMoves, false) !== movesBefore) return false;
   if (result.kind !== 'found') {
     showNotice(noticeFor(result, view));
     return false;
@@ -41,12 +47,12 @@ export async function nextMisspelling(view: EditorView, shown: () => boolean = (
 
 const searching = new WeakSet<EditorView>();
 
-// The user went elsewhere during the search: closed or hid the editor, or moved the
-// selection without typing (Ruling 90). An edit alone is fine, as the search maps through it.
-function movedOn(view: EditorView, before: EditorState, shown: () => boolean): boolean {
-  if (!view.dom.isConnected || !shown()) return true;
-  return view.state.doc === before.doc && !view.state.selection.eq(before.selection);
-}
+// Counts selection moves the user or a command made; typing moves the cursor too, but as
+// part of an edit, which the search maps through.
+const selectionMoves = StateField.define<number>({
+  create: () => 0,
+  update: (moves, tr) => (tr.selection && (!tr.docChanged || tr.isUserEvent('select')) ? moves + 1 : moves),
+});
 
 function noticeFor(result: Exclude<NextMisspelling, { kind: 'found' }>, view: EditorView): string {
   switch (result.kind) {

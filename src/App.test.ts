@@ -1910,6 +1910,21 @@ describe('App notice live region (Ruling 91)', () => {
     expect(live(container)?.textContent).toBe('');
   });
 
+  it('guard: is the only live region while a notice shows, and is not hidden from screen readers', () => {
+    for (const withDoc of [false, true]) {
+      docs.clear();
+      if (withDoc) fake.active = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' }).id;
+      const { container, unmount } = render(App);
+      vi.mocked(setReloadNoticeShower).mock.lastCall![0]('a.md reloaded from disk');
+      flushSync();
+
+      expect(container.querySelector('.notice-text')?.textContent).toBe('a.md reloaded from disk');
+      expect([...container.querySelectorAll('[role="status"]')]).toEqual([live(container)]);
+      expect(live(container)!.closest('[aria-hidden="true"], [hidden]')).toBeNull();
+      unmount();
+    }
+  });
+
   it('empties, then fills a moment later, so the same notice twice is read again; a key empties it', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });

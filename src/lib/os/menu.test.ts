@@ -672,6 +672,18 @@ describe('menuEntries', () => {
       expect(view.dom.querySelector('.cm-lintCard-keyboard')?.textContent).toContain(spellStrings.cardMessage('teh'));
     });
 
+    it('guard: drops the result when another tab becomes active during the search (Ruling 90)', async () => {
+      const { view, item, release } = await setup('edit');
+
+      item.action!();
+      await settle();
+      setActiveDocSource({ activePanelId: () => 'another-panel' });
+      await release();
+
+      expect(view.state.selection.main.head).toBe(0);
+      expect(view.dom.querySelector('.cm-lintCard-keyboard')).toBeNull();
+    });
+
     it('drops the result when the tab switches to Read during the search (Ruling 90)', async () => {
       const { doc, view, item, release } = await setup('split');
 

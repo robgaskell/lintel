@@ -190,6 +190,33 @@ describe('nextMisspelling', () => {
     expect(notices).toEqual([]);
   });
 
+  it('drops the result when the user clicked elsewhere and then typed during the search (Ruling 94)', async () => {
+    delay = 50;
+    const v = mount('teh cat sat on the mat and more words here');
+
+    const search = nextMisspelling(v);
+    await sleep(10);
+    v.dispatch({ selection: { anchor: 30 }, userEvent: 'select.pointer' });
+    v.dispatch({ changes: { from: 30, insert: 'x' }, selection: { anchor: 31 }, userEvent: 'input.type' });
+
+    expect(await search).toBe(false);
+    expect(v.state.selection.main).toMatchObject({ from: 31, to: 31 });
+    expect(cardText()).toBeNull();
+  });
+
+  it('drops the result after a selection change with no edit, even one put back later', async () => {
+    delay = 50;
+    const v = mount('teh cat sat on the mat', 4);
+
+    const search = nextMisspelling(v);
+    await sleep(10);
+    v.dispatch({ selection: { anchor: 9 } });
+    v.dispatch({ selection: { anchor: 4 } });
+
+    expect(await search).toBe(false);
+    expect(v.state.selection.main.head).toBe(4);
+  });
+
   it('guard: keeps the result when the text changed under the search, which maps it', async () => {
     delay = 50;
     const v = mount('teh cat wrold', 4);
