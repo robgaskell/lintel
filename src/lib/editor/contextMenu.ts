@@ -30,6 +30,8 @@ let spellingMenu: { menu: Menu; stopFollowing: () => void } | null = null;
 let spellingMenus = 0;
 // True from a right-click on a misspelt word until its menu closes (Ruling 75).
 let showingSpelling = false;
+// Counts the right-clicks that start a menu; a spelling menu for an older one is dropped (Ruling 81).
+let rightClicks = 0;
 let closesOnUnload = false;
 // Spelling menu ids are app-wide too, so they carry this window's own random part.
 const WINDOW_PART = Math.random().toString(36).slice(2, 10);
@@ -44,8 +46,9 @@ export function attachEditorContextMenu(view: EditorView): () => void {
     const word = misspellingAtMouse(view, event);
     if (word && showingSpelling) return;
     const released = untilButtonsReleased(event);
+    const click = ++rightClicks;
     if (!word) target = view;
-    const shown = word ? showSpellingMenu(view, word, released) : showSharedMenu(released);
+    const shown = word ? showSpellingMenu(view, word, released, click) : showSharedMenu(released);
     shown.catch((err) => console.error('Context menu failed', err));
   };
 
@@ -87,13 +90,23 @@ function sharedMenu(): Promise<Menu> {
 }
 
 // Built fresh for each click, so no item is added to or removed from an open menu.
-async function showSpellingMenu(view: EditorView, at: Misspelling, released: Promise<boolean>): Promise<void> {
+async function showSpellingMenu(
+  view: EditorView,
+  at: Misspelling,
+  released: Promise<boolean>,
+  click: number,
+): Promise<void> {
   showingSpelling = true;
   try {
     const before = view.state;
     const suggestions = await withinLimit(spellingSuggestions(before, at.word));
-    if (view.state.doc !== before.doc || !view.state.selection.eq(before.selection)) return;
+    const moved = view.state.doc !== before.doc || !view.state.selection.eq(before.selection);
+    if (moved || click !== rightClicks) return;
     const built = await buildSpellingMenu(view, at, suggestions);
+    if (click !== rightClicks) {
+      closeSpellingMenu(built);
+      return;
+    }
     const previous = spellingMenu;
     spellingMenu = built;
     closeOnUnload();

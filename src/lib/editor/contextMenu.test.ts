@@ -442,6 +442,21 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     expect(Menu.new).toHaveBeenCalledTimes(2);
   });
 
+  it('drops a spelling menu once a later right-click has shown the usual menu (Ruling 81)', async () => {
+    const answer = deferredSuggestions();
+    const view = await spelt('a teh good');
+    mouseAt(view, 3);
+    contextMenuAt(view);
+
+    await rightClickAt(view, 8);
+    answer(['the']);
+    await settle(20);
+
+    expect(tauri.popupMenu).toHaveBeenCalledOnce();
+    expect(names(0)[0]).toBe('Undo');
+    expect(Menu.new).toHaveBeenCalledOnce();
+  });
+
   it('shows the menu without suggestions when the engine takes over 800 ms (Ruling 75)', async () => {
     deferredSuggestions();
     const view = await spelt('a teh b');
