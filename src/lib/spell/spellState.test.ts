@@ -174,12 +174,12 @@ describe('attachSpelling', () => {
   });
 
   it('keeps at most SPELL_CACHE_LIMIT answers per language, dropping the oldest (Ruling 53)', async () => {
-    const words = Array.from({ length: SPELL_CACHE_LIMIT + 10 }, (_, i) => `w${i}`);
+    const words = Array.from({ length: SPELL_CACHE_LIMIT + 1 }, (_, i) => `w${i}`);
     const lookup = cachedLookup('en-US');
     await lookup(words);
     vi.mocked(spellCheck).mockClear();
 
-    await lookup([words[0], words.at(-1)!]);
+    await lookup([words[0], words[1], words.at(-1)!]);
 
     expect(sent()).toEqual([[words[0]]]);
   });
@@ -230,6 +230,19 @@ describe('words added or removed (spec item 10)', () => {
     await wait(300);
 
     expect(marked(v)).toEqual([]);
+  });
+
+  it('listens for the word list once per window, however many editors open', async () => {
+    attached('doc-a', 'cat');
+    await wait(0);
+    vi.mocked(onSpellingWordsChanged).mockClear();
+
+    attached('doc-b', 'cat');
+    attached('doc-c', 'cat');
+    await wait(0);
+
+    expect(onSpellingWordsChanged).not.toHaveBeenCalled();
+    expect(engine.listeners).toHaveLength(1);
   });
 
   it('drops the Title and ALL-CAPS answers of a lowercase word', async () => {
