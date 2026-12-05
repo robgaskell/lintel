@@ -1,6 +1,7 @@
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
+import { renderMarkdown } from '../render/markdown';
 import { MATH_CASES } from '../render/mathCases';
 import { editorExtensions } from './setup';
 
@@ -178,5 +179,26 @@ describe("the editor's maths syntax: no markdown inside maths", () => {
 
   it('guard: makes no heading, list or rule inside a $$ block', () => {
     expect(names('$$\n# h\n- l\n---\n$$')).toEqual(['Document', 'BlockMath', 'MathMark', 'MathMark']);
+  });
+});
+
+describe("the editor's maths syntax: lazy lines in nested containers match the preview", () => {
+  function previewFormulas(markdown: string): Formula[] {
+    const t = document.createElement('template');
+    t.innerHTML = renderMarkdown(markdown).html;
+    return [...t.content.querySelectorAll('.math-inline, .math-display')].map((el) => ({
+      source: el.textContent ?? '',
+      display: el.classList.contains('math-display'),
+    }));
+  }
+
+  it.each([
+    '> 10. - a $$x\n          $$',
+    '> - - a $$x\n          $$',
+    '> 10. - a $$x\n      $$',
+    '> - - a $$x\n    $$',
+    '>    - >  $$a \n> $$- > ',
+  ])('finds what the preview finds in %j', (input) => {
+    expect(read(input).formulas).toEqual(previewFormulas(input));
   });
 });
