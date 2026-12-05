@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { emit } from '@tauri-apps/api/event';
-import { fakeStore, resetFakes } from '../test/fakes';
+import { events, fakeStore, listenCalls, resetFakes } from '../test/fakes';
 import { cssRule, readSource } from '../test/source';
 import { SPELLING_WORDS_CHANGED, spellRemoveWord, spellWords } from '../lib/ipc';
 import { loadSettings, settings, updateSettings } from '../lib/settings/settings.svelte';
@@ -26,6 +26,16 @@ vi.mock('../lib/ipc', async (importOriginal) => ({
 }));
 
 const store = () => fakeStore('settings.json');
+
+/** Makes the next remove wait until the returned function is called. */
+function holdNextRemove(): () => void {
+  let finish = () => {};
+  vi.mocked(spellRemoveWord).mockImplementationOnce(async (word) => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    saved.words = saved.words.filter((w) => w !== word);
+  });
+  return () => finish();
+}
 const removeButton = (view: { getByRole: (role: 'button', options: { name: string }) => HTMLElement }, word: string) =>
   view.getByRole('button', { name: `Remove “${word}” from your words` });
 
@@ -50,6 +60,12 @@ describe('SpellingSection: switch and language (spec items 5 and 11)', () => {
     expect(updateSettings).toHaveBeenCalledWith({ spelling: { enabled: false } });
     expect(store().data.get('spelling')).toEqual({ enabled: false, language: 'auto' });
     expect(toggle.checked).toBe(false);
+
+    await fireEvent.click(toggle);
+
+    await vi.waitFor(() => expect(settings.spelling.enabled).toBe(true));
+    expect(store().data.get('spelling')).toEqual({ enabled: true, language: 'auto' });
+    expect(toggle.checked).toBe(true);
   });
 
   it('offers Automatic, English (UK) and English (US), and saves the one chosen', async () => {
@@ -146,6 +162,104 @@ describe('SpellingSection: your words (spec item 10)', () => {
 
     await vi.waitFor(() => expect(view.getByRole('alert').textContent).toBe('Could not remove “colour” from your words.'));
     expect(removeButton(view, 'colour')).toBeTruthy();
+  });
+
+  // A browser clicks again on each repeat of a held Enter, now on the button focus moved to.
+  it('removes only one word while Enter is held down', async () => {
+    saved.words = ['colour', 'Lintel', 'organise'];
+    const view = render(SpellingSection);
+    await vi.waitFor(() => removeButton(view, 'Lintel'));
+    const pressEnter = async (button: HTMLElement, repeat: boolean) => {
+      if (await fireEvent.keyDown(button, { key: 'Enter', repeat })) await fireEvent.click(button, { detail: 0 });
+    };
+
+    const finish = holdNextRemove();
+
+    removeButton(view, 'Lintel').focus();
+    await pressEnter(removeButton(view, 'Lintel'), false);
+    await pressEnter(removeButton(view, 'Lintel'), true);
+    finish();
+    await vi.waitFor(() => expect(document.activeElement).toBe(removeButton(view, 'organise')));
+    await pressEnter(removeButton(view, 'organise'), true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(vi.mocked(spellRemoveWord).mock.calls).toEqual([['Lintel']]);
+    expect(removeButton(view, 'organise')).toBeTruthy();
+  });
+
+  // The second click of a double click lands on the next row's button, which moved up.
+  it('removes only one word on a double click', async () => {
+    saved.words = ['colour', 'Lintel', 'organise'];
+    const view = render(SpellingSection);
+    await vi.waitFor(() => removeButton(view, 'Lintel'));
+
+    const finish = holdNextRemove();
+
+    await fireEvent.click(removeButton(view, 'Lintel'), { detail: 1 });
+    await fireEvent.click(removeButton(view, 'Lintel'), { detail: 2 });
+    finish();
+    await vi.waitFor(() => expect(view.queryByRole('button', { name: 'Remove “Lintel” from your words' })).toBeNull());
+    await fireEvent.click(removeButton(view, 'organise'), { detail: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(vi.mocked(spellRemoveWord).mock.calls).toEqual([['Lintel']]);
+    expect(removeButton(view, 'organise')).toBeTruthy();
+  });
+
+  // Rust sends words-changed during every remove, so the refresh may land before or after it returns.
+  it('moves focus to the next Remove button when words-changed comes before and after the remove returns', async () => {
+    saved.words = ['colour', 'Lintel', 'organise'];
+    vi.mocked(spellRemoveWord).mockImplementationOnce(async (word) => {
+      saved.words = saved.words.filter((w) => w !== word);
+      await emit(SPELLING_WORDS_CHANGED, { added: [], removed: [word] });
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="Remove “Lintel” from your words"]')).toBeNull());
+    });
+    const view = render(SpellingSection);
+    await vi.waitFor(() => removeButton(view, 'Lintel'));
+
+    removeButton(view, 'Lintel').focus();
+    await fireEvent.click(removeButton(view, 'Lintel'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(removeButton(view, 'organise')));
+    await emit(SPELLING_WORDS_CHANGED, { added: [], removed: ['Lintel'] });
+    await vi.waitFor(() => expect(spellWords).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(document.activeElement).toBe(removeButton(view, 'organise'));
+  });
+
+  it('clears a failed remove message once the list refreshes', async () => {
+    saved.words = ['colour', 'teh'];
+    vi.mocked(spellRemoveWord).mockRejectedValueOnce(new Error('disk full'));
+    const view = render(SpellingSection);
+    await vi.waitFor(() => removeButton(view, 'colour'));
+    await fireEvent.click(removeButton(view, 'colour'));
+    await vi.waitFor(() => view.getByRole('alert'));
+
+    saved.words = ['colour'];
+    await emit(SPELLING_WORDS_CHANGED, { added: [], removed: ['teh'] });
+
+    await vi.waitFor(() => expect(view.queryByRole('alert')).toBeNull());
+  });
+
+  // Otherwise a word saved between the first fetch and the listen would never show.
+  it('listens for words-changed before it first fetches the words', async () => {
+    let listening: boolean | undefined;
+    vi.mocked(spellWords).mockImplementationOnce(async () => {
+      listening = listenCalls.some((call) => call.event === SPELLING_WORDS_CHANGED);
+      return [];
+    });
+
+    render(SpellingSection);
+
+    await vi.waitFor(() => expect(listening).toBe(true));
+  });
+
+  it('still lists the words when it cannot listen for changes', async () => {
+    saved.words = ['colour'];
+    events.failNextListen = new Error('no events');
+    const view = render(SpellingSection);
+
+    await vi.waitFor(() => removeButton(view, 'colour'));
   });
 
   it('says so when the words could not be loaded', async () => {

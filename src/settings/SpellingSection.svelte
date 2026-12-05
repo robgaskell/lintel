@@ -19,6 +19,7 @@
   let list = $state<HTMLUListElement>();
   let empty = $state<HTMLParagraphElement>();
   let asked = 0;
+  let removing = false;
 
   // Fetched whole after every change, so only the newest answer may show.
   async function refresh() {
@@ -28,33 +29,50 @@
       if (ask !== asked) return;
       words = fetched;
       loadFailed = false;
+      removeProblem = '';
     } catch {
       if (ask === asked) loadFailed = true;
     }
   }
 
-  async function remove(word: string, index: number) {
-    try {
-      await spellRemoveWord(word);
-    } catch {
+  // Focus moves onto the next Remove button, so a double click's second click or a held
+  // Enter would remove that word too. Not `disabled`: a disabled button cannot take focus.
+  async function remove(e: MouseEvent, word: string, index: number) {
+    if (removing || e.detail > 1) return;
+    removing = true;
+    const removed = await spellRemoveWord(word).then(
+      () => true,
+      () => false,
+    );
+    if (removed) {
+      removeProblem = '';
+      words = (words ?? []).filter((w) => w !== word);
+      await tick();
+      // The next word's button, else the previous one, else the message (Ruling 109).
+      const buttons = list?.querySelectorAll<HTMLButtonElement>('.remove') ?? [];
+      (buttons[Math.min(index, buttons.length - 1)] ?? empty)?.focus();
+    } else {
       removeProblem = spellStrings.wordNotRemoved(word);
-      return;
     }
-    removeProblem = '';
-    words = (words ?? []).filter((w) => w !== word);
-    await tick();
-    // The next word's button, else the previous one, else the message (Ruling 109).
-    const buttons = list?.querySelectorAll<HTMLButtonElement>('.remove') ?? [];
-    (buttons[Math.min(index, buttons.length - 1)] ?? empty)?.focus();
+    removing = false;
+  }
+
+  function ignoreRepeat(e: KeyboardEvent) {
+    if (e.repeat) e.preventDefault();
   }
 
   onMount(() => {
     let closed = false;
-    void refresh();
     // Unlistening takes a round trip, so an event can still arrive after close.
     const stop = onSpellingWordsChanged(() => {
       if (!closed) void refresh();
     });
+    // Fetched once listening, so no change falls between the two.
+    stop
+      .catch(() => {})
+      .then(() => {
+        if (!closed) void refresh();
+      });
     return () => {
       closed = true;
       asked++;
@@ -107,7 +125,8 @@
             type="button"
             class="remove"
             aria-label={spellStrings.removeLabel(word)}
-            onclick={() => remove(word, index)}>{spellStrings.remove}</button
+            onkeydown={ignoreRepeat}
+            onclick={(e) => remove(e, word, index)}>{spellStrings.remove}</button
           >
         </li>
       {/each}
@@ -179,9 +198,5 @@
 
   .remove:hover {
     background: var(--hover);
-  }
-
-  .remove:disabled {
-    color: var(--muted);
   }
 </style>

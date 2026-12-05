@@ -34,17 +34,27 @@ function inlineEnglish(source: string): string[] {
   return found;
 }
 
-type SvelteNode = { type: string; data?: string; value?: unknown; [key: string]: unknown };
+type SvelteNode = { type: string; [key: string]: unknown };
 
-/** As inlineEnglish, for a component: its script, its text and its attribute values. */
+/**
+ * As inlineEnglish, for a component: both script blocks, then the markup's text, attribute
+ * values, and string and template literals inside its expressions. Class lists are skipped.
+ */
 function svelteEnglish(source: string): string[] {
   const ast = parse(source, { modern: true });
-  const script = ast.instance?.content as unknown as { start: number; end: number } | undefined;
-  const found = script ? inlineEnglish(source.slice(script.start, script.end)) : [];
+  const scripts = [ast.module, ast.instance].map((s) => s?.content as unknown as { start: number; end: number } | undefined);
+  const found = scripts.flatMap((s) => (s ? inlineEnglish(source.slice(s.start, s.end)) : []));
+  const check = (text: string) => {
+    if (readsAsEnglish(text.trim())) found.push(text.trim());
+  };
   const visit = (node: SvelteNode): void => {
-    if (node.type === 'Text' && readsAsEnglish(node.data!.trim())) found.push(node.data!.trim());
-    if (node.type === 'ExpressionTag' || node.type === 'Script' || node.type === 'StyleSheet') return;
     if (node.type === 'Attribute' && node.name === 'class') return;
+    if (node.type === 'Text') check(node.data as string);
+    if (node.type === 'Literal' && typeof node.value === 'string') check(node.value);
+    if (node.type === 'TemplateLiteral') {
+      const text = (node.quasis as { value: { cooked: string } }[]).map((q) => q.value.cooked).join(' x ');
+      if (readsAsEnglish(text)) found.push(text);
+    }
     for (const value of Object.values(node)) {
       for (const child of Array.isArray(value) ? value : [value]) {
         if (child && typeof child === 'object' && typeof (child as SvelteNode).type === 'string') visit(child as SvelteNode);
@@ -100,10 +110,18 @@ describe('spelling strings (spec item 15, Rulings 69 and 70)', () => {
       '<label class="switch-row field-label"><input type="checkbox" role="switch" /> Check spelling</label>',
       '<button aria-label="Remove this word" title={b}>{a}</button>',
       '<p class="hint empty">{spellStrings.ignore}</p>',
+      '<button aria-label={`Remove ${word}`} onclick={() => remove(word, 0)}>{failed ? \'Could not load\' : a}</button>',
+      '<input type="checkbox" value={\'auto\'} />',
       '<style>.hint::after { content: "Not this"; }</style>',
     ].join('\n');
 
-    expect(svelteEnglish(source)).toEqual(['Saved words', 'Check spelling', 'Remove this word']);
+    expect(svelteEnglish(source)).toEqual(['Saved words', 'Check spelling', 'Remove this word', 'Remove  x ', 'Could not load']);
+  });
+
+  it('scans a component\'s module script too', () => {
+    const source = ['<script module lang="ts">', "  export const labels = ['Spelling words'];", '</script>', '<p>{labels[0]}</p>'].join('\n');
+
+    expect(svelteEnglish(source)).toEqual(['Spelling words']);
   });
 
   it('scans the Settings section', () => {

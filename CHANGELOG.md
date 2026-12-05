@@ -11,7 +11,7 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Added
 
-- A spell checker for English (UK) and English (US). Misspelt words get a wavy underline; right-click one, or press Alt+Enter, to fix it. Choose the language and see your saved words in Settings > Spelling.
+- **Spell checking** in English (UK) and English (US). Misspelt words get a wavy underline: right-click one, or press Option+Enter (Alt+Enter on Windows and Linux), for suggestions, and Edit > Spelling > Next Misspelling (Cmd+; on a Mac, F7 on Windows and Linux) goes to the next one. Choose a document's language from the status bar; Settings > Spelling sets the default language, turns spelling off and removes saved words.
 
 ### Changed
 
