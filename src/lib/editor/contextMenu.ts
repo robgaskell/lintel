@@ -18,6 +18,7 @@ import { runHistoryCommand } from './setup';
 
 type MenuEntry = MenuItemOptions | PredefinedMenuItemOptions;
 type Command = (view: EditorView) => boolean;
+type SpellingMenu = { menu: Menu; stopFollowing: () => void };
 
 // Tauri routes menu clicks through one app-wide map keyed by item id, so per-editor
 // menus with the same ids would steal each other's clicks. One menu serves every editor.
@@ -26,10 +27,9 @@ let target: EditorView | null = null;
 
 // The menu built for the last right-click on a misspelt word. It is closed when the next is
 // built or the window unloads, not when it closes: that could lose its click (Ruling 63).
-let spellingMenu: { menu: Menu; stopFollowing: () => void } | null = null;
-let spellingMenus = 0;
-// Counts right-clicks. A spelling menu for an older one is dropped, so at most one shows
-// and the latest always gets its menu (Rulings 81, 82).
+let spellingMenu: SpellingMenu | null = null;
+// Counts right-clicks, and numbers each spelling menu's ids. A spelling menu for an older one
+// is dropped, so at most one shows and the latest always gets its menu (Rulings 81, 82).
 let rightClicks = 0;
 let closesOnUnload = false;
 // Spelling menu ids are app-wide too, so they carry this window's own random part.
@@ -98,7 +98,7 @@ async function showSpellingMenu(
   const suggestions = await withinLimit(spellingSuggestions(before, at.word));
   const moved = view.state.doc !== before.doc || !view.state.selection.eq(before.selection);
   if (moved || click !== rightClicks) return;
-  const built = await buildSpellingMenu(view, at, suggestions);
+  const built = await buildSpellingMenu(view, at, suggestions, click);
   if (click !== rightClicks) {
     closeSpellingMenu(built);
     return;
@@ -125,18 +125,16 @@ async function buildSpellingMenu(
   view: EditorView,
   at: Misspelling,
   suggestions: string[] | null,
-): Promise<{ menu: Menu; stopFollowing: () => void }> {
-  const id = `spelling-${WINDOW_PART}-${++spellingMenus}-`;
+  click: number,
+): Promise<SpellingMenu> {
+  const id = `spelling-${WINDOW_PART}-${click}-`;
   const followed = followMisspelling(view, at);
   // Each item finds the word again when clicked, as edits can move or change it (Ruling 79).
   const onWord = (act: (word: Misspelling) => void) => () => {
     const word = followed.current();
     if (word) act(word);
   };
-  const onView = (command: Command) => {
-    command(view);
-    view.focus();
-  };
+  const onView = (command: Command) => runAndFocus(view, command);
   // A locked document takes no edits, so its suggestions are greyed out (Ruling 72).
   const locked = view.state.readOnly;
   const offered: MenuEntry[] =
@@ -170,7 +168,7 @@ async function buildSpellingMenu(
   }
 }
 
-function closeSpellingMenu(built: { menu: Menu; stopFollowing: () => void } | null): void {
+function closeSpellingMenu(built: SpellingMenu | null): void {
   built?.stopFollowing();
   built?.menu.close().catch((err) => console.error('Could not close the spelling menu', err));
 }
@@ -202,7 +200,10 @@ function usualItems(idPrefix: string, run: (command: Command) => void): MenuEntr
 }
 
 function onTarget(command: Command): void {
-  if (!target) return;
-  command(target);
-  target.focus();
+  if (target) runAndFocus(target, command);
+}
+
+function runAndFocus(view: EditorView, command: Command): void {
+  command(view);
+  view.focus();
 }
