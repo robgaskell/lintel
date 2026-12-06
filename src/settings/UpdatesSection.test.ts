@@ -73,17 +73,40 @@ describe('UpdatesSection (Ruling 343)', () => {
     expect(updateSettings).toHaveBeenLastCalledWith({ updates: { autoCheck: false } });
   });
 
-  it('Check now asks Rust, and is off while a check runs', async () => {
+  it('Check now asks Rust, and is busy but keeps focus while a check runs (spec item 4)', async () => {
     const { getByRole } = render(UpdatesSection);
     const button = getByRole('button', { name: 'Check now' }) as HTMLButtonElement;
 
+    button.focus();
     await fireEvent.click(button);
     expect(checkForUpdates).toHaveBeenCalledOnce();
 
     send({ status: 'checking' });
-    expect(button.disabled).toBe(true);
-    send({ status: 'none', lastChecked: 0, revision: 2 });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
     expect(button.disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+    await fireEvent.click(button);
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+    send({ status: 'none', lastChecked: 0, revision: 2 });
+    expect(button.getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('ignores a second Check now sent before Rust reports the check (Ruling 37)', async () => {
+    let sent = () => {};
+    vi.mocked(checkForUpdates).mockImplementationOnce(() => new Promise<void>((resolve) => (sent = resolve)));
+    const { getByRole } = render(UpdatesSection);
+    const button = getByRole('button', { name: 'Check now' });
+
+    await fireEvent.click(button);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(button);
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+
+    sent();
+    await settle();
+    expect(button.getAttribute('aria-disabled')).not.toBe('true');
+    await fireEvent.click(button);
+    expect(checkForUpdates).toHaveBeenCalledTimes(2);
   });
 
   it('shows the last result', () => {
@@ -130,18 +153,25 @@ describe('UpdatesSection (Ruling 343)', () => {
     expect(queryByRole('button', { name: 'Restart now' })).toBeNull();
   });
 
-  it('turns Restart now off while a window runs its quit prompts, so it cannot install twice', () => {
+  it('makes Restart now busy while a window runs its quit prompts, so a second click cannot install twice', async () => {
     const { getByRole } = render(UpdatesSection);
     send({ status: 'ready', version: '0.1.1' });
     const button = () => getByRole('button', { name: 'Restart now' }) as HTMLButtonElement;
-    expect(button().disabled).toBe(false);
+    expect(button().getAttribute('aria-disabled')).not.toBe('true');
 
+    button().focus();
+    await fireEvent.click(button());
     rust.rounds(true);
     flushSync();
-    expect(button().disabled).toBe(true);
+    expect(button().getAttribute('aria-disabled')).toBe('true');
+    expect(button().disabled).toBe(false);
+    await fireEvent.click(button());
+    expect(restartFromSettings).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(button());
+
     rust.rounds(false);
     flushSync();
-    expect(button().disabled).toBe(false);
+    expect(button().getAttribute('aria-disabled')).not.toBe('true');
   });
 
   it('says to open a document window when Rust has none to restart from, and keeps Restart now on', async () => {

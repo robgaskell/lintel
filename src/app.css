@@ -134,11 +134,14 @@ body {
 }
 
 .banner-button:disabled,
-.banner-primary:disabled {
+.banner-primary:disabled,
+.banner-button[aria-disabled='true'],
+.banner-primary[aria-disabled='true'] {
   cursor: default;
 }
 
-.banner-primary:disabled {
+.banner-primary:disabled,
+.banner-primary[aria-disabled='true'] {
   opacity: 0.6;
 }
 

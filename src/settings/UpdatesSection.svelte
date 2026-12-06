@@ -21,6 +21,8 @@
 
   // While a window runs its quit prompts, a second Restart now could install twice.
   let roundRunning = $state(false);
+  // Rust reports `checking` a moment after the request, so a fast second click would ask twice.
+  let checkSending = $state(false);
 
   onMount(() => {
     const stopUpdates = followUpdatesInSettings((state) => {
@@ -36,22 +38,28 @@
     };
   });
 
+  // aria-disabled, not disabled, keeps focus on a busy button, so clicks are ignored here.
   async function checkNow() {
+    if (busy || checkSending) return;
     askError = '';
     // A downloaded update is not checked again (Ruling 349).
     if (update?.status === 'ready') {
       note = readyText(update.version);
       return;
     }
+    checkSending = true;
     try {
       await checkForUpdates();
     } catch (err) {
       askError = `Could not check for updates: ${err}`;
+    } finally {
+      checkSending = false;
     }
   }
 
   // A document window runs the quit prompts, then Rust installs (spec item 4b).
   async function restartNow() {
+    if (roundRunning) return;
     askError = '';
     try {
       await restartFromSettings();
@@ -104,14 +112,14 @@
 
 <div class="field">
   <div>
-    <button type="button" class="choice banner-button" disabled={busy} aria-describedby="update-result" onclick={checkNow}>
+    <button type="button" class="choice banner-button" aria-disabled={busy || checkSending} aria-describedby="update-result" onclick={checkNow}>
       Check now
     </button>
     {#if update?.status === 'ready'}
       <button
         type="button"
         class="banner-primary restart"
-        disabled={roundRunning}
+        aria-disabled={roundRunning}
         aria-describedby="update-result"
         onclick={restartNow}>Restart now</button
       >

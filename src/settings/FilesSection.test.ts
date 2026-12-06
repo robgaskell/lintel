@@ -181,20 +181,45 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
     await vi.waitFor(() => expect(view.getByText(refused).classList.contains('failed')).toBe(true));
   });
 
-  it('keeps the button disabled until the answer arrives', async () => {
+  it('keeps Install busy and focused until the answer arrives, and ignores a second click (spec item 4)', async () => {
     let answer: Answer | null = null;
     const asked = rustAnswers(() => answer);
     const view = render(FilesSection);
     const install = button(view, 'Install command-line tool');
 
+    install.focus();
     await fireEvent.click(install);
     await vi.waitFor(() => expect(asked).toHaveLength(1));
-    expect(install.disabled).toBe(true);
+    expect(install.getAttribute('aria-disabled')).toBe('true');
+    expect(install.disabled).toBe(false);
+    expect(document.activeElement).toBe(install);
+    await fireEvent.click(install);
+    await settle();
+    expect(asked).toHaveLength(1);
 
     answer = { ok: true, message: 'Installed.' };
     await eventModule.emit(OS_ACTION_RESULT, { requestId: asked[0].requestId, ...answer });
-    await vi.waitFor(() => expect(install.disabled).toBe(false));
+    await vi.waitFor(() => expect(install.getAttribute('aria-disabled')).not.toBe('true'));
     expect(view.getByText('Installed.')).toBeTruthy();
+  });
+
+  it('keeps Make Lintel the default busy and focused until the answer arrives, and ignores a second click (spec item 4)', async () => {
+    const asked = rustAnswers(() => null);
+    const view = render(FilesSection);
+    const makeDefault = button(view, 'Make Lintel the default');
+
+    makeDefault.focus();
+    await fireEvent.click(makeDefault);
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    expect(makeDefault.getAttribute('aria-disabled')).toBe('true');
+    expect(makeDefault.disabled).toBe(false);
+    expect(document.activeElement).toBe(makeDefault);
+    await fireEvent.click(makeDefault);
+    await settle();
+    expect(asked).toHaveLength(1);
+
+    await eventModule.emit(OS_ACTION_RESULT, { requestId: asked[0].requestId, ok: true, message: '' });
+    await vi.waitFor(() => expect(makeDefault.getAttribute('aria-disabled')).not.toBe('true'));
   });
 
   it('ignores an answer meant for another request', async () => {
@@ -224,7 +249,7 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
     await vi.advanceTimersByTimeAsync(1);
 
     expect(view.getByText('Lintel did not answer. Try again.')).toBeTruthy();
-    expect(button(view, 'Install command-line tool').disabled).toBe(false);
+    expect(button(view, 'Install command-line tool').getAttribute('aria-disabled')).not.toBe('true');
   });
 
   it('Make Lintel the default asks Rust and says it is done', async () => {

@@ -227,6 +227,73 @@ describe('SettingsApp', () => {
     expect(queryByLabelText('Reading font')).toBeNull();
   });
 
+  it('moves focus to the chosen section heading, also when that section is already shown (spec item 4)', async () => {
+    const { getByRole } = render(SettingsApp);
+    const heading = () => getByRole('heading', { level: 2, name: 'Files' });
+
+    await fireEvent.click(getByRole('button', { name: 'Files' }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading()));
+
+    getByRole('button', { name: 'Files' }).focus();
+    await fireEvent.click(getByRole('button', { name: 'Files' }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it('names the section fieldset by its heading, with no hidden legend (Ruling 33)', () => {
+    const { container, getByRole } = render(SettingsApp);
+    const heading = getByRole('heading', { level: 2, name: 'Appearance' });
+    const group = getByRole('group', { name: 'Appearance' });
+
+    expect(group.tagName).toBe('FIELDSET');
+    expect(group.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(group.firstElementChild).toBe(heading);
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(container.querySelector('legend')).toBeNull();
+  });
+
+  it('guard: leaves focus where it is when the window first opens (Ruling 34)', async () => {
+    history.replaceState(null, '', '/?view=settings&section=files');
+    const { container } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('keeps focus on Check now while a check runs, and marks it busy (spec item 4)', async () => {
+    history.replaceState(null, '', '/?view=settings&section=updates');
+    const { container, getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+    const check = getByRole('button', { name: 'Check now' }) as HTMLButtonElement;
+
+    check.focus();
+    await fireEvent.click(check);
+    vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0](updateState({ status: 'checking' }));
+    flushSync();
+
+    expect(check.getAttribute('aria-disabled')).toBe('true');
+    expect(check.disabled).toBe(false);
+    expect(document.activeElement).toBe(check);
+  });
+
+  it('greys a busy Check now as it did a disabled one (Ruling 36)', async () => {
+    history.replaceState(null, '', '/?view=settings&section=updates');
+    const { container, getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+    vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0](updateState({ status: 'checking' }));
+    flushSync();
+
+    const tokens = document.createElement('style');
+    tokens.textContent = ':root { --muted: rgb(1, 2, 3); --text: rgb(4, 5, 6); }';
+    document.head.append(tokens);
+    const check = getByRole('button', { name: 'Check now' });
+    expect(getComputedStyle(check).color).toBe('rgb(1, 2, 3)');
+    expect(getComputedStyle(check).cursor).toBe('default');
+    tokens.remove();
+  });
+
   it('opens on the section named in the query (Ruling 144)', () => {
     history.replaceState(null, '', '/?view=settings&section=files');
     const { queryByLabelText } = render(SettingsApp);
@@ -250,6 +317,17 @@ describe('SettingsApp', () => {
     await vi.waitFor(() => expect(queryByLabelText('Recent files to show')).toBeNull());
     await vi.waitFor(() =>
       expect(document.querySelector('[aria-current="page"]')?.textContent).toBe('Editor'),
+    );
+  });
+
+  it('moves focus to the heading of the section another window asks for (Ruling 34)', async () => {
+    const { getByRole } = render(SettingsApp);
+    await Promise.resolve();
+
+    await emit('lintel://settings-section', 'editor');
+
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(getByRole('heading', { level: 2, name: 'Editor' })),
     );
   });
 

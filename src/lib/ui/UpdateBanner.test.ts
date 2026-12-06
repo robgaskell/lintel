@@ -58,6 +58,6 @@ describe('UpdateBanner layout', () => {
 
   it('has one primary button, Restart now, in the accent colour', () => {
     expect(css).toMatch(/\.banner-primary \{[^}]*background: var\(--accent\)/);
-    expect(css).toMatch(/\.banner-primary:disabled \{[^}]*opacity: 0\.6/);
+    expect(css).toMatch(/\.banner-primary:disabled,\s*\.banner-primary\[aria-disabled='true'\] \{[^}]*opacity: 0\.6/);
   });
 });

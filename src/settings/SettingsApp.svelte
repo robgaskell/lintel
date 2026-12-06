@@ -20,7 +20,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { loadSettings, onSettingsChanged, settings, type Settings } from '../lib/settings/settings.svelte';
@@ -33,6 +33,7 @@
   let ready = $state(false);
   let loadError = $state('');
   const Section = $derived(sections.find((s) => s.id === current)!.component);
+  let heading = $state<HTMLHeadingElement>();
 
   function known(id: unknown): string | null {
     return sections.some((s) => s.id === id) ? (id as string) : null;
@@ -53,7 +54,8 @@
       (err) => (loadError = `Could not load settings: ${err}`),
     );
     const stopSection = listen<string>(SECTION_EVENT, ({ payload }) => {
-      current = known(payload) ?? current;
+      const id = known(payload);
+      if (id) void show(id);
     });
     return () => {
       disposed = true;
@@ -62,6 +64,13 @@
       stopSection.then((stop) => stop()).catch(() => {});
     };
   });
+
+  // Runs on a click or a request from another window, never at first open (Ruling 34).
+  async function show(id: string) {
+    current = id;
+    await tick();
+    heading?.focus();
+  }
 
   // A custom palette may be unreadable; the window that fixes it must stay readable (Ruling 158).
   // Not remembered, so the main window still starts in its own palette.
@@ -85,7 +94,7 @@
       <button
         type="button"
         aria-current={section.id === current ? 'page' : undefined}
-        onclick={() => (current = section.id)}>{section.label}</button
+        onclick={() => show(section.id)}>{section.label}</button
       >
     {/each}
   </nav>
@@ -93,8 +102,10 @@
     {#if loadError || saveError.message}
       <p class="error" role="alert">{loadError || saveError.message}</p>
     {/if}
-    <fieldset disabled={!ready}>
-      <legend class="visually-hidden">{sections.find((s) => s.id === current)?.label}</legend>
+    <fieldset disabled={!ready} aria-labelledby="settings-section-heading">
+      <h2 id="settings-section-heading" class="section-heading" tabindex="-1" bind:this={heading}>
+        {sections.find((s) => s.id === current)?.label}
+      </h2>
       <Section />
     </fieldset>
   </main>
@@ -162,13 +173,15 @@
     color: var(--lint-warning);
   }
 
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .section-heading {
+    margin: 0 0 16px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .section-heading:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   /* Controls shared by every section. */
@@ -216,8 +229,10 @@
     font-weight: 600;
   }
 
-  .settings-app :global(.choice:disabled) {
+  .settings-app :global(.choice:disabled),
+  .settings-app :global(.choice[aria-disabled='true']) {
     color: var(--muted);
+    cursor: default;
   }
 
   .settings-app :global(select),
