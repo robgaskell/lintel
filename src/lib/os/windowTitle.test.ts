@@ -29,6 +29,16 @@ describe('syncWindowTitle', () => {
     expect(setTitle).toHaveBeenCalledWith('notes.md — Lintel');
   });
 
+  it('assumes a new window is already titled Lintel', async () => {
+    vi.resetModules();
+    const fresh = await import('./windowTitle');
+    fresh.syncWindowTitle('Lintel');
+    expect(setTitle).not.toHaveBeenCalled();
+
+    fresh.syncWindowTitle('a.md — Lintel');
+    expect(setTitle).toHaveBeenCalledWith('a.md — Lintel');
+  });
+
   it('skips a title it has already set, starting from Lintel', () => {
     syncWindowTitle('Lintel');
     expect(setTitle).not.toHaveBeenCalled();
