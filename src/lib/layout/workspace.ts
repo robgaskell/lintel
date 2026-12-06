@@ -181,9 +181,42 @@ export class Workspace {
    */
   closeView(panelId: string): Promise<boolean> {
     const docId = docIdOfPanel(panelId);
-    if (!this.panelIdsOf(docId).some((other) => other !== panelId)) return this.closeDoc(docId);
-    this.removePanels([panelId]);
-    return Promise.resolve(true);
+    const keepFocus = this.keepTabFocus(panelId);
+    let closing: Promise<boolean>;
+    if (!this.panelIdsOf(docId).some((other) => other !== panelId)) closing = this.closeDoc(docId);
+    else {
+      this.removePanels([panelId]);
+      closing = Promise.resolve(true);
+    }
+    return closing.then((closed) => {
+      if (closed) keepFocus();
+      return closed;
+    });
+  }
+
+  // Closing the active tab moves focus through the activation event. Closing another tab that has
+  // keyboard focus would drop it to body, so the tab taking its place gets it (Ruling 38).
+  private keepTabFocus(panelId: string): () => void {
+    const panel = this.api.getPanel(panelId);
+    if (!panel || panelId === this.activePanelId() || !this.tabElement(panelId)?.contains(document.activeElement)) {
+      return () => {};
+    }
+    const siblings = panel.group.panels;
+    const index = siblings.indexOf(panel);
+    const neighbour = (siblings[index + 1] ?? siblings[index - 1])?.id;
+    return () => {
+      const tab = neighbour ? this.tabElement(neighbour) : null;
+      const active = this.activePanelId();
+      if (tab) tab.focus();
+      else if (active) this.focusShownView(active);
+    };
+  }
+
+  private tabElement(panelId: string): HTMLElement | null {
+    for (const tab of this.el.querySelectorAll<HTMLElement>('.lintel-tab')) {
+      if (tab.dataset.panelId === panelId) return tab.closest<HTMLElement>('.dv-tab');
+    }
+    return null;
   }
 
   /** Closes every view of the doc. False when the user cancels the prompt or the save fails; the tabs stay. */
@@ -631,11 +664,12 @@ export class Workspace {
   }
 
   // The editor, or in Read the preview (Ruling 108), as DocPane does after a mode change.
+  // A doc that could not render shows its error in place of the preview (Ruling 41).
   private focusShownView(panelId: string): void {
     if (docs.get(docIdOfPanel(panelId))?.mode !== 'read') return this.focusEditor(panelId);
     setTimeout(() => {
       if (this.activePanelId() !== panelId) return;
-      this.panes.get(panelId)?.querySelector<HTMLElement>('.preview')?.focus({ preventScroll: true });
+      this.panes.get(panelId)?.querySelector<HTMLElement>('.preview, .render-error')?.focus({ preventScroll: true });
     }, 0);
   }
 

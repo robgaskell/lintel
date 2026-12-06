@@ -400,7 +400,7 @@
         </div>
         <div class="preview-host">
           {#if renderError}
-            <p class="render-error" role="alert">{renderError}</p>
+            <p class="render-error" role="alert" tabindex="-1">{renderError}</p>
           {:else if result}
             <Preview
               bind:this={preview}

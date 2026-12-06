@@ -17,10 +17,11 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Fixed
 
-- Focus is no longer lost when you switch or close tabs. Switching by keyboard, by the Window menu or by clicking a tab, or closing the active tab, puts focus in the document now shown: its preview in Read, its editor otherwise.
-- Closing the lint list with Escape or its Close button puts focus back on the lint warnings count in the status bar.
+- Switching tabs by keyboard, by the Window menu or by clicking a tab, or closing the active tab, now puts focus in the document shown: its preview in Read (or its error message if it could not be shown), its editor otherwise.
+- Closing a tab that is not active with Delete, Backspace or the tab menu's Close moves focus to the tab that takes its place, instead of losing it.
+- Pressing Escape in the lint list, or its Close button, puts focus back on the lint warnings count in the status bar. Escape pressed elsewhere, such as in the editor or preview, still closes the list and puts focus in the document, as before.
 - When the last tab closes, focus moves to Open a file.
-- While an update installs, Tab no longer reaches the controls under "Installing update…".
+- While an update installs, Tab no longer reaches the controls under "Installing update…". If the install fails, focus goes back to where it was.
 
 ## [0.2.4] - 2026-12-06
 

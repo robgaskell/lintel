@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import { flushSync } from 'svelte';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
 import { setTopLine, topLineOf } from '../docs/cursor.svelte';
 import { followWorkspace } from '../docs/reload';
 import { createDoc, docs, untitledCounter, type DocState } from '../docs/store.svelte';
+import { renderMarkdown } from '../render/markdown';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.svelte';
 import { fakePreviewLayout } from '../../test/layout';
 import { fakeHitTest, mouse } from '../../test/pointerDrag';
@@ -43,6 +44,11 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTheme: 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({ setBackgroundColor: async () => {} }),
 }));
+// The real renderer, so a test can make one doc fail to render.
+vi.mock('../render/markdown', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../render/markdown')>();
+  return { ...real, renderMarkdown: vi.fn(real.renderMarkdown) };
+});
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   message: vi.fn(),
   save: vi.fn(),
@@ -657,6 +663,11 @@ describe('Workspace focus on tab activation (spec item 4, Ruling 26)', () => {
     ['Read', 'read', '.preview'],
   ] as const;
   type Mode = (typeof MODES)[number][1];
+  // New in both modes, so neither row is a guard.
+  const BOTH = [
+    ['Edit', 'edit', '.cm-content'],
+    ['Read', 'read', '.preview'],
+  ] as const;
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   const shown = (docId: string, selector: string) => host.querySelector(`[data-doc-pane="${docId}"] ${selector}`);
@@ -718,6 +729,87 @@ describe('Workspace focus on tab activation (spec item 4, Ruling 26)', () => {
 
     expect(ws.activeDocId()).toBe(a.id);
     await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+  });
+
+  it.each(BOTH)(
+    '%s: Delete or Backspace on a focused inactive tab moves focus to the tab that takes its place (Ruling 38)',
+    async (_title, mode) => {
+      const [a, b, c] = ['a', 'b', 'c'].map((n) => createDoc({ path: `/notes/${n}.md`, raw: `# ${n}\n`, hash: 'h', mode }));
+      for (const doc of [a, b, c]) ws.openDoc(doc);
+      flushSync();
+      await settle();
+      const dvTab = (id: string) => tabFor(id).closest<HTMLElement>('.dv-tab')!;
+      const key = (k: string) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+
+      // The next tab takes its place.
+      dvTab(a.id).focus();
+      key('Delete');
+      await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id, c.id]));
+      await settle();
+      expect(document.activeElement).toBe(dvTab(b.id));
+
+      // With no next tab, the one before it.
+      ws.activate(b.id);
+      await settle();
+      dvTab(c.id).focus();
+      key('Backspace');
+      await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id]));
+      await settle();
+      expect(document.activeElement).toBe(dvTab(b.id));
+    },
+  );
+
+  it.each(BOTH)(
+    "%s: the tab menu's Close on a focused tab alone in an inactive group focuses the active shown view (Ruling 38)",
+    async (_title, mode, selector) => {
+      const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode });
+      const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode });
+      ws.openDoc(a);
+      ws.openDoc(b, { referenceId: a.id, direction: 'right' });
+      await vi.waitFor(() => expect(host.querySelectorAll('[data-doc-pane]')).toHaveLength(2));
+      await settle();
+      tabFor(a.id).closest<HTMLElement>('.dv-tab')!.focus();
+
+      // The tab menu's Close calls closeView.
+      await ws.closeView(a.id);
+
+      expect(ws.activeDocId()).toBe(b.id);
+      await vi.waitFor(() => expect(document.activeElement).toBe(shown(b.id, selector)));
+    },
+  );
+
+  // Line 167's own case: the panel is active already, so no activation event fires.
+  it('focuses the preview when the already-active Read doc is opened again', async () => {
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'read' });
+    ws.openDoc(a);
+    flushSync();
+    await settle();
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    ws.openDoc(a);
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, '.preview')));
+  });
+
+  it('focuses the error message of a Read tab that could not render (Ruling 41)', async () => {
+    const real = (await vi.importActual<typeof import('../render/markdown')>('../render/markdown')).renderMarkdown;
+    vi.mocked(renderMarkdown).mockImplementation((text, opts) => {
+      if (text.includes('BROKEN')) throw new Error('could not render');
+      return real(text, opts);
+    });
+    onTestFinished(() => void vi.mocked(renderMarkdown).mockImplementation(real));
+    const a = createDoc({ path: '/notes/a.md', raw: '# BROKEN\n', hash: 'h', mode: 'read' });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode: 'read' });
+    ws.openDoc(a);
+    ws.openDoc(b);
+    flushSync();
+    await settle();
+
+    ws.nextTab();
+
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, '.render-error')));
   });
 
   it('guard: a press inside a Read pane activates its group and leaves focus where it was', async () => {

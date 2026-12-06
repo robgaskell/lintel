@@ -561,6 +561,49 @@ describe('App update ready (Ruling 343)', () => {
     expect(root.inert).toBeFalsy();
   });
 
+  // A browser blurs whatever had focus when .app turns inert; jsdom does not, so the test does.
+  it('gives focus back to the control that had it when an install fails (Ruling 39)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { findByRole } = render(App);
+    const split = await findByRole('button', { name: 'Split Down' });
+    updates.send(ready);
+    flushSync();
+    split.focus();
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+    split.blur();
+    updates.send({ ...ready, revision: 5 });
+    flushSync();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(split));
+  });
+
+  it('focuses the shown view when an install fails and the control that had focus has gone (Ruling 39)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    const view = {
+      dispatch: vi.fn(),
+      focus: vi.fn(),
+      scrollDOM: document.createElement('div'),
+      state: { doc: { length: 3 }, facet: () => [] },
+    } as unknown as EditorView;
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const { getByRole } = render(App);
+    updates.send(ready);
+    flushSync();
+    // Shown only while the update is ready, so it is gone once the install starts.
+    getByRole('button', { name: 'Update ready: restart' }).focus();
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+    updates.send({ ...ready, revision: 5 });
+    flushSync();
+
+    await vi.waitFor(() => expect(view.focus).toHaveBeenCalledOnce());
+  });
+
   it('refuses to close the window while the update installs, and closes again if it fails (Ruling 353)', async () => {
     render(App);
     updates.send({ ...ready, status: 'installing', revision: 4 });
@@ -1974,6 +2017,18 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
 
       expect(panel()).toBeNull();
       expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] ${shown}`));
+    });
+
+    // Escape outside the list is App's window listener; the user stays where they are (Ruling 40).
+    it('closes on an Escape in the Read preview and keeps focus in the preview', async () => {
+      const { a } = await app('read');
+      const preview = document.querySelector<HTMLElement>(`[data-doc-pane="${a.id}"] .preview`)!;
+      preview.focus();
+
+      await fireEvent.keyDown(preview, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(preview);
     });
   });
 });

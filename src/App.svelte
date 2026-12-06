@@ -132,13 +132,17 @@
     else lintListOpen = true;
   }
 
-  // Escape and the list's Close button go back to the status text that opened it (Ruling 29).
-  // Looked up, not remembered: WebKit does not focus a clicked button.
+  // Escape in the list and its Close button go back to the status text that opened it
+  // (Rulings 29, 40). Looked up, not remembered: WebKit does not focus a clicked button.
   function closeLintList(returnTo: 'opener' | 'view' = 'view') {
     if (!lintListOpen) return;
     const opener = returnTo === 'opener' ? document.querySelector<HTMLElement>('[aria-controls="lint-list"]') : null;
     lintListOpen = false;
-    if (opener) return opener.focus();
+    if (opener) opener.focus();
+    else focusActiveView();
+  }
+
+  function focusActiveView() {
     if (!active) return;
     // In Read the editor is inert, so the preview takes the keyboard.
     if (active.mode === 'read') host.querySelector<HTMLElement>(`[data-doc-pane="${activePanelId}"] .preview`)?.focus();
@@ -238,6 +242,19 @@
   // Until the relaunch, or a failed install unlocks it (Ruling 349).
   const installing = $derived(update?.status === 'installing');
   $effect(() => setEditorsLocked(installing));
+  // An inert .app loses its focus, so it goes back when the install ends with no relaunch (Ruling 39).
+  // Taken before the DOM update that makes .app inert.
+  let focusBeforeInstall: Element | null = null;
+  $effect.pre(() => {
+    if (installing) focusBeforeInstall = document.activeElement;
+  });
+  $effect(() => {
+    if (installing || !focusBeforeInstall) return;
+    const before = focusBeforeInstall;
+    focusBeforeInstall = null;
+    if (before instanceof HTMLElement && before !== document.body && before.isConnected) before.focus();
+    else untrack(focusActiveView);
+  });
 
   // Spec item 7. Read keeps its editor behind the preview, so the picker works there too.
   const spellLang = $derived(
@@ -337,7 +354,7 @@
     const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active, printablePreview);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
     const onEscape = (e: KeyboardEvent) => {
-      if (isUnhandledEscape(e)) closeLintList('opener');
+      if (isUnhandledEscape(e)) closeLintList();
     };
     window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());

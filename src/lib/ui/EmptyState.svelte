@@ -22,7 +22,7 @@
   onMount(() => {
     const timer = setTimeout(() => {
       const focused = document.activeElement;
-      if (!focused || focused === document.body || !focused.isConnected) openButton.focus();
+      if (!focused || focused === document.body) openButton.focus();
     }, 0);
     return () => clearTimeout(timer);
   });
