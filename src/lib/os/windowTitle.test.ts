@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { syncWindowTitle } from './windowTitle';
 
@@ -8,10 +8,20 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTitle }
 
 // Git may check files out with CRLF line endings, as on Windows CI.
 const read = (file: string) => readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
-const permissions = (file: string): unknown[] =>
-  JSON.parse(read(join(__dirname, '../../../src-tauri/capabilities', file))).permissions;
+const capabilities = join(__dirname, '../../../src-tauri/capabilities');
 
-beforeEach(() => vi.clearAllMocks());
+// A permission is a plain identifier or an object with one, like opener:allow-open-path.
+function permissionIds(file: string): string[] {
+  const { permissions } = JSON.parse(read(join(capabilities, file)));
+  if (!Array.isArray(permissions)) throw new Error(`${file} has no permissions list`);
+  return permissions.map((p: string | { identifier: string }) => (typeof p === 'string' ? p : p.identifier));
+}
+
+beforeEach(() => {
+  // Each window starts titled Lintel; put back the title the last test left behind.
+  syncWindowTitle('Lintel');
+  vi.clearAllMocks();
+});
 
 describe('syncWindowTitle', () => {
   it('sets the window title it is given', () => {
@@ -19,23 +29,36 @@ describe('syncWindowTitle', () => {
     expect(setTitle).toHaveBeenCalledWith('notes.md — Lintel');
   });
 
+  it('skips a title it has already set, starting from Lintel', () => {
+    syncWindowTitle('Lintel');
+    expect(setTitle).not.toHaveBeenCalled();
+
+    syncWindowTitle('notes.md — Lintel');
+    syncWindowTitle('notes.md — Lintel');
+    expect(setTitle).toHaveBeenCalledTimes(1);
+
+    syncWindowTitle('Lintel');
+    expect(setTitle).toHaveBeenLastCalledWith('Lintel');
+    expect(setTitle).toHaveBeenCalledTimes(2);
+  });
+
   it('logs a failure instead of throwing', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const failure = new Error('denied');
     setTitle.mockRejectedValueOnce(failure);
 
-    expect(() => syncWindowTitle('Lintel')).not.toThrow();
+    expect(() => syncWindowTitle('notes.md — Lintel')).not.toThrow();
     await vi.waitFor(() => expect(error).toHaveBeenCalledWith(expect.anything(), failure));
     error.mockRestore();
   });
 });
 
 describe('set-title permission', () => {
-  it('is granted to document windows', () => {
-    expect(permissions('default.json')).toContain('core:window:allow-set-title');
-  });
-
-  it('is not granted to the Settings window, whose title stays Settings', () => {
-    expect(permissions('settings.json')).not.toContain('core:window:allow-set-title');
+  it('is granted to document windows and in no other capability file', () => {
+    const files = readdirSync(capabilities).filter((f) => f.endsWith('.json'));
+    expect(files).toContain('default.json');
+    expect(files).toContain('settings.json');
+    // The Settings window's title stays Settings.
+    expect(files.filter((f) => permissionIds(f).includes('core:window:allow-set-title'))).toEqual(['default.json']);
   });
 });

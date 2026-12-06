@@ -324,4 +324,6 @@ block with `---` instead.
 ## Two files with the same name sound the same to a screen reader
 
 Two open files with the same name in different folders, such as `a/notes.md` and
-`b/notes.md`, get the same editor, preview and tab names. Hover a tab to see its full path.
+`b/notes.md`, get the same editor, preview and tab names. A window whose active tab is
+one of them has the same title, "notes.md — Lintel", as a window showing the other. Hover a
+tab to see its full path.

@@ -94,7 +94,6 @@
   // Set with View > Split's enabled state, so the toolbar and the menu always agree.
   let canSplit = $state(false);
   const active = $derived(activeDocId === null ? undefined : docs.get(activeDocId));
-  // A derived string, so the effect runs only when the title text changes.
   const shownTitle = $derived(windowTitle(active?.title ?? null));
   $effect(() => syncWindowTitle(shownTitle));
   const cursor = $derived(activePanelId === null ? undefined : cursorOf(activePanelId));

@@ -28,6 +28,7 @@ import { knownRecent, recentMayHaveChanged } from './lib/os/recent';
 import { restoreAllWindows, restoreWindow, scheduleWindowSave } from './lib/os/session';
 import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
+import { syncWindowTitle } from './lib/os/windowTitle';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule, updateState } from './test/fakes';
 import { readSource } from './test/source';
@@ -246,6 +247,8 @@ beforeEach(() => {
   localStorage.clear();
   document.documentElement.removeAttribute('style');
   delete document.documentElement.dataset.theme;
+  // Each window starts titled Lintel; put back the title the last test left behind.
+  syncWindowTitle('Lintel');
   vi.clearAllMocks();
 });
 
@@ -302,6 +305,21 @@ describe('App status bar (Ruling 120)', () => {
 describe('App window title (spec item 2)', () => {
   const lastTitle = () => fake.setTitle.mock.lastCall?.[0];
 
+  it('says a restored tab title once at mount, with no Lintel first', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+    expect(fake.setTitle.mock.calls).toEqual([['notes.md — Lintel']]);
+  });
+
+  it('leaves an empty window titled Lintel without setting it', async () => {
+    render(App);
+    flushSync();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.setTitle).not.toHaveBeenCalled();
+  });
+
   it('titles the window after the active tab and follows tab switches', async () => {
     const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
     const b = createDoc({ path: '/todo.md', raw: 'two', hash: 'h', mode: 'edit' });
@@ -342,7 +360,6 @@ describe('App window title (spec item 2)', () => {
     fake.active = a.id;
     render(App);
     await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
-    const calls = fake.setTitle.mock.calls.length;
 
     flushSync();
     setCursor(a.id, { line: 1, col: 2 });
@@ -351,7 +368,7 @@ describe('App window title (spec item 2)', () => {
     // A second view of the same doc, or another doc of the same name, has the same title.
     setActive(viewPanelId(a.id, 2));
     setActive(b.id);
-    expect(fake.setTitle.mock.calls.length).toBe(calls);
+    expect(fake.setTitle).toHaveBeenCalledTimes(1);
   });
 });
 
