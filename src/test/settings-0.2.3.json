@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "theme": "dark",
+  "palettes": {
+    "light": {
+      "background": "#FFFFFF",
+      "text": "#1F1F1E",
+      "accent": "#2563EB",
+      "link": "#2563EB",
+      "codeBackground": "#F4F4F3"
+    },
+    "dark": {
+      "background": "#181817",
+      "text": "#ECECEA",
+      "accent": "#5EEAD4",
+      "link": "#8AB4FF",
+      "codeBackground": "#1F1F1E"
+    }
+  },
+  "readingFont": "Georgia, serif",
+  "editorFont": "",
+  "fontSize": 18,
+  "defaultMode": "edit",
+  "recentLimit": 8,
+  "lint": { "enabled": false, "rules": { "default": true, "ul-style": false } },
+  "updates": { "autoCheck": false },
+  "remoteImages": "block",
+  "showToolbar": false
+}

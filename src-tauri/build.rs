@@ -1,6 +1,7 @@
 fn main() {
     // Listing the app's commands puts them under the capability system, so only the
-    // windows granted them can call them. Settings gets update_settings only (Rulings 160, 271).
+    // windows granted them can call them. Settings gets update_settings (Rulings 160, 271),
+    // and spell_words and spell_remove_word to list and remove saved words (spelling Ruling 1).
     let manifest = tauri_build::AppManifest::new().commands(&[
         "normalize_path",
         "paths_exist",
@@ -24,6 +25,11 @@ fn main() {
         "find_lint_config",
         "copy_notices",
         "update_settings",
+        "spell_check",
+        "spell_suggest",
+        "spell_add_word",
+        "spell_remove_word",
+        "spell_words",
         "update_state",
         "install_update",
     ]);

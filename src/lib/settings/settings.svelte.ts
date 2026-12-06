@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { appDataDir, join } from '@tauri-apps/api/path';
 import { load, type Store } from '@tauri-apps/plugin-store';
 import type { ViewMode } from '../docs/store.svelte';
-import { writeTextFile } from '../ipc';
+import { SPELL_LANGS, writeTextFile, type SpellLang } from '../ipc';
 import { normaliseRules } from '../lint/ruleNames';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -31,6 +31,7 @@ export interface Settings {
   updates: { autoCheck: boolean };
   remoteImages: RemoteImagesChoice;
   showToolbar: boolean; // false also hides each pane's formatting buttons
+  spelling: { enabled: boolean; language: 'auto' | SpellLang };
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
@@ -61,6 +62,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
   updates: { autoCheck: true },
   remoteImages: 'ask',
   showToolbar: true,
+  spelling: { enabled: true, language: 'auto' },
 } satisfies Settings);
 
 const FILE = 'settings.json';
@@ -315,6 +317,15 @@ const READERS: { [K in Exclude<keyof Settings, 'version'>]: Reader<Settings[K]> 
       : undefined,
   remoteImages: oneOf(['ask', 'load', 'block']),
   showToolbar: (value) => (typeof value === 'boolean' ? value : undefined),
+  // Field by field, unlike lint, so a bad language never undoes a user's "off".
+  spelling: (value) => {
+    if (!isRecord(value)) return undefined;
+    const { enabled, language } = DEFAULT_SETTINGS.spelling;
+    return {
+      enabled: typeof value.enabled === 'boolean' ? value.enabled : enabled,
+      language: oneOf(['auto', ...SPELL_LANGS] as const)(value.language) ?? language,
+    };
+  },
 };
 
 function oneOf<T extends string>(allowed: readonly T[]): Reader<T> {

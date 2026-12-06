@@ -1,18 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   claimPath,
   FILE_CHANGED,
   FILE_REMOVED,
+  onSpellingWordsChanged,
   popupMenu,
+  spellAddWord,
+  spellCheck,
+  SPELLING_WORDS_CHANGED,
+  spellRemoveWord,
+  spellSuggest,
+  spellWords,
   WATCH_FAILED,
   windowAt,
   writeTextFile,
 } from './ipc';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
+vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn(async () => () => {}) }));
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -94,10 +103,51 @@ describe('writeTextFile', () => {
 
 // Ruling 359: a renamed event on either side would leave the window deaf to it.
 describe('event names', () => {
+  it('match the name Rust sends from spelling.rs', () => {
+    const rust = readFileSync('src-tauri/src/spelling.rs', 'utf8');
+    expect(rust).toContain(`pub const SPELLING_WORDS_CHANGED: &str = "${SPELLING_WORDS_CHANGED}";`);
+  });
+
   it('match the names Rust sends from watch.rs', () => {
     const rust = readFileSync('src-tauri/src/watch.rs', 'utf8');
     for (const [name, value] of Object.entries({ FILE_CHANGED, FILE_REMOVED, WATCH_FAILED })) {
       expect(rust).toContain(`pub const ${name}: &str = "${value}";`);
     }
+  });
+});
+
+describe('spelling', () => {
+  it('checks a batch of words in one call', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce([true, false]);
+    expect(await spellCheck('en-GB', ['colour', 'color'])).toEqual([true, false]);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('spell_check', { lang: 'en-GB', words: ['colour', 'color'] });
+  });
+
+  it('asks Rust for suggestions, and adds, removes and lists saved words', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(['the', 'tea']);
+    expect(await spellSuggest('en-US', 'teh')).toEqual(['the', 'tea']);
+    expect(invoke).toHaveBeenLastCalledWith('spell_suggest', { lang: 'en-US', word: 'teh' });
+    await spellAddWord('Lintel');
+    expect(invoke).toHaveBeenLastCalledWith('spell_add_word', { word: 'Lintel' });
+    await spellRemoveWord('Lintel');
+    expect(invoke).toHaveBeenLastCalledWith('spell_remove_word', { word: 'Lintel' });
+    vi.mocked(invoke).mockResolvedValueOnce(['Lintel']);
+    expect(await spellWords()).toEqual(['Lintel']);
+    expect(invoke).toHaveBeenLastCalledWith('spell_words');
+  });
+
+  it('hands each words-changed payload to the callback, and can stop', async () => {
+    const stop = vi.fn();
+    vi.mocked(listen).mockResolvedValueOnce(stop);
+    const heard: unknown[] = [];
+    const unlisten = await onSpellingWordsChanged((change) => heard.push(change));
+    expect(listen).toHaveBeenCalledWith(SPELLING_WORDS_CHANGED, expect.any(Function));
+
+    const handler = vi.mocked(listen).mock.calls[0][1];
+    handler({ event: SPELLING_WORDS_CHANGED, id: 1, payload: { added: ['Lintel'], removed: [] } });
+    expect(heard).toEqual([{ added: ['Lintel'], removed: [] }]);
+    unlisten();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

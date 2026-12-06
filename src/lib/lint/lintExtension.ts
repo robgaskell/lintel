@@ -208,7 +208,7 @@ function lintCard(view: EditorView, pos: number, side: -1 | 1): Tooltip | null {
   };
 }
 
-const setKeyboardCard = StateEffect.define<Tooltip | null>();
+export const setKeyboardCard = StateEffect.define<Tooltip | null>();
 // true when Option+Enter starts waiting for a fresh lint, false to stop.
 const waitForLint = StateEffect.define<boolean>();
 
@@ -304,49 +304,87 @@ function openCard(view: EditorView, mayLint: boolean): void {
     return;
   }
   const head = view.state.selection.main.head;
-  // The cursor has no side, so a range's start and end both count.
-  const found = issuesAt(view.state, head, 1) ?? issuesAt(view.state, head, -1);
-  if (!found) return;
+  const issues = issuesAtCursor(view.state, head);
+  if (issues.length === 0) return;
   // At the cursor, which is scrolled into view: CodeMirror hides a card whose place is off screen.
   const tooltip: Tooltip = { pos: head, above: false, create: () => card };
-  const card = keyboardCardView(view, tooltip, found.issues);
+  const isOpen = () => view.state.field(keyboardCard, false) === tooltip;
+  const close = () => {
+    if (isOpen()) view.dispatch({ effects: setKeyboardCard.of(null) });
+  };
+  const dom = lintCardFor(view, issues, () => {
+    close();
+    view.focus();
+  });
+  const card = keyboardCardView(view, dom, 'Lint issues at the cursor', isOpen, close);
   view.dispatch({ effects: [setKeyboardCard.of(tooltip), closeHoverTooltips], scrollIntoView: true });
   // The card is placed on the next measure, so focusing must not scroll.
   (card.dom.querySelector<HTMLElement>('.cm-lintCard-fix') ?? card.dom).focus({ preventScroll: true });
 }
 
-let messageIds = 0;
+// The cursor has no side, so a range's start and end both count.
+function issuesAtCursor(state: EditorState, pos: number): LintIssue[] {
+  return (issuesAt(state, pos, 1) ?? issuesAt(state, pos, -1))?.issues ?? [];
+}
 
-function keyboardCardView(view: EditorView, tooltip: Tooltip, issues: LintIssue[]): TooltipView {
-  const isOpen = () => view.state.field(keyboardCard, false) === tooltip;
-  const close = () => {
-    if (isOpen()) view.dispatch({ effects: setKeyboardCard.of(null) });
-  };
-  const closeToEditor = () => {
-    close();
-    view.focus();
-  };
+/** The issues at `pos` if the last lint read the text as it is now, else none. Never starts a lint (Ruling 68). */
+export function lintIssuesAt(view: EditorView, pos: number): LintIssue[] {
+  return lintIsBehind(view) ? [] : issuesAtCursor(view.state, pos);
+}
+
+/** True in a linted editor whose last lint did not read the text as it is now. */
+export function lintIsBehind(view: EditorView): boolean {
+  const linted = view.state.field(lintedDoc, false);
+  return linted !== undefined && !linted?.eq(view.state.doc);
+}
+
+/** The lint card for `issues`, whose buttons act in `view` and then call `done`. */
+export function lintCardFor(view: EditorView, issues: LintIssue[], done: () => void): HTMLElement {
   const actions = cardActions(view);
-  const card = renderLintCard(
+  return renderLintCard(
     issues,
     {
       fix: (issue) => {
         actions.fix(issue);
-        closeToEditor();
+        done();
       },
       turnOff: (issue) => {
         actions.turnOff(issue);
-        closeToEditor();
+        done();
       },
     },
     sourceOf.get(issues[0]) ?? null,
   );
+}
+
+let messageIds = 0;
+
+/** Describes `card` by its messages; call again after adding rows. */
+export function describeByMessages(card: HTMLElement): void {
+  const messages = [...card.querySelectorAll<HTMLElement>('.cm-lintCard-message')];
+  card.setAttribute('aria-describedby', messages.map((m) => (m.id ||= `cm-lintCard-message-${++messageIds}`)).join(' '));
+}
+
+/**
+ * Makes `card` a keyboard card: a dialog named `label`, described by its messages. Tab goes
+ * round its buttons, Escape closes it, and it closes when focus leaves card and editor.
+ */
+export function keyboardCardView(
+  view: EditorView,
+  card: HTMLElement,
+  label: string,
+  isOpen: () => boolean,
+  close: () => void,
+): TooltipView {
+  const closeToEditor = () => {
+    close();
+    view.focus();
+  };
   card.classList.add('cm-lintCard-keyboard');
   card.tabIndex = -1;
   card.setAttribute('role', 'dialog');
-  card.setAttribute('aria-label', 'Lint issues at the cursor');
-  const messages = [...card.querySelectorAll<HTMLElement>('.cm-lintCard-message')];
-  card.setAttribute('aria-describedby', messages.map((m) => (m.id = `cm-lintCard-message-${++messageIds}`)).join(' '));
+  card.setAttribute('aria-label', label);
+  describeByMessages(card);
   // Keys pressed in the card never reach CodeMirror's keymaps, which listen on the text only.
   card.addEventListener('keydown', (event) => onCardKey(event, card, closeToEditor));
   let hasFocus = false;
@@ -400,7 +438,7 @@ function onCardKey(event: KeyboardEvent, card: HTMLElement, closeToEditor: () =>
 
 // Tab and Shift+Tab go round the card's buttons instead of leaving the card.
 function focusNextButton(card: HTMLElement, step: 1 | -1): void {
-  const buttons = [...card.querySelectorAll('button')];
+  const buttons = [...card.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
   if (buttons.length === 0) return;
   const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
   const next = at < 0 ? (step > 0 ? 0 : buttons.length - 1) : (at + step + buttons.length) % buttons.length;
@@ -451,14 +489,14 @@ export function renderLintCard(issues: LintIssue[], actions: CardActions, source
   return card;
 }
 
-function element(tag: string, className: string, text?: string): HTMLElement {
+export function element(tag: string, className: string, text?: string): HTMLElement {
   const el = document.createElement(tag);
   el.className = className;
   if (text !== undefined) el.textContent = text;
   return el;
 }
 
-function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
+export function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
   const el = element('button', className, label) as HTMLButtonElement;
   el.type = 'button';
   el.addEventListener('click', onClick);

@@ -32,8 +32,14 @@ import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './l
 import { eventModule, updateState } from './test/fakes';
 import { readSource } from './test/source';
 import { applyTheme } from './lib/theme/theme';
+import { nextMisspelling } from './lib/spell/nextMisspelling';
+import { spellExtension } from './lib/spell/spellExtension';
+import { spellStrings } from './lib/spell/strings';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
+
+// App's one live region for notices, apart from the text shown (Ruling 91).
+const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.notice-live[role="status"]');
 
 // App's own wiring is under test; everything it calls out to is faked.
 const fake = vi.hoisted(() => ({
@@ -1097,7 +1103,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     show({ text: 'Could not open 1 file: b.bin', details: 'Could not open /b.bin: not UTF-8' });
     flushSync();
 
-    const status = container.querySelector('footer [role="status"]');
+    const status = container.querySelector('footer .notice-text');
     expect(status?.textContent).toBe('Could not open 1 file: b.bin');
     expect(status?.getAttribute('title')).toBe('Could not open /b.bin: not UTF-8');
   });
@@ -1107,8 +1113,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     vi.mocked(setOpenNoticeShower).mock.calls[0][0]({ text: 'Could not open 1 file: b.bin', details: 'why' });
     flushSync();
 
-    expect(container.querySelector('.notice-bar [role="status"]')?.getAttribute('title')).toBe('why');
-    expect(container.querySelector('.notice-bar [role="status"]')?.classList).toContain('notice-text');
+    expect(container.querySelector('.notice-bar .notice-text')?.getAttribute('title')).toBe('why');
   });
 
   it('opens dropped files, and stops listening when the window goes', () => {
@@ -1254,7 +1259,7 @@ describe('App live reload (M5.3)', () => {
     vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
     flushSync();
 
-    const status = container.querySelector('footer [role="status"]');
+    const status = container.querySelector('footer .notice-text');
     expect(status?.textContent).toBe('a.md reloaded from disk');
     expect(status?.hasAttribute('title')).toBe(false);
   });
@@ -1857,5 +1862,189 @@ describe('App with two panels of one doc (M4.1)', () => {
 
     setActive(a.id);
     expect(statusText(container)).toContain('Ln 1, Col 2 · 2 words · Saved');
+  });
+});
+
+describe('App spelling language picker (M2.3, spec item 7)', () => {
+  function app(raw: string, mode: ViewMode = 'edit') {
+    const a = createDoc({ path: '/a.md', raw, hash: 'h', mode });
+    const view = followDoc(a, document.body, editorExtensions());
+    onTestFinished(() => closeFollower(view));
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const rendered = render(App);
+    const picker = () => rendered.getByRole('button', { name: /^Spelling language: / }) as HTMLButtonElement;
+    return { ...rendered, a, view, picker };
+  }
+
+  it('writes the chosen language into the open document, and the status bar then shows it', async () => {
+    settings.spelling.language = 'en-GB';
+    const { a, picker, getByRole, container } = app('# Notes\n');
+    expect(picker().textContent).toBe('English (UK)');
+
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'English (US)' }));
+
+    expect(a.text).toBe('---\nlang: en-US\n---\n# Notes\n');
+    flushSync();
+    expect(picker().textContent).toBe('English (US)');
+    expect(statusText(container)).toContain('Unsaved');
+
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'Use the app default' }));
+    expect(a.text).toBe('# Notes\n');
+    flushSync();
+    expect(picker().textContent).toBe('English (UK)');
+  });
+
+  it('follows the system language for Automatic, and says so for a lang it does not know', () => {
+    const { picker } = app('---\nlang: de\n---\n');
+
+    expect(picker().textContent).toBe(spellStrings.langUnknown(navigator.language === 'en-US' ? 'en-US' : 'en-GB', 'de'));
+  });
+
+  it('works in Read, where the editor stays behind the preview (Ruling 100)', async () => {
+    const { a, picker, getByRole } = app('Text\n', 'read');
+
+    expect(picker().disabled).toBe(false);
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'English (UK)' }));
+    expect(a.text).toBe('---\nlang: en-GB\n---\nText\n');
+  });
+
+  it('is disabled while an update installs', () => {
+    const { picker } = app('Text\n');
+    expect(picker().disabled).toBe(false);
+
+    updates.send(updateState({ status: 'installing', version: '0.1.1', lastChecked: 1 }));
+    flushSync();
+
+    expect(picker().disabled).toBe(true);
+  });
+
+  it('shows no picker while spelling is off', () => {
+    settings.spelling.enabled = false;
+    const { queryByRole } = app('Text\n');
+
+    expect(queryByRole('button', { name: /^Spelling language: / })).toBeNull();
+    settings.spelling.enabled = true;
+    flushSync();
+    expect(queryByRole('button', { name: /^Spelling language: / })).not.toBeNull();
+  });
+
+  it.each([
+    ['does not parse', '---\ntitle: [oops\n---\nText\n'],
+    ['would read differently after the edit', '---\n{title: x, lang: en-GB}\n---\nText\n'],
+    ['has no closing ---', '---\ntitle: x\nText\n'],
+    ['ends with ... (Ruling 104)', '---\ntitle: x\n...\nText\n'],
+  ])('tells the user when the front matter cannot take the language, and leaves it alone: %s', async (_, raw) => {
+    const { a, picker, getByRole, container } = app(raw);
+
+    await fireEvent.click(picker());
+    await fireEvent.click(getByRole('menuitemradio', { name: 'English (US)' }));
+
+    expect(a.text).toBe(raw);
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings.langNotChanged);
+  });
+});
+
+describe('App Next Misspelling (M2.2)', () => {
+  const spelling = (enabled: boolean) =>
+    spellExtension({
+      enabled: () => enabled,
+      language: () => 'en-GB',
+      lookup: () => async (words) => words.map(() => true),
+      ignored: () => new Set(),
+      onError: () => {},
+      suggest: async () => [],
+      addWord: async () => {},
+      ignore: () => {},
+    });
+
+  it.each([
+    [true, 'noMoreMisspellings'],
+    [false, 'spellingOff'],
+  ] as const)('shows why it found no word in the status bar, as a status a screen reader reads (spelling on: %s)', async (on, key) => {
+    const a = createDoc({ path: '/a.md', raw: 'the cat', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    const view = new EditorView({ doc: 'the cat', extensions: [editorExtensions(() => {}), spelling(on)], parent: document.body });
+    onTestFinished(() => view.destroy());
+
+    expect(await nextMisspelling(view)).toBe(false);
+    flushSync();
+
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings[key]);
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(spellStrings[key]));
+  });
+});
+
+describe('App notice live region (Ruling 91)', () => {
+  it('stays in the page, empty while there is no notice, with or without a document', () => {
+    const empty = render(App);
+    expect(empty.container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(live(empty.container)?.textContent).toBe('');
+    empty.unmount();
+
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(live(container)?.textContent).toBe('');
+  });
+
+  it('guard: is the only live region while a notice shows, and is not hidden from screen readers', () => {
+    for (const withDoc of [false, true]) {
+      docs.clear();
+      if (withDoc) fake.active = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' }).id;
+      const { container, unmount } = render(App);
+      vi.mocked(setReloadNoticeShower).mock.lastCall![0]('a.md reloaded from disk');
+      flushSync();
+
+      expect(container.querySelector('.notice-text')?.textContent).toBe('a.md reloaded from disk');
+      expect([...container.querySelectorAll('[role="status"]')]).toEqual([live(container)]);
+      expect(live(container)!.closest('[aria-hidden="true"], [hidden]')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('empties, then fills a moment later, so the same notice twice is read again; a key empties it', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    const show = vi.mocked(setReloadNoticeShower).mock.calls[0][0];
+    const region = live(container)!;
+
+    show('a.md reloaded from disk');
+    flushSync();
+    expect(region.textContent).toBe('');
+    vi.advanceTimersByTime(0);
+    flushSync();
+    expect(region.textContent).toBe('a.md reloaded from disk');
+
+    show('a.md reloaded from disk');
+    flushSync();
+    expect(region.textContent).toBe('');
+    vi.advanceTimersByTime(0);
+    flushSync();
+    expect(region.textContent).toBe('a.md reloaded from disk');
+    expect(live(container)).toBe(region);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    flushSync();
+    expect(region.textContent).toBe('');
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe('Markdown · UTF-8');
+  });
+
+  it('never fills with a notice already gone', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { container } = render(App);
+
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    vi.advanceTimersByTime(0);
+    flushSync();
+    expect(live(container)?.textContent).toBe('');
   });
 });

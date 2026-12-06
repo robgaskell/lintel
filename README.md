@@ -20,6 +20,7 @@ or both side by side. It checks your Markdown as you type and can fix what it fi
 - **Rich pages.** Mermaid diagrams, code highlighting, front matter, and an outline
   of headings down the side.
 - **Maths.** Formulas between `$` signs, drawn on the page, in print and in exports.
+- **Spelling.** English (UK) or English (US), with suggestions and your own saved words.
 - **Task lists.** Tick a task in Read view and the document changes with it.
 - **Find** in both Edit and Read.
 - **Tabs and windows.** Split groups, several windows, and tabs you can drag between them.

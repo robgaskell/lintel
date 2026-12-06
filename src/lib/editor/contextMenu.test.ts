@@ -1,19 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { history } from '@codemirror/commands';
+import { history, undo } from '@codemirror/commands';
+import { markdown } from '@codemirror/lang-markdown';
 import { EditorState, StateEffect, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { Menu } from '@tauri-apps/api/menu';
+import type { SpellLang } from '../ipc';
+import type { SpellConfig } from '../spell/spellExtension';
 import { lockExtension } from './setup';
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
 const tauri = vi.hoisted(() => ({
   channels: new Map<string, (id: string) => void>(),
-  menus: [] as { rid: number; popup: ReturnType<typeof vi.fn> }[],
+  menus: [] as { rid: number; popup: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }[],
   popupMenu: vi.fn(async (_rid: number) => {}),
 }));
 
-type Item = { id?: string; action?: (id: string) => void };
+type Item = { id?: string; text?: string; item?: string; enabled?: boolean; action?: (id: string) => void };
 
 vi.mock('@tauri-apps/api/menu', () => ({
   Menu: {
@@ -219,5 +222,421 @@ describe('editor context menu', () => {
     expect(tauri.popupMenu).not.toHaveBeenCalled();
     await rightClick(view);
     await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce());
+  });
+});
+
+describe('spelling menu (spec item 8, Ruling 63)', () => {
+  const WRONG = new Set(['teh', 'wrold', 'Lintel', "Lintel's", 'Lintel’s']);
+  const SHARED_IDS = ['undo', 'redo', 'bold', 'italic', 'link'];
+  let spell: typeof import('../spell/spellExtension');
+  let strings: (typeof import('../spell/strings'))['spellStrings'];
+  let suggestions: Promise<string[]>;
+  const config = {
+    enabled: () => true,
+    language: () => 'en-GB' as const,
+    lookup: () => async (words: string[]) => words.map((word) => !WRONG.has(word)),
+    ignored: () => new Set<string>(),
+    onError: vi.fn(),
+    suggest: vi.fn((_lang: SpellLang, _word: string) => suggestions),
+    addWord: vi.fn(async (_word: string) => {}),
+    ignore: vi.fn((_word: string) => {}),
+  } satisfies SpellConfig;
+
+  beforeEach(async () => {
+    spell = await import('../spell/spellExtension');
+    ({ spellStrings: strings } = await import('../spell/strings'));
+    suggestions = Promise.resolve(['the', 'ten', 'tech']);
+    for (const fn of [config.onError, config.suggest, config.addWord, config.ignore]) fn.mockClear();
+    config.suggest.mockImplementation(() => suggestions);
+  });
+
+  async function spelt(text: string, extensions: Extension = []): Promise<EditorView> {
+    const state = EditorState.create({ doc: text, extensions: [history(), markdown(), extensions, spell.spellExtension(config)] });
+    const view = new EditorView({ parent: document.body, state });
+    views.push(view);
+    await vi.waitFor(() => expect(view.contentDOM.querySelector('.cm-spellError')).not.toBeNull());
+    attachEditorContextMenu(view);
+    return view;
+  }
+
+  // jsdom has no layout: every position's box is 0-100 by 0-20, so a click at (5, 5) is inside the word.
+  function mouseAt(view: EditorView, pos: number, box = { left: 0, right: 100, top: 0, bottom: 20 }): void {
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(pos);
+    vi.spyOn(view, 'coordsAtPos').mockReturnValue(box);
+  }
+
+  // Right-clicks the text at `pos`; resolves once the menu has been shown.
+  async function rightClickAt(view: EditorView, pos: number): Promise<MouseEvent> {
+    mouseAt(view, pos);
+    const shown = tauri.popupMenu.mock.calls.length;
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 });
+    view.contentDOM.dispatchEvent(event);
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(shown + 1));
+    return event;
+  }
+
+  const items = (call = -1): Item[] => vi.mocked(Menu.new).mock.calls.at(call)![0]!.items as Item[];
+  const names = (call = -1) => items(call).map((i) => i.text ?? i.item);
+  const itemNamed = (text: string, call = -1) => items(call).find((i) => i.text === text)!;
+
+  it('builds a fresh menu for a marked word: spelling first, then the usual items', async () => {
+    const view = await spelt('a teh b');
+
+    await rightClickAt(view, 3);
+
+    expect(names()).toEqual([
+      strings.menuHeading('teh'),
+      'the',
+      'ten',
+      'tech',
+      strings.addToDictionary,
+      strings.ignore,
+      'Separator',
+      'Undo',
+      'Redo',
+      'Separator',
+      'Cut',
+      'Copy',
+      'Paste',
+      'SelectAll',
+      'Separator',
+      'Bold',
+      'Italic',
+      'Link',
+    ]);
+    expect(items()[0].enabled).toBe(false);
+    expect(config.suggest).toHaveBeenCalledWith('en-GB', 'teh');
+    expect(tauri.popupMenu).toHaveBeenCalledWith(tauri.menus.at(-1)!.rid);
+  });
+
+  it('guard: replaces the webview menu before asking for suggestions', async () => {
+    let answer!: (words: string[]) => void;
+    suggestions = new Promise((resolve) => (answer = resolve));
+    const view = await spelt('a teh b');
+    mouseAt(view, 3);
+
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 });
+    view.contentDOM.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    answer([]);
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce());
+  });
+
+  it('finds the word from the click, not the cursor, and replaces it as one Undo step (Ruling 71)', async () => {
+    const view = await spelt('teh and wrold');
+    view.dispatch({ selection: { anchor: 1 } });
+
+    await rightClickAt(view, 10);
+    click(itemNamed('the').id!);
+
+    expect(config.suggest).toHaveBeenCalledWith('en-GB', 'wrold');
+    expect(view.state.doc.toString()).toBe('teh and the');
+    undo(view);
+    expect(view.state.doc.toString()).toBe('teh and wrold');
+  });
+
+  it('keeps the replace apart from typing just before it', async () => {
+    const view = await spelt('wrold a  b');
+    view.dispatch({ changes: { from: 8, insert: 'teh' }, userEvent: 'input.type' });
+    await vi.waitFor(() => expect(spell.misspellingAt(view.state, 9)).not.toBeNull());
+
+    await rightClickAt(view, 9);
+    click(itemNamed('the').id!);
+    undo(view);
+
+    expect(view.state.doc.toString()).toBe('wrold a teh b');
+  });
+
+  it('Add to Dictionary saves the clicked word, and Ignore ignores it', async () => {
+    const view = await spelt('teh and wrold');
+
+    await rightClickAt(view, 10);
+    click(itemNamed(strings.addToDictionary).id!);
+    await rightClickAt(view, 1);
+    click(itemNamed(strings.ignore).id!);
+
+    expect(config.addWord).toHaveBeenCalledWith('wrold');
+    expect(config.ignore).toHaveBeenCalledWith('teh');
+  });
+
+  it('gives each click its own ids, so the shared menu keeps its channels (Ruling 63)', async () => {
+    const view = await spelt('teh beta');
+
+    await rightClickAt(view, 6);
+    await rightClickAt(view, 1);
+    const first = items().flatMap((i) => (i.id ? [i.id] : []));
+    await rightClickAt(view, 1);
+    const second = items().flatMap((i) => (i.id ? [i.id] : []));
+
+    expect(first.length).toBe(items().filter((i) => !i.item).length);
+    expect(new Set([...first, ...second]).size).toBe(first.length + second.length);
+    expect(first.filter((id) => SHARED_IDS.includes(id))).toEqual([]);
+    expect(SHARED_IDS.every((id) => tauri.channels.has(id))).toBe(true);
+  });
+
+  it('closes the last spelling menu when the next is built or the window unloads, never as it closes', async () => {
+    const view = await spelt('teh beta');
+
+    await rightClickAt(view, 1);
+    const first = tauri.menus.at(-1)!;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first.close).not.toHaveBeenCalled();
+    await rightClickAt(view, 1);
+    const second = tauri.menus.at(-1)!;
+
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(second.close).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(second.close).toHaveBeenCalledOnce();
+  });
+
+  it('guard: keeps the shared menu for a word spelt right', async () => {
+    const view = await spelt('teh beta gamma');
+
+    const event = await rightClickAt(view, 6);
+    await rightClickAt(view, 11);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(Menu.new).toHaveBeenCalledOnce();
+    expect(names(0)[0]).toBe('Undo');
+  });
+
+  it('greys out the suggestions while the document is locked; Add and Ignore stay (Ruling 72)', async () => {
+    const view = await spelt('a teh b', lockExtension(true));
+
+    await rightClickAt(view, 3);
+    click(itemNamed('the').id!);
+
+    expect(['the', 'ten', 'tech'].map((s) => itemNamed(s).enabled)).toEqual([false, false, false]);
+    expect(view.state.doc.toString()).toBe('a teh b');
+    expect([strings.addToDictionary, strings.ignore].map((s) => itemNamed(s).enabled !== false)).toEqual([true, true]);
+  });
+
+  function deferredSuggestions(): (words: string[]) => void {
+    let answer!: (words: string[]) => void;
+    suggestions = new Promise((resolve) => (answer = resolve));
+    return (words) => answer(words);
+  }
+
+  function contextMenuAt(view: EditorView, clientX = 5): void {
+    view.contentDOM.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY: 5 }));
+  }
+
+  const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('shows one spelling menu, the latest, for two quick right-clicks (Rulings 75, 82)', async () => {
+    const answer = deferredSuggestions();
+    const view = await spelt('a teh b');
+    mouseAt(view, 3);
+
+    contextMenuAt(view);
+    contextMenuAt(view);
+    answer(['the']);
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalled());
+    await settle(20);
+
+    expect(Menu.new).toHaveBeenCalledOnce();
+    expect(tauri.popupMenu).toHaveBeenCalledOnce();
+    expect(tauri.menus[0].close).not.toHaveBeenCalled();
+    await rightClickAt(view, 3);
+    expect(Menu.new).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a spelling menu once a later right-click has shown the usual menu (Ruling 81)', async () => {
+    const answer = deferredSuggestions();
+    const view = await spelt('a teh good');
+    mouseAt(view, 3);
+    contextMenuAt(view);
+
+    await rightClickAt(view, 8);
+    answer(['the']);
+    await settle(20);
+
+    expect(tauri.popupMenu).toHaveBeenCalledOnce();
+    expect(names(0)[0]).toBe('Undo');
+    expect(Menu.new).toHaveBeenCalledOnce();
+  });
+
+  it('gives the last right-click its spelling menu after misspelt, spelt right, misspelt (Ruling 82)', async () => {
+    const answers: ((words: string[]) => void)[] = [];
+    config.suggest.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const view = await spelt('a teh good wrold');
+    mouseAt(view, 3);
+    contextMenuAt(view);
+    await rightClickAt(view, 8);
+    mouseAt(view, 13);
+    contextMenuAt(view);
+
+    for (const answer of answers) answer(['the']);
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(2));
+    await settle(20);
+
+    expect(tauri.popupMenu).toHaveBeenCalledTimes(2);
+    expect(names(0)[0]).toBe('Undo');
+    expect(names()[0]).toBe(strings.menuHeading('wrold'));
+    expect(tauri.popupMenu).toHaveBeenLastCalledWith(tauri.menus.at(-1)!.rid);
+    expect(Menu.new).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a spelling menu that a right-click overtakes while it is built (Ruling 82)', async () => {
+    const real = vi.mocked(Menu.new).getMockImplementation()!;
+    let build!: () => void;
+    const built = new Promise<void>((resolve) => (build = resolve));
+    vi.mocked(Menu.new).mockImplementationOnce(async (options) => {
+      await built;
+      return real(options);
+    });
+    const view = await spelt('a teh good');
+    mouseAt(view, 3);
+    contextMenuAt(view);
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+
+    await rightClickAt(view, 8);
+    build();
+    await settle(20);
+
+    expect(tauri.popupMenu).toHaveBeenCalledOnce();
+    // The usual menu was built first, while the spelling menu waited.
+    expect(tauri.popupMenu).toHaveBeenCalledWith(tauri.menus[0].rid);
+    expect(tauri.menus[1].close).toHaveBeenCalledOnce();
+  });
+
+  it('shows the menu without suggestions when the engine takes over 800 ms (Ruling 75)', async () => {
+    deferredSuggestions();
+    const view = await spelt('a teh b');
+    mouseAt(view, 3);
+
+    contextMenuAt(view);
+    await settle(700);
+    expect(tauri.popupMenu).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce(), { timeout: 1000 });
+
+    expect(names().slice(0, 4)).toEqual([strings.menuHeading('teh'), strings.addToDictionary, strings.ignore, 'Separator']);
+  });
+
+  it('shows no menu when the text or the cursor changes while it waits for suggestions (Ruling 75)', async () => {
+    for (const change of [{ changes: { from: 7, insert: '!' } }, { selection: { anchor: 1 } }]) {
+      const answer = deferredSuggestions();
+      const view = await spelt('a teh b');
+      mouseAt(view, 3);
+
+      contextMenuAt(view);
+      view.dispatch(change);
+      answer(['the']);
+      await settle(20);
+
+      expect(Menu.new).not.toHaveBeenCalled();
+      expect(tauri.popupMenu).not.toHaveBeenCalled();
+    }
+  });
+
+  it('adds and ignores the stem of a possessive, with either apostrophe (Ruling 76)', async () => {
+    for (const word of ["Lintel's", 'Lintel’s']) {
+      config.addWord.mockClear();
+      config.ignore.mockClear();
+      const view = await spelt(`a ${word} b`);
+
+      await rightClickAt(view, 4);
+      expect(items()[0].text).toBe(strings.menuHeading(word));
+      click(itemNamed(strings.addToDictionary).id!);
+      await rightClickAt(view, 4);
+      click(itemNamed(strings.ignore).id!);
+
+      expect(config.addWord).toHaveBeenCalledWith('Lintel');
+      expect(config.ignore).toHaveBeenCalledWith('Lintel');
+    }
+  });
+
+  it('acts on the word where edits have moved it, and not at all once it is changed (Ruling 79)', async () => {
+    const view = await spelt('a teh wrold');
+
+    await rightClickAt(view, 3);
+    view.dispatch({ changes: { from: 0, insert: 'xx ' } });
+    click(itemNamed('the').id!);
+    expect(view.state.doc.toString()).toBe('xx a the wrold');
+
+    await rightClickAt(view, 10);
+    view.dispatch({ changes: { from: 11, insert: 'h' } });
+    click(itemNamed('ten').id!);
+    click(itemNamed(strings.addToDictionary).id!);
+    click(itemNamed(strings.ignore).id!);
+
+    expect(view.state.doc.toString()).toBe('xx a the wrhold');
+    expect(config.addWord).not.toHaveBeenCalled();
+    expect(config.ignore).not.toHaveBeenCalled();
+  });
+
+  it('stops following its word once one of its items has run', async () => {
+    const view = await spelt('a teh b');
+
+    await rightClickAt(view, 3);
+    click(itemNamed(strings.ignore).id!);
+    click(itemNamed(strings.addToDictionary).id!);
+
+    expect(config.ignore).toHaveBeenCalledWith('teh');
+    expect(config.addWord).not.toHaveBeenCalled();
+  });
+
+  it('gives two windows different ids, so neither takes the other\'s clicks (Ruling 80)', async () => {
+    const one = await spelt('a teh b');
+    await rightClickAt(one, 3);
+    const first = items().flatMap((i) => (i.id ? [i.id] : []));
+    // A second window has its own copy of the module.
+    vi.resetModules();
+    ({ attachEditorContextMenu } = await import('./contextMenu'));
+    spell = await import('../spell/spellExtension');
+    const two = await spelt('a wrold b');
+    await rightClickAt(two, 4);
+    const second = items().flatMap((i) => (i.id ? [i.id] : []));
+
+    expect(first.filter((id) => second.includes(id))).toEqual([]);
+    click(itemNamed(strings.addToDictionary, 0).id!);
+    expect(config.addWord).toHaveBeenCalledWith('teh');
+  });
+
+  it('takes the word at the cursor for a menu opened from the keyboard (Menu key, Shift+F10)', async () => {
+    const keyboard = [
+      // Pointer Events mark a menu not opened by a pointing device with pointerId -1.
+      () => new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerId: -1, clientX: 5, clientY: 5 }),
+      // An engine that gives such a menu no position at all.
+      () => new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    ];
+    for (const [i, event] of keyboard.entries()) {
+      const view = await spelt('a teh b');
+      view.dispatch({ selection: { anchor: 3 } });
+      // The mouse is over `a`, spelt right, nowhere near the word.
+      mouseAt(view, 0);
+
+      view.contentDOM.dispatchEvent(event());
+      await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(i + 1));
+
+      expect(names()[0]).toBe(strings.menuHeading('teh'));
+    }
+  });
+
+  it('opens the usual menu for a click past the end of a line ending in a misspelt word (Ruling 80)', async () => {
+    const view = await spelt('a teh');
+    mouseAt(view, 5, { left: 10, right: 40, top: 0, bottom: 20 });
+
+    contextMenuAt(view, 80);
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce());
+
+    expect(names()[0]).toBe('Undo');
+    expect(config.suggest).not.toHaveBeenCalled();
+  });
+
+  it('still opens with Add and Ignore when the suggestions fail, and throws nothing (Rulings 40, 73)', async () => {
+    config.suggest.mockRejectedValueOnce(new Error('engine down'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = await spelt('a teh b');
+
+    await rightClickAt(view, 3);
+
+    expect(names().slice(0, 4)).toEqual([strings.menuHeading('teh'), strings.noSuggestions, strings.addToDictionary, strings.ignore]);
+    expect(itemNamed(strings.noSuggestions).enabled).toBe(false);
+    expect(config.onError).toHaveBeenCalledOnce();
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 });

@@ -66,6 +66,11 @@
   import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
+  import type { SpellLang } from './lib/ipc';
+  import { setDocumentLang } from './lib/spell/frontMatterLang';
+  import { docLangOf, resolveSpellLang } from './lib/spell/language';
+  import { setSpellNoticeShower } from './lib/spell/nextMisspelling';
+  import { spellStrings } from './lib/spell/strings';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import EmptyState from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
@@ -194,13 +199,19 @@
   let notice = $state<string | null>(null);
   let noticeDetails = $state<string | null>(null);
   let clearNotice = () => {};
+  // What the live region holds: empty, then the text a task later, so a screen reader
+  // reads the same notice again when it comes twice (Ruling 91).
+  let spokenNotice = $state('');
   function showNotice(text: string, details: string | null = null) {
     clearNotice();
     notice = text;
     noticeDetails = details;
+    const speak = setTimeout(() => (spokenNotice = text), 0);
     const clear = () => {
       notice = null;
       noticeDetails = null;
+      spokenNotice = '';
+      clearTimeout(speak);
       clearTimeout(timer);
       window.removeEventListener('keydown', clear, true);
       window.removeEventListener('pointerdown', clear, true);
@@ -219,6 +230,19 @@
   // Until the relaunch, or a failed install unlocks it (Ruling 349).
   const installing = $derived(update?.status === 'installing');
   $effect(() => setEditorsLocked(installing));
+
+  // Spec item 7. Read keeps its editor behind the preview, so the picker works there too.
+  const spellLang = $derived(
+    active && settings.spelling.enabled
+      ? resolveSpellLang(settings.spelling.language, docLangOf(active.text), navigator.language)
+      : null,
+  );
+
+  function setSpellLang(lang: SpellLang | null) {
+    const view = activeEditor();
+    if (!view || installing) return;
+    if (!setDocumentLang(view, lang)) showNotice(spellStrings.langNotChanged);
+  }
   let workspaceForUpdate: Workspace | undefined;
   let restarting = $state(false);
   function restartForUpdate() {
@@ -264,6 +288,7 @@
     const stopAdoption = listenForAdoption(fileEvents.ready);
     const stopDrops = listenForDrops();
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
+    setSpellNoticeShower((text) => showNotice(text));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
     activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {
@@ -467,11 +492,14 @@
       update={updateReady ? 'ready' : 'none'}
       onUpdate={restartForUpdate}
       reading={active.mode === 'read'}
+      {spellLang}
+      onSpellLang={setSpellLang}
+      locked={installing}
     />
   {:else if notice || updateReady}
     <!-- With nothing restored there is no status bar, but the notice still shows (Ruling 235). -->
     <footer class="notice-bar">
-      {#if notice}<span class="notice-text" role="status" title={noticeDetails}>{notice}</span>{/if}
+      {#if notice}<span class="notice-text" title={noticeDetails}>{notice}</span>{/if}
       {#if updateReady}
         <button type="button" class="update" onclick={restartForUpdate}>Update ready: restart</button>
       {/if}
@@ -480,6 +508,8 @@
   {#if installing}
     <div class="installing" role="status">Installing update…</div>
   {/if}
+  <!-- Always in the page: a live region added with its text already in it may not be read. -->
+  <div class="notice-live visually-hidden" role="status">{spokenNotice}</div>
 </div>
 
 <style>
@@ -531,6 +561,15 @@
     color: var(--text);
     font-size: 15px;
     font-weight: 600;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* As in the status bar: the notice gives way, the link never shrinks or clips. */

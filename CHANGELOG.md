@@ -9,6 +9,14 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Added
+
+- **Spell checking** in English (UK) and English (US). Misspelt words get a wavy underline: right-click one, or press Option+Enter (Alt+Enter on Windows and Linux), for suggestions, and Edit > Spelling > Next Misspelling (Cmd+; on a Mac, F7 on Windows and Linux) goes to the next one. Choose a document's language from the status bar; Settings > Spelling sets the default language, turns spelling off and removes saved words.
+
+### Changed
+
+- In Edit, text inside maths is no longer styled as Markdown: the b in `$a*b*c$` is not italic, and a `#` line inside a `$$` block is not a heading. This matches Read.
+
 ## [0.2.3] - 2026-12-05
 
 Maths in the page, print and exports, two new ways to close tabs, and no more browser menu on right-click.

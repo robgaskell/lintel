@@ -1,7 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { cssRule, readSource } from '../../test/source';
+import type { SpellLang } from '../ipc';
+import { spellStrings } from '../spell/strings';
 import StatusBar from './StatusBar.svelte';
+
+// Set by one test to show the words come from spellStrings; empty, the real strings show.
+const stringOverrides = vi.hoisted(() => ({}) as Record<string, unknown>);
+vi.mock('../spell/strings', async (importOriginal) => {
+  const { spellStrings } = await importOriginal<typeof import('../spell/strings')>();
+  return { spellStrings: new Proxy(spellStrings, { get: (target, key: string) => stringOverrides[key] ?? target[key as keyof typeof target] }) };
+});
 
 type Props = {
   line: number;
@@ -18,6 +27,9 @@ type Props = {
   update: 'none' | 'ready';
   onUpdate?: () => void;
   reading?: boolean;
+  spellLang?: { lang: SpellLang; source: 'document' | 'app'; unknownDocLang: string | null } | null;
+  onSpellLang?: (lang: SpellLang | null) => void;
+  locked?: boolean;
 };
 
 function bar(overrides: Partial<Props> = {}) {
@@ -228,7 +240,203 @@ describe('StatusBar: nothing overlaps and the update link is never clipped (spec
   });
 
   it('puts the notice and the file type in the cut-short span', () => {
-    expect(bar({ notice: 'a.md reloaded from disk' }).getByRole('status').classList).toContain('notice-text');
+    expect(bar({ notice: 'a.md reloaded from disk' }).getByText('a.md reloaded from disk').classList).toContain('notice-text');
     expect(bar({}).getByText('Markdown · UTF-8').classList).toContain('notice-text');
+  });
+
+  it("leaves reading the notice out to App's live region, so it is not read twice (Ruling 91)", () => {
+    expect(bar({ notice: 'a.md reloaded from disk' }).queryByRole('status')).toBeNull();
+  });
+});
+
+describe('StatusBar: the spelling language picker (spec item 7)', () => {
+  const uk = { lang: 'en-GB', source: 'app', unknownDocLang: null } as const;
+  const usDoc = { lang: 'en-US', source: 'document', unknownDocLang: null } as const;
+
+  function picker(overrides: Partial<Props> = {}) {
+    const onSpellLang = vi.fn();
+    const view = bar({ spellLang: uk, onSpellLang, ...overrides });
+    onTestFinished(() => view.unmount());
+    const button = () => view.getByRole('button', { name: spellStrings.pickerLabel('en-GB') }) as HTMLButtonElement;
+    const items = () => view.queryAllByRole('menuitemradio');
+    return { ...view, onSpellLang, button, items };
+  }
+
+  it("shows the document's language as a button with an accessible name", () => {
+    const { button } = picker();
+    expect(button().textContent).toBe('English (UK)');
+    expect([button().tagName, button().getAttribute('type')]).toEqual(['BUTTON', 'button']);
+
+    const us = bar({ spellLang: usDoc, onSpellLang: () => {} });
+    expect(us.getByRole('button', { name: 'Spelling language: English (US)' }).textContent).toBe('English (US)');
+  });
+
+  it('says when the front matter lang is not understood', () => {
+    const { getByRole } = bar({ spellLang: { lang: 'en-GB', source: 'app', unknownDocLang: 'de' }, onSpellLang: () => {} });
+    const shown = spellStrings.langUnknown('en-GB', 'de');
+
+    expect(getByRole('button', { name: spellStrings.pickerLabelUnknown('en-GB', 'de') }).textContent).toBe(shown);
+    expect(shown).toBe('English (UK), as “de” is not understood');
+    // WCAG 2.5.3: the name holds the words shown.
+    expect(spellStrings.pickerLabelUnknown('en-GB', 'de')).toBe('Spelling language: English (UK), as “de” is not understood');
+    expect(spellStrings.pickerLabelUnknown('en-US', 'de')).toBe('Spelling language: English (US), as “de” is not understood');
+  });
+
+  it('shows no picker without a language or a handler', () => {
+    expect(bar({ spellLang: null, onSpellLang: () => {} }).queryByText('English (UK)')).toBeNull();
+    expect(bar({ spellLang: uk }).queryByText('English (UK)')).toBeNull();
+  });
+
+  it('opens a list of both languages and the app default, with focus on the one in force', async () => {
+    const { items, getByRole } = picker({ spellLang: usDoc });
+    const open = getByRole('button', { name: 'Spelling language: English (US)' });
+    expect([open.getAttribute('aria-expanded'), open.getAttribute('aria-haspopup')]).toEqual(['false', 'menu']);
+    expect(items()).toHaveLength(0);
+
+    await fireEvent.click(open);
+
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+    expect(open.getAttribute('aria-controls')).toBe('spell-lang-list');
+    expect(getByRole('menu', { name: spellStrings.pickerListLabel }).id).toBe('spell-lang-list');
+    expect(items().map((item) => item.textContent)).toEqual(['English (UK)', 'English (US)', 'Use the app default']);
+    expect(items().map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+    expect(document.activeElement).toBe(items()[1]);
+  });
+
+  it('checks the app default when the document sets no language it knows', async () => {
+    const { button, items } = picker();
+    await fireEvent.click(button());
+
+    expect(items().map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
+    expect(document.activeElement).toBe(items()[2]);
+  });
+
+  it('hands over the choice, closes and gives focus back to the button', async () => {
+    const gbDoc = { lang: 'en-GB', source: 'document', unknownDocLang: null } as const;
+    for (const [index, lang, spellLang] of [[0, 'en-GB', uk], [1, 'en-US', uk], [2, null, gbDoc]] as const) {
+      const { button, items, onSpellLang, unmount } = picker({ spellLang });
+      await fireEvent.click(button());
+      await fireEvent.click(items()[index]);
+
+      expect(onSpellLang).toHaveBeenCalledExactlyOnceWith(lang);
+      expect(items()).toHaveLength(0);
+      expect(document.activeElement).toBe(button());
+      unmount();
+    }
+  });
+
+  it('changes nothing when the item already checked is chosen, and closes', async () => {
+    const fr = { lang: 'en-GB', source: 'app', unknownDocLang: 'fr' } as const;
+    for (const [spellLang, index, name] of [
+      [fr, 2, spellStrings.pickerLabelUnknown('en-GB', 'fr')],
+      [usDoc, 1, spellStrings.pickerLabel('en-US')],
+    ] as const) {
+      const { items, onSpellLang, getByRole, unmount } = picker({ spellLang });
+      const open = getByRole('button', { name });
+      await fireEvent.click(open);
+      expect(items()[index].getAttribute('aria-checked')).toBe('true');
+      await fireEvent.click(items()[index]);
+
+      expect(onSpellLang).not.toHaveBeenCalled();
+      expect(items()).toHaveLength(0);
+      expect(document.activeElement).toBe(open);
+      unmount();
+    }
+  });
+
+  it('moves with the arrow keys, closes on Escape and gives focus back to the button', async () => {
+    const { button, items } = picker();
+    await fireEvent.click(button());
+
+    await fireEvent.keyDown(items()[2], { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items()[1]);
+    await fireEvent.keyDown(items()[1], { key: 'ArrowUp' });
+    await fireEvent.keyDown(items()[0], { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items()[0]);
+    await fireEvent.keyDown(items()[0], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items()[1]);
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    items()[1].dispatchEvent(escape);
+    await Promise.resolve();
+    expect(items()).toHaveLength(0);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(button());
+    expect(button().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes on a press outside, but not on a press on its own button, which toggles it', async () => {
+    const { button, items } = picker();
+    await fireEvent.click(button());
+
+    await fireEvent.pointerDown(button());
+    expect(items()).toHaveLength(3);
+    await fireEvent.click(button());
+    expect(items()).toHaveLength(0);
+
+    await fireEvent.click(button());
+    await fireEvent.pointerDown(document.body);
+    expect(items()).toHaveLength(0);
+  });
+
+  it('is disabled while the document is locked, and a lock closes an open list', async () => {
+    const { button, items, rerender } = picker();
+    await fireEvent.click(button());
+    expect(items()).toHaveLength(3);
+
+    await rerender({ locked: true });
+    expect(button().disabled).toBe(true);
+    expect(items()).toHaveLength(0);
+  });
+
+  it('opens no list from a click on the locked button', async () => {
+    const { button, items } = picker({ locked: true });
+    await fireEvent.click(button());
+    expect(items()).toHaveLength(0);
+  });
+
+  it('takes every word it shows from spellStrings (spec item 15, Ruling 99)', async () => {
+    Object.assign(stringOverrides, {
+      langName: (lang: string) => `name-${lang}`,
+      langUnknown: (lang: string, code: string) => `unknown-${lang}-${code}`,
+      pickerLabel: (lang: string) => `label-${lang}`,
+      pickerLabelUnknown: (lang: string, code: string) => `label-unknown-${lang}-${code}`,
+      pickerListLabel: 'list-label',
+      useAppDefault: 'app-default',
+    });
+    onTestFinished(() => {
+      for (const key of Object.keys(stringOverrides)) delete stringOverrides[key];
+    });
+    const { getByRole, getAllByRole, rerender } = bar({ spellLang: uk, onSpellLang: () => {} });
+
+    expect(getByRole('button', { name: 'label-en-GB' }).textContent).toBe('name-en-GB');
+    await fireEvent.click(getByRole('button', { name: 'label-en-GB' }));
+    expect(getByRole('menu', { name: 'list-label' })).toBeTruthy();
+    expect(getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['name-en-GB', 'name-en-US', 'app-default']);
+    await rerender({ spellLang: { lang: 'en-US', source: 'app', unknownDocLang: 'xx' } });
+    expect(getByRole('button', { name: 'label-unknown-en-US-xx' }).textContent).toBe('unknown-en-US-xx');
+  });
+});
+
+describe('StatusBar: the picker meets WCAG 2.2 AA (spec item 14)', () => {
+  const css = readSource('src/lib/ui/StatusBar.svelte');
+  const rule = (selector: string) => cssRule(css, selector);
+  const px = (decls: string, prop: string) => Number(new RegExp(`(?:^|[\\s;])${prop}: (\\d+)px`).exec(decls)?.[1] ?? 0);
+
+  it('makes the button and each list item at least 24 by 24 px', () => {
+    expect(px(rule('.spell-lang'), 'min-height')).toBeGreaterThanOrEqual(24);
+    expect(rule('.spell-lang')).toMatch(/min-width: [\d.]+em/);
+    expect(px(rule('.lang-choice'), 'min-height')).toBeGreaterThanOrEqual(24);
+  });
+
+  it('shows focus on the button and the items, inside the bar so it is not cut off', () => {
+    expect(rule('.spell-lang:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
+    expect(rule('.spell-lang:focus-visible')).toMatch(/outline-offset: 0/);
+    expect(rule('.lang-choice:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
+  });
+
+  it('keeps the language name whole and cuts a long message short', () => {
+    expect(rule('.spell-lang')).toMatch(/overflow: hidden/);
+    expect(rule('.spell-lang')).toMatch(/text-overflow: ellipsis/);
   });
 });

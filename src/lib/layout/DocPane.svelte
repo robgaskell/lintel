@@ -33,6 +33,7 @@
   import { toggleTask } from '../editor/tasks';
   import { goTo, registerFind, registerView, takePendingGoTo } from '../editor/views';
   import { attachLint } from '../lint/lintState.svelte';
+  import { attachSpelling } from '../spell/spellState.svelte';
   import { settings } from '../settings/settings.svelte';
   import { largeFileNotices } from '../os/open';
   import { extractHeadings } from '../render/headings';
@@ -85,6 +86,7 @@
       registerView(panelId, doc.id, editor),
       trackCursor(panelId, editor),
       attachLint(doc.id, editor),
+      attachSpelling(doc.id, editor),
       attachEditorContextMenu(editor),
       () => editor.scrollDOM.removeEventListener('scroll', onEditorScroll),
     );

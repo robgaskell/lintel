@@ -37,6 +37,7 @@ CI runs the same checks on macOS, Windows and Ubuntu for every pull request.
 - Never commit `docs/specs`, `docs/plans`, `docs/research` or `.plan-execution`. They are git-ignored on purpose; never use `git add -f`.
 - Settings and session files from earlier versions must still load.
 - Never widen the Content Security Policy (CSP) in `src-tauri/tauri.conf.json`. It controls which scripts, styles and network sources the app's web view may load. Add a Tauri capability permission only when the change needs it, and say why in the pull request.
+- All new UI meets WCAG 2.2 AA: labelled controls, keyboard use, visible focus and targets at least 24 by 24 px.
 - Keep code comments short. Comment only on a reason, a rule or a trap.
 - Show every new test failing before you add the fix it guards.
 

@@ -9,7 +9,12 @@
     | { key: string; kind: 'pills'; items: string[] }
     | { key: string; kind: 'yaml'; text: string };
 
-  const rows = $derived(Object.entries(data ?? {}).map(([key, value]) => toRow(key, value)));
+  // The spelling language is for Lintel, not the reader (spec item 7).
+  const rows = $derived(
+    Object.entries(data ?? {})
+      .filter(([key]) => key.toLowerCase() !== 'lang')
+      .map(([key, value]) => toRow(key, value)),
+  );
 
   function isScalar(value: unknown): value is string | number | boolean {
     return ['string', 'number', 'boolean'].includes(typeof value);

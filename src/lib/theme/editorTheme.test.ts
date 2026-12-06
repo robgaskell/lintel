@@ -8,6 +8,7 @@ import { openSearchPanel } from '@codemirror/search';
 import { lintExtension, lintSource, openLintCardAtCursor, renderLintCard } from '../lint/lintExtension';
 import type { LintIssue } from '../lint/lint';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
+import { contrastRatio, cssVariables, DEFAULT_PALETTES } from './theme';
 
 let view: EditorView | null = null;
 const root = document.documentElement;
@@ -30,6 +31,7 @@ const TOKENS: Record<string, string> = {
   '--lint-warning': '#0e0e0e',
   '--lint-active': '#0f0f0f',
   '--lint-card-shadow': '0px 1px 2px #111111',
+  '--spell-error': '#121212',
   '--editor-bg': 'var(--bg)',
   '--editor-text': 'var(--text)',
 };
@@ -304,5 +306,55 @@ describe('lint surfaces (Rulings 152, 272)', () => {
     expect(open).toBe('258px');
     expect(before).not.toBe(open);
     expect(bottom()).toBe(before);
+  });
+});
+
+// Read from disk: vitest hands CSS imports over empty.
+const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
+  readFileSync(path: string, encoding: 'utf8'): string;
+};
+
+describe('spelling underline (spec item 14, Ruling 44)', () => {
+  const tokens = readFileSync('src/lib/theme/tokens.css', 'utf8');
+  const colourIn = (selector: string, name: string): string => {
+    const at = tokens.indexOf(`${selector} {`);
+    const block = tokens.slice(at, tokens.indexOf('}', at));
+    const found = new RegExp(`${name}: (#[0-9a-fA-F]{6});`).exec(block);
+    if (at === -1 || !found) throw new Error(`no ${name} in ${selector}`);
+    return found[1];
+  };
+  const THEMES = [
+    { name: 'light', selector: '.print-root', background: DEFAULT_PALETTES.light.background },
+    { name: 'dark', selector: ":root[data-theme='dark']", background: DEFAULT_PALETTES.dark.background },
+  ];
+
+  it('is a wavy line in the spelling colour', () => {
+    const v = mount('text');
+    const word = inside(v, 'span', 'cm-spellError', v.contentDOM);
+
+    const style = getComputedStyle(word);
+    expect(style.textDecorationLine).toBe('underline');
+    expect(style.textDecorationStyle).toBe('wavy');
+    expect(style.textDecorationColor).toBe(rgb(TOKENS['--spell-error']));
+  });
+
+  it("has its own colour in each built-in theme, unlike lint's, at 3:1 or more on the editor background", () => {
+    for (const theme of THEMES) {
+      const spell = colourIn(theme.selector, '--spell-error');
+      expect(spell.toLowerCase(), theme.name).not.toBe(colourIn(theme.selector, '--lint-warning').toLowerCase());
+      expect(contrastRatio(spell, theme.background), theme.name).toBeGreaterThanOrEqual(3);
+    }
+    expect(colourIn(THEMES[0].selector, '--spell-error')).not.toBe(colourIn(THEMES[1].selector, '--spell-error'));
+  });
+
+  it('keeps 3:1 on the surfaces a word can sit on: active line, selection and search matches (Ruling 53)', () => {
+    const surfaces = ['--active-line', '--selection', '--selection-unfocused', '--search-match', '--search-match-current'];
+    for (const theme of THEMES) {
+      const spell = colourIn(theme.selector, '--spell-error');
+      const vars = cssVariables(DEFAULT_SETTINGS, theme.name as 'light' | 'dark');
+      for (const surface of surfaces) {
+        expect(contrastRatio(spell, vars[surface]), `${theme.name} ${surface}`).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 });

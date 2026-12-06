@@ -5,8 +5,12 @@ import type { Platform } from './platform';
 import { openSearchPanel, search } from '@codemirror/search';
 import { EditorView } from '@codemirror/view';
 import { flatten, handlers, type Entry } from '../../test/menu';
+import { createDoc } from '../docs/store.svelte';
+import { registerView, setActiveDocSource } from '../editor/views';
+import { nextMisspelling } from '../spell/nextMisspelling';
 
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
+vi.mock('../spell/nextMisspelling', () => ({ nextMisspelling: vi.fn(async () => true) }));
 
 // Built apart from the parser, so a key it cannot read fails here.
 const KEY_CODES: Record<string, string> = {
@@ -14,7 +18,9 @@ const KEY_CODES: Record<string, string> = {
   '\\': 'Backslash',
   '[': 'BracketLeft',
   ']': 'BracketRight',
+  ';': 'Semicolon',
   Tab: 'Tab',
+  F7: 'F7',
 };
 
 /** The keydown a US keyboard sends for a menu accelerator off macOS. */
@@ -283,8 +289,45 @@ describe('matching a key press to a chord', () => {
     expect(altGr.defaultPrevented).toBe(false);
   });
 
+  it('reads function keys by position, and Cmd+; (Ruling 84)', () => {
+    const none = { ctrl: false, shift: false, alt: false, meta: false };
+    expect(parseAccelerator('F7')).toEqual({ ...none, key: { code: 'F7' } });
+    expect(parseAccelerator('CmdOrCtrl+F5')).toEqual({ ...none, ctrl: true, key: { code: 'F5' } });
+    expect(parseAccelerator('Shift+f12')).toEqual({ ...none, shift: true, key: { code: 'F12' } });
+    expect(parseAccelerator('F24')).toEqual({ ...none, key: { code: 'F24' } });
+    expect(parseAccelerator('Cmd+;')).toEqual({ ...none, meta: true, key: { char: ';', code: 'Semicolon' } });
+    expect(parseAccelerator('F0')).toBeNull();
+    expect(parseAccelerator('F25')).toBeNull();
+    expect(parseAccelerator('F07')).toBeNull();
+  });
+
+  it.each(['windows', 'linux'] as const)(
+    'runs Next Misspelling once on a real F7 press in the editor on %s, with its native echo too',
+    async (platform) => {
+      const doc = createDoc({ path: '/f7.md', raw: 'teh', hash: 'h', mode: 'edit' });
+      const view = new EditorView({ parent: document.body, doc: 'teh' });
+      onTestFinished(() => view.destroy());
+      onTestFinished(registerView(doc.id, doc.id, view));
+      setActiveDocSource({ activePanelId: () => doc.id });
+      onTestFinished(() => setActiveDocSource(null));
+      vi.mocked(nextMisspelling).mockClear();
+      const h = handlers();
+      listen(menuShortcuts(h, platform), platform);
+      const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === 'next-misspelling')!;
+
+      const press = keydown('F7', 'F7');
+      view.contentDOM.dispatchEvent(press);
+      echo.action!('next-misspelling');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(press.defaultPrevented).toBe(true);
+      expect(nextMisspelling).toHaveBeenCalledOnce();
+      expect(nextMisspelling).toHaveBeenCalledWith(view, expect.any(Function));
+    },
+  );
+
   it('skips an accelerator it cannot read, and says so', () => {
-    expect(parseAccelerator('CmdOrCtrl+F5')).toBeNull();
+    expect(parseAccelerator('CmdOrCtrl+Home')).toBeNull();
     expect(parseAccelerator('Hyper+S')).toBeNull();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     onTestFinished(() => error.mockRestore());
@@ -292,12 +335,12 @@ describe('matching a key press to a chord', () => {
     const save = vi.fn();
     listen(
       [
-        { id: 'odd', accelerator: 'CmdOrCtrl+F5', action: odd },
+        { id: 'odd', accelerator: 'CmdOrCtrl+Home', action: odd },
         { id: 'save', accelerator: 'CmdOrCtrl+S', action: save },
       ],
       'windows',
     );
-    expect(error).toHaveBeenCalledWith('No key handler for the accelerator CmdOrCtrl+F5');
+    expect(error).toHaveBeenCalledWith('No key handler for the accelerator CmdOrCtrl+Home');
     document.body.dispatchEvent(keydown('s', 'KeyS', { ctrlKey: true }));
     expect(save).toHaveBeenCalledOnce();
   });
@@ -471,7 +514,8 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     ['open', 'CmdOrCtrl+O'],
     ['save-as', 'CmdOrCtrl+Shift+S'],
     ['settings', 'CmdOrCtrl+,'],
-  ] as const)('a held key does not re-run the %s dialog, and is still stopped', (id, accelerator) => {
+    ['next-misspelling', 'F7'],
+  ] as const)('a held key does not re-run %s, and is still stopped', (id, accelerator) => {
     const h = handlers();
     const table = menuShortcuts(h, 'windows');
     const action = vi.fn();

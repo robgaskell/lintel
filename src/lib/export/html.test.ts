@@ -191,6 +191,20 @@ describe('buildStandaloneHtml', () => {
     expect([box.disabled, box.hasAttribute('data-task-offset')]).toEqual([true, false]);
   });
 
+  it('leaves the lang key out of the front matter card, and shows no card for lang alone (spec item 7)', async () => {
+    const both = parse(await buildStandaloneHtml(doc('---\nLang: en-GB\ntitle: Plan\n---\n# Intro\n'), { theme: 'light' }));
+    expect([...both.querySelectorAll('.front-matter .fm-key')].map((k) => k.textContent)).toEqual(['title']);
+
+    const two = parse(await buildStandaloneHtml(doc('---\nLang: fr\ntitle: Plan\nlang: en-GB\n---\n# Intro\n'), { theme: 'light' }));
+    expect([...two.querySelectorAll('.front-matter .fm-key')].map((k) => k.textContent)).toEqual(['title']);
+
+    const alone = parse(await buildStandaloneHtml(doc('---\nLang: fr\nlang: en-GB\n---\n# Intro\n'), { theme: 'light' }));
+    expect(alone.querySelector('.front-matter')).toBeNull();
+    expect(alone.querySelector('h1')?.textContent).toBe('Intro');
+    const plain = parse(await buildStandaloneHtml(doc('---\nlang: en-GB\n---\n# Intro\n'), { theme: 'light' }));
+    expect(plain.querySelector('.front-matter')).toBeNull();
+  });
+
   it('escapes the title', async () => {
     const html = await buildStandaloneHtml(doc('x', '/n/a<b>&.md', 'a<b>&.md'), { theme: 'light' });
     expect(html).toContain('<title>a&lt;b&gt;&amp;</title>');

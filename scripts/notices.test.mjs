@@ -14,7 +14,7 @@ const temps = [];
 after(() => temps.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /** A project folder with fake packages; `modules` lists the files the "build" used. */
-function fakeTree(packages, { crates = [], inlined = null, holders = null } = {}) {
+function fakeTree(packages, { crates = [], inlined = null, holders = null, vendored = [], files = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'notices-'));
   temps.push(root);
   const modules = [join(root, 'src', 'main.ts')];
@@ -36,6 +36,8 @@ function fakeTree(packages, { crates = [], inlined = null, holders = null } = {}
   mkdirSync(join(root, 'scripts'));
   if (inlined) writeFileSync(join(root, 'scripts', 'notices-inlined.json'), JSON.stringify(inlined));
   if (holders) writeFileSync(join(root, 'scripts', 'notices-holders.json'), JSON.stringify(holders));
+  if (vendored) writeFileSync(join(root, 'scripts', 'notices-vendored.json'), JSON.stringify(vendored));
+  writeFiles(root, files);
   return root;
 }
 
@@ -105,6 +107,19 @@ test('--check fails when the notices file is missing', () => {
   assert.match(r.err, /out of date/);
 });
 
+test('a missing notices-vendored.json fails --check and generation, and is named', () => {
+  const root = fakeTree([mit], { vendored: [words], files: wordFiles });
+  assert.equal(run(root).code, 0);
+  rmSync(join(root, 'scripts', 'notices-vendored.json'));
+  const before = notices(root);
+  for (const args of [['--check'], []]) {
+    const r = run(root, ...args);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /notices-vendored\.json is missing/);
+  }
+  assert.equal(notices(root), before);
+});
+
 test('an off-list crate licence fails --check and is named', () => {
   const root = fakeTree([mit], { crates: [{ name: 'gpl-crate', license: 'GPL-2.0', files: { LICENSE: 'GPL' } }] });
   run(root);
@@ -113,8 +128,9 @@ test('an off-list crate licence fails --check and is named', () => {
   assert.match(r.err, /gpl-crate 1\.0\.0: licence "GPL-2\.0" is not on the allow-list/);
 });
 
-test('MPL-2.0 is allowed for option-ext only, and EPL-2.0 for elkjs only', () => {
+test('MPL-2.0 is allowed for option-ext and spellbook only, and EPL-2.0 for elkjs only', () => {
   assert.deepEqual(chooseLicence('MPL-2.0', 'option-ext'), ['MPL-2.0']);
+  assert.deepEqual(chooseLicence('MPL-2.0', 'spellbook'), ['MPL-2.0']);
   assert.equal(chooseLicence('MPL-2.0', 'other'), null);
   assert.deepEqual(chooseLicence('EPL-2.0', 'elkjs'), ['EPL-2.0']);
   assert.equal(chooseLicence('EPL-2.0 OR GPL-3.0-or-later', 'not-elkjs'), null);
@@ -124,6 +140,11 @@ test('OFL-1.1 is allowed for the KaTeX fonts only (maths Ruling 20)', () => {
   assert.deepEqual(chooseLicence('OFL-1.1', 'KaTeX fonts'), ['OFL-1.1']);
   assert.equal(chooseLicence('OFL-1.1', 'katex'), null);
   assert.equal(chooseLicence('OFL-1.1', 'other-font'), null);
+});
+
+test('the SCOWL licence is allowed for the SCOWL dictionaries only', () => {
+  assert.deepEqual(chooseLicence('LicenseRef-SCOWL', 'SCOWL Hunspell dictionaries'), ['LicenseRef-SCOWL']);
+  assert.equal(chooseLicence('LicenseRef-SCOWL', 'other-words'), null);
 });
 
 test('the evaluator reads OR, AND, WITH, / and parentheses, and prefers MIT', () => {
@@ -266,6 +287,99 @@ test('licence files in sub-folders and THIRD-PARTY files are read; tests and ski
   assert.doesNotMatch(text, /banner/);
 });
 
+// Spelling Ruling 4: spellbook's vendor/ holds test dictionaries (one GPL-2.0) that Lintel never ships.
+test("spellbook's vendor folder is left out", () => {
+  const root = fakeTree([], {
+    crates: [
+      {
+        name: 'spellbook',
+        license: 'MPL-2.0',
+        files: { LICENSE: 'Mozilla Public License Version 2.0', 'vendor/en_US/license.txt': 'GNU GENERAL PUBLIC LICENSE' },
+      },
+    ],
+  });
+  assert.equal(run(root).code, 0);
+  assert.match(notices(root), /Mozilla Public License Version 2\.0/);
+  assert.doesNotMatch(notices(root), /GNU GENERAL PUBLIC LICENSE/);
+});
+
+const README = (title) =>
+  `${title}\n\nAbout these lists.\n\nCOPYRIGHT, SOURCES, and CREDITS:\n\nCopyright 2000-2026 by Kevin Atkinson\n\nPermission to use...\n\nBuild Date: ${title}\n`;
+const words = {
+  name: 'SCOWL Hunspell dictionaries',
+  version: '2026.02.25',
+  license: 'LicenseRef-SCOWL',
+  source: 'https://github.com/en-wl/wordlist/releases/tag/rel-2026.02.25',
+  dir: 'dicts',
+  files: ['README_a.txt', 'README_b.txt', 'a.dic'],
+  textFrom: ['README_a.txt', 'README_b.txt'],
+  textStart: 'COPYRIGHT, SOURCES, and CREDITS:',
+  textEnd: 'Build Date:',
+  note: 'Copied into the app.',
+};
+const wordFiles = { 'dicts/README_a.txt': README('A'), 'dicts/README_b.txt': README('B'), 'dicts/a.dic': 'colour\n' };
+
+test('copied-in files are listed with the shared copyright section of their READMEs', () => {
+  const root = fakeTree([mit], { vendored: [words], files: wordFiles });
+  const r = run(root);
+  assert.equal(r.code, 0, r.err);
+  const text = notices(root);
+  assert.match(text, /^## Files copied into Lintel \(1\)$/m);
+  assert.match(
+    text,
+    /^- \*\*SCOWL Hunspell dictionaries 2026\.02\.25\*\*: LicenseRef-SCOWL\. \[text 2\]\(#text-2\)\. Source: <https:\/\/github\.com\/en-wl\/wordlist\/releases\/tag\/rel-2026\.02\.25>\. Copied into the app\.$/m,
+  );
+  assert.match(text, /```text\nCOPYRIGHT, SOURCES, and CREDITS:\n\nCopyright 2000-2026 by Kevin Atkinson\n\nPermission to use\.\.\.\n```/);
+  assert.doesNotMatch(text, /Build Date|About these lists/);
+  assert.equal(run(root, '--check').code, 0);
+});
+
+test('a copied-in file that leaves the vendored-files list fails --check', () => {
+  const root = fakeTree([mit], { vendored: [{ ...words, files: ['README_a.txt', 'README_b.txt'] }], files: wordFiles });
+  run(root);
+  const r = run(root, '--check');
+  assert.equal(r.code, 1);
+  assert.match(r.err, /dicts\/a\.dic is not listed in notices-vendored\.json/);
+});
+
+test('a listed copied-in file that is gone, or a README without its copyright section, fails', () => {
+  const gone = fakeTree([mit], { vendored: [{ ...words, files: [...words.files, 'b.dic'] }], files: wordFiles });
+  const r = run(gone);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /dicts\/b\.dic is listed in notices-vendored\.json but is not there/);
+
+  const cut = fakeTree([mit], { vendored: [words], files: { ...wordFiles, 'dicts/README_b.txt': 'No licence here\n' } });
+  const c = run(cut);
+  assert.equal(c.code, 1);
+  assert.match(c.err, /SCOWL Hunspell dictionaries 2026\.02\.25: dicts\/README_b\.txt has no "COPYRIGHT, SOURCES, and CREDITS:"/);
+});
+
+// Spelling Ruling 9: a copied-in entry never passes with no licence text.
+test('a missing textFrom file, or an entry left with no licence text, fails --check', () => {
+  const missing = fakeTree([mit], { vendored: [{ ...words, textFrom: ['README_a.txt', 'README_c.txt'] }], files: wordFiles });
+  run(missing);
+  const m = run(missing, '--check');
+  assert.equal(m.code, 1);
+  assert.match(m.err, /SCOWL Hunspell dictionaries 2026\.02\.25: dicts\/README_c\.txt, named in textFrom, is not there/);
+
+  const none = fakeTree([mit], { vendored: [{ ...words, textFrom: [] }], files: wordFiles });
+  run(none);
+  const n = run(none, '--check');
+  assert.equal(n.code, 1);
+  assert.match(n.err, /SCOWL Hunspell dictionaries 2026\.02\.25: no licence text/);
+});
+
+// Spelling Ruling 12: an empty section is no licence text either.
+test('a copied-in entry whose licence section is empty fails regenerate and --check', () => {
+  const root = fakeTree([mit], { vendored: [{ ...words, textEnd: words.textStart }], files: wordFiles });
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /SCOWL Hunspell dictionaries 2026\.02\.25: no licence text/);
+  const c = run(root, '--check');
+  assert.equal(c.code, 1);
+  assert.match(c.err, /SCOWL Hunspell dictionaries 2026\.02\.25: no licence text/);
+});
+
 test('a text an entry reaches twice is linked once', () => {
   const root = fakeTree([{ ...mit, files: { LICENSE: MIT_TEXT, 'helpers/LICENSE': MIT_TEXT } }]);
   run(root);
@@ -355,8 +469,8 @@ test('licence file names are matched on whole words, and .git is cut from source
   assert.match(notices(root), /Source: <https:\/\/github\.com\/example\/permits>\./);
 });
 
-test('the notices and licence texts keep LF line endings on every checkout', () => {
-  for (const file of ['THIRD_PARTY_NOTICES.md', 'scripts/licence-texts/MIT.txt']) {
+test('the notices, licence texts and dictionaries keep LF line endings on every checkout', () => {
+  for (const file of ['THIRD_PARTY_NOTICES.md', 'scripts/licence-texts/MIT.txt', 'src-tauri/dictionaries/en_US.dic']) {
     const r = spawnSync('git', ['check-attr', 'eol', '--', file], { cwd: REPO, encoding: 'utf8' });
     assert.equal(r.stdout.trim(), `${file}: eol: lf`);
   }
@@ -369,6 +483,11 @@ test('the real notices name the licences the spec and rulings require', () => {
   assert.match(text, /Eclipse Public License - v 2\.0/);
   assert.match(text, /\*\*dompurify [\d.]+\*\*: Apache-2\.0 \(chosen from \(MPL-2\.0 OR Apache-2\.0\)\)/);
   assert.match(text, /\*\*option-ext [\d.]+\*\*: MPL-2\.0\..*Source: <https:/);
+  // Spell checker spec item 16, spelling Rulings 3 and 4: one MPL text for spellbook, no test fixtures.
+  assert.match(text, /^- \*\*spellbook 0\.4\.2\*\*: MPL-2\.0\. \[text \d+\]\(#text-\d+\)\. Source: <https:/m);
+  assert.match(text, /^- \*\*foldhash 0\.2\.0\*\*: Zlib\./m);
+  assert.match(text, /^- \*\*SCOWL Hunspell dictionaries 2026\.02\.25\*\*: LicenseRef-SCOWL\. \[text \d+\]\(#text-\d+\)\./m);
+  assert.match(text, /COPYRIGHT, SOURCES, and CREDITS:\n\nThe English dictionaries come directly from SCOWL[\s\S]*?Copyright 2000-2026 by Kevin Atkinson[\s\S]*?Copyright 1993, Geoff Kuenning[\s\S]*?SUCH DAMAGE\.\n```\n/);
   assert.match(text, /Copyright \(c\) 2021 mathuo/); // dockview-core
   for (const name of ['markdownlint', 're2js', 'micromark', 'string-width', 'get-east-asian-width', 'svelte', 'vite', 'rolldown']) {
     assert.match(text, new RegExp(`^- \\*\\*${name} `, 'm'), name);

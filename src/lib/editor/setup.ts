@@ -28,6 +28,7 @@ import { editorFont } from '../theme/theme';
 import { editorTheme } from '../theme/editorTheme';
 import { formattingKeymap } from './commands';
 import { blockFileDrops } from './imageDrop';
+import { mathSyntax } from './mathSyntax';
 
 /**
  * Holds the editor font and size. Reconfiguring it makes CodeMirror re-measure every line;
@@ -48,7 +49,7 @@ const lock = { on: false };
 export const lockExempt = Annotation.define<boolean>();
 
 /**
- * While locked, keys (except moving and copying), typed input, paste, cut and drop are
+ * While locked, keys (except moving, copying and Alt+Enter), typed input, paste, cut and drop are
  * swallowed before any other handler, and the change filter drops changes not marked
  * lockExempt. History changes skip that filter, so history is blocked at its keys and in
  * docState; selection undo and redo, which ignore read-only, have their keys bound to nothing here.
@@ -60,7 +61,7 @@ export function lockExtension(locked: boolean): Extension {
     EditorView.editable.of(false),
     Prec.highest(
       EditorView.domEventHandlers({
-        keydown: (event) => swallow(event, movesOrCopies(event)),
+        keydown: (event) => swallow(event, movesOrCopies(event) || opensIssueCard(event)),
         paste: (event) => swallow(event),
         cut: (event) => swallow(event),
         drop: (event) => swallow(event),
@@ -94,6 +95,11 @@ function copyKeyIsWhatItSays(event: KeyboardEvent): boolean {
   const letter = event.key.toLowerCase();
   if (event.keyCode !== letter.toUpperCase().charCodeAt(0)) return false;
   return !event.shiftKey || letter === 'g';
+}
+
+// The card still opens, so Add and Ignore work; its edits stay greyed out (Rulings 72, 78).
+function opensIssueCard(event: KeyboardEvent): boolean {
+  return event.key === 'Enter' && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 }
 
 function swallow(event: Event, allowed = false): boolean {
@@ -198,7 +204,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     lineNumbers(),
     highlightActiveLine(),
     highlightActiveLineGutter(),
-    markdown({ base: markdownLanguage, codeLanguages: languages }),
+    markdown({ base: markdownLanguage, codeLanguages: languages, extensions: mathSyntax }),
     EditorView.lineWrapping,
     lintListCover,
     escapeFirst,
