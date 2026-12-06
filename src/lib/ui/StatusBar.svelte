@@ -4,6 +4,7 @@
   import { SPELL_LANGS, type SpellLang } from '../ipc';
   import type { ResolvedSpellLang } from '../spell/language';
   import { spellStrings } from '../spell/strings';
+  import NoticeDetails, { NOTICE_DETAILS_ID } from './NoticeDetails.svelte';
 
   let {
     line,
@@ -34,9 +35,9 @@
     onFixAll?: () => void;
     onLintList?: () => void; // opens or closes the lint list
     lintListOpen?: boolean;
-    lintConfigStatus?: { text: string; details: string | null } | null; // details shown on hover
+    lintConfigStatus?: { text: string; details: string | null } | null;
     notice: string | null;
-    noticeDetails?: string | null; // shown on hover
+    noticeDetails?: string | null;
     update: 'none' | 'ready';
     onUpdate?: () => void;
     reading?: boolean; // Read mode shows reading time instead of cursor and save state
@@ -169,7 +170,12 @@
       {/if}
     {/if}
     {#if lintConfigStatus}
-      <span class="lint-config" title={lintConfigStatus.details}>{lintConfigStatus.text}</span>
+      <NoticeDetails
+        text={lintConfigStatus.text}
+        details={lintConfigStatus.details}
+        id="lint-config-details"
+        class="lint-config"
+      />
     {/if}
     <span class="facts">
       {#if reading}
@@ -188,7 +194,7 @@
   <span class="group right">
     {#if notice}
       <!-- App's live region reads it out (Ruling 91). -->
-      <span class="notice-text" title={noticeDetails}>{notice}</span>
+      <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
     {:else}
       <span class="notice-text">Markdown · UTF-8</span>
     {/if}
@@ -279,13 +285,16 @@
     gap: 12px;
   }
 
-  .notice-text {
-    flex: 1 1 auto;
-    width: 0;
-    min-width: 4em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-align: right;
+  /* Global: NoticeDetails renders the notice, as a span or a button. */
+  .right :global {
+    .notice-text {
+      flex: 1 1 auto;
+      width: 0;
+      min-width: 4em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: right;
+    }
   }
 
   /* A block, so the facts end in an ellipsis; the spaces between its spans are the gaps. */
@@ -309,11 +318,18 @@
     font-weight: 600;
   }
 
-  .lint-config {
-    flex: 0 1000 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  /* Global: NoticeDetails renders it. As a button it keeps a 24 px target. */
+  .left :global {
+    .lint-config {
+      flex: 0 1000 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    button.lint-config {
+      min-width: 24px;
+    }
   }
 
   .link {

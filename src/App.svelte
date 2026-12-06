@@ -4,6 +4,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
   import { windowTitle } from './lib/a11y/names';
+  import { a11yStrings } from './lib/a11y/strings';
   import { cursorOf } from './lib/docs/cursor.svelte';
   import {
     followWorkspace,
@@ -76,12 +77,14 @@
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import EmptyState from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
+  import NoticeDetails, { NOTICE_DETAILS_ID, detailsContain, inOpenDetails } from './lib/ui/NoticeDetails.svelte';
   import StatusBar from './lib/ui/StatusBar.svelte';
   import UpdateBanner from './lib/ui/UpdateBanner.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
 
   const RECENT_SHOWN = 5;
   const NOTICE_MS = 10_000;
+  const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
   // main.ts shows the window by then even if its restore has not settled (Ruling 242).
   const OPEN_FILES_DEADLINE_MS = 2000;
   const label = getCurrentWindow().label;
@@ -207,32 +210,70 @@
     dropStalePrintRoot(active && { id: active.id, text: active.text });
   });
 
-  // Until the next key or click, or 10 s (Ruling 212). `details` shows on hover (Ruling 238).
+  // Until the next notice, an edit, Escape, or 10 s after the last key (spec item 5).
+  // `details` opens from the notice's button (Ruling 238).
   let notice = $state<string | null>(null);
   let noticeDetails = $state<string | null>(null);
   let clearNotice = () => {};
   // What the live region holds: empty, then the text a task later, so a screen reader
   // reads the same notice again when it comes twice (Ruling 91).
   let spokenNotice = $state('');
+  // The active doc's text when the notice came, so only an edit clears it, not a reload or a tab switch.
+  let noticeBase: { id: string; text: string } | null = null;
+  const noticeHasFocus = () => detailsContain(NOTICE_DETAILS_ID, document.activeElement);
   function showNotice(text: string, details: string | null = null) {
     clearNotice();
     notice = text;
     noticeDetails = details;
-    const speak = setTimeout(() => (spokenNotice = text), 0);
+    noticeBase = active ? { id: active.id, text: active.text } : null;
+    const spoken = details === null ? text : a11yStrings.noticeWithDetails(text, details);
+    const speak = setTimeout(() => (spokenNotice = spoken), 0);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const count = () => {
+      clearTimeout(timer);
+      timer = setTimeout(expire, NOTICE_MS);
+    };
+    // Ruling 44: the count waits while focus is on the notice's button or panel.
+    const expire = () => {
+      if (noticeHasFocus()) window.addEventListener('focusout', onFocusOut, true);
+      else clear();
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      if (detailsContain(NOTICE_DETAILS_ID, e.relatedTarget as Node | null)) return;
+      window.removeEventListener('focusout', onFocusOut, true);
+      count();
+    };
+    // Capture runs before the panel's handler, so an Escape for an open panel is skipped here.
+    const onKeydown = (e: KeyboardEvent) => {
+      if (MODIFIER_KEYS.has(e.key)) return;
+      if (e.key !== 'Escape') count();
+      else if (!inOpenDetails(e.target as Node | null)) clear();
+    };
     const clear = () => {
+      const refocus = noticeHasFocus();
       notice = null;
       noticeDetails = null;
       spokenNotice = '';
       clearTimeout(speak);
       clearTimeout(timer);
-      window.removeEventListener('keydown', clear, true);
-      window.removeEventListener('pointerdown', clear, true);
+      window.removeEventListener('keydown', onKeydown, true);
+      window.removeEventListener('focusout', onFocusOut, true);
+      clearNotice = () => {};
+      // Focus leaves the notice before it goes or changes (Ruling 44).
+      if (refocus) focusActiveView();
     };
     clearNotice = clear;
-    const timer = setTimeout(clear, NOTICE_MS);
-    window.addEventListener('keydown', clear, true);
-    window.addEventListener('pointerdown', clear, true);
+    count();
+    window.addEventListener('keydown', onKeydown, true);
   }
+  $effect(() => {
+    if (!active) return;
+    const { id, text } = active;
+    untrack(() => {
+      if (notice !== null && noticeBase?.id === id && noticeBase.text !== text) clearNotice();
+      else noticeBase = { id, text };
+    });
+  });
 
   // Shown in the status bar, or in the notice bar when no doc is open (Ruling 343).
   let update = $state<UpdateState | null>(null);
@@ -525,7 +566,9 @@
   {:else if notice || updateReady}
     <!-- With nothing restored there is no status bar, but the notice still shows (Ruling 235). -->
     <footer class="notice-bar">
-      {#if notice}<span class="notice-text" title={noticeDetails}>{notice}</span>{/if}
+      {#if notice}
+        <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
+      {/if}
       {#if updateReady}
         <button type="button" class="update" onclick={restartForUpdate}>Update ready: restart</button>
       {/if}
@@ -598,12 +641,15 @@
     white-space: nowrap;
   }
 
-  /* As in the status bar: the notice gives way, the link never shrinks or clips. */
-  .notice-text {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+  /* As in the status bar: the notice gives way, the link never shrinks or clips. Global, as
+     NoticeDetails renders it. */
+  .notice-bar :global {
+    .notice-text {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
   }
 
   .update {

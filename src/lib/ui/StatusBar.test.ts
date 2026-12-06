@@ -24,6 +24,7 @@ type Props = {
   lintListOpen?: boolean;
   lintConfigStatus?: { text: string; details: string | null } | null;
   notice: string | null;
+  noticeDetails?: string | null;
   update: 'none' | 'ready';
   onUpdate?: () => void;
   reading?: boolean;
@@ -49,17 +50,38 @@ function bar(overrides: Partial<Props> = {}) {
 }
 
 describe('StatusBar', () => {
-  it('shows a broken lint config in the lint area, with the error on hover (Ruling 287)', () => {
-    const { getByText } = bar({
+  it('shows a broken lint config in the lint area, with the error behind its button (Ruling 287, spec item 5)', async () => {
+    const { getByText, getByRole } = bar({
       lintCount: 2,
       lintConfigStatus: { text: 'Lint config error: .markdownlint.json', details: 'Comma expected on line 3.' },
       notice: 'a.md reloaded from disk',
     });
 
-    const status = getByText('Lint config error: .markdownlint.json');
-    expect(status.title).toBe('Comma expected on line 3.');
+    const status = getByRole('button', { name: 'Lint config error: .markdownlint.json' });
+    expect(status.classList).toContain('lint-config');
+    expect(status.hasAttribute('title')).toBe(false);
     expect(status.closest('.group')!.classList.contains('right')).toBe(false);
     expect(getByText('a.md reloaded from disk')).toBeTruthy();
+
+    await fireEvent.click(status);
+    expect(document.getElementById(status.getAttribute('aria-controls')!)?.textContent).toBe('Comma expected on line 3.');
+  });
+
+  it('guard: shows a lint config note with no details as plain text', () => {
+    const { container, queryByRole } = bar({ lintConfigStatus: { text: 'Lint config: .markdownlint.json', details: null } });
+
+    expect(container.querySelector('span.lint-config')?.textContent).toBe('Lint config: .markdownlint.json');
+    expect(queryByRole('button', { name: 'Lint config: .markdownlint.json' })).toBeNull();
+  });
+
+  it('makes a notice with details a button that opens them (spec item 5)', async () => {
+    const { getByRole } = bar({ notice: 'Could not open 1 file: b.bin', noticeDetails: 'Could not open /b.bin: not UTF-8' });
+
+    const button = getByRole('button', { name: 'Could not open 1 file: b.bin' });
+    expect(button.classList).toContain('notice-text');
+    expect(button.hasAttribute('title')).toBe(false);
+    await fireEvent.click(button);
+    expect(document.getElementById(button.getAttribute('aria-controls')!)?.textContent).toBe('Could not open /b.bin: not UTF-8');
   });
 
   it('shows no lint config status when there is none', () => {

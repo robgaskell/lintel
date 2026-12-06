@@ -15,6 +15,7 @@ Each version's section becomes the notes of its GitHub release. See
 - A document window's title now names the active tab, such as "notes.md — Lintel", so screen readers, the taskbar and window switchers can tell windows apart. It is "Lintel" when no tab is open.
 - The editor or preview that has focus now shows a thin accent line along its top, so you can see where your keys will go. The current-line highlight shows only in the editor that has focus.
 - Each Settings section now shows its name as a heading at the top. Choosing a section in the sidebar moves focus to that heading, so a screen reader says where you are.
+- A status bar notice with more to say, such as why a file did not open, is now a button. Press it to see the details in a panel above the status bar; Escape closes the panel. A broken lint config's error opens the same way. Before, these details showed only when you hovered.
 
 ### Fixed
 
@@ -24,6 +25,7 @@ Each version's section becomes the notes of its GitHub release. See
 - When the last tab closes, focus moves to Open a file.
 - In Settings, Check now, Install command-line tool and Make Lintel the default keep focus while they work, instead of losing it, and a second press does nothing until they finish. Restart now does the same while a document window asks about unsaved changes. When the update starts installing, focus moves from Restart now to the Updates heading, and back to Restart now if the install fails.
 - While an update installs, Tab no longer reaches the controls under "Installing update…". If the install fails, focus goes back to where it was.
+- Status bar notices no longer vanish at the first key or click. Shift, Ctrl, Alt, Cmd, mouse moves and clicks leave them alone. A notice now goes 10 seconds after your last key press, when you edit the document, when you press Escape, or when the next notice comes. Screen readers read a notice's details after its text.
 
 ## [0.2.4] - 2026-12-06
 
