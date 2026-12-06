@@ -44,9 +44,13 @@ impl Lang {
             Lang::Gb => (&GB, GB_AFF, GB_DIC),
             Lang::Us => (&US, US_AFF, US_DIC),
         };
-        cell.get_or_init(|| load(self, aff, dic))
-            .as_ref()
-            .map_err(Clone::clone)
+        cell.get_or_init(|| {
+            #[cfg(test)]
+            LOADS[self as usize].fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Dictionary::new(aff, dic).map_err(|err| err.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
     }
 }
 
@@ -55,14 +59,6 @@ static LOADS: [std::sync::atomic::AtomicUsize; 2] = [
     std::sync::atomic::AtomicUsize::new(0),
     std::sync::atomic::AtomicUsize::new(0),
 ];
-
-fn load(lang: Lang, aff: &str, dic: &str) -> Result<Dictionary, String> {
-    #[cfg(test)]
-    LOADS[lang as usize].fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    #[cfg(not(test))]
-    let _ = lang;
-    Dictionary::new(aff, dic).map_err(|err| err.to_string())
-}
 
 /// The `spelling-words-changed` event: what one add or remove changed.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -292,10 +288,9 @@ pub async fn spell_add_word<R: Runtime>(
     personal: State<'_, PersonalWords>,
     word: String,
 ) -> Result<(), String> {
-    personal.get(&app)?.add(&word, |change| {
-        app.emit(SPELLING_WORDS_CHANGED, change)
-            .map_err(|err| err.to_string())
-    })
+    personal
+        .get(&app)?
+        .add(&word, |change| tell_windows(&app, change))
 }
 
 #[tauri::command]
@@ -304,10 +299,14 @@ pub async fn spell_remove_word<R: Runtime>(
     personal: State<'_, PersonalWords>,
     word: String,
 ) -> Result<(), String> {
-    personal.get(&app)?.remove(&word, |change| {
-        app.emit(SPELLING_WORDS_CHANGED, change)
-            .map_err(|err| err.to_string())
-    })
+    personal
+        .get(&app)?
+        .remove(&word, |change| tell_windows(&app, change))
+}
+
+fn tell_windows<R: Runtime>(app: &AppHandle<R>, change: &WordsChanged) -> Result<(), String> {
+    app.emit(SPELLING_WORDS_CHANGED, change)
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
