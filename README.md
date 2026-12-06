@@ -136,6 +136,7 @@ updates automatically**. **Check now** still checks when you ask.
 
 Lintel has no telemetry. It reaches the network only for the update check above and for
 web images you choose to load. The update check carries nothing about you or your files.
+Spelling is checked on your computer; your text is not sent anywhere.
 The details are in the [code signing policy](CODE_SIGNING_POLICY.md#privacy).
 
 ## Known issues
