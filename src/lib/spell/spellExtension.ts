@@ -142,7 +142,7 @@ export function ignoreWord(state: EditorState, word: string): void {
 
 /**
  * Follows a marked word through edits. `current` gives it where it is now, or null once its
- * mark has gone or its text has changed (Ruling 79). Call `stop` when done with it.
+ * mark has gone, its text has changed (Ruling 79), `stop` was called or the editor closed.
  */
 export function followMisspelling(view: EditorView, at: Misspelling): { current(): Misspelling | null; stop(): void } {
   const checker = view.plugin(spellChecker);
@@ -150,7 +150,7 @@ export function followMisspelling(view: EditorView, at: Misspelling): { current(
   checker?.searches.add(watch);
   return {
     current: () => {
-      if (!checker || watch.changes.touchesRange(at.from, at.to)) return null;
+      if (!checker?.searches.has(watch) || watch.changes.touchesRange(at.from, at.to)) return null;
       const from = watch.changes.mapPos(at.from, 1);
       const found = misspellingAt(view.state, from);
       return found?.from === from && found.word === at.word ? found : null;
@@ -393,6 +393,7 @@ class SpellChecker {
 
   destroy(): void {
     this.run++;
+    this.searches.clear();
     if (this.timer !== null) clearTimeout(this.timer);
   }
 

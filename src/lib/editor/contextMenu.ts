@@ -60,10 +60,18 @@ export function attachEditorContextMenu(view: EditorView): () => void {
 // A right-click does not move the cursor, so the word comes from the mouse. posAtCoords
 // gives the nearest place, so a click past a line's end would find its last word.
 function misspellingAtMouse(view: EditorView, event: MouseEvent): Misspelling | null {
+  if (openedByKeyboard(event)) return misspellingAt(view.state, view.state.selection.main.head);
   const { clientX: x, clientY: y } = event;
   const pos = view.posAtCoords({ x, y });
   const word = pos === null ? null : misspellingAt(view.state, pos);
   return word && insideWord(view, word, x, y) ? word : null;
+}
+
+// Menu key or Shift+F10. Pointer Events give it pointerId -1; an engine without them may give
+// no position, and a real click at 0, 0 would be on the window's edge, not the text.
+function openedByKeyboard(event: MouseEvent): boolean {
+  if ((event as Partial<PointerEvent>).pointerId === -1) return true;
+  return event.clientX === 0 && event.clientY === 0;
 }
 
 // A word can wrap: only its first line has a left edge, and only its last a right edge.
@@ -130,11 +138,17 @@ async function buildSpellingMenu(
   const id = `spelling-${WINDOW_PART}-${click}-`;
   const followed = followMisspelling(view, at);
   // Each item finds the word again when clicked, as edits can move or change it (Ruling 79).
+  // Once an item has run, the menu has closed: following stops, but the menu is not closed
+  // here, as that could lose a click (Ruling 63).
   const onWord = (act: (word: Misspelling) => void) => () => {
     const word = followed.current();
+    followed.stop();
     if (word) act(word);
   };
-  const onView = (command: Command) => runAndFocus(view, command);
+  const onView = (command: Command) => {
+    followed.stop();
+    runAndFocus(view, command);
+  };
   // A locked document takes no edits, so its suggestions are greyed out (Ruling 72).
   const locked = view.state.readOnly;
   const offered: MenuEntry[] =

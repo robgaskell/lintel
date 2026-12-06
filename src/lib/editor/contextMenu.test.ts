@@ -540,6 +540,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
       await rightClickAt(view, 4);
       expect(items()[0].text).toBe(strings.menuHeading(word));
       click(itemNamed(strings.addToDictionary).id!);
+      await rightClickAt(view, 4);
       click(itemNamed(strings.ignore).id!);
 
       expect(config.addWord).toHaveBeenCalledWith('Lintel');
@@ -566,6 +567,17 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     expect(config.ignore).not.toHaveBeenCalled();
   });
 
+  it('stops following its word once one of its items has run', async () => {
+    const view = await spelt('a teh b');
+
+    await rightClickAt(view, 3);
+    click(itemNamed(strings.ignore).id!);
+    click(itemNamed(strings.addToDictionary).id!);
+
+    expect(config.ignore).toHaveBeenCalledWith('teh');
+    expect(config.addWord).not.toHaveBeenCalled();
+  });
+
   it('gives two windows different ids, so neither takes the other\'s clicks (Ruling 80)', async () => {
     const one = await spelt('a teh b');
     await rightClickAt(one, 3);
@@ -581,6 +593,26 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     expect(first.filter((id) => second.includes(id))).toEqual([]);
     click(itemNamed(strings.addToDictionary, 0).id!);
     expect(config.addWord).toHaveBeenCalledWith('teh');
+  });
+
+  it('takes the word at the cursor for a menu opened from the keyboard (Menu key, Shift+F10)', async () => {
+    const keyboard = [
+      // Pointer Events mark a menu not opened by a pointing device with pointerId -1.
+      () => new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerId: -1, clientX: 5, clientY: 5 }),
+      // An engine that gives such a menu no position at all.
+      () => new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    ];
+    for (const [i, event] of keyboard.entries()) {
+      const view = await spelt('a teh b');
+      view.dispatch({ selection: { anchor: 3 } });
+      // The mouse is over `a`, spelt right, nowhere near the word.
+      mouseAt(view, 0);
+
+      view.contentDOM.dispatchEvent(event());
+      await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(i + 1));
+
+      expect(names()[0]).toBe(strings.menuHeading('teh'));
+    }
   });
 
   it('opens the usual menu for a click past the end of a line ending in a misspelt word (Ruling 80)', async () => {

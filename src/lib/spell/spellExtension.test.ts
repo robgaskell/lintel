@@ -6,6 +6,7 @@ import { editorExtensions } from '../editor/setup';
 import type { SpellLang } from '../ipc';
 import {
   findNextMisspelling,
+  followMisspelling,
   misspellingAt,
   refreshSpelling,
   replaceMisspelling,
@@ -574,6 +575,23 @@ describe('replaceMisspelling', () => {
 
     expect(v.state.doc.toString()).toBe('a the cat');
     expect(v.state.selection.main.head).toBe(5);
+  });
+});
+
+describe('followMisspelling', () => {
+  it('gives nothing once stopped, or once its editor is closed', async () => {
+    for (const end of ['stop', 'destroy'] as const) {
+      const v = mount('a teh b');
+      await wait(0);
+      const followed = followMisspelling(v, misspellingAt(v.state, 3)!);
+      expect(followed.current()).toEqual({ from: 2, to: 5, word: 'teh' });
+
+      if (end === 'stop') followed.stop();
+      else v.destroy();
+
+      expect(followed.current(), end).toBeNull();
+      v.destroy();
+    }
   });
 });
 
