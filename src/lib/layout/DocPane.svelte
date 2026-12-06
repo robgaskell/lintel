@@ -450,14 +450,20 @@
   .editor-host,
   .preview-host {
     position: relative;
+    isolation: isolate;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
   }
 
+  /* Above the preview, so CodeMirror's tooltips can overflow onto it. */
+  .editor-host {
+    z-index: 1;
+  }
+
   /* The focus sign (spec item 3). It sits inside the host so nothing clips it, and above
-     CodeMirror's search panel (z-index 300). A border, not a background, so Windows high
-     contrast keeps it. */
+     CodeMirror's search panel (z-index 300); the host's isolation keeps it under the rest
+     of the app. A border, not a background, so Windows high contrast keeps it. */
   .editor-host:focus-within::before,
   .preview-host:focus-within::before {
     content: '';

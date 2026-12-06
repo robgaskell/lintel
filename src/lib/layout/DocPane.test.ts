@@ -25,7 +25,7 @@ import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
 import { lintIssues } from '../lint/lintState.svelte';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
-import { readSource, cssRule } from '../../test/source';
+import { readSource } from '../../test/source';
 import { contrastRatio, cssVariables } from '../theme/theme';
 import DocPane, { PANE_MOVED, shownPreview } from './DocPane.svelte';
 import { outline, outlineSources } from './outline.svelte';
@@ -1211,12 +1211,21 @@ describe('accessible names (spec item 1)', () => {
 describe('focus line (spec item 3)', () => {
   const css = readSource('src/lib/layout/DocPane.svelte').split('<style>')[1];
 
-  it('draws a 2px accent line along the top of the focused editor or preview', () => {
-    expect(css).toMatch(/\.editor-host,\s*\.preview-host \{/);
-    expect(cssRule(css, '.preview-host')).toContain('position: relative;');
+  /** The body of the rule whose selector list is exactly `selectors`, at the start of a line. */
+  function ruleFor(...selectors: string[]): string {
+    const list = selectors.map((s) => s.replace(/[.:]/g, '\\$&')).join(',\\s*');
+    return css.match(new RegExp(`(?:^|\\n)\\s*${list} \\{([^}]*)\\}`))?.[1] ?? '';
+  }
 
-    expect(css).toMatch(/\.editor-host:focus-within::before,\s*\.preview-host:focus-within::before \{/);
-    const line = cssRule(css, '.preview-host:focus-within::before');
+  it('draws a 2px accent line along the top of the focused editor or preview', () => {
+    const hosts = ruleFor('.editor-host', '.preview-host');
+    expect(hosts).toContain('position: relative;');
+    // Keeps the line's z-index inside the pane, under the lint list and status bar popups.
+    expect(hosts).toContain('isolation: isolate;');
+    // CodeMirror's tooltips can overflow the editor onto the preview.
+    expect(ruleFor('.editor-host')).toContain('z-index: 1;');
+
+    const line = ruleFor('.editor-host:focus-within::before', '.preview-host:focus-within::before');
     for (const declaration of [
       "content: '';",
       'position: absolute;',
