@@ -47,6 +47,8 @@ export type NextMisspelling =
   // The parser could not reach the rest of the document.
   | { kind: 'unfinished' };
 
+export const NO_WORDS: ReadonlySet<string> = new Set();
+
 /** Checks the view's visible text again now, dropping marks outside it. */
 export const refreshSpelling = StateEffect.define<null>();
 
@@ -54,7 +56,6 @@ export const refreshSpelling = StateEffect.define<null>();
 const DELAY_MS = 300;
 // Characters checked either side of the visible text.
 const MARGIN = 2000;
-const NO_WORDS: ReadonlySet<string> = new Set();
 // Characters checked per lookup by findNextMisspelling, which parses a chunk at a time.
 const SEARCH_CHUNK = 20_000;
 // forceParsing stops after its timeout but keeps its place, so it is called again.

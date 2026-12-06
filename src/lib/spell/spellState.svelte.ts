@@ -11,7 +11,7 @@ import {
   type SpellingWordsChange,
 } from '../ipc';
 import { settings } from '../settings/settings.svelte';
-import { refreshSpelling, spellExtension, type SpellLookup } from './spellExtension';
+import { NO_WORDS, refreshSpelling, spellExtension, type SpellLookup } from './spellExtension';
 
 /** Answers kept per language; the oldest go first. About 2 MB at the limit. */
 export const SPELL_CACHE_LIMIT = 50_000;
@@ -33,6 +33,7 @@ export function attachSpelling(docId: string, view: EditorView): () => void {
     lookup: cachedLookup,
     ignored: () => ignoredByDoc.get(docId) ?? NO_WORDS,
     onError: warnOnce,
+    // Looked up at call time: many tests mock ipc without these, yet mount an editor.
     suggest: (lang, word) => spellSuggest(lang, word),
     addWord: (word) => spellAddWord(word),
     ignore: (word) => ignoreWordInDoc(docId, word),
@@ -87,7 +88,6 @@ export function cachedLookup(lang: SpellLang): SpellLookup {
   };
 }
 
-const NO_WORDS: ReadonlySet<string> = new Set();
 const attached = new Map<string, Set<EditorView>>();
 const ignoredByDoc = new Map<string, Set<string>>();
 // The engine's answers by language, for every view in this window.
@@ -135,7 +135,7 @@ function settingKey(): string {
 // Saved words also match their Title and ALL-CAPS forms, so every case is asked again.
 function wordsChanged({ added, removed }: SpellingWordsChange): void {
   listVersion++;
-  const changed = new Set([...(added ?? []), ...(removed ?? [])].map((word) => word.toLowerCase()));
+  const changed = new Set([...added, ...removed].map((word) => word.toLowerCase()));
   for (const known of answers.values()) {
     for (const word of known.keys()) if (changed.has(word.toLowerCase())) known.delete(word);
   }
