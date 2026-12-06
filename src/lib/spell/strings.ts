@@ -32,7 +32,7 @@ export const spellStrings = {
       : `Spelling language: English (UK), as “${code}” is not understood`,
   pickerListLabel: 'Spelling language',
   useAppDefault: 'Use the app default',
-  langNotChanged: 'Could not set the language. Check the --- lines at the top of the document.',
+  langNotChanged: 'Could not set the language. Add or change the lang: line by hand.',
   // Settings > Spelling (spec items 5, 10 and 11).
   settingsSection: 'Spelling',
   checkSpelling: 'Check spelling',

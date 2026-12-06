@@ -653,6 +653,10 @@ export async function main(args, log = console) {
   const result = buildNotices({ npm, crates, inlined, vendored: vendored ?? [], holders, root });
   problems.push(...result.problems);
   const target = join(root, NOTICES_FILE);
+  if (!check && vendored === null) {
+    log.error(`notices: ${problems.join('; ')}`);
+    return 1;
+  }
   const { npm: n, crates: c, inlined: i, vendored: v, texts: t } = result.counts;
   if (check) {
     const current = existsSync(target) ? readFileSync(target, 'utf8') : null;

@@ -108,14 +108,16 @@ test('--check fails when the notices file is missing', () => {
 });
 
 test('a missing notices-vendored.json fails --check and generation, and is named', () => {
-  const root = fakeTree([mit]);
+  const root = fakeTree([mit], { vendored: [words], files: wordFiles });
   assert.equal(run(root).code, 0);
   rmSync(join(root, 'scripts', 'notices-vendored.json'));
+  const before = notices(root);
   for (const args of [['--check'], []]) {
     const r = run(root, ...args);
     assert.equal(r.code, 1);
     assert.match(r.err, /notices-vendored\.json is missing/);
   }
+  assert.equal(notices(root), before);
 });
 
 test('an off-list crate licence fails --check and is named', () => {
