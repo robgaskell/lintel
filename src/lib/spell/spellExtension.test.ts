@@ -99,6 +99,15 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
+// A scroll waits for a real animation frame and for parse slices timed by the real clock,
+// so a slow CI runner needs more turns than a laptop.
+async function waitForMarks(expected: string[]): Promise<void> {
+  for (let i = 0; i < 100 && JSON.stringify(marked()) !== JSON.stringify(expected); i++) {
+    await wait(100);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 // Runs a search to its end, letting the tasks it waits for between chunks run.
 async function find(v: EditorView, from: number): Promise<NextMisspelling> {
   let result: NextMisspelling | null = null;
@@ -361,7 +370,7 @@ describe('spelling marks', () => {
     expect(marked()).toEqual([]);
 
     v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.length) });
-    await wait(1000);
+    await waitForMarks(['zebar']);
 
     expect(marked()).toEqual(['zebar']);
   });
@@ -459,7 +468,7 @@ describe('spelling marks', () => {
     const v = mount('teh\n\n' + LONG + 'wrold');
     await wait(0);
     v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.length) });
-    await wait(1000);
+    await waitForMarks(['teh', 'wrold']);
     expect(marked()).toEqual(['teh', 'wrold']);
 
     holding = true;
@@ -527,7 +536,7 @@ describe('spelling marks', () => {
 
     failing = false;
     v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.length) });
-    await wait(1000);
+    await waitForMarks(['zebar']);
 
     expect(marked()).toEqual(['zebar']);
   });
