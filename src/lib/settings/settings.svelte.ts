@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { appDataDir, join } from '@tauri-apps/api/path';
 import { load, type Store } from '@tauri-apps/plugin-store';
 import type { ViewMode } from '../docs/store.svelte';
-import { writeTextFile, type SpellLang } from '../ipc';
+import { SPELL_LANGS, writeTextFile, type SpellLang } from '../ipc';
 import { normaliseRules } from '../lint/ruleNames';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -323,7 +323,7 @@ const READERS: { [K in Exclude<keyof Settings, 'version'>]: Reader<Settings[K]> 
     const { enabled, language } = DEFAULT_SETTINGS.spelling;
     return {
       enabled: typeof value.enabled === 'boolean' ? value.enabled : enabled,
-      language: oneOf(['auto', 'en-GB', 'en-US'] as const)(value.language) ?? language,
+      language: oneOf(['auto', ...SPELL_LANGS] as const)(value.language) ?? language,
     };
   },
 };

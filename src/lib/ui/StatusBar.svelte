@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { readingMinutes } from '../docs/stats';
-  import type { SpellLang } from '../ipc';
+  import { SPELL_LANGS, type SpellLang } from '../ipc';
   import { spellStrings } from '../spell/strings';
 
   let {
@@ -66,7 +66,7 @@
     spellLang === null
       ? []
       : [
-          ...(['en-GB', 'en-US'] as const).map((lang) => ({
+          ...SPELL_LANGS.map((lang) => ({
             lang,
             label: spellStrings.langName(lang),
             checked: spellLang.source === 'document' && spellLang.lang === lang,

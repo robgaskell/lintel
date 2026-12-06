@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { onSpellingWordsChanged, spellRemoveWord, spellWords } from '../lib/ipc';
+  import { onSpellingWordsChanged, SPELL_LANGS, spellRemoveWord, spellWords } from '../lib/ipc';
   import { settings, type Settings } from '../lib/settings/settings.svelte';
   import { spellStrings } from '../lib/spell/strings';
   import { save } from './save.svelte';
@@ -9,8 +9,7 @@
 
   const languages: { value: Language; label: string }[] = [
     { value: 'auto', label: spellStrings.langAutomatic },
-    { value: 'en-GB', label: spellStrings.langName('en-GB') },
-    { value: 'en-US', label: spellStrings.langName('en-US') },
+    ...SPELL_LANGS.map((lang) => ({ value: lang, label: spellStrings.langName(lang) })),
   ];
 
   let words = $state<string[] | null>(null);

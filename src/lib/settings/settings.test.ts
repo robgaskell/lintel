@@ -19,9 +19,10 @@ vi.mock('@tauri-apps/api/path', () => ({
   appDataDir: async () => '/data/com.robgaskell.lintel',
   join: async (...parts: string[]) => parts.join('/'),
 }));
-vi.mock('../ipc', async () => {
+vi.mock('../ipc', async (importOriginal) => {
   const { calls } = await import('../../test/fakes');
   return {
+    SPELL_LANGS: (await importOriginal<typeof import('../ipc')>()).SPELL_LANGS,
     writeTextFile: vi.fn(async (path: string) => {
       calls.push(`write ${path}`);
       return 'hash';

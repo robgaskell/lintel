@@ -191,7 +191,8 @@ export function frontendReady(): Promise<string[]> {
   return invoke<string[]>('frontend_ready');
 }
 
-export type SpellLang = 'en-GB' | 'en-US';
+export const SPELL_LANGS = ['en-GB', 'en-US'] as const;
+export type SpellLang = (typeof SPELL_LANGS)[number];
 
 /** Whether each word is spelt right, in the same order. Send a whole pass in one call. */
 export function spellCheck(lang: SpellLang, words: string[]): Promise<boolean[]> {
