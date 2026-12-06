@@ -1156,6 +1156,24 @@ describe('accessible names (spec item 1)', () => {
     );
   });
 
+  it("counts only this doc's views, not another doc's", () => {
+    const other = createDoc({ path: '/notes/other.md', raw: '# Other\n', hash: 'h', mode: 'edit' });
+    render(DocPane, { doc: other, panelId: other.id });
+    const doc = notes('edit');
+    const { getByRole } = render(DocPane, { doc, panelId: viewPanelId(doc.id, 2) });
+
+    expect(getByRole('textbox', { name: 'notes.md, Markdown source' })).toBeTruthy();
+  });
+
+  it('orders views by their number, not by when they opened', () => {
+    const doc = notes('edit');
+    const third = render(DocPane, { doc, panelId: viewPanelId(doc.id, 3) });
+    const first = render(DocPane, { doc, panelId: viewPanelId(doc.id, 1) });
+    const named = (view: typeof first) => within(view.container).getByRole('textbox').getAttribute('aria-label');
+
+    expect([named(first), named(third)]).toEqual(['notes.md, Markdown source', 'notes.md, Markdown source, view 2']);
+  });
+
   it('numbers the preview of a second view the same way', async () => {
     const doc = notes();
     const views = [1, 2].map((n) => render(DocPane, { doc, panelId: viewPanelId(doc.id, n) }));

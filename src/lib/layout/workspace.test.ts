@@ -750,7 +750,11 @@ describe('Workspace split (spec item 11)', () => {
     const nameOf = (id: string) => host.querySelector(`[data-doc-pane="${id}"] .cm-content`)?.getAttribute('aria-label');
     const a = fileDoc('a.md');
     ws.openDoc(a);
+    flushSync();
     const second = ws.split(a.id, 'right')!;
+    flushSync();
+    // Both panes mounted, so the first has registered before it closes.
+    expect([nameOf(a.id), nameOf(second)]).toEqual(['a.md, Markdown source', 'a.md, Markdown source, view 2']);
     await ws.closeView(a.id);
     flushSync();
 
