@@ -1,6 +1,9 @@
 import { parse, YAMLParseError } from 'yaml';
 
-const FENCE = /^---[ \t]*$/;
+/** A front matter fence line, without its line break. */
+export const FENCE = /^---[ \t]*$/;
+/** The opening fence, which may follow a byte order mark. */
+export const OPEN_FENCE = /^\uFEFF?---[ \t]*$/;
 
 /**
  * Splits a leading `---` … `---` YAML block from the markdown body.

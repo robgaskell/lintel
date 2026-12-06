@@ -3,8 +3,8 @@ import { ChangeSet, Facet, StateEffect, StateField, type EditorState, type Exten
 import { isolateHistory } from '@codemirror/commands';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import type { SpellLang } from '../ipc';
-import { docLangOf, resolveSpellLang } from './language';
-import { frontMatterEnd, wordsToCheck, type Word } from './words';
+import { resolveSpellLang, yamlLangOf } from './language';
+import { frontMatterBlock, wordsToCheck, type Word } from './words';
 
 /** Whether each word is spelt right, in the same order. */
 export type SpellLookup = (words: string[]) => Promise<boolean[]>;
@@ -462,7 +462,7 @@ function visibleSpan(view: EditorView): { from: number; to: number } {
 }
 
 function langOf(state: EditorState, setting: 'auto' | SpellLang): SpellLang {
-  const end = frontMatterEnd(state.doc);
-  const docLang = end === 0 ? null : docLangOf(state.doc.sliceString(0, end));
+  const block = frontMatterBlock(state.doc);
+  const docLang = block === null ? null : yamlLangOf(state.doc.sliceString(block.yamlFrom, block.yamlTo));
   return resolveSpellLang(setting, docLang, navigator.language).lang;
 }

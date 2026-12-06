@@ -1,5 +1,5 @@
 import type { SpellLang } from '../ipc';
-import { parseFrontMatter, splitFrontMatter } from '../render/frontMatter';
+import { FENCE, OPEN_FENCE, parseFrontMatter, splitFrontMatter } from '../render/frontMatter';
 
 // The English codes spec item 5 lists as UK spelling.
 const UK_CODES = new Set(['en-gb', 'en-au', 'en-nz', 'en-ie', 'en-za', 'en-in', 'en-ca']);
@@ -21,8 +21,24 @@ export function resolveSpellLang(
 
 /** The front matter `lang` value as text, or null if there is none. */
 export function docLangOf(text: string): string | null {
-  const { yaml } = splitFrontMatter(frontMatterHead(text));
+  return yamlLangOf(splitFrontMatter(frontMatterHead(text)).yaml);
+}
+
+/** The `lang` value in a front matter block's YAML, as docLangOf gives it. */
+export function yamlLangOf(yaml: string | null): string | null {
   if (yaml === null) return null;
+  // A body edit leaves the YAML as it was, so it is not parsed again.
+  if (yaml !== lastYaml) {
+    lastYaml = yaml;
+    lastLang = parseLang(yaml);
+  }
+  return lastLang;
+}
+
+let lastYaml: string | null = null;
+let lastLang: string | null = null;
+
+function parseLang(yaml: string): string | null {
   const frontMatter = parseFrontMatter(yaml).frontMatter ?? {};
   const key = langKeyOf(frontMatter);
   const lang = key === undefined ? undefined : frontMatter[key];
@@ -37,11 +53,21 @@ function langKeyOf(frontMatter: Record<string, unknown>): string | undefined {
   return Object.keys(frontMatter).find((key) => key.toLowerCase() === 'lang');
 }
 
-// The App reads this on every keystroke, so a long body is never split into lines.
+// The App reads this on every keystroke, so it reads lines only up to the closing fence.
 function frontMatterHead(text: string): string {
-  if (!/^\uFEFF?---/.test(text)) return '';
-  const close = /\n---[ \t]*\r?(?:\n|$)/.exec(text);
-  return close ? text.slice(0, close.index + close[0].length) : '';
+  let end = text.indexOf('\n');
+  if (end === -1 || !OPEN_FENCE.test(withoutCR(text.slice(0, end)))) return '';
+  while (end !== -1) {
+    const start = end + 1;
+    end = text.indexOf('\n', start);
+    const lineEnd = end === -1 ? text.length : end;
+    if (FENCE.test(withoutCR(text.slice(start, lineEnd)))) return text.slice(0, lineEnd);
+  }
+  return '';
+}
+
+function withoutCR(line: string): string {
+  return line.endsWith('\r') ? line.slice(0, -1) : line;
 }
 
 // A YAML alias can make a value contain itself, which JSON.stringify throws on.

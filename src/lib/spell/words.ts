@@ -1,6 +1,6 @@
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState, Text } from '@codemirror/state';
-import { splitFrontMatter } from '../render/frontMatter';
+import { FENCE, OPEN_FENCE } from '../render/frontMatter';
 
 export type Word = { from: number; to: number; word: string };
 
@@ -34,7 +34,7 @@ export function wordsToCheck(state: EditorState, from: number, to: number): { wo
   const tree = syntaxTree(state);
   // Past the tree's end a code fence looks like prose (Ruling 28).
   const parsedTo = Math.min(to, tree.length, doc.length);
-  const start = Math.max(doc.lineAt(clamp(from, doc.length)).from, frontMatterEnd(doc));
+  const start = Math.max(doc.lineAt(clamp(from, doc.length)).from, frontMatterBlock(doc)?.bodyFrom ?? 0);
   const end = Math.min(doc.lineAt(clamp(parsedTo, doc.length)).to, tree.length);
   if (start >= end || from >= parsedTo) return { words: [], parsedTo };
 
@@ -71,14 +71,29 @@ export function wordsToCheck(state: EditorState, from: number, to: number): { wo
   return { words, parsedTo };
 }
 
-/** Where the body starts after a leading front matter block, or 0 if there is none. */
-export function frontMatterEnd(doc: Text): number {
-  const head = doc.sliceString(0, 4);
-  if (!head.startsWith('---') && !head.startsWith('\uFEFF---')) return 0;
-  const src = doc.toString();
-  const { yaml, body } = splitFrontMatter(src);
-  // body is a suffix of src; bodyStartLine would point past the end when nothing follows.
-  return yaml === null ? 0 : src.length - body.length;
+/** A leading front matter block. `close` is the line number of its closing fence. */
+export interface FrontMatterBlock {
+  close: number;
+  yamlFrom: number;
+  yamlTo: number;
+  bodyFrom: number;
+}
+
+/** The front matter block at the top of `doc`, or null if there is none or it never closes. */
+export function frontMatterBlock(doc: Text): FrontMatterBlock | null {
+  if (!OPEN_FENCE.test(doc.line(1).text)) return null;
+  // Walks only to the closing fence, as this runs on every check.
+  for (let close = 2; close <= doc.lines; close++) {
+    if (!FENCE.test(doc.line(close).text)) continue;
+    const yamlFrom = doc.line(2).from;
+    return {
+      close,
+      yamlFrom,
+      yamlTo: close === 2 ? yamlFrom : doc.line(close - 1).to,
+      bodyFrom: close < doc.lines ? doc.line(close + 1).from : doc.length,
+    };
+  }
+  return null;
 }
 
 const NOT_A_WORD = /[\d._@]/u;

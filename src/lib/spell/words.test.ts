@@ -2,7 +2,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorState, Text } from '@codemirror/state';
 import { afterEach, describe, expect, it } from 'vitest';
 import { editorExtensions } from '../editor/setup';
-import { frontMatterEnd, wordsToCheck } from './words';
+import { frontMatterBlock, wordsToCheck } from './words';
 
 // A fully parsed state. ensureSyntaxTree alone leaves syntaxTree(state) as it was, so a no-op
 // transaction takes the finished tree.
@@ -197,7 +197,7 @@ describe('wordsToCheck without Intl.Segmenter', () => {
   });
 });
 
-describe('frontMatterEnd', () => {
+describe('frontMatterBlock', () => {
   it.each([
     ['no front matter', 'Body', 0],
     ['an unclosed fence', '---\ntitle: x', 0],
@@ -205,6 +205,20 @@ describe('frontMatterEnd', () => {
     ['front matter that is the whole document', '---\na: b\n---', 12],
     ['a byte order mark', '\uFEFF---\na: b\n---\nBody', 14],
   ])('%s', (_name, doc, end) => {
-    expect(frontMatterEnd(Text.of(doc.split('\n')))).toBe(end);
+    expect(frontMatterBlock(Text.of(doc.split('\n')))?.bodyFrom ?? 0).toBe(end);
+  });
+
+  it('gives the YAML between the fences and the closing line', () => {
+    const doc = Text.of('---\na: b\nc: d\n--- \t\nBody'.split('\n'));
+    const block = frontMatterBlock(doc)!;
+    expect(doc.sliceString(block.yamlFrom, block.yamlTo)).toBe('a: b\nc: d');
+    expect(block.close).toBe(4);
+  });
+
+  it('gives empty YAML for a block with nothing in it', () => {
+    const doc = Text.of(['---', '---', 'Body']);
+    const block = frontMatterBlock(doc)!;
+    expect(doc.sliceString(block.yamlFrom, block.yamlTo)).toBe('');
+    expect(block).toMatchObject({ close: 2, bodyFrom: 8 });
   });
 });

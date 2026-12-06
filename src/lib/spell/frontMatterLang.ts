@@ -2,11 +2,10 @@ import { isolateHistory } from '@codemirror/commands';
 import { ChangeSet, type ChangeSpec, type Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { SpellLang } from '../ipc';
-import { parseFrontMatter, splitFrontMatter } from '../render/frontMatter';
+import { OPEN_FENCE, parseFrontMatter, splitFrontMatter } from '../render/frontMatter';
 import { docLangOf } from './language';
+import { frontMatterBlock } from './words';
 
-const OPEN_FENCE = /^\uFEFF?---[ \t]*$/;
-const CLOSE_FENCE = /^---[ \t]*$/;
 // A top-level `lang` key in any case, plain or quoted (Ruling 97).
 const LANG_KEY = /^(["']?)lang\1[ \t]*:(?=[ \t]|$)/i;
 // A line that carries on the value above it: indented, or a list item, which YAML lets sit at column 0.
@@ -40,16 +39,15 @@ export function setDocumentLang(view: EditorView, lang: SpellLang | null): boole
 
 function langChanges(doc: Text, lang: SpellLang | null, lineBreak: string): ChangeSpec[] | null {
   const line = `lang: ${lang}`;
-  const opened = OPEN_FENCE.test(doc.line(1).text);
-  const close = opened ? closingFence(doc) : null;
+  const block = frontMatterBlock(doc);
   // Ruling 104: an opening --- with no closing --- (a Pandoc `...` closer, say) is left alone.
-  if (opened && close === null) return null;
-  if (close === null) {
+  if (!block && OPEN_FENCE.test(doc.line(1).text)) return null;
+  if (!block) {
     const bom = doc.sliceString(0, 1) === '\uFEFF' ? 1 : 0;
     return lang === null ? [] : [{ from: bom, insert: `---${lineBreak}${line}${lineBreak}---${lineBreak}` }];
   }
-  const yaml = close === 2 ? '' : doc.sliceString(doc.line(2).from, doc.line(close - 1).to);
-  if (parseFrontMatter(yaml).frontMatterError !== null) return null;
+  const { close } = block;
+  if (parseFrontMatter(doc.sliceString(block.yamlFrom, block.yamlTo)).frontMatterError !== null) return null;
 
   const keys: { n: number; valueEnd: number }[] = [];
   for (let n = 2; n < close; n++) {
@@ -72,14 +70,6 @@ function langChanges(doc: Text, lang: SpellLang | null, lineBreak: string): Chan
   // Nothing left but blank lines: the whole block goes, keeping a BOM.
   const from = doc.line(1).text.startsWith('\uFEFF') ? 1 : 0;
   return [{ from, to: close < doc.lines ? doc.line(close + 1).from : doc.length }];
-}
-
-// The line number of the block's closing `---`, or null when there is none.
-function closingFence(doc: Text): number | null {
-  for (let n = 2; n <= doc.lines; n++) {
-    if (CLOSE_FENCE.test(doc.line(n).text)) return n;
-  }
-  return null;
 }
 
 // Where the value on lang line `n` ends, before any comment; null when the value runs past its line.

@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import { docLangOf, resolveSpellLang } from './language';
+
+vi.mock('yaml', async (actual) => {
+  const yaml = await actual<typeof import('yaml')>();
+  return { ...yaml, parse: vi.fn(yaml.parse) };
+});
 
 const app = (lang: 'en-GB' | 'en-US') => ({ lang, source: 'app', unknownDocLang: null });
 
@@ -128,9 +134,31 @@ describe('docLangOf', () => {
     expect(docLangOf('﻿---\r\nlang: en-GB\r\n---\r\ntext')).toBe('en-GB');
   });
 
+  it('reads the fences as the preview does', () => {
+    expect(docLangOf('--- \t\nlang: en-GB\n---\t \ntext')).toBe('en-GB');
+    expect(docLangOf('---\nlang: en-GB\n---')).toBe('en-GB');
+    expect(docLangOf('---\nlang: en-GB\n\n---\n\n---\nlang: en-US\n')).toBe('en-GB');
+    expect(docLangOf('---\nlang: en-GB\ntext')).toBeNull();
+    expect(docLangOf('---\nlang: en-GB\n...\ntext')).toBeNull();
+    expect(docLangOf('----\nlang: en-GB\n---\n')).toBeNull();
+    expect(docLangOf('---x\nlang: en-GB\n---\n')).toBeNull();
+    expect(docLangOf('---\nlang: en-GB\n --- \n---x\n')).toBeNull();
+    expect(docLangOf('\n---\nlang: en-GB\n---\n')).toBeNull();
+    expect(docLangOf('---')).toBeNull();
+  });
+
   it('returns a lang that is not a string as text, so it can be reported', () => {
     expect(docLangOf('---\nlang: 42\n---\n')).toBe('42');
     expect(docLangOf('---\nlang: [en-GB, en-US]\n---\n')).toBe('["en-GB","en-US"]');
+  });
+
+  it('parses the YAML again only when the front matter changes, as App reads it per keystroke', () => {
+    vi.mocked(parse).mockClear();
+    expect(docLangOf('---\nlang: en-AU\n---\nthe body')).toBe('en-AU');
+    expect(docLangOf('---\nlang: en-AU\n---\nthe body, edited')).toBe('en-AU');
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(docLangOf('---\nlang: en-NZ\n---\nthe body, edited')).toBe('en-NZ');
+    expect(parse).toHaveBeenCalledTimes(2);
   });
 
   it('never throws on a value that refers to itself (Ruling 46)', () => {
