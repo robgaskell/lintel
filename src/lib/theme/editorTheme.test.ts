@@ -174,7 +174,7 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(labels).toEqual(['match case', 'regexp', 'whole word']);
   });
 
-  it('styles selection, matches, cursor, tooltips and the active line from tokens', () => {
+  it('styles selection, matches, cursor and tooltips from tokens', () => {
     const v = mount('text');
     const unfocused = inside(v, 'div', 'cm-selectionBackground');
     const match = inside(v, 'span', 'cm-searchMatch', v.contentDOM);
@@ -188,7 +188,18 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(getComputedStyle(cursor).borderLeftColor).toBe(rgb(TOKENS['--accent']));
     expect(getComputedStyle(tooltip).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(tooltip).borderTopColor).toBe(rgb(TOKENS['--border']));
-    expect(getComputedStyle(v.contentDOM.querySelector('.cm-activeLine')!).backgroundColor).toBe(rgb(TOKENS['--active-line']));
+  });
+
+  // Spec item 3: an unfocused pane shows no active line. The gutter stays clear in both.
+  it('shows the active line only while the editor has focus', () => {
+    const v = mount('text');
+    const line = v.contentDOM.querySelector('.cm-activeLine')!;
+    const gutter = v.dom.querySelector('.cm-activeLineGutter')!;
+    const background = (el: Element) => getComputedStyle(el).backgroundColor;
+
+    expect([background(line), background(gutter)]).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+    v.dom.classList.add('cm-focused');
+    expect([background(line), background(gutter)]).toEqual([rgb(TOKENS['--active-line']), 'rgba(0, 0, 0, 0)']);
   });
 
   it('uses the focused selection colour while the editor has focus', () => {

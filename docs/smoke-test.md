@@ -182,6 +182,8 @@ saved file called `notes.md` in Split unless a check says otherwise.
 
 Use no mouse or trackpad. Each control you reach shows a visible focus sign that nothing covers.
 
+- [ ] Focus line (macOS, Windows and Linux): in Split, with the editor focused, a 2 px accent line runs along the top of the editor and the cursor's line is highlighted. Press Tab until the preview has focus: the line moves to the top of the preview, and the editor shows no active line. Press Shift+Tab until the editor has focus: the line moves back. Open Find (Cmd+F, Ctrl+F on Windows and Linux): the line still shows above the search panel. Press Shift+Tab until a toolbar button has focus: neither pane shows the line. In Edit only the editor shows it, and in Read only the preview. Repeat in the dark theme. For this check only, also use the mouse: click in the preview, then in the editor, and the line follows each click.
+
 ### VoiceOver (macOS)
 
 - [ ] macOS (names): with VoiceOver on, move into the editor: VoiceOver says "notes.md, Markdown source". Move to the preview: it says "notes.md, preview". Choose View > Split Right: the new editor is "notes.md, Markdown source, view 2"; split again and the next is "view 3". Save As `other.md`: every name now says `other.md`, and the cursor stays where it was. In a new untitled document, the editor is "Untitled-1, Markdown source" and the preview "Untitled-1, preview" (or the number its tab shows).

@@ -449,9 +449,25 @@
 
   .editor-host,
   .preview-host {
+    position: relative;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
+  }
+
+  /* The focus sign (spec item 3). It sits inside the host so nothing clips it, and above
+     CodeMirror's search panel (z-index 300). A border, not a background, so Windows high
+     contrast keeps it. */
+  .editor-host:focus-within::before,
+  .preview-host:focus-within::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 301;
+    border-top: 2px solid var(--accent);
+    pointer-events: none;
   }
 
   .mode-split .editor-host {

@@ -24,7 +24,9 @@ import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
 import { lintIssues } from '../lint/lintState.svelte';
-import { settings } from '../settings/settings.svelte';
+import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
+import { readSource, cssRule } from '../../test/source';
+import { contrastRatio, cssVariables } from '../theme/theme';
 import DocPane, { PANE_MOVED, shownPreview } from './DocPane.svelte';
 import { outline, outlineSources } from './outline.svelte';
 
@@ -1203,5 +1205,45 @@ describe('accessible names (spec item 1)', () => {
 
     expect(getByRole('textbox', { name: 'Untitled-1, Markdown source' })).toBeTruthy();
     expect(await findByRole('region', { name: 'Untitled-1, preview' })).toBeTruthy();
+  });
+});
+
+describe('focus line (spec item 3)', () => {
+  const css = readSource('src/lib/layout/DocPane.svelte').split('<style>')[1];
+
+  it('draws a 2px accent line along the top of the focused editor or preview', () => {
+    expect(css).toMatch(/\.editor-host,\s*\.preview-host \{/);
+    expect(cssRule(css, '.preview-host')).toContain('position: relative;');
+
+    expect(css).toMatch(/\.editor-host:focus-within::before,\s*\.preview-host:focus-within::before \{/);
+    const line = cssRule(css, '.preview-host:focus-within::before');
+    for (const declaration of [
+      "content: '';",
+      'position: absolute;',
+      'top: 0;',
+      'right: 0;',
+      'left: 0;',
+      'border-top: 2px solid var(--accent);',
+      'pointer-events: none;',
+    ]) {
+      expect(line).toContain(declaration);
+    }
+    // CodeMirror's search panel sits at the top of the editor at z-index 300.
+    expect(Number(line.match(/z-index: (\d+);/)?.[1])).toBeGreaterThan(300);
+  });
+
+  it('guard: the editor and the preview sit inside the hosts the line is drawn on', async () => {
+    const { getByRole, findByRole } = pane('split');
+
+    expect(getByRole('textbox').closest('.editor-host')).not.toBeNull();
+    expect((await findByRole('region')).closest('.preview-host')).not.toBeNull();
+  });
+
+  it('guard: the accent is 3:1 or more on the background and on the chrome in both default palettes', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      const vars = cssVariables(DEFAULT_SETTINGS, theme);
+      expect(contrastRatio(vars['--accent'], vars['--bg']), `${theme} background`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(vars['--accent'], vars['--chrome']), `${theme} chrome`).toBeGreaterThanOrEqual(3);
+    }
   });
 });
