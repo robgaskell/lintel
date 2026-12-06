@@ -14,7 +14,7 @@ const temps = [];
 after(() => temps.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /** A project folder with fake packages; `modules` lists the files the "build" used. */
-function fakeTree(packages, { crates = [], inlined = null, holders = null, vendored = null, files = {} } = {}) {
+function fakeTree(packages, { crates = [], inlined = null, holders = null, vendored = [], files = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'notices-'));
   temps.push(root);
   const modules = [join(root, 'src', 'main.ts')];
@@ -105,6 +105,17 @@ test('--check fails when the notices file is missing', () => {
   const r = run(fakeTree([mit]), '--check');
   assert.equal(r.code, 1);
   assert.match(r.err, /out of date/);
+});
+
+test('a missing notices-vendored.json fails --check and generation, and is named', () => {
+  const root = fakeTree([mit]);
+  assert.equal(run(root).code, 0);
+  rmSync(join(root, 'scripts', 'notices-vendored.json'));
+  for (const args of [['--check'], []]) {
+    const r = run(root, ...args);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /notices-vendored\.json is missing/);
+  }
 });
 
 test('an off-list crate licence fails --check and is named', () => {

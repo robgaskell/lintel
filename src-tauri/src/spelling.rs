@@ -239,12 +239,10 @@ fn suggest(lang: &str, word: &str) -> Result<Vec<String>, String> {
     let dictionary = Lang::parse(lang)?.dictionary()?;
     let lower = word.to_lowercase();
     let mut ranked = Vec::new();
-    let mut chars = word.chars();
-    let title_case = chars.next().is_some_and(char::is_uppercase) && !chars.any(char::is_uppercase);
-    if title_case && lower != word {
+    if is_title_case(word) && lower != word {
         let mut from_lower = Vec::new();
         dictionary.suggest(&lower, &mut from_lower);
-        ranked.extend(from_lower.iter().map(|s| capitalise(s)));
+        ranked.extend(from_lower.iter().map(|s| title_case(s)));
     }
     let mut own = Vec::new();
     dictionary.suggest(word, &mut own);
@@ -253,14 +251,6 @@ fn suggest(lang: &str, word: &str) -> Result<Vec<String>, String> {
     ranked.retain(|s| seen.insert(s.clone()));
     ranked.truncate(MAX_SUGGESTIONS);
     Ok(ranked)
-}
-
-fn capitalise(word: &str) -> String {
-    let mut chars = word.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 /// The app's word list, opened from the config folder on first use.

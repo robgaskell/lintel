@@ -3,7 +3,7 @@ import { isolateHistory, redo, undo, undoDepth } from '@codemirror/commands';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { Transaction, type Extension } from '@codemirror/state';
 import { createDoc, docs, type DocState } from '../docs/store.svelte';
-import { closeFollower, dispatchToDoc, docIdOf, followDoc, mainStateFor } from './docState';
+import { closeFollower, dispatchToDoc, followDoc, mainStateFor } from './docState';
 import { editorExtensions, lockCompartment, lockExempt, lockExtension, runHistoryCommand } from './setup';
 import { registerView, setEditorsLocked } from './views';
 
@@ -338,19 +338,5 @@ describe('the lock reaching the document state in detail (Ruling 35)', () => {
 
     expect(runHistoryCommand(a, undo)).toBe(false);
     expect(doc.text).toBe('abc');
-  });
-});
-
-describe('docIdOf', () => {
-  it("names a follower's document, and nothing for other views", () => {
-    const { doc, a } = twoViews();
-    const bare = new EditorView({ parent: document.body });
-
-    expect(docIdOf(a)).toBe(doc.id);
-    expect(docIdOf(bare)).toBeNull();
-    closeFollower(a);
-    open.splice(open.indexOf(a), 1);
-    expect(docIdOf(a)).toBeNull();
-    bare.destroy();
   });
 });

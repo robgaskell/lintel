@@ -10,7 +10,6 @@ import {
   refreshSpelling,
   replaceMisspelling,
   spellExtension,
-  spellLanguageOf,
   spellingSuggestions,
   spellPass,
   type SpellConfig,
@@ -499,16 +498,6 @@ describe('misspellingAt', () => {
     expect(misspellingAt(v.state, 5)).toEqual({ from: 2, to: 5, word: 'teh' });
     expect(misspellingAt(v.state, 7)).toBeNull();
     expect(misspellingAt(EditorState.create({ doc: 'teh' }), 1)).toBeNull();
-  });
-});
-
-describe('spellLanguageOf (Ruling 64)', () => {
-  it('gives the language the checker uses: front matter first, then the setting', () => {
-    language = 'en-US';
-    expect(spellLanguageOf(mount('a teh cat').state)).toBe('en-US');
-    view!.destroy();
-    expect(spellLanguageOf(mount('---\nlang: en-GB\n---\nteh').state)).toBe('en-GB');
-    expect(spellLanguageOf(EditorState.create({ doc: 'teh' }))).toBeNull();
   });
 });
 

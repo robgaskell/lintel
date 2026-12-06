@@ -109,12 +109,6 @@ export function misspellingAt(state: EditorState, pos: number): Misspelling | nu
   return found;
 }
 
-/** The language the state's spelling is checked in, or null in an editor without spelling. */
-export function spellLanguageOf(state: EditorState): SpellLang | null {
-  const config = state.facet(spellConfig);
-  return config ? langOf(state, config.language()) : null;
-}
-
 /** False when spelling is switched off, or in an editor without spelling. */
 export function spellingIsOn(state: EditorState): boolean {
   return state.facet(spellConfig)?.enabled() ?? false;

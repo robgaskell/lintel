@@ -646,9 +646,11 @@ export async function main(args, log = console) {
   const optional = (file) => (existsSync(join(root, 'scripts', file)) ? readJson(join(root, 'scripts', file)) : null);
   const inlined = optional('notices-inlined.json') ?? [];
   const holders = optional('notices-holders.json') ?? {};
-  const vendored = optional('notices-vendored.json') ?? [];
+  // A missing list would ship the bundled dictionaries with no notice.
+  const vendored = optional('notices-vendored.json');
+  if (vendored === null) problems.push('scripts/notices-vendored.json is missing');
 
-  const result = buildNotices({ npm, crates, inlined, vendored, holders, root });
+  const result = buildNotices({ npm, crates, inlined, vendored: vendored ?? [], holders, root });
   problems.push(...result.problems);
   const target = join(root, NOTICES_FILE);
   const { npm: n, crates: c, inlined: i, vendored: v, texts: t } = result.counts;
