@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-06
+
+Spell checking in English (UK) and English (US).
+
 ### Added
 
 - **Spell checking** in English (UK) and English (US). Misspelt words get a wavy underline: right-click one, or press Option+Enter (Alt+Enter on Windows and Linux), for suggestions, and Edit > Spelling > Next Misspelling (Cmd+; on a Mac, F7 on Windows and Linux) goes to the next one. Choose a document's language from the status bar; Settings > Spelling sets the default language, turns spelling off and removes saved words.
@@ -136,7 +140,8 @@ an early preview.
 - Light and dark themes.
 - A daily check for updates, which you can turn off in Settings > Updates.
 
-[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/robgaskell/lintel/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/robgaskell/lintel/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/robgaskell/lintel/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/robgaskell/lintel/compare/v0.2.0...v0.2.1
