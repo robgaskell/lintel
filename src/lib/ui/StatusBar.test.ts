@@ -312,14 +312,34 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
   });
 
   it('hands over the choice, closes and gives focus back to the button', async () => {
-    for (const [index, lang] of [[0, 'en-GB'], [1, 'en-US'], [2, null]] as const) {
-      const { button, items, onSpellLang, unmount } = picker();
+    const gbDoc = { lang: 'en-GB', source: 'document', unknownDocLang: null } as const;
+    for (const [index, lang, spellLang] of [[0, 'en-GB', uk], [1, 'en-US', uk], [2, null, gbDoc]] as const) {
+      const { button, items, onSpellLang, unmount } = picker({ spellLang });
       await fireEvent.click(button());
       await fireEvent.click(items()[index]);
 
       expect(onSpellLang).toHaveBeenCalledExactlyOnceWith(lang);
       expect(items()).toHaveLength(0);
       expect(document.activeElement).toBe(button());
+      unmount();
+    }
+  });
+
+  it('changes nothing when the item already checked is chosen, and closes', async () => {
+    const fr = { lang: 'en-GB', source: 'app', unknownDocLang: 'fr' } as const;
+    for (const [spellLang, index, name] of [
+      [fr, 2, spellStrings.pickerLabelUnknown('en-GB', 'fr')],
+      [usDoc, 1, spellStrings.pickerLabel('en-US')],
+    ] as const) {
+      const { items, onSpellLang, getByRole, unmount } = picker({ spellLang });
+      const open = getByRole('button', { name });
+      await fireEvent.click(open);
+      expect(items()[index].getAttribute('aria-checked')).toBe('true');
+      await fireEvent.click(items()[index]);
+
+      expect(onSpellLang).not.toHaveBeenCalled();
+      expect(items()).toHaveLength(0);
+      expect(document.activeElement).toBe(open);
       unmount();
     }
   });

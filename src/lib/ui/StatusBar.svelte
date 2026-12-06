@@ -108,9 +108,10 @@
     langButton?.focus();
   }
 
-  function chooseLang(lang: SpellLang | null) {
+  // The item already checked changes nothing: "app default" must not drop an unknown lang.
+  function chooseLang(choice: { lang: SpellLang | null; checked: boolean }) {
     closeLangList();
-    onSpellLang?.(lang);
+    if (!choice.checked) onSpellLang?.(choice.lang);
   }
 
   function onLangKeydown(event: KeyboardEvent) {
@@ -228,7 +229,7 @@
           role="menuitemradio"
           aria-checked={choice.checked}
           tabindex="-1"
-          onclick={() => chooseLang(choice.lang)}>{choice.label}</button
+          onclick={() => chooseLang(choice)}>{choice.label}</button
         >
       {/each}
     </div>
