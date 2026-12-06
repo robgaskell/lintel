@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { readingMinutes } from '../docs/stats';
   import { SPELL_LANGS, type SpellLang } from '../ipc';
+  import type { ResolvedSpellLang } from '../spell/language';
   import { spellStrings } from '../spell/strings';
 
   let {
@@ -39,7 +40,7 @@
     update: 'none' | 'ready';
     onUpdate?: () => void;
     reading?: boolean; // Read mode shows reading time instead of cursor and save state
-    spellLang?: { lang: SpellLang; source: 'document' | 'app'; unknownDocLang: string | null } | null;
+    spellLang?: ResolvedSpellLang | null;
     onSpellLang?: (lang: SpellLang | null) => void; // null: use the app default
     locked?: boolean; // editors are read-only while an update installs
   } = $props();
@@ -90,7 +91,7 @@
       langOpen = false;
       return;
     }
-    if (locked || !langButton) return;
+    if (!langButton) return;
     langRight = Math.max(0, window.innerWidth - langButton.getBoundingClientRect().right);
     langOpen = true;
     await tick();
@@ -108,7 +109,6 @@
   }
 
   function chooseLang(lang: SpellLang | null) {
-    if (locked) return;
     closeLangList();
     onSpellLang?.(lang);
   }

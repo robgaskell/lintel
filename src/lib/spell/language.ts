@@ -4,6 +4,8 @@ import { FENCE, OPEN_FENCE, parseFrontMatter, splitFrontMatter } from '../render
 // The English codes spec item 5 lists as UK spelling.
 const UK_CODES = new Set(['en-gb', 'en-au', 'en-nz', 'en-ie', 'en-za', 'en-in', 'en-ca']);
 
+export type ResolvedSpellLang = { lang: SpellLang; source: 'document' | 'app'; unknownDocLang: string | null };
+
 /**
  * The language to check a document in. A front matter `lang` wins only if it is a listed
  * code; any other value leaves the app language and comes back in `unknownDocLang`.
@@ -12,7 +14,7 @@ export function resolveSpellLang(
   setting: 'auto' | SpellLang,
   docLang: string | null,
   systemLang: string,
-): { lang: SpellLang; source: 'document' | 'app'; unknownDocLang: string | null } {
+): ResolvedSpellLang {
   const fromDoc = docLang === null ? null : listedLang(docLang);
   if (fromDoc) return { lang: fromDoc, source: 'document', unknownDocLang: null };
   const lang = setting === 'auto' ? systemSpellLang(systemLang) : setting;

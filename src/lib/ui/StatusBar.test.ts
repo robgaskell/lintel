@@ -369,6 +369,12 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     expect(items()).toHaveLength(0);
   });
 
+  it('opens no list from a click on the locked button', async () => {
+    const { button, items } = picker({ locked: true });
+    await fireEvent.click(button());
+    expect(items()).toHaveLength(0);
+  });
+
   it('takes every word it shows from spellStrings (spec item 15, Ruling 99)', async () => {
     Object.assign(stringOverrides, {
       langName: (lang: string) => `name-${lang}`,
