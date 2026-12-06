@@ -538,10 +538,9 @@ describe('keyboard card (Option+Enter, Ruling 21)', () => {
     expect(v.state.doc.toString()).toBe(ONE);
     expect(card()).toBeNull();
 
-    // Locked first: Option+Enter still opens the card (Ruling 78), and the fix is still refused.
-    press(v.contentDOM, ALT_ENTER);
-    expect(document.activeElement).toBe(card()!.querySelector('.cm-lintCard-fix'));
-    press(document.activeElement!, { key: 'Enter', keyCode: 13 });
+    // Locked first: Option+Enter takes the key but opens no lint card, as no Fix could act.
+    expect(press(v.contentDOM, ALT_ENTER).defaultPrevented).toBe(true);
+    expect(card()).toBeNull();
     expect(v.state.doc.toString()).toBe(ONE);
   });
 

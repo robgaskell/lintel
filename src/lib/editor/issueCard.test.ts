@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { history, undo } from '@codemirror/commands';
 import { forceLinting, setDiagnostics } from '@codemirror/lint';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { SpellLang } from '../ipc';
-import { lintExtension, lintSource } from '../lint/lintExtension';
+import { lintExtension, lintSource, openLintCardAtCursor } from '../lint/lintExtension';
 import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
 import { spellStrings } from '../spell/strings';
 import { readSource } from '../../test/source';
@@ -208,6 +208,37 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
 
     expect(card()).toBeNull();
     expect(forceLinting).toHaveBeenCalled();
+  });
+
+  it('closes an open lint card at the same spot when it opens', async () => {
+    const doc = '# T\n\n**Teh cat**\n';
+    const v = await mount(doc, 8, lintExtension(() => LINT_CONFIG, () => {}));
+    v.dispatch(setDiagnostics(v.state, await lintSource(() => LINT_CONFIG, () => {})(v)));
+    v.dispatch({ selection: { anchor: 8 } });
+    openLintCardAtCursor(v);
+    // The window loses focus: the lint card stays open, so no focus change closes it later.
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    onTestFinished(() => hasFocus.mockRestore());
+    (document.activeElement as HTMLElement).blur();
+    await settle();
+    expect(document.querySelectorAll('.cm-lintCard-keyboard')).toHaveLength(1);
+
+    openCardAtCursor(v);
+
+    const cards = [...document.querySelectorAll('.cm-lintCard-keyboard')];
+    expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual([spellStrings.cardLabelWithLint]);
+  });
+
+  it('opens no lint card in a locked document, whose Fix buttons could do nothing', async () => {
+    const doc = '# T\n\n**Bold teh**\n';
+    const v = await mount(doc, 12, [lintExtension(() => LINT_CONFIG, () => {}), lockExtension(true)]);
+    v.dispatch(setDiagnostics(v.state, await lintSource(() => LINT_CONFIG, () => {})(v)));
+    v.dispatch({ selection: { anchor: 8 } });
+
+    expect(press(v.contentDOM, ALT_ENTER).defaultPrevented).toBe(true);
+
+    expect(card()).toBeNull();
+    expect(forceLinting).not.toHaveBeenCalled();
   });
 
   it('greys out the suggestions while the document is locked; Add and Ignore still work (Ruling 72)', async () => {

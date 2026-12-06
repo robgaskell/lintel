@@ -10,6 +10,7 @@ import {
   lintIsBehind,
   lintIssuesAt,
   openLintCardAtCursor,
+  setKeyboardCard,
 } from '../lint/lintExtension';
 import {
   addToDictionary,
@@ -28,7 +29,8 @@ import { spellStrings } from '../spell/strings';
 export function openCardAtCursor(view: EditorView): boolean {
   const head = view.state.selection.main.head;
   const word = misspellingAt(view.state, head);
-  if (!word) return openLintCardAtCursor(view);
+  // A locked editor's lint card would offer Fix buttons that do nothing.
+  if (!word) return view.state.readOnly || openLintCardAtCursor(view);
   openSpellingCard(view, word, lintIssuesAt(view, head));
   return true;
 }
@@ -85,7 +87,10 @@ function openSpellingCard(view: EditorView, word: Misspelling, issues: LintIssue
       describeByMessages(dom);
     });
   }
-  view.dispatch({ effects: [setSpellingCard.of(tooltip), closeHoverTooltips], scrollIntoView: true });
+  view.dispatch({
+    effects: [setSpellingCard.of(tooltip), setKeyboardCard.of(null), closeHoverTooltips],
+    scrollIntoView: true,
+  });
   // Not on Add: Enter straight after Alt+Enter must not save a word for good.
   dom.focus({ preventScroll: true });
   void spellingSuggestions(view.state, word.word).then((suggestions) => {
