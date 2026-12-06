@@ -186,11 +186,14 @@ Use no mouse or trackpad. Each control you reach shows a visible focus sign that
 
 - [ ] macOS (names): with VoiceOver on, move into the editor: VoiceOver says "notes.md, Markdown source". Move to the preview: it says "notes.md, preview". Choose View > Split Right: the new editor is "notes.md, Markdown source, view 2"; split again and the next is "view 3". Save As `other.md`: every name now says `other.md`, and the cursor stays where it was. In a new untitled document, the editor is "Untitled-1, Markdown source" and the preview "Untitled-1, preview" (or the number its tab shows).
 - [ ] macOS (names after a view closes): open `notes.md` in Split and choose View > Split Right twice, so there are three views. The previews are "notes.md, preview", "notes.md, preview, view 2" and "notes.md, preview, view 3". Close the middle view: the last editor is now "notes.md, Markdown source, view 2" and its preview "notes.md, preview, view 2". Close the first view as well: the one left is "notes.md, Markdown source" and "notes.md, preview", with no number. Split Right again: the new view takes the lowest free number, so it is "notes.md, Markdown source" with no number, and the view that was already open becomes "notes.md, Markdown source, view 2" and "notes.md, preview, view 2". Quit and reopen Lintel with two views open, then close the first: the one left has no number.
+- [ ] macOS (window title): with `notes.md` the active tab, VoiceOver says the window is "notes.md — Lintel" (VO-F2 reads the window title), and the Window menu lists that title. Open `other.md` in a second tab and switch to it: the title becomes "other.md — Lintel". Save As `renamed.md`: it becomes "renamed.md — Lintel". Close every tab: it is "Lintel". Open Settings: its title is still "Settings".
 
 ### Narrator (Windows)
 
 - [ ] Windows (names): repeat the VoiceOver names check with Narrator. Narrator says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document. Repeat the names after a view closes check: the numbers change the same way.
+- [ ] Windows (window title): repeat the VoiceOver window title check with Narrator (Narrator+T reads the window title). The taskbar and Alt+Tab show the same titles, and Settings stays "Settings".
 
 ### Orca (Linux)
 
 - [ ] Linux (names): repeat the VoiceOver names check with Orca. Orca says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document. Repeat the names after a view closes check: the numbers change the same way.
+- [ ] Linux (window title): repeat the VoiceOver window title check with Orca: Orca says the window title when you switch to the window. The title bar and the window switcher show the same titles, and Settings stays "Settings".

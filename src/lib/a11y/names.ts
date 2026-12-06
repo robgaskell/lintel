@@ -8,3 +8,7 @@ export function editorName(title: string, view: number): string {
 export function previewName(title: string, view: number): string {
   return view === 1 ? a11yStrings.previewName(title) : a11yStrings.previewNameOfView(title, view);
 }
+
+export function windowTitle(activeTitle: string | null): string {
+  return activeTitle === null ? a11yStrings.windowTitleNoTab : a11yStrings.windowTitle(activeTitle);
+}

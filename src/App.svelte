@@ -3,6 +3,7 @@
   import { get } from 'svelte/store';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
+  import { windowTitle } from './lib/a11y/names';
   import { cursorOf } from './lib/docs/cursor.svelte';
   import {
     followWorkspace,
@@ -63,6 +64,7 @@
     type UpdateState,
   } from './lib/os/updater';
   import { handleCloseRequested } from './lib/os/window';
+  import { syncWindowTitle } from './lib/os/windowTitle';
   import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
@@ -92,6 +94,9 @@
   // Set with View > Split's enabled state, so the toolbar and the menu always agree.
   let canSplit = $state(false);
   const active = $derived(activeDocId === null ? undefined : docs.get(activeDocId));
+  // A derived string, so the effect runs only when the title text changes.
+  const shownTitle = $derived(windowTitle(active?.title ?? null));
+  $effect(() => syncWindowTitle(shownTitle));
   const cursor = $derived(activePanelId === null ? undefined : cursorOf(activePanelId));
   // null or missing: not linted, so the status bar shows no count.
   const issues = $derived(activeDocId === null ? null : (lintIssues.get(activeDocId) ?? null));

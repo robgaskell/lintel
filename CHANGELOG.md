@@ -12,6 +12,7 @@ Each version's section becomes the notes of its GitHub release. See
 ### Added
 
 - Screen readers now name each editor and preview after its file, such as "notes.md, Markdown source" and "notes.md, preview". A second view of the same file adds "view 2", and the names follow Save As.
+- A document window's title now names the active tab, such as "notes.md — Lintel", so screen readers, the taskbar and window switchers can tell windows apart. It is "Lintel" when no tab is open.
 
 ## [0.2.4] - 2026-12-06
 

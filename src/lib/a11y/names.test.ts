@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { viewNumberOfPanel, viewPanelId } from '../editor/views';
-import { editorName, previewName } from './names';
+import { editorName, previewName, windowTitle } from './names';
 
 describe('accessible names (spec item 1)', () => {
   it('names the first view of a doc after its file', () => {
@@ -18,6 +18,16 @@ describe('accessible names (spec item 1)', () => {
 
   it('adds the view number to the preview from the second view on', () => {
     expect(previewName('notes.md', 2)).toBe('notes.md, preview, view 2');
+  });
+});
+
+describe('windowTitle (spec item 2)', () => {
+  it('puts the active tab title before the app name', () => {
+    expect(windowTitle('notes.md')).toBe('notes.md — Lintel');
+  });
+
+  it('is just the app name with no tab open', () => {
+    expect(windowTitle(null)).toBe('Lintel');
   });
 });
 

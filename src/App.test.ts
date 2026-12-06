@@ -59,6 +59,7 @@ const fake = vi.hoisted(() => ({
   stopFileEvents: (() => {}) as () => void,
   realWorkspace: false,
   workspace: null as unknown,
+  setTitle: vi.fn(async (_title: string) => {}),
 }));
 
 vi.mock('./lib/layout/workspace', async (importOriginal) => {
@@ -102,6 +103,7 @@ vi.mock('@tauri-apps/api/window', () => ({
     },
     setTheme: async () => {},
     isFocused: async () => fake.focused,
+    setTitle: fake.setTitle,
   }),
 }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
@@ -294,6 +296,62 @@ describe('App status bar (Ruling 120)', () => {
 
     expect(statusText(container)).toContain('2 words · 1 min read');
     expect(statusText(container)).not.toContain('Ln');
+  });
+});
+
+describe('App window title (spec item 2)', () => {
+  const lastTitle = () => fake.setTitle.mock.lastCall?.[0];
+
+  it('titles the window after the active tab and follows tab switches', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/todo.md', raw: 'two', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+
+    setActive(b.id);
+    expect(lastTitle()).toBe('todo.md — Lintel');
+  });
+
+  it('follows the tab title after Save As', async () => {
+    const a = createDoc({ path: null, raw: 'one', hash: '', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe(`${a.title} — Lintel`));
+
+    // runSaveAs ends by setting the title from the new path.
+    a.title = 'saved.md';
+    flushSync();
+    expect(lastTitle()).toBe('saved.md — Lintel');
+  });
+
+  it('is just Lintel when the last tab closes', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+
+    docs.delete(a.id);
+    setActive(null);
+    expect(lastTitle()).toBe('Lintel');
+  });
+
+  it('does not set the title again when it has not changed', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/other/notes.md', raw: 'two', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+    const calls = fake.setTitle.mock.calls.length;
+
+    flushSync();
+    setCursor(a.id, { line: 1, col: 2 });
+    a.text = 'one two';
+    flushSync();
+    // A second view of the same doc, or another doc of the same name, has the same title.
+    setActive(viewPanelId(a.id, 2));
+    setActive(b.id);
+    expect(fake.setTitle.mock.calls.length).toBe(calls);
   });
 });
 

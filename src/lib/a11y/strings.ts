@@ -4,6 +4,8 @@ export const a11yStrings = {
   editorNameOfView: (title: string, view: number) => `${title}, Markdown source, view ${view}`,
   previewName: (title: string) => `${title}, preview`,
   previewNameOfView: (title: string, view: number) => `${title}, preview, view ${view}`,
+  windowTitle: (title: string) => `${title} — Lintel`,
+  windowTitleNoTab: 'Lintel',
   // Print and export mount a preview with no document to name.
   preview: 'Preview',
 };
