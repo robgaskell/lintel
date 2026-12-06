@@ -392,7 +392,7 @@
     />
   {/if}
   <!-- Links inside handle the keyboard: Enter on a focused link fires click. -->
-  <!-- aria-label before class: the export fixture pins the attribute order (Ruling 58). -->
+  <!-- aria-label before class: html.test.ts's byte-equal export fixture pins the attribute order. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <div
     aria-label={name}

@@ -746,6 +746,21 @@ describe('Workspace split (spec item 11)', () => {
     expect(ws.panelIdsInOrder()).not.toContain(a.id);
   });
 
+  it('names the view left after the first closes without a number, then numbers the next split', async () => {
+    const nameOf = (id: string) => host.querySelector(`[data-doc-pane="${id}"] .cm-content`)?.getAttribute('aria-label');
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    const second = ws.split(a.id, 'right')!;
+    await ws.closeView(a.id);
+    flushSync();
+
+    expect(nameOf(second)).toBe('a.md, Markdown source');
+
+    const third = ws.split(second, 'right')!;
+    flushSync();
+    expect([nameOf(second), nameOf(third)]).toEqual(['a.md, Markdown source', 'a.md, Markdown source, view 2']);
+  });
+
   it('removes a group when its last tab closes', async () => {
     const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
     for (const doc of [a, b, c]) ws.openDoc(doc);

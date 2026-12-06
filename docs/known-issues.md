@@ -320,3 +320,8 @@ only way back.
 Lintel reads front matter only between two `---` lines. A block closed with `...`, as Pandoc
 allows, shows as text, and the status bar language picker will not change it. Close the
 block with `---` instead.
+
+## Two files with the same name sound the same to a screen reader
+
+Two open files with the same name in different folders, such as `a/notes.md` and
+`b/notes.md`, get the same editor, preview and tab names. Hover a tab to see its full path.

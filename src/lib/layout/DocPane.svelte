@@ -31,7 +31,7 @@
   import { keepMine, loadDisk } from '../docs/reload';
   import { attachEditorContextMenu } from '../editor/contextMenu';
   import { toggleTask } from '../editor/tasks';
-  import { goTo, registerFind, registerView, takePendingGoTo, viewNumberOfPanel } from '../editor/views';
+  import { goTo, registerFind, registerPane, registerView, takePendingGoTo, viewPlace } from '../editor/views';
   import { editorName, previewName } from '../a11y/names';
   import { attachLint } from '../lint/lintState.svelte';
   import { attachSpelling } from '../spell/spellState.svelte';
@@ -70,6 +70,8 @@
   const editorLock = createScrollLock(300);
   let paneHidden = $state(false);
   const cleanups: (() => void)[] = [];
+  const place = $derived(viewPlace(panelId));
+  onMount(() => registerPane(panelId));
 
   function onReady(editor: EditorView) {
     view = editor;
@@ -394,7 +396,7 @@
       <div class="doc-row">
         <!-- Inert in Read, so keys never edit a hidden document. -->
         <div class="editor-host" inert={doc.mode === 'read'}>
-          <Editor {doc} name={editorName(doc.title, viewNumberOfPanel(panelId))} {onReady} extensions={endHoldOnMove} />
+          <Editor {doc} name={editorName(doc.title, place)} {onReady} extensions={endHoldOnMove} />
         </div>
         <div class="preview-host">
           {#if renderError}
@@ -405,7 +407,7 @@
               {result}
               docId={doc.id}
               docPath={doc.path}
-              name={previewName(doc.title)}
+              name={previewName(doc.title, place)}
               reading={doc.mode === 'read'}
               lineCount={renderedLines}
               onLineVisible={onPreviewLine}

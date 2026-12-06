@@ -13,7 +13,11 @@ describe('accessible names (spec item 1)', () => {
   });
 
   it('names the preview after its file', () => {
-    expect(previewName('Untitled-1')).toBe('Untitled-1, preview');
+    expect(previewName('Untitled-1', 1)).toBe('Untitled-1, preview');
+  });
+
+  it('adds the view number to the preview from the second view on', () => {
+    expect(previewName('notes.md', 2)).toBe('notes.md, preview, view 2');
   });
 });
 

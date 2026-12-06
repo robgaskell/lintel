@@ -1136,6 +1136,34 @@ describe('accessible names (spec item 1)', () => {
     ]);
   });
 
+  it('numbers each view by its place among the open views, so a restored lone ~2 has no number', async () => {
+    const doc = notes();
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: viewPanelId(doc.id, 2) });
+
+    expect(getByRole('textbox', { name: 'notes.md, Markdown source' })).toBeTruthy();
+    expect(await findByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+  });
+
+  it('renumbers the third view as view 2 when the middle one closes', () => {
+    const doc = notes('edit');
+    const views = [1, 2, 3].map((n) => render(DocPane, { doc, panelId: viewPanelId(doc.id, n) }));
+
+    views[1].unmount();
+    flushSync();
+
+    expect(within(views[2].container).getByRole('textbox').getAttribute('aria-label')).toBe(
+      'notes.md, Markdown source, view 2',
+    );
+  });
+
+  it('numbers the preview of a second view the same way', async () => {
+    const doc = notes();
+    const views = [1, 2].map((n) => render(DocPane, { doc, panelId: viewPanelId(doc.id, n) }));
+
+    expect(await within(views[0].container).findByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+    expect(await within(views[1].container).findByRole('region', { name: 'notes.md, preview, view 2' })).toBeTruthy();
+  });
+
   it('renames both after Save As, keeping the same editor', async () => {
     const doc = notes();
     const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });

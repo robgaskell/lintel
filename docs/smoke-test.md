@@ -184,12 +184,13 @@ Use no mouse or trackpad. Each control you reach shows a visible focus sign that
 
 ### VoiceOver (macOS)
 
-- [ ] macOS (names): with VoiceOver on, move into the editor: VoiceOver says "notes.md, Markdown source". Move to the preview: it says "notes.md, preview". Choose View > Split Right: the new editor is "notes.md, Markdown source, view 2"; split again and the next is "view 3". Save As `other.md`: every name now says `other.md`, and the cursor stays where it was. In a new untitled document, the editor is "Untitled-1, Markdown source" (or the number its tab shows).
+- [ ] macOS (names): with VoiceOver on, move into the editor: VoiceOver says "notes.md, Markdown source". Move to the preview: it says "notes.md, preview". Choose View > Split Right: the new editor is "notes.md, Markdown source, view 2"; split again and the next is "view 3". Save As `other.md`: every name now says `other.md`, and the cursor stays where it was. In a new untitled document, the editor is "Untitled-1, Markdown source" and the preview "Untitled-1, preview" (or the number its tab shows).
+- [ ] macOS (names after a view closes): open `notes.md` in Split and choose View > Split Right twice, so there are three views. The previews are "notes.md, preview", "notes.md, preview, view 2" and "notes.md, preview, view 3". Close the middle view: the last editor is now "notes.md, Markdown source, view 2" and its preview "notes.md, preview, view 2". Close the first view as well: the one left is "notes.md, Markdown source" and "notes.md, preview", with no number. Split Right again: the new view is "view 2". Quit and reopen Lintel with two views open, then close the first: the one left has no number.
 
 ### Narrator (Windows)
 
-- [ ] Windows (names): repeat the VoiceOver names check with Narrator. Narrator says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document.
+- [ ] Windows (names): repeat the VoiceOver names check with Narrator. Narrator says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document. Repeat the names after a view closes check: the numbers change the same way.
 
 ### Orca (Linux)
 
-- [ ] Linux (names): repeat the VoiceOver names check with Orca. Orca says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document.
+- [ ] Linux (names): repeat the VoiceOver names check with Orca. Orca says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document. Repeat the names after a view closes check: the numbers change the same way.

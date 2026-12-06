@@ -1,4 +1,5 @@
 import { EditorView } from '@codemirror/view';
+import { SvelteMap } from 'svelte/reactivity';
 import { fontCompartment, fontTheme, lockCompartment, lockExtension, setNewEditorsLocked } from './setup';
 import { onSettingsChanged, settings, type Settings } from '../settings/settings.svelte';
 
@@ -27,6 +28,32 @@ export function docIdOfPanel(panelId: string): string {
 export function viewNumberOfPanel(panelId: string): number {
   const cut = panelId.indexOf('~');
   return cut === -1 ? 1 : Number(panelId.slice(cut + 1));
+}
+
+// Each doc pane open in this window. Reactive, so view places follow views opening and closing.
+const openPanes = new SvelteMap<string, symbol>();
+
+/** Records that the pane of `panelId` is open; the returned function forgets it. */
+export function registerPane(panelId: string): () => void {
+  const token = Symbol(panelId);
+  openPanes.set(panelId, token);
+  return () => {
+    if (openPanes.get(panelId) === token) openPanes.delete(panelId);
+  };
+}
+
+/**
+ * The view's place among its doc's open panes, by `viewPanelId` number: 1 for the first. A
+ * panel id keeps its number after others close, so a lone `~2` is still place 1.
+ */
+export function viewPlace(panelId: string): number {
+  const docId = docIdOfPanel(panelId);
+  const own = viewNumberOfPanel(panelId);
+  let place = 1;
+  for (const id of openPanes.keys()) {
+    if (docIdOfPanel(id) === docId && viewNumberOfPanel(id) < own) place++;
+  }
+  return place;
 }
 
 /** A view is one tab showing a document; a document has one or more in a window (spec). */

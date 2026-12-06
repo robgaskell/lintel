@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { Compartment, type Extension } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
   import type { DocState } from '../docs/store.svelte';
@@ -25,7 +25,7 @@
   const nameAttribute = (label: string) => EditorView.contentAttributes.of({ 'aria-label': label });
 
   onMount(() => {
-    const initial = nameCompartment.of(nameAttribute(untrack(() => name)));
+    const initial = nameCompartment.of(nameAttribute(name));
     const mounted = followDoc(doc, host, [editorExtensions(), extensions, initial]);
     view = mounted;
     onReady?.(mounted);

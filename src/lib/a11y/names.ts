@@ -1,10 +1,10 @@
 import { a11yStrings } from './strings';
 
-/** `view` is 1 for a doc's first view, as from `viewNumberOfPanel`. */
+/** `view` is the view's place among its doc's open views, as from `viewPlace`. */
 export function editorName(title: string, view: number): string {
   return view === 1 ? a11yStrings.editorName(title) : a11yStrings.editorNameOfView(title, view);
 }
 
-export function previewName(title: string): string {
-  return a11yStrings.previewName(title);
+export function previewName(title: string, view: number): string {
+  return view === 1 ? a11yStrings.previewName(title) : a11yStrings.previewNameOfView(title, view);
 }
