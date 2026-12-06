@@ -22,7 +22,6 @@ export interface SpellConfig {
   ignore(word: string): void;
 }
 
-/** A misspelt word and where it is. */
 export type Misspelling = { from: number; to: number; word: string };
 
 /** One check: the whole lines it covered, how far the parse let it go, and the misspelt words. */
@@ -33,10 +32,8 @@ export interface SpellPassResult {
   misspelt: Word[];
 }
 
-/** What findNextMisspelling ended with. */
 export type NextMisspelling =
   | { kind: 'found'; from: number; to: number; word: string }
-  // Nothing misspelt.
   | { kind: 'none' }
   // Spelling is switched off, or this editor has no spelling.
   | { kind: 'off' }
@@ -201,7 +198,6 @@ export async function findNextMisspelling(view: EditorView, from: number): Promi
   }
 }
 
-/** Spelling marks for one editor: a field holding them and a plugin that checks the text. */
 export function spellExtension(config: SpellConfig): Extension {
   return [spellMarks, spellConfig.of(config), spellChecker];
 }

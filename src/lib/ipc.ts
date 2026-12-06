@@ -213,7 +213,6 @@ export function spellRemoveWord(word: string): Promise<void> {
   return invoke<void>('spell_remove_word', { word });
 }
 
-/** The personal word list, sorted. */
 export function spellWords(): Promise<string[]> {
   return invoke<string[]>('spell_words');
 }

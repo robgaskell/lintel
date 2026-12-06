@@ -138,8 +138,7 @@ async function buildSpellingMenu(
   const id = `spelling-${WINDOW_PART}-${click}-`;
   const followed = followMisspelling(view, at);
   // Each item finds the word again when clicked, as edits can move or change it (Ruling 79).
-  // Once an item has run, the menu has closed: following stops, but the menu is not closed
-  // here, as that could lose a click (Ruling 63).
+  // Following stops once an item has run; closing the menu here could lose a click (Ruling 63).
   const onWord = (act: (word: Misspelling) => void) => () => {
     const word = followed.current();
     followed.stop();

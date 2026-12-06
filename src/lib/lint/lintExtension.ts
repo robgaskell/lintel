@@ -208,7 +208,6 @@ function lintCard(view: EditorView, pos: number, side: -1 | 1): Tooltip | null {
   };
 }
 
-/** Opens or, with null, closes the lint card Option+Enter opens. */
 export const setKeyboardCard = StateEffect.define<Tooltip | null>();
 // true when Option+Enter starts waiting for a fresh lint, false to stop.
 const waitForLint = StateEffect.define<boolean>();
