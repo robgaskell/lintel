@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { resetFakes, updateState } from '../test/fakes';
@@ -91,7 +91,7 @@ describe('UpdatesSection (Ruling 343)', () => {
     expect(button.getAttribute('aria-disabled')).not.toBe('true');
   });
 
-  it('ignores a second Check now sent before Rust reports the check (Ruling 37)', async () => {
+  it('ignores a second Check now until Rust reports a state, then works again (Ruling 46)', async () => {
     let sent = () => {};
     vi.mocked(checkForUpdates).mockImplementationOnce(() => new Promise<void>((resolve) => (sent = resolve)));
     const { getByRole } = render(UpdatesSection);
@@ -99,11 +99,47 @@ describe('UpdatesSection (Ruling 343)', () => {
 
     await fireEvent.click(button);
     expect(button.getAttribute('aria-disabled')).toBe('true');
+    sent();
+    await settle();
+    expect(button.getAttribute('aria-disabled')).toBe('true');
     await fireEvent.click(button);
     expect(checkForUpdates).toHaveBeenCalledOnce();
 
-    sent();
+    send({ status: 'none', lastChecked: 0, revision: 2 });
+    expect(button.getAttribute('aria-disabled')).not.toBe('true');
+    await fireEvent.click(button);
+    expect(checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it('frees Check now after 10 s with no state from Rust (Ruling 46)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { getByRole } = render(UpdatesSection);
+    const button = getByRole('button', { name: 'Check now' });
+
+    await fireEvent.click(button);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(button);
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(button.getAttribute('aria-disabled')).not.toBe('true');
+    await fireEvent.click(button);
+    expect(checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it('guard: frees Check now at once when the request cannot be sent (Ruling 46)', async () => {
+    vi.mocked(checkForUpdates).mockRejectedValueOnce('no core');
+    const { container, getByRole } = render(UpdatesSection);
+    const button = getByRole('button', { name: 'Check now' });
+
+    await fireEvent.click(button);
     await settle();
+
+    expect(result(container)).toBe('Could not check for updates: no core');
     expect(button.getAttribute('aria-disabled')).not.toBe('true');
     await fireEvent.click(button);
     expect(checkForUpdates).toHaveBeenCalledTimes(2);
@@ -172,6 +208,57 @@ describe('UpdatesSection (Ruling 343)', () => {
     rust.rounds(false);
     flushSync();
     expect(button().getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  // Stands in for SettingsApp's section heading.
+  function sectionHeading() {
+    const heading = document.createElement('h2');
+    heading.id = 'settings-section-heading';
+    heading.tabIndex = -1;
+    document.body.append(heading);
+    onTestFinished(() => heading.remove());
+    return heading;
+  }
+
+  it('moves focus to the section heading when a focused Restart now goes away (Ruling 47)', async () => {
+    const heading = sectionHeading();
+    const { getByRole } = render(UpdatesSection);
+    send({ status: 'ready', version: '0.1.1' });
+
+    getByRole('button', { name: 'Restart now' }).focus();
+    await fireEvent.click(getByRole('button', { name: 'Restart now' }));
+    send({ status: 'installing', version: '0.1.1', revision: 2 });
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('puts focus back on Restart now when a failed install brings it back (Ruling 47)', async () => {
+    sectionHeading();
+    const { getByRole } = render(UpdatesSection);
+    send({ status: 'ready', version: '0.1.1' });
+    getByRole('button', { name: 'Restart now' }).focus();
+    send({ status: 'installing', version: '0.1.1', revision: 2 });
+    await settle();
+
+    send({ status: 'ready', version: '0.1.1', revision: 3 });
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('button', { name: 'Restart now' })));
+  });
+
+  it('guard: leaves focus where the user moved it when Restart now comes back (Ruling 47)', async () => {
+    sectionHeading();
+    const { getByRole } = render(UpdatesSection);
+    send({ status: 'ready', version: '0.1.1' });
+    getByRole('button', { name: 'Restart now' }).focus();
+    send({ status: 'installing', version: '0.1.1', revision: 2 });
+    await settle();
+    const check = getByRole('button', { name: 'Check now' });
+    check.focus();
+
+    send({ status: 'ready', version: '0.1.1', revision: 3 });
+    await settle();
+
+    expect(document.activeElement).toBe(check);
   });
 
   it('says to open a document window when Rust has none to restart from, and keeps Restart now on', async () => {

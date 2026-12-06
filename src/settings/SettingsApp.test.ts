@@ -331,6 +331,19 @@ describe('SettingsApp', () => {
     );
   });
 
+  it('guard: ignores a section it does not have from another window, and leaves focus alone (Ruling 48)', async () => {
+    const { getByRole } = render(SettingsApp);
+    await Promise.resolve();
+    const files = getByRole('button', { name: 'Files' });
+    files.focus();
+
+    await emit('lintel://settings-section', 'nonsense');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBe('page');
+    expect(document.activeElement).toBe(files);
+  });
+
   it('closes on Ctrl+W on Windows and Linux, where it has no menu bar (Ruling 142)', async () => {
     vi.mocked(isMac).mockReturnValue(false);
     render(SettingsApp);

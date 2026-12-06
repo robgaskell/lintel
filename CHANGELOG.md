@@ -22,7 +22,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Closing a tab that is not active with Delete, Backspace or the tab menu's Close moves focus to the tab that takes its place, instead of losing it.
 - Pressing Escape in the lint list, or its Close button, puts focus back on the lint warnings count in the status bar. Escape pressed elsewhere, such as in the editor or preview, still closes the list and puts focus in the document, as before.
 - When the last tab closes, focus moves to Open a file.
-- In Settings, Check now, Install command-line tool and Make Lintel the default keep focus while they work, instead of losing it, and a second press does nothing until they finish. Restart now does the same while a document window asks about unsaved changes.
+- In Settings, Check now, Install command-line tool and Make Lintel the default keep focus while they work, instead of losing it, and a second press does nothing until they finish. Restart now does the same while a document window asks about unsaved changes. When the update starts installing, focus moves from Restart now to the Updates heading, and back to Restart now if the install fails.
 - While an update installs, Tab no longer reaches the controls under "Installing update…". If the install fails, focus goes back to where it was.
 
 ## [0.2.4] - 2026-12-06

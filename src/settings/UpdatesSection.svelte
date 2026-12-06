@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     checkForUpdates,
     followQuitRounds,
@@ -10,6 +10,9 @@
   } from '../lib/os/updater';
   import { settings } from '../lib/settings/settings.svelte';
   import { save } from './save.svelte';
+  import { SECTION_HEADING_ID } from './settingsWindow';
+
+  const CHECK_GIVE_UP_MS = 10_000;
 
   let update = $state<UpdateState | null>(null);
   let askError = $state('');
@@ -21,17 +24,26 @@
 
   // While a window runs its quit prompts, a second Restart now could install twice.
   let roundRunning = $state(false);
-  // Rust reports `checking` a moment after the request, so a fast second click would ask twice.
+  // Set by Check now until Rust's next update state, a failed request, or the give-up timer.
   let checkSending = $state(false);
+  let checkGiveUp: ReturnType<typeof setTimeout> | undefined;
+
+  let restartButton = $state<HTMLButtonElement>();
+  // Set when an install took Restart now away while it had focus.
+  let restartLostFocus = false;
 
   onMount(() => {
     const stopUpdates = followUpdatesInSettings((state) => {
+      const restartHadFocus = restartButton !== undefined && document.activeElement === restartButton;
       update = state;
       note = '';
+      stopCheckSending();
+      void keepRestartFocus(restartHadFocus);
     });
     const stopRounds = followQuitRounds((running) => (roundRunning = running));
     const stopRefusals = followRestartRefusals(() => (askError = 'Open a document window, then try again.'));
     return () => {
+      clearTimeout(checkGiveUp);
       stopUpdates();
       stopRounds();
       stopRefusals();
@@ -48,12 +60,32 @@
       return;
     }
     checkSending = true;
+    checkGiveUp = setTimeout(stopCheckSending, CHECK_GIVE_UP_MS);
     try {
       await checkForUpdates();
     } catch (err) {
       askError = `Could not check for updates: ${err}`;
-    } finally {
-      checkSending = false;
+      stopCheckSending();
+    }
+  }
+
+  function stopCheckSending() {
+    checkSending = false;
+    clearTimeout(checkGiveUp);
+  }
+
+  // Restart now leaves the page while an update installs, and a failed install brings it back.
+  async function keepRestartFocus(restartHadFocus: boolean) {
+    await tick();
+    if (restartHadFocus && !restartButton) {
+      restartLostFocus = true;
+      document.getElementById(SECTION_HEADING_ID)?.focus();
+    } else if (update?.status !== 'installing' && update?.status !== 'ready') {
+      restartLostFocus = false;
+    } else if (restartLostFocus && restartButton) {
+      restartLostFocus = false;
+      const focused = document.activeElement;
+      if (focused === document.body || focused?.id === SECTION_HEADING_ID) restartButton.focus();
     }
   }
 
@@ -120,6 +152,7 @@
         type="button"
         class="banner-primary restart"
         aria-disabled={roundRunning}
+        bind:this={restartButton}
         aria-describedby="update-result"
         onclick={restartNow}>Restart now</button
       >

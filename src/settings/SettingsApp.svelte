@@ -27,7 +27,7 @@
   import { DEFAULT_PALETTES, followTheme } from '../lib/theme/theme';
   import { saveError } from './save.svelte';
   import { isMac } from '../lib/os/platform';
-  import { SECTION_EVENT } from './settingsWindow';
+  import { SECTION_EVENT, SECTION_HEADING_ID } from './settingsWindow';
 
   let current = $state(known(new URLSearchParams(location.search).get('section')) ?? sections[0].id);
   let ready = $state(false);
@@ -102,8 +102,8 @@
     {#if loadError || saveError.message}
       <p class="error" role="alert">{loadError || saveError.message}</p>
     {/if}
-    <fieldset disabled={!ready} aria-labelledby="settings-section-heading">
-      <h2 id="settings-section-heading" class="section-heading" tabindex="-1" bind:this={heading}>
+    <fieldset disabled={!ready} aria-labelledby={SECTION_HEADING_ID}>
+      <h2 id={SECTION_HEADING_ID} class="section-heading" tabindex="-1" bind:this={heading}>
         {sections.find((s) => s.id === current)?.label}
       </h2>
       <Section />

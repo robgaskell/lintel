@@ -11,6 +11,7 @@ export const SETTINGS_LABEL = 'settings';
 const SHOW_DEADLINE_MS = 2000;
 /** Sent to an open Settings window to show a section (Ruling 144). */
 export const SECTION_EVENT = 'lintel://settings-section';
+export const SECTION_HEADING_ID = 'settings-section-heading';
 
 let pending: Promise<void> = Promise.resolve();
 
