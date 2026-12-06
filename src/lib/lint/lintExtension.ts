@@ -489,14 +489,14 @@ export function renderLintCard(issues: LintIssue[], actions: CardActions, source
   return card;
 }
 
-function element(tag: string, className: string, text?: string): HTMLElement {
+export function element(tag: string, className: string, text?: string): HTMLElement {
   const el = document.createElement(tag);
   el.className = className;
   if (text !== undefined) el.textContent = text;
   return el;
 }
 
-function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
+export function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
   const el = element('button', className, label) as HTMLButtonElement;
   el.type = 'button';
   el.addEventListener('click', onClick);

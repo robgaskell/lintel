@@ -2,7 +2,9 @@ import { StateEffect, StateField } from '@codemirror/state';
 import { closeHoverTooltips, EditorView, showTooltip, type Tooltip } from '@codemirror/view';
 import type { LintIssue } from '../lint/lint';
 import {
+  button,
   describeByMessages,
+  element,
   keyboardCardView,
   lintCardFor,
   lintIsBehind,
@@ -137,18 +139,4 @@ function spellingRow(
     return locked ? null : buttons[0];
   };
   return { row, showSuggestions };
-}
-
-function element(tag: string, className: string, text?: string): HTMLElement {
-  const el = document.createElement(tag);
-  el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
-function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
-  const el = element('button', className, label) as HTMLButtonElement;
-  el.type = 'button';
-  el.addEventListener('click', onClick);
-  return el;
 }
