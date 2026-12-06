@@ -107,7 +107,7 @@ export class Workspace {
     this.focusListener = this.api.onDidActivePanelChange((e) => {
       if (!e.panel) return;
       this.lastActivePanel.set(docIdOfPanel(e.panel.id), e.panel.id);
-      if (!this.pointerActivating) this.focusEditor(e.panel.id);
+      if (!this.pointerActivating) this.focusShownView(e.panel.id);
     });
     // Dockview's own overlay colours (drag targets, scrollbars) follow the app theme.
     this.stopTheme = resolvedTheme.subscribe((theme) => this.api.updateOptions({ theme: dockTheme(theme) }));
@@ -163,8 +163,8 @@ export class Workspace {
 
   activate(panelId: string): void {
     this.api.getPanel(panelId)?.api.setActive();
-    // Re-activating the active panel fires no event, but the editor should still get focus.
-    this.focusEditor(panelId);
+    // Re-activating the active panel fires no event, but its shown view should still get focus.
+    this.focusShownView(panelId);
   }
 
   /** Activates the doc's most recently active view, for callers that hold a doc id. */

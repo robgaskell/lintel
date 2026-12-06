@@ -15,6 +15,13 @@ Each version's section becomes the notes of its GitHub release. See
 - A document window's title now names the active tab, such as "notes.md — Lintel", so screen readers, the taskbar and window switchers can tell windows apart. It is "Lintel" when no tab is open.
 - The editor or preview that has focus now shows a thin accent line along its top, so you can see where your keys will go. The current-line highlight shows only in the editor that has focus.
 
+### Fixed
+
+- Focus is no longer lost when you switch or close tabs. Switching by keyboard, by the Window menu or by clicking a tab, or closing the active tab, puts focus in the document now shown: its preview in Read, its editor otherwise.
+- Closing the lint list with Escape or its Close button puts focus back on the lint warnings count in the status bar.
+- When the last tab closes, focus moves to Open a file.
+- While an update installs, Tab no longer reaches the controls under "Installing update…".
+
 ## [0.2.4] - 2026-12-06
 
 Spell checking in English (UK) and English (US).

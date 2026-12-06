@@ -38,3 +38,38 @@ describe('EmptyState (Ruling 106)', () => {
     expect(empty([]).queryByText('Recent')).toBeNull();
   });
 });
+
+describe('EmptyState focus (spec item 4, Ruling 31)', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  it('focuses Open a file when nothing in the window has focus', async () => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    const { getByRole } = empty();
+
+    await settle();
+
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' }));
+  });
+
+  it('focuses Open a file when the focused element leaves the page just after it mounts', async () => {
+    const leaving = document.body.appendChild(document.createElement('button'));
+    leaving.focus();
+    const { getByRole } = empty();
+
+    leaving.remove();
+    await settle();
+
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' }));
+  });
+
+  it('guard: leaves focus on a control that is still in the page', async () => {
+    const other = document.body.appendChild(document.createElement('button'));
+    other.focus();
+    empty();
+
+    await settle();
+
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+});

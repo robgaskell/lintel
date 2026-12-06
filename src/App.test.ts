@@ -486,6 +486,21 @@ describe('App empty state (Ruling 120)', () => {
     flushSync();
     expect(queryByText('Recent')).toBeNull();
   });
+
+  // The doc leaves the store before its pane leaves the page, so focus is still in the pane at mount.
+  it('focuses Open a file once the last tab closes (spec item 4, Ruling 31)', async () => {
+    fake.realWorkspace = true;
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('[role="toolbar"][aria-label="Window"]')).not.toBeNull());
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'edit' });
+    ws.openDoc(a);
+    await vi.waitFor(() => expect(document.activeElement?.closest(`[data-doc-pane="${a.id}"]`)).not.toBeNull());
+
+    await ws.closeDoc(a.id);
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' })));
+  });
 });
 
 describe('App update ready (Ruling 343)', () => {
@@ -524,6 +539,26 @@ describe('App update ready (Ruling 343)', () => {
     flushSync();
     expect(queryByText('Installing update…')).toBeNull();
     expect(setEditorsLocked).toHaveBeenLastCalledWith(false);
+  });
+
+  // jsdom does not reflect inert to the attribute, so this reads the property Svelte sets (Ruling 30).
+  it('makes everything under the install overlay inert, with the overlay outside it (spec item 4)', () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container, getByText } = render(App);
+    const root = container.querySelector<HTMLElement>('.app')!;
+    updates.send(ready);
+    flushSync();
+    expect(root.inert).toBeFalsy();
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+    expect(root.inert).toBe(true);
+    expect(getByText('Installing update…').closest('.app')).toBeNull();
+
+    updates.send({ ...ready, revision: 5 });
+    flushSync();
+    expect(root.inert).toBeFalsy();
   });
 
   it('refuses to close the window while the update installs, and closes again if it fails (Ruling 353)', async () => {
@@ -1428,20 +1463,21 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(view.focus).toHaveBeenCalledOnce();
     });
 
-    it('closes on Escape or a press outside, and focuses the editor again', async () => {
+    it('closes on Escape back to the status text that opened it, and on a press outside to the editor (Ruling 29)', async () => {
       const { toggle, view, container } = await app();
       await fireEvent.click(toggle);
       await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       expect(panel()).toBeNull();
-      expect(view.focus).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(toggle);
+      expect(view.focus).not.toHaveBeenCalled();
 
       await fireEvent.click(toggle);
       await fireEvent.pointerDown(container.querySelector('main.dock')!);
       expect(panel()).toBeNull();
-      expect(view.focus).toHaveBeenCalledTimes(2);
+      expect(view.focus).toHaveBeenCalledOnce();
     });
 
-    it('closes from its Close button and focuses the editor again (v0.2.2 M1.1)', async () => {
+    it('closes from its Close button back to the status text that opened it (v0.2.2 M1.1, Ruling 29)', async () => {
       const { toggle, view } = await app();
       await fireEvent.click(toggle);
       const close = within(panel()!).getByRole('button', { name: 'Close' });
@@ -1450,7 +1486,8 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       await fireEvent.click(close);
       expect(panel()).toBeNull();
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(view.focus).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(toggle);
+      expect(view.focus).not.toHaveBeenCalled();
     });
 
     it("applies Fix all through App's fixAllActive, in markdownlint's order", async () => {
@@ -1577,8 +1614,8 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(one.focus).not.toHaveBeenCalled();
     });
 
-    it("focuses the active panel's preview when closed in Read", async () => {
-      const { a, panel2, container } = await app('read');
+    it("focuses the active panel's preview when closed from the status text in Read", async () => {
+      const { a, panel2, container, getByRole } = await app('read');
       const dock = container.querySelector('main.dock')!;
       const previewOf = (panelId: string) => {
         const pane = document.createElement('div');
@@ -1593,7 +1630,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       previewOf(a.id);
       const shown = previewOf(panel2);
 
-      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
 
       expect(panel()).toBeNull();
       expect(document.activeElement).toBe(shown);
@@ -1895,22 +1932,48 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(relint).toHaveBeenCalledWith(view);
     });
 
-    it('focuses the preview when closed in Read, where the editor is inert', async () => {
-      const { a } = await app('read');
+    it('focuses the preview when closed from the status text in Read, where the editor is inert', async () => {
+      const { a, getByRole } = await app('read');
 
-      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
 
       expect(panel()).toBeNull();
       expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] .preview`));
     });
 
-    it('focuses the editor again when closed', async () => {
-      const { view } = await app('edit');
+    it('focuses the editor again when closed from the status text', async () => {
+      const { view, getByRole } = await app('edit');
       expect(panel()!.contains(document.activeElement)).toBe(true);
+
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
+
+      expect(document.activeElement).toBe(view.contentDOM);
+    });
+
+    it.each(['edit', 'read'] as const)(
+      'returns focus to the status text that opened it on Escape in %s (Ruling 29)',
+      async (mode) => {
+        const { getByRole } = await app(mode);
+        expect(panel()!.contains(document.activeElement)).toBe(true);
+
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+        expect(panel()).toBeNull();
+        expect(document.activeElement).toBe(getByRole('button', { name: '5 lint warnings' }));
+      },
+    );
+
+    it.each([
+      ['edit', '.cm-content'],
+      ['read', '.preview'],
+    ] as const)('guard: returns focus to the shown view on Escape in %s when the status text has gone', async (mode, shown) => {
+      const { a, getByRole } = await app(mode);
+      getByRole('button', { name: '5 lint warnings' }).remove();
 
       await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
 
-      expect(document.activeElement).toBe(view.contentDOM);
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] ${shown}`));
     });
   });
 });

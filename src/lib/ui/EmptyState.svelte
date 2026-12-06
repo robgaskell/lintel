@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { isMac } from '../os/platform';
 
   let {
@@ -14,6 +15,17 @@
   } = $props();
 
   const mod = isMac() ? 'Cmd' : 'Ctrl';
+  let openButton: HTMLButtonElement;
+
+  // Checked a tick after mount: the last tab's pane, which may hold focus, leaves the page
+  // after its doc leaves the store (Ruling 31). Focus on a control still in the page stays.
+  onMount(() => {
+    const timer = setTimeout(() => {
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || !focused.isConnected) openButton.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  });
 
   function split(path: string): { name: string; folder: string } {
     const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
@@ -24,7 +36,7 @@
 <div class="empty-state">
   <div class="card">
     <p class="lead">
-      <button type="button" class="link" onclick={onOpen}>Open a file</button> ({mod}+O) or
+      <button type="button" class="link" bind:this={openButton} onclick={onOpen}>Open a file</button> ({mod}+O) or
       <button type="button" class="link" onclick={onNew}>create one</button> ({mod}+N)
     </p>
     {#if recent.length > 0}

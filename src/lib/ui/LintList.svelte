@@ -16,7 +16,7 @@
     onFix: (issue: LintIssue) => void;
     onFixAll: () => void;
     onGoTo: (issue: LintIssue) => void;
-    onClose: () => void;
+    onClose: (from?: 'outside') => void;
     locked?: boolean; // editors are read-only while an update installs
   } = $props();
 
@@ -123,7 +123,7 @@
     const onPress = (event: PointerEvent) => {
       const target = event.target as Element;
       if (panel.contains(target) || target.closest?.('[aria-controls="lint-list"]')) return;
-      onClose();
+      onClose('outside');
     };
     window.addEventListener('pointerdown', onPress, true);
     const root = document.documentElement;
@@ -159,7 +159,7 @@
         <button type="button" class="fix" aria-disabled={waiting} onclick={fixAll}>Fix all</button>
       {/if}
     {/if}
-    <button type="button" class="close" aria-label="Close" title="Close" onclick={onClose}>×</button>
+    <button type="button" class="close" aria-label="Close" title="Close" onclick={() => onClose()}>×</button>
   </div>
   {#if rows.length > 0}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

@@ -132,9 +132,13 @@
     else lintListOpen = true;
   }
 
-  function closeLintList() {
+  // Escape and the list's Close button go back to the status text that opened it (Ruling 29).
+  // Looked up, not remembered: WebKit does not focus a clicked button.
+  function closeLintList(returnTo: 'opener' | 'view' = 'view') {
     if (!lintListOpen) return;
+    const opener = returnTo === 'opener' ? document.querySelector<HTMLElement>('[aria-controls="lint-list"]') : null;
     lintListOpen = false;
+    if (opener) return opener.focus();
     if (!active) return;
     // In Read the editor is inert, so the preview takes the keyboard.
     if (active.mode === 'read') host.querySelector<HTMLElement>(`[data-doc-pane="${activePanelId}"] .preview`)?.focus();
@@ -333,11 +337,11 @@
     const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active, printablePreview);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
     const onEscape = (e: KeyboardEvent) => {
-      if (isUnhandledEscape(e)) closeLintList();
+      if (isUnhandledEscape(e)) closeLintList('opener');
     };
     window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());
-    // In the editor the list goes first, so the selection stays (spec item 12).
+    // In the editor the list goes first, so the selection stays (spec item 12); so does focus.
     const stopEditorEscape = setEditorEscape(() => {
       if (!lintListOpen) return false;
       closeLintList();
@@ -444,7 +448,8 @@
   });
 </script>
 
-<div class="app">
+<!-- Inert while an update installs, so Tab cannot reach anything under the overlay. -->
+<div class="app" inert={installing}>
   {#if settings.showToolbar && handlers}
     <WindowToolbar {handlers} {canSplit} outlineVisible={outline.visible} />
   {/if}
@@ -467,7 +472,7 @@
         onFix={fixIssue}
         onFixAll={fixAllActive}
         onGoTo={goToIssue}
-        onClose={closeLintList}
+        onClose={(from) => closeLintList(from === 'outside' ? 'view' : 'opener')}
       />
     {/if}
     {#if docs.size === 0 && handlers}
@@ -509,12 +514,12 @@
       {/if}
     </footer>
   {/if}
-  {#if installing}
-    <div class="installing" role="status">Installing update…</div>
-  {/if}
   <!-- Always in the page: a live region added with its text already in it may not be read. -->
   <div class="notice-live visually-hidden" role="status">{spokenNotice}</div>
 </div>
+{#if installing}
+  <div class="installing" role="status">Installing update…</div>
+{/if}
 
 <style>
   .app {

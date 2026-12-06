@@ -168,11 +168,14 @@ describe('LintList (spec item 9a)', () => {
     await fireEvent.pointerDown(toggle);
     expect(props.onClose).not.toHaveBeenCalled();
 
+    // App sends a press outside down its old focus path, and Escape back to the status text (Ruling 29).
     await fireEvent.pointerDown(outside);
     expect(props.onClose).toHaveBeenCalledOnce();
+    expect(props.onClose).toHaveBeenLastCalledWith('outside');
 
     await fireEvent.keyDown(go(0), { key: 'Escape' });
     expect(props.onClose).toHaveBeenCalledTimes(2);
+    expect(props.onClose).toHaveBeenLastCalledWith();
     outside.remove();
     toggle.remove();
   });
@@ -192,6 +195,7 @@ describe('LintList (spec item 9a)', () => {
       await fireEvent.pointerDown(close);
       await fireEvent.click(close);
       expect(props.onClose).toHaveBeenCalledOnce();
+      expect(props.onClose).toHaveBeenCalledWith();
       unmount();
     }
   });

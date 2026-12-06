@@ -651,6 +651,92 @@ describe('Workspace tab switching (Ruling 167)', () => {
   });
 });
 
+describe('Workspace focus on tab activation (spec item 4, Ruling 26)', () => {
+  const MODES = [
+    ['guard: Edit', 'edit', '.cm-content'],
+    ['Read', 'read', '.preview'],
+  ] as const;
+  type Mode = (typeof MODES)[number][1];
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const shown = (docId: string, selector: string) => host.querySelector(`[data-doc-pane="${docId}"] ${selector}`);
+
+  // a and b in one group, b active, and nothing focused.
+  async function twoTabs(mode: Mode) {
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode });
+    ws.openDoc(a);
+    ws.openDoc(b);
+    flushSync();
+    await settle();
+    (document.activeElement as HTMLElement | null)?.blur();
+    return { a, b };
+  }
+
+  it.each(MODES.flatMap(([title, mode, selector]) => ['Enter', ' '].map((key) => [title, mode, selector, key] as const)))(
+    '%s: an arrow, then Enter or Space (%#), on a tab focuses its shown view',
+    async (_title, mode, selector, key) => {
+      const { a, b } = await twoTabs(mode);
+      tabFor(b.id).closest<HTMLElement>('.dv-tab')!.focus();
+
+      // dockview's arrows only move focus; Enter or Space activates.
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+      expect(document.activeElement).toBe(tabFor(a.id).closest('.dv-tab'));
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+      expect(ws.activeDocId()).toBe(a.id);
+      await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+    },
+  );
+
+  it.each(MODES)('%s: Next Tab and Previous Tab focus the shown view', async (_title, mode, selector) => {
+    const { a, b } = await twoTabs(mode);
+
+    ws.nextTab();
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+
+    (document.activeElement as HTMLElement).blur();
+    ws.previousTab();
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(b.id, selector)));
+  });
+
+  it.each(MODES)('%s: clicking a tab focuses its shown view', async (_title, mode, selector) => {
+    const { a } = await twoTabs(mode);
+
+    press(tabFor(a.id));
+
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+  });
+
+  it.each(MODES)("%s: closing the active tab focuses the newly shown tab's view", async (_title, mode, selector) => {
+    const { a, b } = await twoTabs(mode);
+    (shown(b.id, selector) as HTMLElement).focus();
+
+    await ws.closeDoc(b.id);
+
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+  });
+
+  it('guard: a press inside a Read pane activates its group and leaves focus where it was', async () => {
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'read' });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode: 'read' });
+    ws.openDoc(a);
+    ws.openDoc(b, { referenceId: a.id, direction: 'right' });
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-doc-pane] .preview')).toHaveLength(2));
+    await settle();
+    const before = document.activeElement;
+
+    shown(a.id, '.preview')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+    await settle();
+
+    expect(ws.activeDocId()).toBe(a.id);
+    expect(document.activeElement).toBe(before);
+  });
+});
+
 describe('Workspace split (spec item 11)', () => {
   type Node = { type: 'leaf'; data: { views: string[] } } | { type: 'branch'; data: Node[] };
   type Shape = string[] | Shape[];
