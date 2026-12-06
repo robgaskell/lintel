@@ -610,11 +610,11 @@ describe('findNextMisspelling', () => {
     expect(asked.every((call) => call.lang === 'en-US')).toBe(true);
   });
 
-  it('finds none and asks nothing when spelling is off', async () => {
+  it('says spelling is off and asks nothing when it is off', async () => {
     enabled = false;
     const v = mount('teh cat');
 
-    expect(await findNextMisspelling(v, 0)).toEqual({ kind: 'none' });
+    expect(await findNextMisspelling(v, 0)).toEqual({ kind: 'off' });
     expect(asked).toEqual([]);
   });
 
@@ -626,10 +626,10 @@ describe('findNextMisspelling', () => {
     expect(errors).toHaveLength(1);
   });
 
-  it('finds none in an editor without spelling', async () => {
+  it('says spelling is off in an editor without spelling', async () => {
     view = new EditorView({ state: EditorState.create({ doc: 'teh' }), parent: document.body });
 
-    expect(await findNextMisspelling(view, 0)).toEqual({ kind: 'none' });
+    expect(await findNextMisspelling(view, 0)).toEqual({ kind: 'off' });
   });
 
   it('maps a found word through an edit made while the engine answers, without asking again (Ruling 59)', async () => {
@@ -717,7 +717,7 @@ describe('findNextMisspelling', () => {
     v.dispatch({ effects: refreshSpelling.of(null) });
     await release();
 
-    expect(await search).toEqual({ kind: 'none' });
+    expect(await search).toEqual({ kind: 'off' });
     expect(marked()).toEqual([]);
   });
 
@@ -731,7 +731,7 @@ describe('findNextMisspelling', () => {
     held.shift()!();
     await flush();
 
-    expect(await search).toEqual({ kind: 'none' });
+    expect(await search).toEqual({ kind: 'off' });
     expect(marked()).toEqual([]);
   });
 

@@ -36,8 +36,10 @@ export interface SpellPassResult {
 /** What findNextMisspelling ended with. */
 export type NextMisspelling =
   | { kind: 'found'; from: number; to: number; word: string }
-  // Nothing misspelt, spelling off, or no spelling in this editor.
+  // Nothing misspelt.
   | { kind: 'none' }
+  // Spelling is switched off, or this editor has no spelling.
+  | { kind: 'off' }
   // The text kept changing under the search.
   | { kind: 'busy' }
   // The spell checker did not answer.
@@ -107,11 +109,6 @@ export function misspellingAt(state: EditorState, pos: number): Misspelling | nu
     return false;
   });
   return found;
-}
-
-/** False when spelling is switched off, or in an editor without spelling. */
-export function spellingIsOn(state: EditorState): boolean {
-  return state.facet(spellConfig)?.enabled() ?? false;
 }
 
 /** At most 5 suggestions for `word`; none when the engine fails (Ruling 40). */
@@ -184,12 +181,12 @@ export function replaceMisspelling(view: EditorView, at: Misspelling, replacemen
  */
 export async function findNextMisspelling(view: EditorView, from: number): Promise<NextMisspelling> {
   const checker = view.plugin(spellChecker);
-  if (!checker) return NONE;
+  if (!checker) return OFF;
   const watch: SearchWatch = { changes: ChangeSet.empty(view.state.doc.length), refreshed: false };
   checker.searches.add(watch);
   try {
     for (let i = 0; i < SEARCH_TRIES; i++) {
-      if (!checker.config.enabled()) return NONE;
+      if (!checker.config.enabled()) return OFF;
       const start = watch.changes.mapPos(Math.max(0, Math.min(from, watch.changes.length)));
       watch.changes = ChangeSet.empty(view.state.doc.length);
       watch.refreshed = false;
@@ -210,6 +207,7 @@ export function spellExtension(config: SpellConfig): Extension {
 
 const spellConfig = Facet.define<SpellConfig, SpellConfig | null>({ combine: (configs) => configs[0] ?? null });
 const NONE: NextMisspelling = { kind: 'none' };
+const OFF: NextMisspelling = { kind: 'off' };
 const AGAIN = Symbol('again');
 
 // Edits and refreshes since the search last looked, gathered by the plugin.

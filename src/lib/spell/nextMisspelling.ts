@@ -1,7 +1,7 @@
 import { StateEffect, StateField } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { openCardAtCursor } from '../editor/issueCard';
-import { findNextMisspelling, spellingIsOn, type NextMisspelling } from './spellExtension';
+import { findNextMisspelling, type NextMisspelling } from './spellExtension';
 import { spellStrings } from './strings';
 
 let showNotice: (text: string) => void = () => {};
@@ -36,7 +36,7 @@ export async function nextMisspelling(view: EditorView, shown: () => boolean = (
   if (!view.dom.isConnected || !shown()) return false;
   if (view.state.field(selectionMoves, false) !== movesBefore) return false;
   if (result.kind !== 'found') {
-    showNotice(noticeFor(result, view));
+    showNotice(noticeFor(result));
     return false;
   }
   // Select first: the card closes on any change of selection.
@@ -54,11 +54,12 @@ const selectionMoves = StateField.define<number>({
   update: (moves, tr) => (tr.selection && (!tr.docChanged || tr.isUserEvent('select')) ? moves + 1 : moves),
 });
 
-function noticeFor(result: Exclude<NextMisspelling, { kind: 'found' }>, view: EditorView): string {
+function noticeFor(result: Exclude<NextMisspelling, { kind: 'found' }>): string {
   switch (result.kind) {
-    // findNextMisspelling also says none when spelling is off (Ruling 89).
     case 'none':
-      return spellingIsOn(view.state) ? spellStrings.noMoreMisspellings : spellStrings.spellingOff;
+      return spellStrings.noMoreMisspellings;
+    case 'off':
+      return spellStrings.spellingOff;
     case 'busy':
       return spellStrings.searchBusy;
     case 'failed':

@@ -130,6 +130,7 @@ describe('nextMisspelling', () => {
   });
 
   it.each([
+    ['off', 'spellingOff'],
     ['busy', 'searchBusy'],
     ['failed', 'searchFailed'],
     ['unfinished', 'searchUnfinished'],
