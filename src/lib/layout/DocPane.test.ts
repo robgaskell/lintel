@@ -5,7 +5,8 @@ import { StateField } from '@codemirror/state';
 import { EditorView, runScopeHandlers, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
-import { createDoc, docs, hasUnsavedEdits, type ViewMode } from '../docs/store.svelte';
+import { createDoc, docs, hasUnsavedEdits, saveDocAs, untitledCounter, type ViewMode } from '../docs/store.svelte';
+import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '../ipc';
 import {
   activeFind,
@@ -34,10 +35,15 @@ vi.mock('../render/markdown', async (importOriginal) => {
   const real = await importOriginal<typeof import('../render/markdown')>();
   return { ...real, renderMarkdown: vi.fn(real.renderMarkdown) };
 });
+vi.mock('../os/recent', () => ({ recordRecent: vi.fn() }));
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
 // Load disk version reads the file again (Ruling 263).
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
+  // Save As claims and releases paths through these, as in store.test.ts.
+  normalizePath: vi.fn(async (path: string) => path),
+  claimPath: vi.fn(async () => null),
+  releasePath: vi.fn(async () => {}),
   readTextFile: vi.fn(async () => ({ text: 'theirs\n', hash: 'h-theirs' })),
   writeTextFile: vi.fn(async () => 'h-saved'),
   watchPath: vi.fn(async () => {}),
@@ -1102,5 +1108,54 @@ describe('shownPreview', () => {
 
     expect(view.container.querySelector('.render-error')).not.toBeNull();
     expect(shownPreview(doc.id)).toBeNull();
+  });
+});
+
+describe('accessible names (spec item 1)', () => {
+  // The pane() helper fixes the path at /notes/a.md.
+  const notes = (mode: ViewMode = 'split') =>
+    createDoc({ path: '/notes/notes.md', raw: '# Notes\n', hash: 'h', mode });
+
+  it('names the editor and the preview after the file', async () => {
+    const doc = notes();
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });
+
+    expect(getByRole('textbox', { name: 'notes.md, Markdown source' })).toBeTruthy();
+    expect(await findByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+  });
+
+  it('numbers the editors of a second and third view', () => {
+    const doc = notes('edit');
+    const views = [1, 2, 3].map((n) => render(DocPane, { doc, panelId: viewPanelId(doc.id, n) }));
+    const named = (n: number) => within(views[n - 1].container).getByRole('textbox').getAttribute('aria-label');
+
+    expect([named(1), named(2), named(3)]).toEqual([
+      'notes.md, Markdown source',
+      'notes.md, Markdown source, view 2',
+      'notes.md, Markdown source, view 3',
+    ]);
+  });
+
+  it('renames both after Save As, keeping the same editor', async () => {
+    const doc = notes();
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });
+    const editor = getByRole('textbox', { name: 'notes.md, Markdown source' });
+    await findByRole('region', { name: 'notes.md, preview' });
+    vi.mocked(save).mockResolvedValueOnce('/notes/other.md');
+
+    expect(await saveDocAs(doc.id)).toBe(true);
+    flushSync();
+
+    expect(getByRole('textbox', { name: 'other.md, Markdown source' })).toBe(editor);
+    expect(await findByRole('region', { name: 'other.md, preview' })).toBeTruthy();
+  });
+
+  it('names an untitled doc by its tab title', async () => {
+    untitledCounter.n = 0;
+    const doc = createDoc({ path: null, raw: '# New\n', hash: '', mode: 'split' });
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });
+
+    expect(getByRole('textbox', { name: 'Untitled-1, Markdown source' })).toBeTruthy();
+    expect(await findByRole('region', { name: 'Untitled-1, preview' })).toBeTruthy();
   });
 });

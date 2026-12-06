@@ -23,6 +23,12 @@ export function docIdOfPanel(panelId: string): string {
   return cut === -1 ? panelId : panelId.slice(0, cut);
 }
 
+/** The `n` that `viewPanelId` was given: 1 for the first view. */
+export function viewNumberOfPanel(panelId: string): number {
+  const cut = panelId.indexOf('~');
+  return cut === -1 ? 1 : Number(panelId.slice(cut + 1));
+}
+
 /** A view is one tab showing a document; a document has one or more in a window (spec). */
 export interface DocView {
   panelId: string;

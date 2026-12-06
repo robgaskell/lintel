@@ -86,6 +86,20 @@ function click(el: Element | null, type = 'click'): MouseEvent {
   return event;
 }
 
+describe('Preview name (spec item 1)', () => {
+  it('names its region from the name prop', () => {
+    const { getByRole } = render(Preview, { result: renderMarkdown('a\n'), docId: 'doc-named', name: 'notes.md, preview' });
+
+    expect(getByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+  });
+
+  it('guard: is named "Preview" without a name, as print and export mount it', () => {
+    const { getByRole } = show('a\n');
+
+    expect(getByRole('region', { name: 'Preview' })).toBeTruthy();
+  });
+});
+
 describe('Preview images', () => {
   it('shows a remote image as its alt text and never fetches it', () => {
     const { container } = show('![A chart](https://example.com/c.png)\n');

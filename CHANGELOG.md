@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Changed
+
+- Screen readers now name each editor and preview after its file, such as "notes.md, Markdown source" and "notes.md, preview". A second view of the same file adds "view 2", and the names follow Save As.
+
 ## [0.2.4] - 2026-12-06
 
 Spell checking in English (UK) and English (US).

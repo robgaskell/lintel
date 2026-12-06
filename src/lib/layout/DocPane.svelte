@@ -31,7 +31,8 @@
   import { keepMine, loadDisk } from '../docs/reload';
   import { attachEditorContextMenu } from '../editor/contextMenu';
   import { toggleTask } from '../editor/tasks';
-  import { goTo, registerFind, registerView, takePendingGoTo } from '../editor/views';
+  import { goTo, registerFind, registerView, takePendingGoTo, viewNumberOfPanel } from '../editor/views';
+  import { editorName, previewName } from '../a11y/names';
   import { attachLint } from '../lint/lintState.svelte';
   import { attachSpelling } from '../spell/spellState.svelte';
   import { settings } from '../settings/settings.svelte';
@@ -393,7 +394,7 @@
       <div class="doc-row">
         <!-- Inert in Read, so keys never edit a hidden document. -->
         <div class="editor-host" inert={doc.mode === 'read'}>
-          <Editor {doc} {onReady} extensions={endHoldOnMove} />
+          <Editor {doc} name={editorName(doc.title, viewNumberOfPanel(panelId))} {onReady} extensions={endHoldOnMove} />
         </div>
         <div class="preview-host">
           {#if renderError}
@@ -404,6 +405,7 @@
               {result}
               docId={doc.id}
               docPath={doc.path}
+              name={previewName(doc.title)}
               reading={doc.mode === 'read'}
               lineCount={renderedLines}
               onLineVisible={onPreviewLine}

@@ -10,7 +10,7 @@ describe('Editor', () => {
     const doc = createDoc({ path: '/notes/a.md', raw: '# Hi\r\n', hash: 'h0', mode: 'edit' });
     let view: EditorView | undefined;
 
-    render(Editor, { doc, onReady: (v: EditorView) => (view = v) });
+    render(Editor, { doc, name: 'a.md, Markdown source', onReady: (v: EditorView) => (view = v) });
 
     expect(view!.state.doc.toString()).toBe('# Hi\n');
     view!.dispatch({ changes: { from: 4, insert: '!' } });

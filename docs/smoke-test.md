@@ -172,3 +172,24 @@ front matter, and set Settings > Spelling > language to English (UK) unless a ch
 - [ ] Windows, Linux and macOS (Settings > Spelling): open Settings > Spelling. In a new profile, Check spelling is on and the language list shows Automatic, with English (UK) and English (US) as the other choices. With a document showing `colour` open, choose English (US): `colour` is underlined in the open editor at once, with no restart. Your words lists each saved word with a Remove button. With Settings still open, choose Add to Dictionary on `Lintell` in a document window: `Lintell` appears in the list at once. Press its Remove button: it leaves the list, `Lintell` is underlined again in every open window, and focus moves to the next word's Remove button, or the one before if it was last. Remove every word: the list says "You have no saved words. Add to Dictionary saves a word here." and focus is on that message. With a screen reader on (VoiceOver, Narrator or Orca), the switch is read as "Check spelling", the list as "Language", and each button as "Remove “…” from your words".
 - [ ] Windows, Linux and macOS (target size): with the web inspector, check that every spelling button is at least 24 by 24 px: each button in the Alt+Enter card, the status bar language and each item in its list, and in Settings > Spelling the Check spelling row and each Remove button.
 - [ ] Windows, Linux and macOS (keyboard only): without touching the mouse or trackpad, use every spelling action: Next Misspelling; the Alt+Enter card's suggestions, Add to Dictionary and Ignore; the status bar language and its list; and in Settings > Spelling, Check spelling, the language list and each Remove button. Each control shows a visible focus ring that nothing covers, and focus never drops to the window itself.
+
+## Accessibility checks
+
+Run on the first build with the accessibility pass, on the platform each part names. Open a
+saved file called `notes.md` in Split unless a check says otherwise.
+
+### Keyboard only
+
+Use no mouse or trackpad. Each control you reach shows a visible focus sign that nothing covers.
+
+### VoiceOver (macOS)
+
+- [ ] macOS (names): with VoiceOver on, move into the editor: VoiceOver says "notes.md, Markdown source". Move to the preview: it says "notes.md, preview". Choose View > Split Right: the new editor is "notes.md, Markdown source, view 2"; split again and the next is "view 3". Save As `other.md`: every name now says `other.md`, and the cursor stays where it was. In a new untitled document, the editor is "Untitled-1, Markdown source" (or the number its tab shows).
+
+### Narrator (Windows)
+
+- [ ] Windows (names): repeat the VoiceOver names check with Narrator. Narrator says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document.
+
+### Orca (Linux)
+
+- [ ] Linux (names): repeat the VoiceOver names check with Orca. Orca says the same names for the editor, the preview, a second and third view, after Save As and in an untitled document.

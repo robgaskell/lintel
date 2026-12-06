@@ -22,6 +22,7 @@
   import PreviewFind from './PreviewFind.svelte';
   import RemoteImagesBanner from './RemoteImagesBanner.svelte';
   import { openPaths } from '../os/open';
+  import { a11yStrings } from '../a11y/strings';
   import {
     classifyHref,
     classifyImageSrc,
@@ -43,6 +44,7 @@
     print = false,
     printTheme = 'light',
     onToggleTask,
+    name = a11yStrings.preview,
   }: {
     result: RenderResult;
     onLineVisible?: (line: number) => void;
@@ -53,6 +55,7 @@
     print?: boolean; // the print root: no banner or scroll sync (Ruling 293)
     printTheme?: DiagramTheme; // diagrams in print mode: light, but dark for a dark HTML export
     onToggleTask?: (offset: number) => boolean; // true when the doc took the edit
+    name?: string; // the region's accessible name
   } = $props();
 
   // State only because the find bar takes them as props; each is bound once.
@@ -389,15 +392,16 @@
     />
   {/if}
   <!-- Links inside handle the keyboard: Enter on a focused link fires click. -->
+  <!-- aria-label before class: the export fixture pins the attribute order (Ruling 58). -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <div
+    aria-label={name}
     class="preview article"
     class:reading
     class:print
     bind:this={scroller}
     tabindex="0"
     role="region"
-    aria-label="Preview"
     onscroll={onScroll}
     onclick={onClick}
     onkeydown={onKeydown}
