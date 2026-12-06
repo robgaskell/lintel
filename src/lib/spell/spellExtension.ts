@@ -343,10 +343,10 @@ const spellMarks = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-// A word being typed loses its mark until the next check.
+// A word being typed loses its mark until the next check, typed at either end too.
 function withoutEdited(marks: DecorationSet, changes: ChangeSet): DecorationSet {
   changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-    marks = marks.update({ filterFrom: fromB, filterTo: toB, filter: (from, to) => to <= fromB || from >= toB });
+    marks = marks.update({ filterFrom: fromB, filterTo: toB, filter: (from, to) => to < fromB || from > toB });
   });
   return marks;
 }
@@ -399,7 +399,8 @@ class SpellChecker {
   // Scrolled past the checked text, or the parser has reached text the last check could not.
   private uncheckedShows(state: EditorState): boolean {
     const checked = this.checked;
-    if (!checked) return false;
+    // Nothing checked yet, as after a failed first check: try again, unless a check is in flight.
+    if (!checked) return this.since === null && this.config.enabled();
     const span = visibleSpan(this.view);
     if (span.from < checked.from || span.to > checked.to) return true;
     return this.parsedTo < checked.to && syntaxTree(state).length > this.parsedTo;
@@ -418,10 +419,11 @@ class SpellChecker {
 
   private async check(): Promise<void> {
     const run = ++this.run;
+    // Cleared only once a refresh's answer is used: a later check may replace this one.
     const refresh = this.refreshDue;
-    this.refreshDue = false;
     const state = this.view.state;
     if (!this.config.enabled()) {
+      this.refreshDue = false;
       this.since = null;
       this.checked = null;
       this.lang = null;
@@ -442,6 +444,7 @@ class SpellChecker {
     if (run !== this.run || !this.since) return;
     const since = this.since;
     this.since = null;
+    if (refresh) this.refreshDue = false;
     const all = refresh || lang !== this.lang;
     this.lang = lang;
     this.checked = mapRange(span, since);

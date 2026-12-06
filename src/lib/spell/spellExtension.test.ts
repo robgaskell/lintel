@@ -454,6 +454,24 @@ describe('spelling marks', () => {
     expect(marked()).toEqual(['colour']);
   });
 
+  it('keeps a refresh owed when typing replaces the refresh check in flight', async () => {
+    const v = mount('teh\n\n' + LONG + 'wrold');
+    await wait(0);
+    v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.length) });
+    await wait(1000);
+    expect(marked()).toEqual(['teh', 'wrold']);
+
+    holding = true;
+    ignored = new Set(['teh']);
+    v.dispatch({ effects: refreshSpelling.of(null) });
+    await wait(0);
+    type(v, v.state.doc.length, ' x');
+    await wait(300);
+    await release();
+
+    expect(marked()).toEqual(['wrold']);
+  });
+
   it('is not put off by updates that change no text after typing (Ruling 52)', async () => {
     const v = mount('the ');
     await wait(0);
@@ -476,6 +494,18 @@ describe('spelling marks', () => {
     expect(marked()).toEqual([]);
   });
 
+  it('drops a mark at once when text is typed at either end of its word', async () => {
+    const v = mount('teh and wrold');
+    await wait(0);
+    expect(marked()).toEqual(['teh', 'wrold']);
+
+    type(v, 3, 'n');
+    expect(marked()).toEqual(['wrold']);
+
+    type(v, 9, 'x');
+    expect(marked()).toEqual([]);
+  });
+
   it('shows no marks and throws nothing when the engine fails', async () => {
     failing = true;
     const v = mount('teh cat');
@@ -486,6 +516,33 @@ describe('spelling marks', () => {
     expect(asked.length).toBeGreaterThan(0);
     expect(marked()).toEqual([]);
     expect(errors.length).toBeGreaterThan(0);
+  });
+
+  it('checks again on a scroll after the first check failed', async () => {
+    failing = true;
+    const v = mount('teh\n\n' + LONG + 'zebar');
+    await wait(0);
+    expect(errors).toHaveLength(1);
+
+    failing = false;
+    v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.length) });
+    await wait(1000);
+
+    expect(marked()).toEqual(['zebar']);
+  });
+
+  it('tries once per update, not in a loop, while the engine keeps failing', async () => {
+    failing = true;
+    const v = mount('teh cat');
+    await wait(0);
+    expect(asked).toHaveLength(1);
+
+    await wait(5000);
+    expect(asked).toHaveLength(1);
+
+    v.dispatch({ selection: { anchor: 2 } });
+    await wait(5000);
+    expect(asked).toHaveLength(2);
   });
 });
 
