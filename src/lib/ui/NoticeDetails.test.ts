@@ -3,7 +3,7 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cssRule, readSource } from '../../test/source';
-import NoticeDetails, { detailsContain, inOpenDetails } from './NoticeDetails.svelte';
+import NoticeDetails, { detailsContain } from './NoticeDetails.svelte';
 
 const TEXT = 'Could not open 2 files: b.bin, c.bin';
 // open.ts joins one line per file.
@@ -50,6 +50,30 @@ describe('NoticeDetails (spec item 5)', () => {
     // Named by the notice text, so a screen reader says what the details are of.
     expect(panel()?.getAttribute('role')).toBe('dialog');
     expect(document.getElementById(panel()!.getAttribute('aria-labelledby')!)).toBe(button());
+  });
+
+  it('describes the panel by its details, so a screen reader reads them as focus enters (Ruling 56)', async () => {
+    const { button, panel } = notice();
+    await fireEvent.click(button());
+
+    const describedBy = panel()!.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    const description = document.getElementById(describedBy!);
+    expect(description).not.toBe(panel());
+    expect(panel()!.contains(description)).toBe(true);
+    expect(description?.textContent).toBe(DETAILS);
+  });
+
+  it('comes back closed when details return after a notice with none (Ruling 57)', async () => {
+    const { button, panel, rerender } = notice();
+    await fireEvent.click(button());
+    expect(panel()).not.toBeNull();
+
+    await rerender({ text: TEXT, details: null, id: 'notice-details', class: 'notice-text' });
+    await rerender({ text: TEXT, details: DETAILS, id: 'notice-details', class: 'notice-text' });
+
+    expect(panel()).toBeNull();
+    expect(button().getAttribute('aria-expanded')).toBe('false');
   });
 
   it('closes on Escape back to the button, and marks the key handled so App does not act on it (Ruling 44)', async () => {
@@ -113,14 +137,10 @@ describe('NoticeDetails (spec item 5)', () => {
     expect(detailsContain('lint-config-details', button())).toBe(false);
     expect(detailsContain('notice-details', outside)).toBe(false);
     expect(detailsContain('notice-details', null)).toBe(false);
-    expect(inOpenDetails(button())).toBe(false);
 
     await fireEvent.click(button());
 
     expect(detailsContain('notice-details', panel())).toBe(true);
-    expect(inOpenDetails(button())).toBe(true);
-    expect(inOpenDetails(panel())).toBe(true);
-    expect(inOpenDetails(outside)).toBe(false);
   });
 });
 
@@ -141,15 +161,18 @@ describe('NoticeDetails: look (spec item 5, Ruling 45)', () => {
   it('gives the button a 24 px target and a focus ring the bar does not cut off', () => {
     expect(rule('.details-button')).toMatch(/min-height: 24px/);
     expect(rule('.details-button:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
-    expect(rule('.details-button:focus-visible')).toMatch(/outline-offset: 0/);
+    // Drawn inside the button, as the bar's overflow: hidden would clip one drawn outside.
+    expect(rule('.details-button:focus-visible')).toMatch(/outline-offset: -2px/);
   });
 });
 
 describe('Details are never only in a title (spec item 5)', () => {
   it('leaves no notice or lint config details in a title anywhere in src', () => {
-    const sources = (readdirSync('src', { recursive: true }) as string[]).filter(
-      (file) => /\.(ts|svelte)$/.test(file) && !/\.test\.ts$/.test(file),
-    );
+    const sources = (readdirSync('src', { recursive: true }) as string[])
+      .map((file) => file.replaceAll('\\', '/'))
+      .filter((file) => /\.(ts|svelte)$/.test(file) && !/\.test\.ts$/.test(file));
+    // A scan that found nothing would pass on its own.
+    expect(sources).toEqual(expect.arrayContaining(['App.svelte', 'lib/ui/StatusBar.svelte']));
     const found = sources.filter((file) => {
       const text = readFileSync(join('src', file), 'utf8');
       return text.includes('title={noticeDetails}') || text.includes('title={lintConfigStatus.details}');

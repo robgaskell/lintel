@@ -75,9 +75,9 @@
   import { setSpellNoticeShower } from './lib/spell/nextMisspelling';
   import { spellStrings } from './lib/spell/strings';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
-  import EmptyState from './lib/ui/EmptyState.svelte';
+  import EmptyState, { openFileButton } from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
-  import NoticeDetails, { NOTICE_DETAILS_ID, detailsContain, inOpenDetails } from './lib/ui/NoticeDetails.svelte';
+  import NoticeDetails, { NOTICE_DETAILS_ID, detailsContain } from './lib/ui/NoticeDetails.svelte';
   import StatusBar from './lib/ui/StatusBar.svelte';
   import UpdateBanner from './lib/ui/UpdateBanner.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
@@ -146,7 +146,11 @@
   }
 
   function focusActiveView() {
-    if (!active) return;
+    // An empty window has no view, so Open a file takes focus, as when the window empties (Ruling 54).
+    if (!active) {
+      openFileButton(document)?.focus();
+      return;
+    }
     // In Read the editor is inert, so the preview takes the keyboard.
     if (active.mode === 'read') readFocusTarget(host.querySelector(`[data-doc-pane="${activePanelId}"]`))?.focus();
     else activeEditor()?.focus();
@@ -210,7 +214,8 @@
     dropStalePrintRoot(active && { id: active.id, text: active.text });
   });
 
-  // Until the next notice, an edit, Escape, or 10 s after the last key (spec item 5).
+  // Until the next notice, an edit, an Escape nothing else takes, or 10 s after the last key
+  // (spec item 5, Ruling 55).
   // `details` opens from the notice's button (Ruling 238).
   let notice = $state<string | null>(null);
   let noticeDetails = $state<string | null>(null);
@@ -243,11 +248,8 @@
       window.removeEventListener('focusout', onFocusOut, true);
       count();
     };
-    // Capture runs before the panel's handler, so an Escape for an open panel is skipped here.
     const onKeydown = (e: KeyboardEvent) => {
-      if (MODIFIER_KEYS.has(e.key)) return;
-      if (e.key !== 'Escape') count();
-      else if (!inOpenDetails(e.target as Node | null)) clear();
+      if (!MODIFIER_KEYS.has(e.key)) count();
     };
     const clear = () => {
       const refocus = noticeHasFocus();
@@ -394,8 +396,11 @@
     // Off macOS only: there WebKit's print is Lintel's own path, and a fill would swap out its diagrams.
     const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active, printablePreview);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
+    // An Escape that closes the lint list, or that another control took, keeps the notice (Ruling 55).
     const onEscape = (e: KeyboardEvent) => {
-      if (isUnhandledEscape(e)) closeLintList();
+      if (!isUnhandledEscape(e)) return;
+      if (lintListOpen) closeLintList();
+      else clearNotice();
     };
     window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());
@@ -649,6 +654,10 @@
       overflow: hidden;
       white-space: nowrap;
       text-overflow: ellipsis;
+    }
+
+    button.notice-text {
+      min-width: 24px;
     }
   }
 

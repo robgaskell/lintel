@@ -96,9 +96,10 @@
     });
   });
 
-  // Escape here closes at once; App's window listener then finds the list shut and does nothing.
+  // Escape here closes at once, marked handled so App's Escape keeps the notice (Ruling 55).
   function onKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
+      event.preventDefault();
       onClose();
       return;
     }

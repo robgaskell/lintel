@@ -2,7 +2,7 @@
   /** The status notice's panel; App watches focus on it (Ruling 44). */
   export const NOTICE_DETAILS_ID = 'notice-details';
 
-  type Shown = { id: () => string; open: () => boolean; has: (node: Node) => boolean };
+  type Shown = { id: () => string; has: (node: Node) => boolean };
   const shown = new Set<Shown>();
 
   /** Whether `node` is the button of the details panel `id`, or inside that panel. */
@@ -10,10 +10,6 @@
     return node !== null && [...shown].some((s) => s.id() === id && s.has(node));
   }
 
-  /** Whether `node` is on an open panel or its button: Escape there closes only the panel (Ruling 44). */
-  export function inOpenDetails(node: Node | null): boolean {
-    return node !== null && [...shown].some((s) => s.open() && s.has(node));
-  }
 </script>
 
 <script lang="ts">
@@ -40,7 +36,6 @@
   $effect(() => {
     const entry: Shown = {
       id: () => id,
-      open: () => open,
       has: (node) => !!button?.contains(node) || !!panel?.contains(node),
     };
     shown.add(entry);
@@ -117,13 +112,16 @@
       class="details-panel"
       role="dialog"
       aria-labelledby="{id}-button"
+      aria-describedby="{id}-text"
       tabindex="-1"
       style:left={side.left === null ? null : `${side.left}px`}
       style:right={side.right === null ? null : `${side.right}px`}
       bind:this={panel}
       onkeydown={onKeydown}
-      onfocusout={onFocusOut}>{details}</div
+      onfocusout={onFocusOut}
     >
+      <div id="{id}-text">{details}</div>
+    </div>
   {/if}
 {/if}
 
@@ -143,10 +141,10 @@
     cursor: pointer;
   }
 
-  /* No offset, so the bar's overflow: hidden does not cut the ring off. */
+  /* Drawn inside the button, so the bar's overflow: hidden cannot cut the ring off. */
   .details-button:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 0;
+    outline-offset: -2px;
   }
 
   /* The language list's look (StatusBar.svelte), just above the bar. */

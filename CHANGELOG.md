@@ -25,7 +25,7 @@ Each version's section becomes the notes of its GitHub release. See
 - When the last tab closes, focus moves to Open a file.
 - In Settings, Check now, Install command-line tool and Make Lintel the default keep focus while they work, instead of losing it, and a second press does nothing until they finish. Restart now does the same while a document window asks about unsaved changes. When the update starts installing, focus moves from Restart now to the Updates heading, and back to Restart now if the install fails.
 - While an update installs, Tab no longer reaches the controls under "Installing update…". If the install fails, focus goes back to where it was.
-- Status bar notices no longer vanish at the first key or click. Shift, Ctrl, Alt, Cmd, mouse moves and clicks leave them alone. A notice now goes 10 seconds after your last key press, when you edit the document, when you press Escape, or when the next notice comes. Screen readers read a notice's details after its text.
+- Status bar notices no longer vanish at the first key or click. Shift, Ctrl, Alt, Cmd, mouse moves and clicks leave them alone. A notice now goes 10 seconds after your last key press, when you edit the document, when you press Escape (unless that Escape closes something else, such as Find or a list), or when the next notice comes. Screen readers read a notice's details after its text, one sentence per line.
 
 ## [0.2.4] - 2026-12-06
 

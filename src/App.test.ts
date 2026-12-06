@@ -11,7 +11,7 @@ import { undo } from '@codemirror/commands';
 import { closeFollower, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-import { findLintConfig } from './lib/ipc';
+import { findLintConfig, readTextFile } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
 import { renderMarkdown } from './lib/render/markdown';
@@ -192,6 +192,7 @@ vi.mock('./lib/os/recent', () => ({
 vi.mock('./lib/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/ipc')>()),
   findLintConfig: vi.fn(async () => null),
+  readTextFile: vi.fn(),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
 }));
@@ -633,6 +634,10 @@ describe('App update ready (Ruling 343)', () => {
     const css = readSource('src/App.svelte');
     expect(css).toMatch(/\.update \{[^}]*flex: none/);
     expect(css).toMatch(/\.notice-text \{[^}]*min-width: 0[^}]*overflow: hidden[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/);
+  });
+
+  it("keeps a 24 px target when the empty window's notice is a button (Ruling 57)", () => {
+    expect(readSource('src/App.svelte')).toMatch(/button\.notice-text \{[^}]*min-width: 24px/);
   });
 
   it('shows it in the empty window too, which has no status bar', async () => {
@@ -2381,12 +2386,37 @@ describe('App notices stay until a key, an edit or Escape (spec item 5)', () => 
     expect(shown()).toBe(IDLE);
   });
 
-  it('gives screen readers the text, then the details', async () => {
+  it('gives screen readers the text, then each detail line as a sentence (Ruling 56)', async () => {
     const { showOpen, container } = app();
-    showOpen({ text: TEXT, details: DETAILS });
+    showOpen({
+      text: 'Could not open 2 files: b.bin, c.bin',
+      details: 'Could not open /b.bin: not UTF-8\nCould not open /c.bin: Lintel opens UTF-8 text files only.',
+    });
     await wait(0);
 
-    expect(live(container)?.textContent).toBe(`${TEXT}. ${DETAILS}`);
+    expect(live(container)?.textContent).toBe(
+      'Could not open 2 files: b.bin, c.bin. Could not open /b.bin: not UTF-8. Could not open /c.bin: Lintel opens UTF-8 text files only.',
+    );
+  });
+
+  it('does not count the 10 s again for a modifier key alone (Ruling 57)', async () => {
+    const { show, shown } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+
+    await wait(6000);
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta']) await fireEvent.keyDown(document.body, { key });
+    await wait(4000);
+    expect(shown()).toBe(IDLE);
+  });
+
+  it('keeps the notice on an Escape that cancels an input method (Ruling 55)', async () => {
+    const { show, shown } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+
+    await fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true });
+    expect(shown()).toBe('a.md reloaded from disk');
   });
 
   it('closes only the details panel on Escape in it, back to its button; the next Escape clears the notice (Ruling 44)', async () => {
@@ -2437,5 +2467,119 @@ describe('App notices stay until a key, an edit or Escape (spec item 5)', () => 
 
     expect(shown()).toBe('a.md reloaded from disk');
     expect(view.focus).toHaveBeenCalledOnce();
+  });
+});
+
+describe('App notices: an Escape another control takes keeps the notice (Ruling 55)', () => {
+  function app() {
+    settings.spelling.enabled = true;
+    const a = createDoc({ path: '/a.md', raw: 'one\n', hash: 'h', mode: 'edit' });
+    const view = followDoc(a, document.body, editorExtensions());
+    onTestFinished(() => closeFollower(view));
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const rendered = render(App);
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
+    flushSync();
+    const shown = () => rendered.container.querySelector('footer .notice-text')?.textContent;
+    return { ...rendered, a, view, shown };
+  }
+
+  it('keeps it when Escape closes Find', async () => {
+    const { view, shown } = app();
+    openSearchPanel(view);
+    const field = view.dom.querySelector<HTMLElement>('.cm-search input')!;
+    field.focus();
+
+    await fireEvent.keyDown(field, { key: 'Escape' });
+
+    expect(searchPanelOpen(view.state)).toBe(false);
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('keeps it when Escape closes the language list', async () => {
+    const { getByRole, queryByRole, shown } = app();
+    await fireEvent.click(getByRole('button', { name: /^Spelling language: / }));
+    expect(queryByRole('menu')).not.toBeNull();
+
+    await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+    expect(queryByRole('menu')).toBeNull();
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('keeps it when Escape closes the lint list, from in the list', async () => {
+    const { a, getByRole, shown } = app();
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
+    flushSync();
+    await fireEvent.click(getByRole('button', { name: '1 lint warning' }));
+    const list = document.querySelector<HTMLElement>('#lint-list')!;
+
+    await fireEvent.keyDown(document.activeElement ?? list, { key: 'Escape' });
+
+    expect(document.querySelector('#lint-list')).toBeNull();
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('guard: clears it on an Escape in the editor that nothing else takes', async () => {
+    const { view, shown } = app();
+    view.contentDOM.focus();
+
+    await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
+    expect(shown()).toBe('Markdown · UTF-8');
+  });
+
+  it('stays after a real reload from disk, which changes the text just before its notice comes (Ruling 57)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one\n', hash: 'h', mode: 'edit' });
+    const view = followDoc(a, document.body, editorExtensions());
+    onTestFinished(() => closeFollower(view));
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const { container } = render(App);
+    const reload = await vi.importActual<typeof import('./lib/docs/reload')>('./lib/docs/reload');
+    reload.setReloadNoticeShower(vi.mocked(setReloadNoticeShower).mock.calls[0][0]);
+    onTestFinished(() => reload.setReloadNoticeShower(() => {}));
+    vi.mocked(readTextFile).mockResolvedValueOnce({ text: 'two\n', hash: 'h2' });
+
+    await reload.handleFileChanged({ path: '/a.md', hash: 'h2' });
+    flushSync();
+
+    expect(a.text).toBe('two\n');
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe('a.md reloaded from disk');
+  });
+});
+
+describe('App notices in an empty window keep focus in the page (Ruling 54)', () => {
+  function app() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const rendered = render(App);
+    vi.mocked(setOpenNoticeShower).mock.calls[0][0]({ text: 'Could not open 1 file: b.bin', details: 'why' });
+    flushSync();
+    const button = () => rendered.getByRole('button', { name: 'Could not open 1 file: b.bin' });
+    const openFile = () => rendered.getByRole('button', { name: 'Open a file' });
+    return { ...rendered, button, openFile };
+  }
+
+  it('puts focus on Open a file when Escape on the notice button clears it', async () => {
+    const { button, openFile, container } = app();
+    button().focus();
+
+    await fireEvent.keyDown(button(), { key: 'Escape' });
+
+    expect(container.querySelector('.notice-bar')).toBeNull();
+    expect(document.activeElement).toBe(openFile());
+  });
+
+  it('puts focus on Open a file when a notice with no details replaces it', () => {
+    const { button, openFile, container } = app();
+    button().focus();
+
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('Live reload is off: gone');
+    flushSync();
+
+    expect(container.querySelector('.notice-bar .notice-text')?.tagName).toBe('SPAN');
+    expect(document.activeElement).toBe(openFile());
   });
 });

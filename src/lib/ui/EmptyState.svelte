@@ -1,3 +1,10 @@
+<script module lang="ts">
+  /** The Open a file button under `root`, if an empty window shows one. */
+  export function openFileButton(root: ParentNode): HTMLElement | null {
+    return root.querySelector<HTMLElement>('.empty-state .open-file');
+  }
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import { isMac } from '../os/platform';
@@ -36,7 +43,7 @@
 <div class="empty-state">
   <div class="card">
     <p class="lead">
-      <button type="button" class="link" bind:this={openButton} onclick={onOpen}>Open a file</button> ({mod}+O) or
+      <button type="button" class="link open-file" bind:this={openButton} onclick={onOpen}>Open a file</button> ({mod}+O) or
       <button type="button" class="link" onclick={onNew}>create one</button> ({mod}+N)
     </p>
     {#if recent.length > 0}
