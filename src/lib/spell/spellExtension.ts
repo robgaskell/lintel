@@ -268,19 +268,32 @@ async function search(
     config.onError(err);
     return { kind: 'failed' };
   }
-  const moved = (word: Word): Word[] =>
-    changes.touchesRange(word.from, word.to)
-      ? []
-      : [{ ...word, from: changes.mapPos(word.from), to: changes.mapPos(word.to) }];
+  publishMarks(view, checked, [...misspelt.values()], changes);
+  if (found) return { kind: 'found', ...movedWord(found, changes)[0] };
+  return stalled ? { kind: 'unfinished' } : NONE;
+}
+
+// Marks what a search checked, moved through `changes`, the edits made since.
+function publishMarks(
+  view: EditorView,
+  checked: { from: number; to: number }[],
+  misspelt: Word[],
+  changes: ChangeSet,
+): void {
   // Each update drops the marks in its range, so each re-adds every word found there.
-  const words = [...misspelt.values()].flatMap(moved);
+  const words = misspelt.flatMap((word) => movedWord(word, changes));
   const effects = checked.map((range) => {
     const { from, to } = mapRange(range, changes);
     return setMarks.of({ from, to, misspelt: words.filter((w) => w.to > from && w.from < to), all: false });
   });
   if (effects.length > 0) view.dispatch({ effects });
-  if (found) return { kind: 'found', ...moved(found)[0] };
-  return stalled ? { kind: 'unfinished' } : NONE;
+}
+
+// The word where it is now, or none if an edit touched it.
+function movedWord(word: Word, changes: ChangeSet): Word[] {
+  return changes.touchesRange(word.from, word.to)
+    ? []
+    : [{ ...word, from: changes.mapPos(word.from), to: changes.mapPos(word.to) }];
 }
 
 // forceParsing stops after its timeout but keeps its place; the search yields between tries and between chunks.
@@ -348,14 +361,13 @@ class SpellChecker {
   readonly searches = new Set<SearchWatch>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private refreshDue = true;
-  // Bumped by each check, so a slower earlier answer is dropped.
+  // Bumped by each check, so a slower earlier answer is dropped, and by destroy.
   private run = 0;
   // Edits made since the check in flight read the text, to move its answer onto the text now.
   private since: ChangeSet | null = null;
   private checked: { from: number; to: number } | null = null;
   private parsedTo = 0;
   private lang: SpellLang | null = null;
-  private destroyed = false;
 
   constructor(private readonly view: EditorView) {
     this.config = view.state.facet(spellConfig)!;
@@ -379,7 +391,7 @@ class SpellChecker {
   }
 
   destroy(): void {
-    this.destroyed = true;
+    this.run++;
     if (this.timer !== null) clearTimeout(this.timer);
   }
 
@@ -426,7 +438,7 @@ class SpellChecker {
       this.config.onError(err);
       return;
     }
-    if (run !== this.run || this.destroyed || !this.since) return;
+    if (run !== this.run || !this.since) return;
     const since = this.since;
     this.since = null;
     const all = refresh || lang !== this.lang;
