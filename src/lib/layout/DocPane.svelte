@@ -19,6 +19,11 @@
   export function shownPreview(panelId: string): HTMLElement | null {
     return shownPreviews.get(panelId)?.() ?? null;
   }
+
+  /** What takes the keyboard in Read: the preview, or the error shown in its place (Ruling 41). */
+  export function readFocusTarget(pane: ParentNode | null | undefined): HTMLElement | null {
+    return pane?.querySelector<HTMLElement>('.preview, .render-error') ?? null;
+  }
 </script>
 
 <script lang="ts">

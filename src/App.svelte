@@ -25,7 +25,7 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-  import { shownPreview } from './lib/layout/DocPane.svelte';
+  import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { outline } from './lib/layout/outline.svelte';
   import WindowOutline from './lib/layout/WindowOutline.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
@@ -145,7 +145,7 @@
   function focusActiveView() {
     if (!active) return;
     // In Read the editor is inert, so the preview takes the keyboard.
-    if (active.mode === 'read') host.querySelector<HTMLElement>(`[data-doc-pane="${activePanelId}"] .preview`)?.focus();
+    if (active.mode === 'read') readFocusTarget(host.querySelector(`[data-doc-pane="${activePanelId}"]`))?.focus();
     else activeEditor()?.focus();
   }
 

@@ -779,6 +779,20 @@ describe('Workspace focus on tab activation (spec item 4, Ruling 26)', () => {
     },
   );
 
+  it.each(BOTH)(
+    "%s: the tab menu's Close on an inactive tab that does not hold focus leaves focus in the shown view (Ruling 42)",
+    async (_title, mode, selector) => {
+      const { a, b } = await twoTabs(mode);
+      (shown(b.id, selector) as HTMLElement).focus();
+
+      await ws.closeView(a.id);
+      await settle();
+
+      expect(ws.docIdsInOrder()).toEqual([b.id]);
+      expect(document.activeElement).toBe(shown(b.id, selector));
+    },
+  );
+
   // Line 167's own case: the panel is active already, so no activation event fires.
   it('focuses the preview when the already-active Read doc is opened again', async () => {
     const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'read' });

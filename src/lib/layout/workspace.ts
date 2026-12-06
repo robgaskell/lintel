@@ -22,7 +22,7 @@ import {
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docIdOfPanel, nextViewPanelId, viewPanelId } from '../editor/views';
 import { resolvedTheme, type ResolvedTheme } from '../theme/theme';
-import DocPane, { PANE_MOVED } from './DocPane.svelte';
+import DocPane, { PANE_MOVED, readFocusTarget } from './DocPane.svelte';
 import Tab from './Tab.svelte';
 import { attachTabMenu, tabPanelId } from './tabMenu';
 import './vendor/dockview.css';
@@ -664,12 +664,11 @@ export class Workspace {
   }
 
   // The editor, or in Read the preview (Ruling 108), as DocPane does after a mode change.
-  // A doc that could not render shows its error in place of the preview (Ruling 41).
   private focusShownView(panelId: string): void {
     if (docs.get(docIdOfPanel(panelId))?.mode !== 'read') return this.focusEditor(panelId);
     setTimeout(() => {
       if (this.activePanelId() !== panelId) return;
-      this.panes.get(panelId)?.querySelector<HTMLElement>('.preview, .render-error')?.focus({ preventScroll: true });
+      readFocusTarget(this.panes.get(panelId))?.focus({ preventScroll: true });
     }, 0);
   }
 

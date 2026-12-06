@@ -14,6 +14,7 @@ import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
+import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
@@ -196,6 +197,11 @@ vi.mock('./lib/ipc', async (importOriginal) => ({
 }));
 // Fix and Fix all reach markdownlint only through this module; the lint source is stubbed (Rulings 23, 275).
 vi.mock('./lib/lint/lint', () => ({ fixAll: vi.fn(), fixOne: vi.fn() }));
+// The real renderer, so a test can make a doc fail to render.
+vi.mock('./lib/render/markdown', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./lib/render/markdown')>();
+  return { ...real, renderMarkdown: vi.fn(real.renderMarkdown) };
+});
 vi.mock('./lib/export/print', () => ({
   printDoc: vi.fn(),
   dropStalePrintRoot: vi.fn(),
@@ -2020,6 +2026,36 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
     });
 
     // Escape outside the list is App's window listener; the user stays where they are (Ruling 40).
+    it.each([
+      ['edit', '.cm-content'],
+      ['read', '.preview'],
+    ] as const)('closes on an Escape with nothing focused in %s and focuses the shown view', async (mode, shown) => {
+      const { a } = await app(mode);
+      (document.activeElement as HTMLElement).blur();
+
+      await fireEvent.keyDown(document.body, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] ${shown}`));
+    });
+
+    it('focuses the error message on an Escape outside the list in a Read doc that could not render (Ruling 42)', async () => {
+      const real = (await vi.importActual<typeof import('./lib/render/markdown')>('./lib/render/markdown')).renderMarkdown;
+      vi.mocked(renderMarkdown).mockImplementation(() => {
+        throw new Error('could not render');
+      });
+      onTestFinished(() => void vi.mocked(renderMarkdown).mockImplementation(real));
+      const { a } = await app('read');
+      const error = document.querySelector(`[data-doc-pane="${a.id}"] .render-error`);
+      expect(error).not.toBeNull();
+      (document.activeElement as HTMLElement).blur();
+
+      await fireEvent.keyDown(document.body, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(error);
+    });
+
     it('closes on an Escape in the Read preview and keeps focus in the preview', async () => {
       const { a } = await app('read');
       const preview = document.querySelector<HTMLElement>(`[data-doc-pane="${a.id}"] .preview`)!;
