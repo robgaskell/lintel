@@ -17,9 +17,10 @@ export function languages(): readonly LanguageInfo[] {
   return [...registry.values()];
 }
 
-/** Uses `tag` if it is registered, else English. */
+/** Uses `tag` if it is registered, else English, and sets the page's `lang` to match. */
 export function setUiLanguage(tag: string): void {
   state.tag = registry.has(tag) ? tag : 'en';
+  if (typeof document !== 'undefined') document.documentElement.lang = state.tag;
 }
 
 /**

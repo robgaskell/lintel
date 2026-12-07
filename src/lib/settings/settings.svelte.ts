@@ -32,6 +32,7 @@ export interface Settings {
   remoteImages: RemoteImagesChoice;
   showToolbar: boolean; // false also hides each pane's formatting buttons
   spelling: { enabled: boolean; language: 'auto' | SpellLang };
+  ui: { language: 'auto' | string }; // a BCP 47 tag; one Lintel lacks works as 'auto'
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
@@ -63,6 +64,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
   remoteImages: 'ask',
   showToolbar: true,
   spelling: { enabled: true, language: 'auto' },
+  ui: { language: 'auto' },
 } satisfies Settings);
 
 const FILE = 'settings.json';
@@ -326,7 +328,21 @@ const READERS: { [K in Exclude<keyof Settings, 'version'>]: Reader<Settings[K]> 
       language: oneOf(['auto', ...SPELL_LANGS] as const)(value.language) ?? language,
     };
   },
+  // Keeps a tag Lintel lacks: a repair is written back, so dropping it would erase the
+  // choice after a downgrade (Ruling 14).
+  ui: (value) => (isRecord(value) ? { language: readLanguageTag(value.language) } : undefined),
 };
+
+// 'auto', or a well-formed BCP 47 tag as stored; anything else reads as 'auto'.
+function readLanguageTag(value: unknown): string {
+  if (typeof value !== 'string' || value === 'auto') return 'auto';
+  try {
+    Intl.getCanonicalLocales(value); // throws on a malformed tag
+    return value;
+  } catch {
+    return 'auto';
+  }
+}
 
 function oneOf<T extends string>(allowed: readonly T[]): Reader<T> {
   return (value) => (allowed.includes(value as T) ? (value as T) : undefined);

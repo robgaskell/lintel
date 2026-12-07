@@ -11,6 +11,7 @@ import {
   settings,
   updateSettings,
 } from './settings.svelte';
+import { registerLanguage, resolveLanguage } from '../i18n/index.svelte';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('@tauri-apps/api/event', () => import('../../test/fakes').then((f) => f.eventModule));
@@ -744,7 +745,7 @@ describe('spelling (spec item 13)', () => {
 
     const loaded = await loadSettings();
 
-    expect(loaded).toEqual({ ...settings023, spelling: { enabled: true, language: 'auto' } });
+    expect(loaded).toEqual({ ...settings023, spelling: { enabled: true, language: 'auto' }, ui: { language: 'auto' } });
     expect(settings.spelling).toEqual({ enabled: true, language: 'auto' });
     expect(Object.fromEntries(store().data)).toEqual(settings023);
     expect(store().saves).toBe(0);
@@ -806,5 +807,61 @@ describe('spelling (spec item 13)', () => {
     await updateSettings({ spelling: { enabled: false } });
 
     expect(settings.spelling).toEqual({ enabled: false, language: 'en-GB' });
+  });
+});
+
+describe('UI language (spec item 4)', () => {
+  it('loads a file without ui as Match system, and writes nothing back', async () => {
+    resetFakes();
+    store().data.set('version', 1);
+
+    const loaded = await loadSettings();
+
+    expect(loaded.ui).toEqual({ language: 'auto' });
+    expect(store().data.has('ui')).toBe(false);
+    expect(store().saves).toBe(0);
+  });
+
+  // Ruling 14: a repair writes back to disk, so a tag Lintel lacks must survive a read.
+  it('keeps a well-formed tag Lintel lacks, which then works as Match system', async () => {
+    registerLanguage({ tag: 'de', nativeName: 'Deutsch', messages: {} });
+    store().data.set('version', 1);
+    store().data.set('ui', { language: 'xx' });
+    const saves = store().saves;
+
+    const loaded = await loadSettings();
+
+    expect(loaded.ui).toEqual({ language: 'xx' });
+    expect(store().saves).toBe(saves);
+    expect(resolveLanguage(loaded.ui.language, ['de-AT'])).toBe('de');
+    expect(resolveLanguage(loaded.ui.language, ['fr-FR'])).toBe('en');
+  });
+
+  it('keeps Match system and each well-formed tag as stored', async () => {
+    store().data.set('version', 1);
+    for (const language of ['auto', 'en', 'de', 'pt-BR', 'en-XA', 'zh-Hant-TW']) {
+      store().data.set('ui', { language });
+      const saves = store().saves;
+      expect((await loadSettings()).ui, language).toEqual({ language });
+      expect(store().saves, language).toBe(saves);
+    }
+  });
+
+  it('reads a malformed or missing language as Match system, and writes that back', async () => {
+    const cases: unknown[] = ['de', 7, null, [], {}, { language: 42 }, { language: '' }, { language: 'not a tag' }, { language: 'de_DE' }];
+    for (const stored of cases) {
+      store().data.set('version', 1);
+      store().data.set('ui', stored);
+      const label = JSON.stringify(stored);
+      expect((await loadSettings()).ui, label).toEqual({ language: 'auto' });
+      if (stored !== null) expect(await store().get('ui'), label).toEqual({ language: 'auto' });
+    }
+  });
+
+  it('saves a chosen language', async () => {
+    await updateSettings({ ui: { language: 'de' } });
+
+    expect(settings.ui).toEqual({ language: 'de' });
+    expect(await store().get('ui')).toEqual({ language: 'de' });
   });
 });

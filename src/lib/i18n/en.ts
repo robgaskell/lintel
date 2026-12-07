@@ -56,6 +56,9 @@ export const en = {
   'lint.notLinted': 'This document was not linted',
   'lint.lintUnfinished': 'Lint has not finished',
 
+  // Settings > Appearance > Language (spec item 4). Each language is listed by its own name.
+  'settings.languageLabel': 'Language',
+  'settings.languageAuto': 'Match system',
   // Spelling (spec item 15).
   'spell.menuHeading': 'Spelling: “{word}” is not in the dictionary',
   'spell.noSuggestions': 'No spelling suggestions',

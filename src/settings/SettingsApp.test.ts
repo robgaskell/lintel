@@ -18,7 +18,9 @@ import SettingsApp, { sections } from './SettingsApp.svelte';
 import { announced } from '../lib/ui/announce';
 import { followUpdatesInSettings } from '../lib/os/updater';
 import { flushSync } from 'svelte';
-import { t } from '../lib/i18n/index.svelte';
+import { registerLanguage, setUiLanguage, t, uiLanguage } from '../lib/i18n/index.svelte';
+import { en } from '../lib/i18n/en';
+import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 const order = vi.hoisted(() => [] as string[]);
 const load = vi.hoisted(() => ({ finish: (_err?: unknown) => {} }));
@@ -116,7 +118,7 @@ describe('SettingsApp', () => {
 
   it('takes the Spelling label from the catalog (Ruling 106)', () => {
     expect(sections.find((s) => s.id === 'spelling')?.label).toBe(t('spell.settingsSection'));
-    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/label: t\('spell\.settingsSection'\)/);
+    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/return t\('spell\.settingsSection'\)/);
   });
 
   // Ruling 359: the section's own warning colour must beat the shared hint grey.
@@ -381,5 +383,55 @@ describe('SettingsApp', () => {
     await fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
 
     expect(win.destroy).not.toHaveBeenCalled();
+  });
+});
+
+describe('SettingsApp UI language (spec items 4 and 5)', () => {
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    settings.ui.language = 'auto';
+  });
+
+  afterEach(() => {
+    settings.ui.language = 'auto';
+    setUiLanguage('en');
+  });
+
+  it('follows a language saved in any window, relabelling in place', async () => {
+    const { container, getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+    const field = getByRole('combobox', { name: 'Language' });
+    const spelling = getByRole('button', { name: 'Spelling' });
+    const changed = vi.mocked(onSettingsChanged).mock.calls[0][0];
+
+    changed({ ...structuredClone(DEFAULT_SETTINGS), ui: { language: 'en-XA' } } as Settings);
+    flushSync();
+
+    expect(getByRole('combobox', { name: '⟦Language~~~~⟧' })).toBe(field);
+    expect(getByRole('button', { name: '⟦Spelling~~~~⟧' })).toBe(spelling);
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it('uses the stored language once settings load, not before', async () => {
+    settings.ui.language = 'en-XA';
+    render(SettingsApp);
+    expect(uiLanguage.tag).toBe('en');
+
+    load.finish();
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
+  });
+
+  it("follows the system's languages after a failed load", async () => {
+    Object.defineProperty(navigator, 'languages', { value: ['en-XA', 'en-US'], configurable: true });
+    onTestFinished(() => {
+      delete (navigator as { languages?: unknown }).languages;
+    });
+    render(SettingsApp);
+
+    load.finish(new Error('unreadable'));
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
   });
 });

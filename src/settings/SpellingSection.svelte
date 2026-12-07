@@ -9,10 +9,10 @@
 
   type Language = Settings['spelling']['language'];
 
-  const languages: { value: Language; label: string }[] = [
+  const languages: { value: Language; label: string }[] = $derived([
     { value: 'auto', label: t('spell.langAutomatic') },
     ...SPELL_LANGS.map((lang) => ({ value: lang, label: langName(lang) })),
-  ];
+  ]);
 
   let words = $state<string[] | null>(null);
   let loadFailed = $state(false);

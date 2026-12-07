@@ -30,6 +30,7 @@
     type ThemeChoice,
   } from '../lib/settings/settings.svelte';
   import { resolvedTheme } from '../lib/theme/theme';
+  import { languages, t } from '../lib/i18n/index.svelte';
   import PaletteEditor from './PaletteEditor.svelte';
   import { save } from './save.svelte';
 
@@ -72,6 +73,11 @@
     const size = Math.round(Number(value));
     if (!Number.isFinite(size)) return;
     update({ fontSize: Math.min(MAX_SIZE, Math.max(MIN_SIZE, size)) });
+  }
+
+  // A tag Lintel lacks works as Match system (Ruling 14), so it shows as that.
+  function shownLanguage(setting: string): string {
+    return languages().some((language) => language.tag === setting) ? setting : 'auto';
   }
 
   // A hand-edited font outside the list still shows, rather than a blank select.
@@ -142,6 +148,18 @@
     >
       {#each withCurrent(EDITOR_FONTS, settings.editorFont) as font (font.value)}
         <option value={font.value}>{font.label}</option>
+      {/each}
+    </select>
+  </label>
+  <label class="field">
+    <span class="field-label">{t('settings.languageLabel')}</span>
+    <select
+      value={shownLanguage(settings.ui.language)}
+      onchange={(e) => update({ ui: { language: e.currentTarget.value } })}
+    >
+      <option value="auto">{t('settings.languageAuto')}</option>
+      {#each languages() as language (language.tag)}
+        <option value={language.tag} lang={language.tag}>{language.nativeName}</option>
       {/each}
     </select>
   </label>

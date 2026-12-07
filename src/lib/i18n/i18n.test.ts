@@ -144,6 +144,17 @@ describe('uiLanguage', () => {
     expect(i18n.uiLanguage.tag).toBe('en');
   });
 
+  it("sets the page's lang to the language in use (spec item 5)", () => {
+    onTestFinished(() => document.documentElement.setAttribute('lang', 'en'));
+    i18n.registerLanguage(fixture('de', {}));
+
+    i18n.setUiLanguage('de');
+    expect(document.documentElement.lang).toBe('de');
+
+    i18n.setUiLanguage('xx');
+    expect(document.documentElement.lang).toBe('en');
+  });
+
   it('lists English and each registered language', () => {
     i18n.registerLanguage(fixture('de', {}));
 

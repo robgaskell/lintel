@@ -14,7 +14,14 @@
     { id: 'editor', label: 'Editor', component: EditorSection },
     { id: 'files', label: 'Files', component: FilesSection },
     { id: 'lint', label: 'Lint', component: LintSection },
-    { id: 'spelling', label: t('spell.settingsSection'), component: SpellingSection },
+    {
+      id: 'spelling',
+      // Read at each render, so it follows a change of language.
+      get label() {
+        return t('spell.settingsSection');
+      },
+      component: SpellingSection,
+    },
     { id: 'updates', label: 'Updates', component: UpdatesSection },
   ];
 </script>
@@ -28,6 +35,7 @@
   import { saveError } from './save.svelte';
   import { isMac } from '../lib/os/platform';
   import { SECTION_EVENT, SECTION_HEADING_ID } from './settingsWindow';
+  import { applyUiLanguage } from '../lib/settings/uiLanguage';
   import { announce } from '../lib/ui/announce';
   import Announcer from '../lib/ui/Announcer.svelte';
 
@@ -51,14 +59,19 @@
     let stopTheme = () => {};
     // This window has its own copy of the settings. Until it is loaded and kept in step
     // with other windows, a change here would save stale values (Ruling 140).
-    const stopSettings = onSettingsChanged(() => {});
+    const stopSettings = onSettingsChanged(applyUiLanguage);
     loadSettings().then(
       () => {
         if (disposed) return;
+        applyUiLanguage(settings);
         stopTheme = followTheme(withDefaultPalettes, { remember: false });
         ready = true;
       },
-      (err) => (loadError = `Could not load settings: ${err}`),
+      (err) => {
+        loadError = `Could not load settings: ${err}`;
+        // The defaults still follow the system's languages.
+        if (!disposed) applyUiLanguage(settings);
+      },
     );
     const stopSection = listen<string>(SECTION_EVENT, ({ payload }) => {
       const id = known(payload);

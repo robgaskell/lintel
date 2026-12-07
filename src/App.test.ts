@@ -41,7 +41,9 @@ import { nextLintProblem } from './lib/lint/nextLintProblem';
 import { spellExtension } from './lib/spell/spellExtension';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
-import { t } from './lib/i18n/index.svelte';
+import { registerLanguage, setUiLanguage, t, uiLanguage } from './lib/i18n/index.svelte';
+import { en } from './lib/i18n/en';
+import { pseudoLocalize } from './lib/i18n/pseudo';
 import { langUnknown } from './lib/spell/langLabels';
 
 // App's one live region for notices, apart from the text shown (Ruling 91).
@@ -1476,6 +1478,99 @@ describe('App theme (Ruling 128)', () => {
     await vi.waitFor(() => expect(root.dataset.theme).toBe('dark'));
     expect(root.style.getPropertyValue('--bg')).toBe('#181817');
     expect(root.style.getPropertyValue('--size-edit')).toBe('18px');
+  });
+});
+
+describe('App UI language (spec items 4 and 5)', () => {
+  const xa = pseudoLocalize(en);
+  let revision = 2_000_000 + Date.now();
+
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: xa });
+    // An earlier test may leave a load that never ends.
+    vi.mocked(loadSettings).mockImplementation(async () => settings);
+  });
+  afterEach(() => setUiLanguage('en'));
+
+  async function realSettingsEvents() {
+    const actual = await vi.importActual<typeof import('./lib/settings/settings.svelte')>('./lib/settings/settings.svelte');
+    vi.mocked(onSettingsChanged).mockImplementation(actual.onSettingsChanged);
+    onTestFinished(() => {
+      vi.mocked(onSettingsChanged).mockImplementation(() => () => {});
+    });
+    return actual;
+  }
+
+  const chooseLanguage = (language: string) =>
+    eventModule.emit('lintel://settings-changed', { revision: ++revision, changes: { ui: { language } } });
+
+  it("relabels an open doc's editor in place when the language changes in any window", async () => {
+    await realSettingsEvents();
+    fake.realWorkspace = true;
+    const { getByRole } = render(App);
+    await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
+    const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
+    (fake.workspace as Workspace).openDoc(a);
+    const editor = await vi.waitFor(() => getByRole('textbox', { name: 'a.md, Markdown source' }));
+    const pseudoName = (xa['a11y.editorName'] as string).replace('{title}', 'a.md');
+
+    // Emitted until heard: App subscribes once its settings load.
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(getByRole('textbox', { name: pseudoName })).toBe(editor);
+    });
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it('uses the stored language once settings load, not before', async () => {
+    let finishLoad = () => {};
+    vi.mocked(loadSettings).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishLoad = () => {
+            settings.ui.language = 'en-XA';
+            resolve(settings);
+          };
+        }),
+    );
+    render(App);
+    expect(uiLanguage.tag).toBe('en');
+
+    finishLoad();
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it("follows the system's languages, not just the first, even after a failed load", async () => {
+    Object.defineProperty(navigator, 'languages', { value: ['fr-FR', 'en-XA'], configurable: true });
+    onTestFinished(() => {
+      delete (navigator as { languages?: unknown }).languages;
+    });
+    vi.mocked(loadSettings).mockRejectedValueOnce(new Error('unreadable'));
+
+    render(App);
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
+  });
+
+  it('stops following the language once the window closes', async () => {
+    const actual = await realSettingsEvents();
+    const { unmount } = render(App);
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(uiLanguage.tag).toBe('en-XA');
+    });
+    unmount();
+    const heard = vi.fn();
+    onTestFinished(actual.onSettingsChanged(heard));
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en');
+      expect(heard).toHaveBeenCalled();
+    });
+
+    expect(uiLanguage.tag).toBe('en-XA');
   });
 });
 

@@ -71,6 +71,7 @@
   import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeByLength, tooLargeToMove } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
+  import { followUiLanguage } from './lib/settings/uiLanguage';
   import type { SpellLang } from './lib/ipc';
   import { setDocumentLang } from './lib/spell/frontMatterLang';
   import { docLangOf, resolveSpellLang } from './lib/spell/language';
@@ -464,12 +465,15 @@
     let stopTheme = () => {};
     let stopEditorFont = () => {};
     let stopLint = () => {};
+    let stopLanguage = () => {};
     // Settings decide whether Open Recent shows; a failed load keeps the defaults. Until they
     // load, the theme is the one main.ts restored, so a forced theme never flashes (Ruling 150).
     loadSettings()
       .catch(showError)
       .then(() => {
         if (disposed) return;
+        // Also after a failed load, so the defaults still follow the system's languages.
+        stopLanguage = followUiLanguage();
         stopTheme = followTheme(() => settings);
         stopEditorFont = followEditorFont();
         stopLint = followLintSettings();
@@ -536,6 +540,7 @@
       stopTheme();
       stopEditorFont();
       stopLint();
+      stopLanguage();
       stopConfigs();
       stopActive();
       stopUpdates();

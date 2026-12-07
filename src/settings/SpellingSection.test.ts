@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { emit } from '@tauri-apps/api/event';
@@ -8,6 +9,9 @@ import { SPELLING_WORDS_CHANGED, spellRemoveWord, spellWords } from '../lib/ipc'
 import { loadSettings, settings, updateSettings } from '../lib/settings/settings.svelte';
 import { announced } from '../lib/ui/announce';
 import SpellingSection from './SpellingSection.svelte';
+import { en } from '../lib/i18n/en';
+import { registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
+import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 // The real updateSettings and words-changed event on in-memory fakes; the two word commands
 // are stubbed, as the core fake has only update_settings (Ruling 107).
@@ -85,6 +89,22 @@ describe('SpellingSection: switch and language (spec items 5 and 11)', () => {
     await vi.waitFor(() => expect(settings.spelling.language).toBe('en-US'));
     expect(updateSettings).toHaveBeenCalledWith({ spelling: { language: 'en-US' } });
     expect(store().data.get('spelling')).toEqual({ enabled: true, language: 'en-US' });
+  });
+
+  it('relabels the language list when the UI language changes (Ruling 15)', () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = render(SpellingSection);
+
+    setUiLanguage('en-XA');
+    flushSync();
+
+    const list = getByRole('combobox', { name: '⟦Language~~~~⟧' });
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      '⟦Automatic~~~~⟧',
+      '⟦English (UK)~~~~~⟧',
+      '⟦English (US)~~~~~⟧',
+    ]);
   });
 
   it('shows the saved language', async () => {
