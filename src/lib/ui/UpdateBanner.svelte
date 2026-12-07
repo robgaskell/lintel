@@ -16,8 +16,8 @@
 <div class="banner update-banner">
   <span class="banner-message">{t('a11y.updateReady', { version })}</span>
   <span class="banner-actions">
-    <button type="button" class="banner-button" onclick={onLater}>Later</button>
-    <button type="button" class="banner-button banner-primary" disabled={restarting} onclick={onRestart}>Restart now</button>
+    <button type="button" class="banner-button" onclick={onLater}>{t('banner.later')}</button>
+    <button type="button" class="banner-button banner-primary" disabled={restarting} onclick={onRestart}>{t('banner.restartNow')}</button>
   </span>
 </div>
 

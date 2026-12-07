@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { get } from 'svelte/store';
 import { cleanup, render } from '@testing-library/svelte';
@@ -18,6 +18,7 @@ import { shownParts, visibleText } from '../../test/visibleText';
 import katex from 'katex';
 import { announced } from './announce';
 import Preview from './Preview.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../ipc', () => ({
   readImageAsDataUri: vi.fn(),
@@ -175,6 +176,25 @@ describe('Preview images', () => {
 
     expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', 'Save the document to show relative images.']);
     expect(readImage).not.toHaveBeenCalled();
+  });
+
+  // Built at patch time, so a language change must patch again (Ruling 38).
+  it("says why in the UI language, and again in a new one, as is an image's fallback name", () => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: { 'preview.saveForRelativeImages': 'Erst sichern.', 'preview.image': 'Bild' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = show('![pic](a.png)\n\n![](b.png)\n', null);
+    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', 'Save the document to show relative images.']);
+
+    setUiLanguage('xx');
+    flushSync();
+
+    const boxes = container.querySelectorAll('.image-alt');
+    expect(shownParts(boxes[0]!)).toEqual(['pic', 'Erst sichern.']);
+    expect(boxes[1]!.getAttribute('aria-label')).toBe('Bild');
   });
 });
 
@@ -689,6 +709,20 @@ describe('Preview wide content (spec item 9)', () => {
     expect(second).not.toBe(first);
     expect(second.getAttribute('tabindex')).toBe('0');
     expect(container.querySelector('.content')!.contains(second)).toBe(true);
+  });
+
+  // Ruling 10: marked once, so the names must follow a language change.
+  it('names a wide table and code block in the UI language, and again in a new one', () => {
+    registerLanguage({ tag: 'xx', nativeName: 'xx', messages: { 'a11y.table': 'Tabelle', 'a11y.code': 'Quelltext' } as Record<string, string> });
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = show(TABLE + '\n```\ncode\n```\n');
+    expect(getByRole('region', { name: 'Table' })).toBeTruthy();
+
+    setUiLanguage('xx');
+    flushSync();
+
+    expect(getByRole('region', { name: 'Tabelle' })).toBeTruthy();
+    expect(getByRole('region', { name: 'Quelltext' })).toBeTruthy();
   });
 
   it('marks a wide diagram drawn after the patch, which stays an image named by its accTitle (Ruling 142)', async () => {

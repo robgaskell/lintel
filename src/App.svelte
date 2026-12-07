@@ -635,7 +635,7 @@
         <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
       {/if}
       {#if updateReady}
-        <button type="button" class="update" onclick={restartForUpdate}>Update ready: restart</button>
+        <button type="button" class="update" onclick={restartForUpdate}>{t('status.updateReady')}</button>
       {/if}
     </footer>
   {/if}

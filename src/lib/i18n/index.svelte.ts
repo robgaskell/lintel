@@ -52,6 +52,33 @@ export function plural(key: keyof Messages, n: number, values: Values = {}): str
   return fill(form, all);
 }
 
+/** A piece of a sentence from `tParts`: plain text, or the text of a named slot. */
+export type Part = { text: string; slot: string | null };
+
+/**
+ * `t` for a sentence with markup in it (Ruling 40). `<name>…</name>` in the entry marks a slot,
+ * which the component renders as its own element. Values go in after the split, so a value
+ * such as a file name can never make a slot.
+ */
+export function tParts(key: keyof Messages, values: Values = {}): Part[] {
+  const held: string[] = [];
+  const masked: Values = {};
+  for (const [name, value] of Object.entries(values)) {
+    masked[name] = typeof value === 'number' ? value : `\u0000${held.push(value) - 1}\u0000`;
+  }
+  const unmask = (text: string) => text.replace(/\u0000(\d+)\u0000/g, (_, i: string) => held[Number(i)]!);
+  const filled = t(key, masked);
+  const parts: Part[] = [];
+  let last = 0;
+  for (const match of filled.matchAll(/<(\w+)>(.*?)<\/\1>/gs)) {
+    if (match.index > last) parts.push({ text: unmask(filled.slice(last, match.index)), slot: null });
+    parts.push({ text: unmask(match[2]!), slot: match[1]! });
+    last = match.index + match[0].length;
+  }
+  if (last < filled.length) parts.push({ text: unmask(filled.slice(last)), slot: null });
+  return parts;
+}
+
 function lookup(key: keyof Messages): Entry {
   const own = (registry.get(state.tag)?.messages as Record<string, Entry | undefined> | undefined)?.[key];
   return own ?? (en as Record<string, Entry>)[key];

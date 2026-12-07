@@ -2,6 +2,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { createFindPaint } from '../render/findPaint';
   import { findMatches, rangeOf, type Match } from '../render/findText';
+  import { t } from '../i18n/index.svelte';
 
   let {
     root,
@@ -23,7 +24,9 @@
   // The preview passes the same root for the bar's whole life.
   const paint = untrack(() => createFindPaint(root));
 
-  const status = $derived(!/\S/u.test(query) ? '' : count === 0 ? 'No results' : `${current + 1} of ${count}`);
+  const status = $derived(
+    !/\S/u.test(query) ? '' : count === 0 ? t('find.noResults') : t('find.matchOf', { current: String(current + 1), count }),
+  );
 
   onMount(() => {
     search(firstInView, false);
@@ -94,22 +97,22 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="find-bar" role="search" aria-label="Find in document" onkeydown={onKeydown}>
+<div class="find-bar" role="search" aria-label={t('find.label')} onkeydown={onKeydown}>
   <input
     bind:this={input}
     class="field"
     type="text"
-    placeholder="Find"
-    aria-label="Find"
+    placeholder={t('find.field')}
+    aria-label={t('find.field')}
     spellcheck="false"
     autocomplete="off"
     value={query}
     oninput={onInput}
   />
   <span class="count" aria-live="polite">{status}</span>
-  <button class="button" type="button" aria-label="Previous match" title="Previous match" disabled={count === 0} onclick={() => step(-1)}>↑</button>
-  <button class="button" type="button" aria-label="Next match" title="Next match" disabled={count === 0} onclick={() => step(1)}>↓</button>
-  <button class="close" type="button" aria-label="Close find bar" title="Close" onclick={onClose}>×</button>
+  <button class="button" type="button" aria-label={t('find.previous')} title={t('find.previous')} disabled={count === 0} onclick={() => step(-1)}>↑</button>
+  <button class="button" type="button" aria-label={t('find.next')} title={t('find.next')} disabled={count === 0} onclick={() => step(1)}>↓</button>
+  <button class="close" type="button" aria-label={t('find.closeLabel')} title={t('find.close')} onclick={onClose}>×</button>
 </div>
 
 <style>

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { get } from 'svelte/store';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
@@ -11,6 +11,9 @@ import { announced } from '../ui/announce';
 import DocPane from './DocPane.svelte';
 import { outline, outlineSources } from './outline.svelte';
 import WindowOutline from './WindowOutline.svelte';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
@@ -501,6 +504,23 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
 
     await fireEvent.click(expandButton());
     await vi.waitFor(() => expect(document.activeElement).toBe(collapseButton()));
+  });
+
+  // The buttons are found by class, not by their English names (Ruling 43).
+  it('moves keyboard focus to the button that replaces the one pressed, in any language', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    onTestFinished(() => setUiLanguage('en'));
+    render(WindowOutline, { panelId: 'a' });
+    const button = (name: 'collapse' | 'expand') => document.querySelector<HTMLElement>(`.outline-column button.${name}`)!;
+
+    button('collapse').focus();
+    await fireEvent.click(button('collapse'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(button('expand')));
+    expect(button('expand').getAttribute('aria-label')).toMatch(/^⟦Expand Outline~+⟧$/u);
+
+    await fireEvent.click(button('expand'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(button('collapse')));
   });
 });
 

@@ -6,6 +6,7 @@ import { createDoc, docs, type DocState } from '../docs/store.svelte';
 import { closeFollower, followDoc } from '../editor/docState';
 import { runHistoryCommand } from '../editor/setup';
 import Tab, { type TabApi } from './Tab.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../ipc', () => ({
   watchPath: vi.fn(async () => {}),
@@ -54,6 +55,46 @@ describe('Tab', () => {
   it('shows "Changed on disk" for a doc in conflict, so a tab in the background shows it too', () => {
     const { container } = tab('conflict');
     expect(container.querySelector('.lintel-tab')?.textContent).toContain('Changed on disk');
+  });
+
+  // WCAG 2.5.3, matched without case (Ruling 42): the badge is a word in the name.
+  it.each(['en', 'xx'])("names the tab with the words its badges and marks show, in '%s'", (tag) => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: {
+        'tab.updated': 'Neu geladen',
+        'a11y.tabUpdated': 'neu geladen',
+        'tab.deletedOnDisk': 'Gelöscht',
+        'a11y.tabDeletedOnDisk': 'gelöscht',
+        'tab.changedOnDisk': 'Geändert',
+        'a11y.tabChangedOnDisk': 'geändert',
+        'tab.pinned': 'Angeheftet',
+        'a11y.tabPinned': 'angeheftet',
+        'tab.unsaved': 'Nicht gesichert',
+        'a11y.tabUnsaved': 'nicht gesichert',
+      } as Record<string, string>,
+    });
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const shown = { en: ['Updated', 'Deleted on disk', 'Changed on disk'], xx: ['Neu geladen', 'Gelöscht', 'Geändert'] }[tag]!;
+
+    (['updated', 'deleted', 'conflict'] as const).forEach((external, i) => {
+      const wrapper = dockviewTab();
+      const doc = createDoc({ path: `/notes/${external}.md`, raw: '', hash: 'h', mode: 'edit' });
+      doc.external = external;
+      doc.pinned = true;
+      doc.text = 'edited';
+      render(Tab, { target: wrapper, props: { doc, panelId: doc.id, onClose: vi.fn(), api: fakeApi().api } });
+      flushSync();
+      const name = wrapper.getAttribute('aria-label')!.toLowerCase();
+      const badge = wrapper.querySelector('.badge')!.textContent!;
+      const marks = [...wrapper.querySelectorAll('[role="img"]')].map((mark) => mark.getAttribute('aria-label')!);
+
+      expect(badge).toBe(shown[i]);
+      expect(marks).toHaveLength(2);
+      for (const words of [badge, ...marks]) expect(name).toContain(words.toLowerCase());
+    });
   });
 
   it('shows no badge for a doc in step with its file', () => {

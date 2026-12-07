@@ -475,6 +475,20 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     await rerender({ spellLang: { lang: 'en-US', source: 'app', unknownDocLang: 'zz' } });
     expect(getByRole('button', { name: 'label-unknown-us-zz' }).textContent).toBe('unknown-us-zz');
   });
+
+  // An empty fixture `de` shows English words with German digit grouping (spec item 6).
+  it('groups counts in the UI language, but never the line and column (Ruling 34)', async () => {
+    registerLanguage({ tag: 'de', nativeName: 'Deutsch', messages: {} });
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    const { text, rerender } = bar({ line: 1234, col: 5678, words: 1234, lintCount: 1234, lintFixable: false, onLintList: vi.fn() });
+
+    expect(text()).toContain('1.234 lint warnings');
+    expect(text()).toContain('Ln 1234, Col 5678 · 1.234 words');
+
+    await rerender({ reading: true, words: 250_000 });
+    expect(text()).toContain('250.000 words · 1.250 min read');
+  });
 });
 
 describe('StatusBar: the picker meets WCAG 2.2 AA (spec item 14)', () => {

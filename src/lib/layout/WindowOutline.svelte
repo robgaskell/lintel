@@ -30,8 +30,8 @@
     outline.collapsed = collapsed;
     if (!focusInColumn) return;
     await tick();
-    const next = collapsed ? 'Expand Outline' : 'Collapse Outline';
-    column?.querySelector<HTMLElement>(`button[aria-label="${next}"]`)?.focus();
+    // By class: the names change with the language (Ruling 43).
+    column?.querySelector<HTMLElement>(collapsed ? 'button.expand' : 'button.collapse')?.focus();
   }
 
   function keepFocus(event: MouseEvent) {
@@ -120,8 +120,8 @@
       <button
         type="button"
         class="expand"
-        aria-label="Expand Outline"
-        title="Expand Outline"
+        aria-label={t('outline.expand')}
+        title={t('outline.expand')}
         onclick={() => setCollapsed(false)}
       >
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"></path></svg>
@@ -142,7 +142,7 @@
         class:dragging
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize Outline"
+        aria-label={t('outline.resize')}
         tabindex="0"
         aria-valuenow={width}
         aria-valuemin={MIN_WIDTH}

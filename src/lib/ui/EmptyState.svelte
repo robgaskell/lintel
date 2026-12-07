@@ -8,7 +8,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { isMac } from '../os/platform';
-  import { t } from '../i18n/index.svelte';
+  import { t, tParts } from '../i18n/index.svelte';
 
   let {
     recent,
@@ -23,14 +23,14 @@
   } = $props();
 
   const mod = isMac() ? 'Cmd' : 'Ctrl';
-  let openButton: HTMLButtonElement;
+  let openButton = $state<HTMLButtonElement>();
 
   // Checked a tick after mount: the last tab's pane, which may hold focus, leaves the page
   // after its doc leaves the store (Ruling 31). Focus on a control still in the page stays.
   onMount(() => {
     const timer = setTimeout(() => {
       const focused = document.activeElement;
-      if (!focused || focused === document.body) openButton.focus();
+      if (!focused || focused === document.body) openButton?.focus();
     }, 0);
     return () => clearTimeout(timer);
   });
@@ -44,12 +44,18 @@
 <div class="empty-state">
   <h1 class="visually-hidden">{t('a11y.emptyWindowHeading')}</h1>
   <div class="card">
+    <!-- One entry, so a translation can put the two buttons in its own order (Ruling 40). -->
     <p class="lead">
-      <button type="button" class="link open-file" bind:this={openButton} onclick={onOpen}>Open a file</button> ({mod}+O) or
-      <button type="button" class="link" onclick={onNew}>create one</button> ({mod}+N)
+      {#each tParts('window.openOrCreate', { mod }) as part, i (i)}{#if part.slot === 'open'}<button
+            type="button"
+            class="link open-file"
+            bind:this={openButton}
+            onclick={onOpen}>{part.text}</button
+          >{:else if part.slot === 'create'}<button type="button" class="link" onclick={onNew}>{part.text}</button
+          >{:else}{part.text}{/if}{/each}
     </p>
     {#if recent.length > 0}
-      <h2>Recent</h2>
+      <h2>{t('window.recent')}</h2>
       <ul>
         {#each recent as path (path)}
           {@const { name, folder } = split(path)}

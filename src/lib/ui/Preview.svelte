@@ -35,7 +35,7 @@
   } from '../render/links';
   import type { RenderResult } from '../render/markdown';
   import { cleanAnchors, lineToOffset, offsetToLine, type Anchor } from '../render/scrollSync';
-  import { t } from '../i18n/index.svelte';
+  import { t, uiLanguage } from '../i18n/index.svelte';
 
   let {
     result,
@@ -196,9 +196,11 @@
     await Promise.allSettled([diagramsDrawn, ...imagesLoading]);
   }
 
-  // Allowing remote images patches again; loaded local images come from the cache.
+  // Allowing remote images patches again; loaded local images come from the cache. So does a
+  // language change, which renames image boxes and scroll regions built at patch time.
   $effect(() => {
     const [next, path, remote] = [result, docPath, remoteAllowed];
+    void uiLanguage.tag;
     untrack(() => patch(next, path, remote));
   });
 
@@ -311,18 +313,18 @@
       if (kind === 'remote') {
         const url = webImageUrl(src);
         if (url === null) {
-          img.replaceWith(altBox(img, 'Lintel loads images from http and https addresses only.'));
+          img.replaceWith(altBox(img, t('preview.webImagesOnly')));
         } else if (remote) {
           fill(img, url, remoteImages);
         } else {
           heldBack += 1;
-          img.replaceWith(altBox(img, 'Remote images are blocked to protect your privacy.', { spokenOnly: true }));
+          img.replaceWith(altBox(img, t('preview.remoteImagesBlocked'), { spokenOnly: true }));
         }
         continue;
       }
       const file = resolveTarget(path, src);
       if (file === null) {
-        const why = path === null ? 'Save the document to show relative images.' : 'This image path is not supported.';
+        const why = t(path === null ? 'preview.saveForRelativeImages' : 'preview.imagePathNotSupported');
         img.replaceWith(altBox(img, why));
         continue;
       }
@@ -355,7 +357,7 @@
     const box = document.createElement('span');
     box.className = 'image-alt';
     box.setAttribute('role', 'img');
-    const name = img.alt || 'Image';
+    const name = img.alt || t('preview.image');
     box.setAttribute('aria-label', name);
     const reason = document.createElement('span');
     reason.className = spokenOnly && !print ? 'image-alt-reason sr-only' : 'image-alt-reason';

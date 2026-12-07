@@ -94,6 +94,50 @@ describe('t', () => {
   });
 });
 
+describe('tParts (Ruling 40)', () => {
+  it('splits a sentence into text and named slots, in the order the entry puts them', () => {
+    expect(i18n.tParts('window.openOrCreate', { mod: 'Cmd' })).toEqual([
+      { text: 'Open a file', slot: 'open' },
+      { text: ' (Cmd+O) or ', slot: null },
+      { text: 'create one', slot: 'create' },
+      { text: ' (Cmd+N)', slot: null },
+    ]);
+    i18n.registerLanguage(
+      fixture('de', { 'window.openOrCreate': '<create>Neu</create> ({mod}+N) oder <open>öffnen</open> ({mod}+O)' }),
+    );
+    i18n.setUiLanguage('de');
+
+    expect(i18n.tParts('window.openOrCreate', { mod: 'Strg' }).map((part) => part.slot)).toEqual(['create', null, 'open', null]);
+  });
+
+  it('never makes a slot from a value, such as a file name with markup in it', () => {
+    expect(i18n.tParts('banner.conflict', { fileName: '<b>x</b> $1.md' })).toEqual([
+      { text: '<b>x</b> $1.md changed on disk', slot: 'strong' },
+      { text: ' while you have unsaved edits.', slot: null },
+    ]);
+  });
+
+  it('splits a function entry too', () => {
+    i18n.registerLanguage(fixture('de', { 'banner.conflict': (v: Record<string, string>) => `«<strong>${v.fileName}</strong>»` }));
+    i18n.setUiLanguage('de');
+
+    expect(i18n.tParts('banner.conflict', { fileName: 'a.md' })).toEqual([
+      { text: '«', slot: null },
+      { text: 'a.md', slot: 'strong' },
+      { text: '»', slot: null },
+    ]);
+  });
+
+  it("keeps en-XA's brackets outside the slots", () => {
+    i18n.registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    i18n.setUiLanguage('en-XA');
+
+    const parts = i18n.tParts('banner.conflict', { fileName: 'a.md' });
+    expect(parts.map((part) => part.slot)).toEqual([null, 'strong', null]);
+    expect(parts.map((part) => part.text).join('')).toMatch(/^⟦a\.md changed on disk while you have unsaved edits\.~+⟧$/u);
+  });
+});
+
 describe('plural', () => {
   it('picks the form and formats the count in English', () => {
     i18n.registerLanguage(fixture('en', { [FILES]: { one: '{n} file', other: '{n} files' } }));

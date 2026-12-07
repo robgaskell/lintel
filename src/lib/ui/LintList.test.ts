@@ -71,6 +71,21 @@ describe('LintList (spec item 9a)', () => {
     expect(field('message')).toEqual([expect.stringMatching(/^⟦No space after hash on atx style heading~+⟧$/u)]);
   });
 
+  // An empty fixture `de`: English words, German digit grouping (spec item 6, Ruling 34).
+  it('groups the counts in the UI language, but never a line number', () => {
+    registerLanguage({ tag: 'de', nativeName: 'Deutsch', messages: {} });
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    const [one] = lintText('# T\n\nTrailing \n', CONFIG);
+    const issues = Array.from({ length: 1234 }, (_, i) => ({ ...one!, line: 1001 + i }));
+    const { getByText, field, fix } = list(issues);
+
+    expect(getByText('1.234 warnings, 1.234 fixable')).toBeTruthy();
+    expect(field('line')[0]).toBe('Ln 1001');
+    expect(fix(0)!.getAttribute('aria-label')).toBe('Fix MD009 on line 1001');
+    expect(getByText('and 734 more')).toBeTruthy();
+  });
+
   it('says "warning" for one, and has no Fix all when nothing is fixable', () => {
     expect(list(lintText('# T\n\nTrailing \n', CONFIG)).getByText('1 warning, 1 fixable')).toBeTruthy();
 

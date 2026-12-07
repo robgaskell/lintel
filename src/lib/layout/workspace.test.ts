@@ -25,6 +25,7 @@ import {
 import { viewPanelId } from '../editor/views';
 import { PANE_MOVED } from './DocPane.svelte';
 import { Workspace } from './workspace';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../ipc', () => ({
   spellCheck: vi.fn(async (_lang: string, words: string[]) => words.map(() => true)),
@@ -94,6 +95,27 @@ afterEach(() => {
 });
 
 describe('Workspace', () => {
+  // dockview speaks these through its own live region; the language may change at any time.
+  it("says a tab opened or closed in the UI language, through dockview's live region", async () => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: { 'a11y.tabOpened': '{title} geöffnet', 'a11y.tabClosed': '{title} geschlossen' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    const region = () => document.querySelector('.dv-live-region[aria-live="polite"]')?.textContent;
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    expect(region()).toBe('a.md opened');
+
+    setUiLanguage('xx');
+    const b = fileDoc('b.md');
+    ws.openDoc(b);
+    expect(region()).toBe('b.md geöffnet');
+    await ws.closeDoc(b.id);
+    expect(region()).toBe('b.md geschlossen');
+  });
+
   it('shows each doc in a panel with its own tab and editor', () => {
     const a = fileDoc('a.md');
     const b = fileDoc('b.md');

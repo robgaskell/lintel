@@ -1,6 +1,7 @@
 <script lang="ts">
   // Styled by article.css, which the HTML export inlines too (Ruling 306).
   import { stringify } from 'yaml';
+  import { t } from '../i18n/index.svelte';
 
   let { data, error }: { data: Record<string, unknown> | null; error: string | null } = $props();
 
@@ -35,8 +36,8 @@
 </script>
 
 {#if error || rows.length > 0}
-  <section class="front-matter" aria-label="Front matter">
-    <div class="fm-title">Front matter</div>
+  <section class="front-matter" aria-label={t('preview.frontMatter')}>
+    <div class="fm-title">{t('preview.frontMatter')}</div>
     {#if error}
       <div class="fm-error">{error}</div>
     {:else}

@@ -4,7 +4,7 @@
   import { SPELL_LANGS, type SpellLang } from '../ipc';
   import type { ResolvedSpellLang } from '../spell/language';
   import NoticeDetails, { detailsContain, NOTICE_DETAILS_ID } from './NoticeDetails.svelte';
-  import { t } from '../i18n/index.svelte';
+  import { plural, t } from '../i18n/index.svelte';
   import { langName, langUnknown, pickerLabel, pickerLabelUnknown } from '../spell/langLabels';
 
   let {
@@ -47,9 +47,8 @@
     locked?: boolean; // editors are read-only while an update installs
   } = $props();
 
-  const SAVE_LABEL = { saved: 'Saved', unsaved: 'Unsaved', untitled: 'Not saved yet' } as const;
-
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  // Keys, read in the markup, so a language change relabels the bar (Ruling 43).
+  const SAVE_LABEL = { saved: 'status.saved', unsaved: 'status.unsaved', untitled: 'status.untitled' } as const;
 
   const LINT_CONFIG_DETAILS = 'lint-config-details';
   let footer = $state<HTMLElement>();
@@ -170,13 +169,13 @@
           class="link lint"
           aria-expanded={lintListOpen}
           aria-controls={lintListOpen ? 'lint-list' : undefined}
-          onclick={onLintList}>{plural(lintCount, 'lint warning', 'lint warnings')}</button
+          onclick={onLintList}>{plural('status.lintWarnings', lintCount)}</button
         >
       {:else}
-        <span class="lint">{plural(lintCount, 'lint warning', 'lint warnings')}</span>
+        <span class="lint">{plural('status.lintWarnings', lintCount)}</span>
       {/if}
       {#if lintFixable && onFixAll}
-        <button type="button" class="link" onclick={onFixAll}>Fix all</button>
+        <button type="button" class="link" onclick={onFixAll}>{t('status.fixAll')}</button>
       {/if}
     {/if}
     {#if lintConfigStatus}
@@ -189,15 +188,15 @@
     {/if}
     <span class="facts">
       {#if reading}
-        <span>{plural(words, 'word', 'words')}</span>
+        <span>{plural('status.words', words)}</span>
         <span aria-hidden="true">·</span>
-        <span>{readingMinutes(words)} min read</span>
+        <span>{plural('status.readingTime', readingMinutes(words))}</span>
       {:else}
-        <span>Ln {line}, Col {col}</span>
+        <span>{t('status.position', { line: String(line), col: String(col) })}</span>
         <span aria-hidden="true">·</span>
-        <span>{plural(words, 'word', 'words')}</span>
+        <span>{plural('status.words', words)}</span>
         <span aria-hidden="true">·</span>
-        <span>{SAVE_LABEL[saveState]}</span>
+        <span>{t(SAVE_LABEL[saveState])}</span>
       {/if}
     </span>
   </span>
@@ -206,7 +205,7 @@
       <!-- App's live region reads it out (Ruling 91). -->
       <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
     {:else}
-      <span class="notice-text">Markdown · UTF-8</span>
+      <span class="notice-text">{t('status.fileType')}</span>
     {/if}
     {#if spellLang && onSpellLang}
       <button
@@ -223,7 +222,7 @@
       >
     {/if}
     {#if update === 'ready'}
-      <button type="button" class="link update" onclick={onUpdate}>Update ready: restart</button>
+      <button type="button" class="link update" onclick={onUpdate}>{t('status.updateReady')}</button>
     {/if}
   </span>
   {#if langOpen}
