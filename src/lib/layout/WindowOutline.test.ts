@@ -381,11 +381,21 @@ describe('WindowOutline edge by keyboard (spec item 8)', () => {
     render(WindowOutline, { panelId: 'a' });
     expect(values()).toEqual(['280', '160', '280']);
 
+    expect(edge().getAttribute('aria-valuetext')).toBe('280 pixels');
     expect(press('ArrowRight').defaultPrevented).toBe(true);
     expect(outline.width).toBe(400);
 
     resizeWindow(1200);
     expect(column()!.style.width).toBe('400px');
+  });
+
+  it('never changes the saved width on Left Arrow when a narrow window already shows the narrowest (Ruling 117)', () => {
+    resizeWindow(400);
+    render(WindowOutline, { panelId: 'a' });
+    expect(values()).toEqual(['160', '160', '160']);
+
+    expect(press('ArrowLeft').defaultPrevented).toBe(true);
+    expect(outline.width).toBe(210);
   });
 
   it('says its width in pixels (Ruling 124)', () => {

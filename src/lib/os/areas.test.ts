@@ -276,6 +276,15 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(button('New'));
   });
 
+  it("counts the empty state's other controls as the document too (Ruling 121)", () => {
+    const { next } = windowParts({ empty: true });
+    button('create one').focus();
+
+    next();
+
+    expect(focused()).toBe(button('2 lint warnings'));
+  });
+
   it.each([
     [1, 'New'],
     [-1, '2 lint warnings'],
