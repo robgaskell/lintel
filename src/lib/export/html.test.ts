@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
 import { readSource } from '../../test/source';
+import { visibleText } from '../../test/visibleText';
 import { buildStandaloneHtml, exportHtml, inlineFonts, mathCss } from './html';
 
 vi.mock('../ipc', () => ({
@@ -129,7 +130,8 @@ describe('buildStandaloneHtml', () => {
   it('leaves out the app chrome, so the page scrolls (Ruling 306)', async () => {
     const css = parse(await light()).head.querySelector('style')!.textContent!;
 
-    expect(css).not.toContain('overflow: hidden');
+    // .sr-only clips only its own 1 px box, which never stops the page scrolling (Ruling 132).
+    expect(css.replace(/\.article \.sr-only \{[^}]*\}/, '')).not.toContain('overflow: hidden');
     expect(css).not.toContain('prefers-color-scheme');
     expect(css).not.toContain('.notice');
     expect(css).not.toContain('.preview-frame');
@@ -151,6 +153,15 @@ describe('buildStandaloneHtml', () => {
     // The same diagram twice: its ids, and the style rules keyed on them, stay apart.
     expect(new Set(svgs.map((svg) => svg.id)).size).toBe(2);
     expect(svgs[1].querySelector('style')!.textContent).toContain(`#${svgs[1].id} .edge`);
+  });
+
+  it('keeps a diagram\'s name and description, which are the document\'s own text (Ruling 129)', async () => {
+    const text = '```mermaid\ngraph TD\n  accTitle: Sales\n  accDescr: By month\n  A-->B\n```\n';
+    const page = parse(await buildStandaloneHtml(doc(text), { theme: 'light' }));
+
+    const wrapper = page.querySelector('.mermaid-diagram')!;
+    expect([wrapper.getAttribute('role'), wrapper.getAttribute('aria-label')]).toEqual(['img', 'Sales']);
+    expect(page.getElementById(wrapper.getAttribute('aria-describedby') ?? '')?.textContent).toBe('By month');
   });
 
   it('uses the dark palette, tokens and diagrams for the dark theme', async () => {
@@ -179,7 +190,7 @@ describe('buildStandaloneHtml', () => {
   it('leaves an untitled doc\'s relative images as alt boxes, but embeds absolute ones', async () => {
     const page = parse(await buildStandaloneHtml(doc('![Rel](img/a.png) ![Abs](/abs/d.png)\n', null, 'Untitled-1'), { theme: 'light' }));
 
-    expect(page.querySelector('.image-alt')!.textContent).toBe('Rel');
+    expect(visibleText(page.querySelector('.image-alt'))).toBe('Rel');
     expect(page.querySelectorAll('img')).toHaveLength(1);
     expect(readImageAsDataUri).toHaveBeenCalledTimes(1);
     expect(readImageAsDataUri).toHaveBeenCalledWith('/abs/d.png');
@@ -589,9 +600,16 @@ describe('buildStandaloneHtml privacy (Ruling 307)', () => {
 
     expect(html).not.toContain('/Users/alice');
     expect(html).not.toContain('Could not read');
-    const boxes = [...parse(html).querySelectorAll('.image-alt')];
-    expect(boxes.map((box) => box.textContent)).toEqual(['Chart', 'Image', 'Drive', 'Far']);
-    for (const box of boxes) expect(box.getAttribute('title')).toBe('Image not available');
+    const page = parse(html);
+    const boxes = [...page.querySelectorAll('.image-alt')];
+    expect(boxes.map((box) => visibleText(box))).toEqual(['Chart', 'Image', 'Drive', 'Far']);
+    for (const box of boxes) expect(box.hasAttribute('title')).toBe(false);
+    // Ruling 129: the hidden reason is replaced, as the title was. A parsed page has no window
+    // for getByRole, so the description is found by id.
+    expect(boxes.map((box) => box.getAttribute('aria-label'))).toEqual(['Chart', 'Image', 'Drive', 'Far']);
+    for (const box of boxes) {
+      expect(page.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Image not available');
+    }
   });
 
   it('keeps data: images as they are', async () => {

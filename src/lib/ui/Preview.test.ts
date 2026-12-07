@@ -14,6 +14,7 @@ import { applyTheme } from '../theme/theme';
 import { fakePreviewLayout } from '../../test/layout';
 import { stubHighlightApi } from '../../test/highlight';
 import { readSource } from '../../test/source';
+import { visibleText } from '../../test/visibleText';
 import katex from 'katex';
 import { announced } from './announce';
 import Preview from './Preview.svelte';
@@ -82,6 +83,12 @@ function show(src: string, docPath: string | null = '/notes/doc.md', onLineVisib
   return { ...view, onLineVisible };
 }
 
+// The image box's hidden reason, found by id as a screen reader finds it.
+function reasonOf(box: Element | null): string | null | undefined {
+  const id = box?.getAttribute('aria-describedby');
+  return id ? document.getElementById(id)?.textContent : null;
+}
+
 function click(el: Element | null, type = 'click'): MouseEvent {
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: type === 'auxclick' ? 1 : 0 });
   el!.dispatchEvent(event);
@@ -108,7 +115,7 @@ describe('Preview images', () => {
 
     expect(container.querySelector('img')).toBeNull();
     const box = container.querySelector('.image-alt');
-    expect(box?.textContent).toBe('A chart');
+    expect(visibleText(box)).toBe('A chart');
     expect(readImage).not.toHaveBeenCalled();
     expect(fetchRemote).not.toHaveBeenCalled();
   });
@@ -137,10 +144,10 @@ describe('Preview images', () => {
 
   it('shows the alt text with the reason when an image cannot be read', async () => {
     readImage.mockRejectedValue('Lintel shows png, jpg, jpeg, gif, webp and svg images only.');
-    const { container } = show('![notes](a.bmp)\n');
+    const { container, getByRole } = show('![notes](a.bmp)\n');
 
-    await vi.waitFor(() => expect(container.querySelector('.image-alt')?.textContent).toBe('notes'));
-    expect(container.querySelector('.image-alt')?.getAttribute('title')).toContain('svg images only');
+    await vi.waitFor(() => expect(visibleText(container.querySelector('.image-alt'))).toBe('notes'));
+    expect(getByRole('img', { name: 'notes', description: /svg images only/ }).hasAttribute('title')).toBe(false);
   });
 
   it('drops srcset, so no candidate URL is ever fetched', () => {
@@ -163,8 +170,43 @@ describe('Preview images', () => {
   it('cannot place a relative image in an unsaved document', () => {
     const { container } = show('![pic](a.png)\n', null);
 
-    expect(container.querySelector('.image-alt')?.textContent).toBe('pic');
+    expect(visibleText(container.querySelector('.image-alt'))).toBe('pic');
     expect(readImage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Preview images for screen readers (spec item 9)', () => {
+  it('names a blocked remote image by its alt text and gives the reason as its description', () => {
+    const { getByRole } = show('![A chart](https://example.com/c.png)\n');
+
+    const box = getByRole('img', { name: 'A chart', description: 'Remote images are blocked to protect your privacy.' });
+    expect(box.hasAttribute('title')).toBe(false);
+    expect(visibleText(box)).toBe('A chart');
+  });
+
+  it('names a broken image by its alt text and gives the load error as its description', async () => {
+    readImage.mockRejectedValue('Could not read /notes/gone.png: No such file or directory');
+    const { getByRole } = show('![Gone](gone.png)\n');
+
+    const box = await vi.waitFor(() =>
+      getByRole('img', { name: 'Gone', description: 'Could not read /notes/gone.png: No such file or directory' }),
+    );
+    expect(box.hasAttribute('title')).toBe(false);
+  });
+
+  it('names an image with no alt text "Image"', () => {
+    const { getByRole } = show('![](https://example.com/c.png)\n');
+
+    expect(getByRole('img', { name: 'Image', description: 'Remote images are blocked to protect your privacy.' })).toBeTruthy();
+  });
+
+  it('gives each image its own description id', () => {
+    const { container } = show('![One](https://example.com/1.png) ![Two](https://example.com/2.png)\n');
+
+    const ids = [...container.querySelectorAll('.image-alt')].map((box) => box.getAttribute('aria-describedby'));
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids.every((id) => id && container.querySelector(`#${id}.sr-only`))).toBe(true);
   });
 });
 
@@ -189,7 +231,7 @@ describe('Preview remote images (spec: Remote images)', () => {
     expect(banner(container)).toBeDefined();
     await vi.waitFor(() => expect(get(announced).polite).toContain(BANNER));
     expect(container.querySelector('img')).toBeNull();
-    expect(container.querySelector('.image-alt')?.textContent).toBe('A chart');
+    expect(visibleText(container.querySelector('.image-alt'))).toBe('A chart');
     expect(fetchRemote).not.toHaveBeenCalled();
   });
 
@@ -242,7 +284,7 @@ describe('Preview remote images (spec: Remote images)', () => {
 
     expect(banner(container)).toBeUndefined();
     expect(container.querySelector('img')).toBeNull();
-    expect(container.querySelector('.image-alt')?.textContent).toBe('A chart');
+    expect(visibleText(container.querySelector('.image-alt'))).toBe('A chart');
     expect(fetchRemote).not.toHaveBeenCalled();
   });
 
@@ -261,7 +303,7 @@ describe('Preview remote images (spec: Remote images)', () => {
     const { container } = show(CHART);
 
     expect(banner(container)).toBeUndefined();
-    expect(container.querySelector('.image-alt')?.textContent).toBe('A chart');
+    expect(visibleText(container.querySelector('.image-alt'))).toBe('A chart');
     expect(fetchRemote).not.toHaveBeenCalled();
   });
 
@@ -269,14 +311,14 @@ describe('Preview remote images (spec: Remote images)', () => {
     const { container } = show('![pic](a.png) ![old](ftp://example.com/a.png) ![x](data:image/png;base64,AA)\n');
 
     expect(banner(container)).toBeUndefined();
-    expect([...container.querySelectorAll('.image-alt')].map((b) => b.textContent)).toEqual(['old']);
+    expect([...container.querySelectorAll('.image-alt')].map((b) => visibleText(b))).toEqual(['old']);
   });
 
   it('never loads another scheme, even when remote images are allowed', () => {
     settings.remoteImages = 'load';
     const { container } = show('![old](ftp://example.com/a.png)\n');
 
-    expect(container.querySelector('.image-alt')?.textContent).toBe('old');
+    expect(visibleText(container.querySelector('.image-alt'))).toBe('old');
     expect(fetchRemote).not.toHaveBeenCalled();
   });
 
@@ -285,8 +327,8 @@ describe('Preview remote images (spec: Remote images)', () => {
     fetchRemote.mockRejectedValue('Not an image file.');
     const { container } = show(CHART);
 
-    await vi.waitFor(() => expect(container.querySelector('.image-alt')?.getAttribute('title')).toBe('Not an image file.'));
-    expect(container.querySelector('.image-alt')?.textContent).toBe('A chart');
+    await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toBe('Not an image file.'));
+    expect(visibleText(container.querySelector('.image-alt'))).toBe('A chart');
   });
 
   // Ruling 137: a remote image is fetched at most once while the doc is open.
@@ -299,7 +341,7 @@ describe('Preview remote images (spec: Remote images)', () => {
     for (const edit of ['One.', 'Two.', 'Three.']) {
       void rerender({ result: renderMarkdown(`${edit}\n\n${CHART}`) });
       flushSync();
-      await vi.waitFor(() => expect(container.querySelector('.image-alt')?.getAttribute('title')).toContain('404'));
+      await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toContain('404'));
     }
 
     expect(fetchRemote).toHaveBeenCalledTimes(1);
@@ -568,6 +610,24 @@ describe('Preview diagrams', () => {
     await vi.waitFor(() => expect(container.querySelector('svg')?.textContent).toBe('dark:graph TD; Late'));
     expect(mermaid.render).toHaveBeenCalledTimes(1);
   });
+
+  it('is an image named and described from accTitle and accDescr, with its SVG hidden (spec item 9)', async () => {
+    const { container, getByRole } = show('```mermaid\ngraph TD\n  accTitle: Sales\n  accDescr: By month\n  A-->B\n```\n');
+    await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
+
+    const wrapper = getByRole('img', { name: 'Sales', description: 'By month' });
+    expect(wrapper.classList).toContain('mermaid-diagram');
+    expect(wrapper.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('is named "Diagram" without accTitle (spec item 9)', async () => {
+    const { container, getByRole } = show(diagram('Plain'));
+    await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
+
+    const wrapper = getByRole('img', { name: 'Diagram' });
+    expect(wrapper.hasAttribute('aria-describedby')).toBe(false);
+    expect(wrapper.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+  });
 });
 
 describe('Preview maths (M1.2)', () => {
@@ -591,7 +651,7 @@ describe('Preview maths (M1.2)', () => {
     void rerender({ result: renderMarkdown('Now $y$ and $\\frac{1}{$.\n') });
     flushSync();
     expect(container.querySelector('.math-inline > .katex')!.textContent).toContain('y');
-    expect(container.querySelector('.math-inline-error')!.textContent).toBe('$\\frac{1}{$');
+    expect(visibleText(container.querySelector('.math-inline-error'))).toBe('$\\frac{1}{$');
   });
 
   it('does not run KaTeX again for formulas a new patch leaves unchanged (Ruling 29)', () => {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { within } from '@testing-library/svelte';
 
 // Real mermaid cannot lay out under jsdom (no getBBox), so the module is mocked.
 const mermaid = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }));
@@ -12,6 +13,7 @@ let theme: string | undefined;
 beforeEach(async () => {
   vi.clearAllMocks();
   vi.resetModules(); // a fresh cache and a fresh mermaid setup per test
+  document.body.replaceChildren(); // a fresh module numbers ids from 1 again
   ({ renderMermaidIn, renderMermaidToSvg } = await import('./mermaid'));
   theme = undefined;
   mermaid.initialize.mockImplementation((config: { theme?: string }) => (theme = config.theme));
@@ -243,6 +245,74 @@ describe('renderMermaidIn', () => {
       expect(svg.querySelector('style')?.textContent).toBe(`#${svg.id} .edge{stroke:#333}#${marker}{fill:#000}`);
       expect(svg.getAttribute('aria-labelledby')).toBe(svg.querySelector('title')!.id);
     }
+  });
+
+  describe('names and describes each diagram (spec item 9)', () => {
+    it('is an image named by accTitle and described by accDescr, with its SVG hidden', async () => {
+      const container = page('graph TD\n  accTitle: Sales\n  accDescr: By month\n  A-->B');
+      await renderMermaidIn(container, 'light');
+
+      const wrapper = within(container).getByRole('img', { name: 'Sales', description: 'By month' });
+      expect(wrapper.classList).toContain('mermaid-diagram');
+      expect(wrapper.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+      expect(wrapper.querySelector('.sr-only')!.textContent).toBe('By month');
+    });
+
+    it('is named "Diagram" with no description when the source has neither', async () => {
+      const container = page('graph TD; A-->B');
+      await renderMermaidIn(container, 'light');
+
+      const wrapper = within(container).getByRole('img', { name: 'Diagram' });
+      expect(wrapper.hasAttribute('aria-describedby')).toBe(false);
+      expect(wrapper.querySelector('.sr-only')).toBeNull();
+      expect(wrapper.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('reads a multi-line accDescr block as one description', async () => {
+      const container = page('graph TD\n  accDescr {\n    Sales rise\n    each month\n  }\n  A-->B');
+      await renderMermaidIn(container, 'light');
+
+      expect(within(container).getByRole('img', { name: 'Diagram', description: 'Sales rise each month' })).toBeTruthy();
+    });
+
+    it('ignores accTitle in a comment', async () => {
+      const container = page('graph TD\n  %% accTitle: Not this\n  A-->B');
+      await renderMermaidIn(container, 'light');
+
+      expect(within(container).getByRole('img', { name: 'Diagram' })).toBeTruthy();
+    });
+
+    it('gives each copy of a described diagram its own description id', async () => {
+      const source = 'graph TD\n  accDescr: Twice\n  A';
+      const first = page(source);
+      const second = page(source);
+      await renderMermaidIn(first, 'light');
+      await renderMermaidIn(second, 'light');
+
+      const ids = [first, second].map((c) => c.querySelector('.mermaid-diagram')!.getAttribute('aria-describedby'));
+      expect(ids[0]).not.toBe(ids[1]);
+      for (const [i, c] of [first, second].entries()) expect(c.querySelector(`#${ids[i]}`)!.textContent).toBe('Twice');
+    });
+
+    it('keeps the SVG for Word as it was: not hidden', async () => {
+      const svg = await renderMermaidToSvg('graph TD\n  accTitle: Sales\n  A', 'light');
+
+      expect(svg).not.toContain('aria-hidden');
+    });
+  });
+
+  it('freshIds renames the wrapper\'s own aria-describedby with the id it points to (Ruling 130)', async () => {
+    const { freshIds } = await import('./mermaid');
+    const container = page('graph TD\n  accDescr: Copied\n  A');
+    await renderMermaidIn(container, 'light');
+    const copy = container.querySelector('.mermaid-diagram')!.cloneNode(true) as HTMLElement;
+    container.append(copy);
+
+    freshIds(copy);
+
+    const id = copy.getAttribute('aria-describedby')!;
+    expect(id).not.toBe(container.querySelector('.mermaid-diagram')!.getAttribute('aria-describedby'));
+    expect(copy.querySelector(`#${id}`)!.textContent).toBe('Copied');
   });
 
   it('drops a render that finishes after its block left the page', async () => {

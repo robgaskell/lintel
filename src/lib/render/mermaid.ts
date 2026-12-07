@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify';
 import type { Mermaid } from 'mermaid';
+import { a11yStrings } from '../a11y/strings';
 
 export type DiagramTheme = 'light' | 'dark';
 
@@ -74,7 +75,7 @@ async function place(el: HTMLElement, source: string, theme: DiagramTheme, reque
   }
   if (outcome === null || !el.isConnected || !isCurrent(request)) return false;
   const fenceLine = el.dataset.sourceLine;
-  const wrapper = 'svg' in outcome ? diagramBox(outcome.svg) : errorBox(locateError(outcome.error, source, fenceLine));
+  const wrapper = 'svg' in outcome ? diagramBox(outcome.svg, source) : errorBox(locateError(outcome.error, source, fenceLine));
   if (fenceLine !== undefined) wrapper.dataset.sourceLine = fenceLine;
   drawnFrom.set(wrapper, { source, theme });
   el.replaceWith(wrapper);
@@ -83,24 +84,48 @@ async function place(el: HTMLElement, source: string, theme: DiagramTheme, reque
 
 let copies = 0;
 
-function diagramBox(svg: string): HTMLElement {
+// The wrapper, outside the sanitised SVG, is the image a screen reader meets; mermaid's own
+// SVG title is hidden with the rest of the drawing.
+function diagramBox(svg: string, source: string): HTMLElement {
   const box = document.createElement('div');
   box.className = 'mermaid-diagram';
+  const { title, description } = accessibleText(source);
+  box.setAttribute('role', 'img');
+  box.setAttribute('aria-label', title || a11yStrings.diagram);
   const template = document.createElement('template');
   template.innerHTML = svg; // already sanitised by renderOne
-  copies += 1;
-  suffixIds(template.content, `-c${copies}`);
+  template.content.querySelector('svg')?.setAttribute('aria-hidden', 'true');
   box.append(template.content);
+  if (description) {
+    const hidden = document.createElement('span');
+    hidden.className = 'sr-only';
+    hidden.id = 'diagram-description';
+    hidden.textContent = description;
+    box.append(hidden);
+    box.setAttribute('aria-describedby', hidden.id);
+  }
+  copies += 1;
+  suffixIds(box, `-c${copies}`);
   return box;
 }
 
-/** Renames the SVG ids in a copy of drawn diagrams, which sits in the page beside the original. */
+// Mermaid's own lines: `accTitle: …`, `accDescr: …` and `accDescr { … }`, which may span lines.
+function accessibleText(source: string): { title: string; description: string } {
+  const title = /^[ \t]*accTitle[ \t]*:(.*)$/m.exec(source)?.[1] ?? '';
+  const description =
+    /^[ \t]*accDescr[ \t]*:(.*)$/m.exec(source)?.[1] ?? /^[ \t]*accDescr[ \t]*\{([^}]*)\}/m.exec(source)?.[1] ?? '';
+  const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
+  return { title: tidy(title), description: tidy(description) };
+}
+
+/** Renames the ids in a copy of a drawn diagram or image box, which sits in the page beside the original. */
 export function freshIds(root: ParentNode): void {
   copies += 1;
   suffixIds(root, `-c${copies}`);
 }
 
 // A cached SVG can be on the page twice; a shared id would send url(#id) to the other copy (Ruling 114).
+// The root's own references are renamed too: a wrapper points at its description (Ruling 130).
 function suffixIds(root: ParentNode, suffix: string) {
   const renamed = new Map<string, string>();
   for (const el of root.querySelectorAll('[id]')) {
@@ -109,7 +134,8 @@ function suffixIds(root: ParentNode, suffix: string) {
   }
   if (renamed.size === 0) return;
   const rename = (id: string) => renamed.get(id) ?? id;
-  for (const el of root.querySelectorAll('*')) {
+  const all = root instanceof Element ? [root, ...root.querySelectorAll('*')] : root.querySelectorAll('*');
+  for (const el of all) {
     for (const attr of el.attributes) {
       if (attr.name === 'id') continue;
       let value = attr.value.replace(/url\(\s*(['"]?)#([^'")\s]+)\1\s*\)/g, (_, quote: string, id: string) => {

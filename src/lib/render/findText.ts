@@ -16,7 +16,8 @@ const BLOCKS = new Set([
 ]);
 
 // A <mark> inside SVG would not draw, and a diagram's source is replaced once it draws.
-const SKIPPED = 'svg, script, style, template, .mermaid-src';
+// Visually hidden text would be a match no one can see (Ruling 131).
+const SKIPPED = 'svg, script, style, template, .mermaid-src, .sr-only';
 
 // A drawn formula's text is MathML, TeX and glyphs, not what the reader sees as words.
 const FORMULA = '.katex';

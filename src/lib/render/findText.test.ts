@@ -102,6 +102,17 @@ describe('findMatches', () => {
     expect(findMatches(el, 'word').map((m) => m[0].node.parentElement?.localName)).toEqual(['p']);
   });
 
+  it('skips visually hidden text, which a mark could not show (Ruling 131)', () => {
+    const el = root(
+      '<p><span class="image-alt" role="img">word<span class="sr-only">word hidden</span></span></p>' +
+        '<div class="mermaid-diagram"><span class="sr-only">word</span></div>' +
+        '<p>word</p>',
+    );
+
+    expect(findMatches(el, 'word').map((m) => m[0].node.data)).toEqual(['word', 'word']);
+    expect(findMatches(el, 'hidden')).toEqual([]);
+  });
+
   it('skips the body of a closed <details> but finds its summary, and searches an open one', () => {
     const body = '<summary>word summary</summary>word loose<p>word inside</p>';
     const closed = root(`<details>${body}</details><p>word after</p>`);

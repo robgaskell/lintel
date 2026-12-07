@@ -3,6 +3,8 @@
 
   // Keyed by doc id, so the choice outlives a rebuilt preview but not the doc (Ruling 93).
   const remoteChoices = new SvelteMap<string, 'load' | 'keep-blocked'>();
+  // Shared by every preview, so two panes never repeat an id.
+  let reasonIds = 0;
 </script>
 
 <script lang="ts">
@@ -323,12 +325,21 @@
     if (print) imagesLoading.push(loading);
   }
 
+  // A title reaches neither keyboard users nor every screen reader, so the reason is a hidden
+  // description (Ruling 127). Text inside a role="img" box does not name it; aria-label does.
   function altBox(img: HTMLImageElement, why: string): HTMLElement {
     const box = document.createElement('span');
     box.className = 'image-alt';
     box.setAttribute('role', 'img');
-    box.textContent = img.alt || 'Image';
-    box.title = why;
+    const name = img.alt || 'Image';
+    box.setAttribute('aria-label', name);
+    const reason = document.createElement('span');
+    reason.className = 'sr-only';
+    reasonIds += 1;
+    reason.id = `image-reason-${reasonIds}`;
+    reason.textContent = why;
+    box.setAttribute('aria-describedby', reason.id);
+    box.append(name, reason);
     return box;
   }
 

@@ -31,4 +31,6 @@ export const a11yStrings = {
   focusNextArea: 'Focus Next Area',
   focusPreviousArea: 'Focus Previous Area',
   outlineWidth: (px: number) => `${px} pixels`,
+  // A diagram's name when its source has no accTitle line.
+  diagram: 'Diagram',
 };

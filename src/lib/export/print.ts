@@ -133,7 +133,8 @@ function printCopy(preview: HTMLElement): HTMLElement {
     box.removeAttribute('data-task-offset');
     box.disabled = true;
   }
-  for (const diagram of copy.querySelectorAll('.mermaid-diagram')) freshIds(diagram);
+  // Each points at its hidden description by id, which the copy must not repeat (Ruling 130).
+  for (const box of copy.querySelectorAll('.mermaid-diagram, .image-alt')) freshIds(box);
   return copy;
 }
 

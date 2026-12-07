@@ -11,6 +11,7 @@ import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
 import Preview from '../ui/Preview.svelte';
 import { fakePreviewLayout } from '../../test/layout';
+import { visibleText } from '../../test/visibleText';
 import { dropStalePrintRoot, listenBrowserPrint, printDoc, renderFrozen } from './print';
 
 vi.mock('../ipc', () => ({
@@ -239,7 +240,7 @@ describe('printDoc', () => {
   it('prints remote images only when the doc already shows them', async () => {
     await printDoc(doc('![Far](https://example.com/far.png)\n'), { pdfHint: false });
     expect(printed[0].root!.querySelector('img')).toBeNull();
-    expect(printed[0].root!.querySelector('.image-alt')!.textContent).toBe('Far');
+    expect(visibleText(printed[0].root!.querySelector('.image-alt'))).toBe('Far');
     expect(printed[0].root!.querySelector('.remote-images, button')).toBeNull();
     expect(fetchRemoteImage).not.toHaveBeenCalled();
 
@@ -300,7 +301,7 @@ describe('printDoc', () => {
     await later(null);
 
     expect(fetchRemoteImage).not.toHaveBeenCalled();
-    expect(document.querySelector('.print-root .image-alt')!.textContent).toBe('Far');
+    expect(visibleText(document.querySelector('.print-root .image-alt'))).toBe('Far');
   });
 
   it('prints only the later of two overlapping prints (Ruling 303)', async () => {
@@ -619,6 +620,32 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
       afterBrowserPrint();
       expect(document.querySelector('.print-root')).toBeNull();
       expect(live.host.querySelector('.preview')).toBe(shownPreview);
+    } finally {
+      live.stop();
+    }
+  });
+
+  it('gives the copy its own description ids, so no id repeats and none dangles (Ruling 130)', async () => {
+    const text = '![web](https://example.com/a.png)\n\n![pic](pic.png)\n\n```mermaid\ngraph TD\n  accDescr: By month\n  A-->B\n```\n';
+    const live = await livePreview(text, 'doc-live-ids');
+    try {
+      active = doc(text);
+      shownPreview = live.host.querySelector<HTMLElement>('.preview')!;
+      browserPrint();
+
+      const copy = document.querySelector<HTMLElement>('.print-root > .preview')!;
+      const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const [selector, description] of [
+        ['.mermaid-diagram', 'By month'],
+        ['.image-alt', 'Remote images are blocked to protect your privacy.'],
+      ]) {
+        const box = copy.querySelector(selector)!;
+        const target = document.getElementById(box.getAttribute('aria-describedby')!);
+        expect(target?.textContent).toBe(description);
+        expect(copy.contains(target)).toBe(true);
+      }
+      afterBrowserPrint();
     } finally {
       live.stop();
     }

@@ -171,5 +171,10 @@ function inlineError(el: HTMLElement, message: string, source: string): HTMLElem
   span.title = message;
   const fence = el.classList.contains('math-display-style') ? '$$' : '$';
   span.textContent = fence + source + fence;
+  // The title is for the mouse; a screen reader reads this (spec item 9).
+  const hidden = document.createElement('span');
+  hidden.className = 'sr-only';
+  hidden.textContent = message;
+  span.append(hidden);
   return span;
 }
