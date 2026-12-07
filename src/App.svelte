@@ -11,7 +11,7 @@
     setReloadNoticeShower,
   } from './lib/docs/reload';
   import { countWords, saveStateOf } from './lib/docs/stats';
-  import { docs, setWatchFailureReporter } from './lib/docs/store.svelte';
+  import { docs, setWatchFailureReporter, textSource } from './lib/docs/store.svelte';
   import { setEditorEscape } from './lib/editor/setup';
   import {
     clearPendingGoTos,
@@ -171,15 +171,16 @@
   let words = $state(0);
   let countedId: string | null = null;
   $effect(() => {
-    if (!active) return;
-    const { id, text } = active;
-    if (id !== countedId) {
-      countedId = id;
-      words = countWords(text);
+    const doc = active;
+    if (!doc) return;
+    // The text is read when counted, not on each key.
+    const length = textSource(doc).length;
+    if (doc.id !== countedId) {
+      countedId = doc.id;
+      words = countWords(doc.text);
       return;
     }
-    const delay = renderDelayMs(text);
-    const timer = setTimeout(() => (words = countWords(text)), delay);
+    const timer = setTimeout(() => (words = countWords(doc.text)), renderDelayMs(length));
     return () => clearTimeout(timer);
   });
 
@@ -192,7 +193,9 @@
 
   // The last print stays in the page while its doc is active and unchanged (Ruling 302).
   $effect(() => {
-    dropStalePrintRoot(active && { id: active.id, text: active.text });
+    // Runs on every edit, but reads the text only while a print is shown.
+    if (active) textSource(active);
+    dropStalePrintRoot(active);
   });
 
   // Until the next key or click, or 10 s (Ruling 212). `details` shows on hover (Ruling 238).
@@ -234,7 +237,7 @@
   // Spec item 7. Read keeps its editor behind the preview, so the picker works there too.
   const spellLang = $derived(
     active && settings.spelling.enabled
-      ? resolveSpellLang(settings.spelling.language, docLangOf(active.text), navigator.language)
+      ? resolveSpellLang(settings.spelling.language, docLangOf(textSource(active)), navigator.language)
       : null,
   );
 

@@ -11,7 +11,7 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Changed
 
-- Typing in very large files does less work on each key press.
+- Typing in a large file does less work on each key press: it no longer copies or encodes the whole document.
 
 ## [0.2.4] - 2026-12-06
 

@@ -1,5 +1,5 @@
 import { parseBlocks, withoutInlineMath } from '../render/headings';
-import type { DocState } from './store.svelte';
+import { hasUnsavedEdits, type DocState } from './store.svelte';
 
 const HAS_LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
@@ -28,6 +28,6 @@ export function readingMinutes(words: number): number {
 export function saveStateOf(
   doc: Pick<DocState, 'path' | 'text' | 'savedText' | 'external'>,
 ): 'saved' | 'unsaved' | 'untitled' {
-  if (doc.text !== doc.savedText || doc.external === 'deleted') return 'unsaved';
+  if (hasUnsavedEdits(doc) || doc.external === 'deleted') return 'unsaved';
   return doc.path === null ? 'untitled' : 'saved';
 }

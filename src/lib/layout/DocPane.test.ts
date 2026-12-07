@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
-import { StateField } from '@codemirror/state';
+import { StateField, Text } from '@codemirror/state';
 import { EditorView, runScopeHandlers, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, hasUnsavedEdits, type ViewMode } from '../docs/store.svelte';
+import { dispatchToDoc } from '../editor/docState';
 import { writeTextFile } from '../ipc';
 import {
   activeFind,
@@ -233,6 +234,23 @@ describe('DocPane modes', () => {
     expect(q('.preview h1')?.textContent).toBe('Changed');
     // jsdom's URL parser encodes too, so only the document's own text counts.
     expect(encode).not.toHaveBeenCalledWith(doc.text);
+  });
+
+  it('copies the text for the preview only when the debounce ends, not on each key (spec: Large files)', () => {
+    vi.useFakeTimers();
+    const { doc, q } = pane('split');
+    const built = vi.spyOn(Text.prototype, 'toString');
+    onTestFinished(() => built.mockRestore());
+
+    dispatchToDoc(doc.id, { changes: { from: 2, to: 7, insert: 'Changed' } });
+    dispatchToDoc(doc.id, { changes: { from: 9, insert: '!' } });
+    flushSync();
+    expect(built).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(150);
+    flushSync();
+    expect(q('.preview h1')?.textContent).toBe('Changed!');
+    expect(built).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -739,6 +757,39 @@ describe('DocPane outline source', () => {
 
     expect(headingsOf(doc.id)).toEqual(['Only']);
     expect(encode).not.toHaveBeenCalledWith(doc.text);
+  });
+
+  it('copies the text for Edit-mode headings only when the debounce ends, not on each key (spec: Large files)', () => {
+    vi.useFakeTimers();
+    const { doc } = pane('edit', src);
+    vi.advanceTimersByTime(150);
+    flushSync();
+    const built = vi.spyOn(Text.prototype, 'toString');
+    onTestFinished(() => built.mockRestore());
+
+    dispatchToDoc(doc.id, { changes: { from: 2, to: 3, insert: 'Z' } });
+    dispatchToDoc(doc.id, { changes: { from: 3, insert: '!' } });
+    flushSync();
+    expect(built).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(150);
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual(['Z!', 'C', 'E']);
+    expect(built).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the preview headings at once on a switch to Edit', () => {
+    vi.useFakeTimers();
+    const { doc } = pane('split', src);
+    dispatchToDoc(doc.id, { changes: { from: 2, to: 3, insert: 'Z' } });
+    flushSync();
+    vi.advanceTimersByTime(150);
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual(['Z', 'C', 'E']);
+
+    doc.mode = 'edit';
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual(['Z', 'C', 'E']);
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
+import { Text } from '@codemirror/state';
 import { docLangOf, resolveSpellLang } from './language';
 
 vi.mock('yaml', async (actual) => {
@@ -150,6 +151,27 @@ describe('docLangOf', () => {
   it('returns a lang that is not a string as text, so it can be reported', () => {
     expect(docLangOf('---\nlang: 42\n---\n')).toBe('42');
     expect(docLangOf('---\nlang: [en-GB, en-US]\n---\n')).toBe('["en-GB","en-US"]');
+  });
+
+  it("reads an editor's Text as it reads the same string, so an edit needs no copy (spec: Large files)", () => {
+    const cases = [
+      '---\ntitle: Notes\nlang: EN-us\n---\nthe color\n',
+      '---\nLang: en-US\nlang: en-GB\n---\n',
+      'lang: en-GB\n\ntext',
+      '---\nlang: [en-GB\n---\ntext',
+      '\uFEFF---\r\nlang: en-GB\r\n---\r\ntext',
+      '--- \t\nlang: en-GB\n---\t \ntext',
+      '---\nlang: en-GB\n---',
+      '---\nlang: en-GB\n\n---\n\n---\nlang: en-US\n',
+      '---\nlang: en-GB\ntext',
+      '---\nlang: en-GB\n --- \n---x\n',
+      '\n---\nlang: en-GB\n---\n',
+      '---\n---\n',
+      '---',
+    ];
+    for (const raw of cases) {
+      expect(docLangOf(Text.of(raw.split(/\r\n?|\n/))), raw).toBe(docLangOf(raw));
+    }
   });
 
   it('parses the YAML again only when the front matter changes, as App reads it per keystroke', () => {

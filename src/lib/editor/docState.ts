@@ -10,7 +10,7 @@ import {
 } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { history, isolateHistory } from '@codemirror/commands';
-import { docs, type DocState } from '../docs/store.svelte';
+import { docs, setEditorText, type DocState } from '../docs/store.svelte';
 import { editorsLocked, historyRoute, lockExempt } from './setup';
 
 /**
@@ -169,7 +169,7 @@ function apply(found: Shared, tr: Transaction, from: EditorView | undefined): vo
 }
 
 function writeText(found: Shared): void {
-  if (found.doc) found.doc.text = found.main.doc.toString();
+  if (found.doc) setEditorText(found.doc, found.main.doc);
 }
 
 // History changes skip change filters, so the lock is checked here (Ruling 31 d).

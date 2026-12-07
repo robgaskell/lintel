@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { isolateHistory, redo, undo, undoDepth } from '@codemirror/commands';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
-import { Transaction, type Extension } from '@codemirror/state';
-import { createDoc, docs, type DocState } from '../docs/store.svelte';
+import { Text, Transaction, type Extension } from '@codemirror/state';
+import { createDoc, docs, hasUnsavedEdits, type DocState } from '../docs/store.svelte';
 import { closeFollower, dispatchToDoc, followDoc, mainStateFor } from './docState';
 import { editorExtensions, lockCompartment, lockExempt, lockExtension, runHistoryCommand } from './setup';
 import { registerView, setEditorsLocked } from './views';
@@ -338,5 +338,39 @@ describe('the lock reaching the document state in detail (Ruling 35)', () => {
 
     expect(runHistoryCommand(a, undo)).toBe(false);
     expect(doc.text).toBe('abc');
+  });
+});
+
+describe('the text of a large doc (spec: Large files)', () => {
+  it('copies the text out of the editor only when it is read, and once per edit', () => {
+    const { doc, a } = twoViews();
+    const built = vi.spyOn(Text.prototype, 'toString');
+    onTestFinished(() => built.mockRestore());
+
+    type(a, 5, ',');
+    type(a, 6, ' there');
+    expect(hasUnsavedEdits(doc)).toBe(true);
+    expect(built).not.toHaveBeenCalled();
+
+    expect(doc.text).toBe('hello, there world');
+    expect(doc.text).toBe('hello, there world');
+    expect(built).toHaveBeenCalledTimes(1);
+  });
+
+  it('is unsaved after a same-length edit, and clean again when an edit puts the saved text back', () => {
+    const { doc, a } = twoViews();
+
+    a.dispatch({ changes: { from: 0, to: 1, insert: 'j' } });
+    expect(hasUnsavedEdits(doc)).toBe(true);
+    a.dispatch({ changes: { from: 0, to: 1, insert: 'h' } });
+    expect(hasUnsavedEdits(doc)).toBe(false);
+  });
+
+  it('hands over the latest text in a copy of the doc', () => {
+    const { doc, a } = twoViews();
+
+    type(a, 11, '!');
+    expect({ ...doc }.text).toBe('hello world!');
+    expect(JSON.parse(JSON.stringify(doc)).text).toBe('hello world!');
   });
 });

@@ -1,4 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
+import type { Text } from '@codemirror/state';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import {
   claimPath,
@@ -91,7 +92,7 @@ function insertDoc(
   init: { path: string | null; raw: string; hash: string; mode: ViewMode },
 ): DocState {
   const text = toBuffer(init.raw);
-  const doc = $state<DocState>({
+  const doc = newDoc({
     id,
     path: init.path,
     title: init.path === null ? `Untitled-${++untitledCounter.n}` : baseName(init.path),
@@ -110,9 +111,62 @@ function insertDoc(
 
 /** Inserts a doc handed over from another window as it is, unsaved edits included (Ruling 186). */
 export function adoptDoc(state: DocState): DocState {
-  const doc = $state<DocState>({ ...state });
+  const doc = newDoc({ ...state });
   arrivals.set(doc.id, arrivalOf(doc.id) + 1);
   return place(doc);
+}
+
+/**
+ * After an edit the doc holds the editor's Text, and `doc.text` builds the string only when
+ * read, once per edit: a copy on every key press costs milliseconds in a large file.
+ */
+class LiveText {
+  source = $state.raw<string | Text>('');
+  #built: { from: Text; text: string } | null = null;
+
+  constructor(text: string) {
+    this.source = text;
+  }
+
+  read(): string {
+    const source = this.source;
+    if (typeof source === 'string') return source;
+    if (this.#built?.from !== source) this.#built = { from: source, text: source.toString() };
+    return this.#built.text;
+  }
+}
+
+const liveTexts = new WeakMap<object, LiveText>();
+
+function newDoc(fields: DocState): DocState {
+  const live = new LiveText(fields.text);
+  // Svelte's proxy calls an accessor rather than tracking the field itself.
+  const doc = $state<DocState>({
+    ...fields,
+    get text() {
+      return live.read();
+    },
+    set text(text: string) {
+      live.source = text;
+    },
+  });
+  liveTexts.set(doc, live);
+  return doc;
+}
+
+/** Gives the doc the editor's text after an edit, without copying it. */
+export function setEditorText(doc: DocState, text: Text): void {
+  const live = liveTexts.get(doc);
+  if (live) live.source = text;
+  else doc.text = text.toString();
+}
+
+/**
+ * The text without a copy: the editor's Text after an edit, else a string. Tracked as
+ * `doc.text` is, and a new value by `===` after every edit, so an effect can wait to read it.
+ */
+export function textSource(doc: Pick<DocState, 'text'>): string | Text {
+  return liveTexts.get(doc)?.source ?? doc.text;
 }
 
 /**
@@ -205,8 +259,9 @@ export function isDirty(doc: DocState): boolean {
   return hasUnsavedEdits(doc) || doc.external === 'deleted';
 }
 
-export function hasUnsavedEdits(doc: DocState): boolean {
-  return doc.text !== doc.savedText;
+export function hasUnsavedEdits(doc: Pick<DocState, 'text' | 'savedText'>): boolean {
+  // Most edits change the length, so the text is seldom copied for this.
+  return textSource(doc).length !== doc.savedText.length || doc.text !== doc.savedText;
 }
 
 /**
