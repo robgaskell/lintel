@@ -266,6 +266,21 @@ describe('DocPane large-file notice', () => {
   });
 
   // Dockview keeps a background tab's pane mounted but out of the page (Ruling 65).
+  // Dockview 8.10.0 detaches a background tab's pane, so its observer never reports at all.
+  it('says nothing from a pane whose size was never reported (Ruling 65)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
+    largeFileNotices.add(doc.id);
+    const { getByText } = render(DocPane, { doc, panelId: doc.id });
+    flushSync();
+    vi.advanceTimersByTime(0);
+
+    expect(getByText(NOTICE)).toBeTruthy();
+    expect(get(announced).polite).toBe('');
+  });
+
   it('says nothing from a hidden pane, and is read once the pane shows', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const observers = fakeResizeObservers();
@@ -1223,6 +1238,43 @@ describe('shownPreview', () => {
     flushSync();
 
     expect(document.activeElement?.classList.contains('render-error')).toBe(true);
+    expect(get(announced).assertive).toBe('');
+  });
+
+  it('does not announce a render error that already has focus when its pane shows (Ruling 68)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const { view } = readPane('/notes/broken.md', '# Broken\n');
+    observers.resize(0);
+    flushSync();
+    readFocusTarget(view.container)!.focus();
+
+    observers.resize(500);
+    flushSync();
+    vi.advanceTimersByTime(0);
+
+    expect(document.activeElement?.classList.contains('render-error')).toBe(true);
+    expect(get(announced).assertive).toBe('');
+  });
+
+  it('says nothing of a render error in a hidden pane (Ruling 65)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const doc = createDoc({ path: '/notes/broken.md', raw: '# Broken\n', hash: 'h', mode: 'split' });
+    const { container } = render(DocPane, { doc, panelId: doc.id });
+    observers.resize(0);
+    flushSync();
+    vi.advanceTimersByTime(0);
+
+    expect(container.querySelector('.render-error')).not.toBeNull();
     expect(get(announced).assertive).toBe('');
   });
 });
