@@ -375,12 +375,35 @@ describe('WindowOutline edge by keyboard (spec item 8)', () => {
     expect(values()).toEqual(['280', '160', '280']);
   });
 
+  it('never lowers the saved width on Right Arrow when a narrow window already caps it (Ruling 117)', () => {
+    resizeWindow(600);
+    outline.width = 400;
+    render(WindowOutline, { panelId: 'a' });
+    expect(values()).toEqual(['280', '160', '280']);
+
+    expect(press('ArrowRight').defaultPrevented).toBe(true);
+    expect(outline.width).toBe(400);
+
+    resizeWindow(1200);
+    expect(column()!.style.width).toBe('400px');
+  });
+
+  it('says its width in pixels (Ruling 124)', () => {
+    render(WindowOutline, { panelId: 'a' });
+    expect(edge().getAttribute('aria-valuetext')).toBe('210 pixels');
+
+    press('ArrowRight');
+    expect(edge().getAttribute('aria-valuetext')).toBe('226 pixels');
+  });
+
   it('leaves other keys, and arrows with a modifier, alone', () => {
     render(WindowOutline, { panelId: 'a' });
 
     expect(press('ArrowUp').defaultPrevented).toBe(false);
     expect(press('ArrowRight', { altKey: true }).defaultPrevented).toBe(false);
     expect(press('ArrowLeft', { metaKey: true }).defaultPrevented).toBe(false);
+    expect(press('ArrowRight', { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(press('ArrowLeft', { ctrlKey: true }).defaultPrevented).toBe(false);
     expect(outline.width).toBe(210);
   });
 

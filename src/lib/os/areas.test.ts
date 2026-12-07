@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { screen } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { handlers } from '../../test/menu';
 import { outline, outlineSources } from '../layout/outline.svelte';
 import WindowOutline from '../layout/WindowOutline.svelte';
+import EmptyState from '../ui/EmptyState.svelte';
 import StatusBar from '../ui/StatusBar.svelte';
 import WindowToolbar from '../ui/WindowToolbar.svelte';
 import { focusArea } from './areas';
@@ -17,13 +18,22 @@ type Options = {
   mode?: 'edit' | 'split' | 'read';
   renderError?: boolean;
   statusControls?: boolean;
+  empty?: boolean;
 };
 
 /**
  * A window laid out as App lays it out: the real toolbar, outline and status bar, and an
  * active pane in a dockview group, with a real editor and a preview.
  */
-function windowParts({ toolbar = true, outlineShown = true, mode = 'edit', renderError = false, statusControls = true }: Options = {}) {
+function windowParts({
+  toolbar = true,
+  outlineShown = true,
+  mode = 'edit',
+  renderError = false,
+  statusControls = true,
+  empty = false,
+}: Options = {}) {
+  const panelId = empty ? null : PANEL;
   const app = document.body.appendChild(document.createElement('div'));
   app.className = 'app';
   onTestFinished(() => app.remove());
@@ -34,11 +44,12 @@ function windowParts({ toolbar = true, outlineShown = true, mode = 'edit', rende
   const work = app.appendChild(document.createElement('div'));
   work.className = 'work';
   outline.visible = outlineShown;
-  parts.push(mount(WindowOutline, { target: work, props: { panelId: PANEL } }));
+  parts.push(mount(WindowOutline, { target: work, props: { panelId } }));
 
   const dock = work.appendChild(document.createElement('main'));
   dock.className = 'dock';
-  dock.innerHTML = `
+  if (empty) parts.push(mount(EmptyState, { target: work, props: { recent: [], onOpen: () => {}, onNew: () => {}, onOpenRecent: () => {} } }));
+  else dock.innerHTML = `
     <div class="dv-groupview">
       <div class="dv-tabs-and-actions-container"><div class="dv-tab" tabindex="0">a.md</div></div>
       <div class="dv-content-container">
@@ -51,10 +62,10 @@ function windowParts({ toolbar = true, outlineShown = true, mode = 'edit', rende
         </div>
       </div>
     </div>`;
-  const editorHost = dock.querySelector<HTMLElement>('.editor-host')!;
+  const editorHost = dock.querySelector<HTMLElement>('.editor-host');
   // As Svelte sets it: the property, which jsdom does not reflect to the attribute (Ruling 30).
-  (editorHost as HTMLElement & { inert: boolean }).inert = mode === 'read';
-  const view = new EditorView({ parent: editorHost, doc: '# Intro' });
+  if (editorHost) (editorHost as HTMLElement & { inert: boolean }).inert = mode === 'read';
+  const view = new EditorView({ parent: editorHost ?? undefined, doc: '# Intro' });
   onTestFinished(() => view.destroy());
 
   parts.push(
@@ -82,13 +93,14 @@ function windowParts({ toolbar = true, outlineShown = true, mode = 'edit', rende
     formatting: dock.querySelector<HTMLElement>('.toolbar button')!,
     preview: () => dock.querySelector<HTMLElement>('.preview, .render-error')!,
     statusBar: () => app.querySelector<HTMLElement>('.status-bar')!,
-    next: () => focusArea(1, app, PANEL),
-    previous: () => focusArea(-1, app, PANEL),
+    next: () => focusArea(1, app, panelId),
+    previous: () => focusArea(-1, app, panelId),
   };
 }
 
 const focused = () => document.activeElement;
 const button = (name: string) => screen.getByRole('button', { name });
+const heading = (name: string) => screen.getByRole('link', { name });
 
 beforeEach(() => {
   outline.visible = true;
@@ -112,7 +124,7 @@ describe('focusArea (F6, spec item 8)', () => {
     next();
     expect(focused()).toBe(button('New'));
     next();
-    expect(focused()).toBe(button('Collapse Outline'));
+    expect(focused()).toBe(heading('Intro'));
     next();
     expect(focused()).toBe(view.contentDOM);
   });
@@ -122,7 +134,7 @@ describe('focusArea (F6, spec item 8)', () => {
     view.contentDOM.focus();
 
     previous();
-    expect(focused()).toBe(button('Collapse Outline'));
+    expect(focused()).toBe(heading('Intro'));
     previous();
     expect(focused()).toBe(button('New'));
     previous();
@@ -151,6 +163,33 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(view.contentDOM);
   });
 
+  it("stops on the outline's current heading, its one tab stop, not its first row (Ruling 120)", () => {
+    outlineSources.set(PANEL, {
+      headings: [
+        { level: 1, text: 'Intro', id: 'intro', line: 1 },
+        { level: 2, text: 'Goals', id: 'goals', line: 5 },
+      ],
+      activeLine: 6,
+      pick: () => {},
+    });
+    const { view, previous } = windowParts();
+    view.contentDOM.focus();
+
+    previous();
+
+    expect(focused()).toBe(heading('Goals'));
+  });
+
+  it('stops on Collapse Outline when the outline has no headings (Ruling 120)', () => {
+    outlineSources.set(PANEL, { headings: [], activeLine: 1, pick: () => {} });
+    const { view, previous } = windowParts();
+    view.contentDOM.focus();
+
+    previous();
+
+    expect(focused()).toBe(button('Collapse Outline'));
+  });
+
   it('stops on the expand button while the outline is collapsed', () => {
     outline.collapsed = true;
     const { view, previous } = windowParts();
@@ -169,7 +208,7 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(preview());
     expect(preview().classList.contains('preview')).toBe(true);
     previous();
-    expect(focused()).toBe(button('Collapse Outline'));
+    expect(focused()).toBe(heading('Intro'));
   });
 
   it('stops on the render error in Read when the preview could not be shown (Ruling 106)', () => {
@@ -199,7 +238,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
     formatting.focus();
     previous();
-    expect(focused()).toBe(button('Collapse Outline'));
+    expect(focused()).toBe(heading('Intro'));
   });
 
   it('counts the outline edge as the outline', () => {
@@ -221,6 +260,59 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(view.contentDOM);
   });
 
+  it('stops on Open a file in an empty window, as the shown view (Ruling 121)', () => {
+    const { next, previous } = windowParts({ empty: true });
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    next();
+    expect(focused()).toBe(button('Open a file'));
+    next();
+    expect(focused()).toBe(button('2 lint warnings'));
+    next();
+    expect(focused()).toBe(button('New'));
+    next();
+    expect(focused()).toBe(button('Open a file'));
+    previous();
+    expect(focused()).toBe(button('New'));
+  });
+
+  it.each([
+    [1, 'New'],
+    [-1, '2 lint warnings'],
+  ] as const)('with no shown view at all, moves focus in no area to the first area that way (%i)', (direction, name) => {
+    const { app } = windowParts({ empty: true });
+    app.querySelector('.empty-state')!.remove();
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    focusArea(direction, app, null);
+
+    expect(focused()).toBe(button(name));
+  });
+
+  it('focuses the editor through its view, as the app does (Ruling 123)', () => {
+    const { view, next } = windowParts();
+    heading('Intro').focus();
+    const viewFocus = vi.spyOn(view, 'focus');
+
+    next();
+
+    expect(viewFocus).toHaveBeenCalledOnce();
+    expect(focused()).toBe(view.contentDOM);
+  });
+
+  it('focuses the preview and the other stops without scrolling (Ruling 123)', () => {
+    const { preview, next } = windowParts({ mode: 'read' });
+    heading('Intro').focus();
+    const previewFocus = vi.spyOn(preview(), 'focus');
+    const statusFocus = vi.spyOn(button('2 lint warnings'), 'focus');
+
+    next();
+    next();
+
+    expect(previewFocus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(statusFocus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
   it('skips an area marked hidden, and one inside an inert element', () => {
     const { app, view, next, statusBar } = windowParts();
     app.querySelector<HTMLElement>('.window-toolbar')!.hidden = true;
@@ -232,7 +324,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
     next();
 
-    expect(focused()).toBe(button('Collapse Outline'));
+    expect(focused()).toBe(heading('Intro'));
   });
 
   it('skips a disabled control and focuses the next one in the area', () => {

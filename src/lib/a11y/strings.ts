@@ -30,4 +30,5 @@ export const a11yStrings = {
   statusBar: 'Status bar',
   focusNextArea: 'Focus Next Area',
   focusPreviousArea: 'Focus Previous Area',
+  outlineWidth: (px: number) => `${px} pixels`,
 };

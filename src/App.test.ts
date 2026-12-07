@@ -33,6 +33,7 @@ import { syncWindowTitle } from './lib/os/windowTitle';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule, updateState } from './test/fakes';
 import { cssRule, readSource } from './test/source';
+import { focusArea } from './lib/os/areas';
 import { applyTheme } from './lib/theme/theme';
 import { nextMisspelling } from './lib/spell/nextMisspelling';
 import { nextLintProblem } from './lib/lint/nextLintProblem';
@@ -2611,6 +2612,21 @@ describe('App notices stay until a key, an edit or Escape (spec item 5)', () => 
     expect(shown()).toBe(IDLE);
   });
 
+  it('waits while the status bar holds focus itself, and Escape there puts focus in the document (Ruling 119)', async () => {
+    const { show, shown, view, container } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+    const bar = container.querySelector<HTMLElement>('.status-bar')!;
+    bar.focus();
+
+    await wait(20_000);
+    expect(shown()).toBe('a.md reloaded from disk');
+
+    await fireEvent.keyDown(bar, { key: 'Escape' });
+    expect(shown()).toBe(IDLE);
+    expect(view.focus).toHaveBeenCalled();
+  });
+
   it('guard: clears on Escape', async () => {
     const { show, shown } = app();
     show('a.md reloaded from disk');
@@ -2850,6 +2866,33 @@ describe('App notices in an empty window keep focus in the page (Ruling 54)', ()
     const ring = cssRule(readSource('src/App.svelte'), '.notice-bar:focus-visible');
     expect(ring).toMatch(/outline: 2px solid var\(--accent\)/);
     expect(ring).toMatch(/outline-offset: -2px/);
+  });
+
+  it('keeps a text-only notice while its bar holds focus, and puts focus on Open a file when it goes (Ruling 119)', async () => {
+    const { container, openFile } = app();
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('Live reload is off: gone');
+    flushSync();
+    const bar = container.querySelector<HTMLElement>('.notice-bar')!;
+    bar.focus();
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    flushSync();
+    expect(container.querySelector('.notice-bar .notice-text')?.textContent).toBe('Live reload is off: gone');
+
+    await fireEvent.keyDown(bar, { key: 'Escape' });
+    expect(container.querySelector('.notice-bar')).toBeNull();
+    expect(document.activeElement).toBe(openFile());
+  });
+
+  it('makes Open a file and the notice bar the F6 stops of an empty window (Rulings 102, 121)', () => {
+    const { button, openFile, container } = app();
+    const root = container.querySelector<HTMLElement>('.app')!;
+    openFile().focus();
+
+    focusArea(1, root, null);
+    expect(document.activeElement).toBe(button());
+    focusArea(-1, root, null);
+    expect(document.activeElement).toBe(openFile());
   });
 
   it('puts focus on Open a file when Escape on the notice button clears it', async () => {

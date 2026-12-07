@@ -249,7 +249,10 @@
   let clearNotice = () => {};
   // The active doc's text when the notice came, so only an edit clears it, not a reload or a tab switch.
   let noticeBase: { id: string; text: string } | null = null;
-  const noticeHasFocus = () => detailsContain(NOTICE_DETAILS_ID, document.activeElement);
+  // A bar that F6 focused itself holds the notice too (Ruling 119).
+  const holdsNotice = (node: Node | null) =>
+    detailsContain(NOTICE_DETAILS_ID, node) || (node instanceof Element && node.matches('.status-bar, .notice-bar'));
+  const noticeHasFocus = () => holdsNotice(document.activeElement);
   function showNotice(text: string, details: string | null = null) {
     clearNotice();
     notice = text;
@@ -262,13 +265,13 @@
       clearTimeout(timer);
       timer = setTimeout(expire, NOTICE_MS);
     };
-    // Ruling 44: the count waits while focus is on the notice's button or panel.
+    // Ruling 44: the count waits while focus is on the notice's button or panel, or its bar.
     const expire = () => {
       if (noticeHasFocus()) window.addEventListener('focusout', onFocusOut, true);
       else clear();
     };
     const onFocusOut = (e: FocusEvent) => {
-      if (detailsContain(NOTICE_DETAILS_ID, e.relatedTarget as Node | null)) return;
+      if (holdsNotice(e.relatedTarget as Node | null)) return;
       window.removeEventListener('focusout', onFocusOut, true);
       count();
     };

@@ -1,4 +1,6 @@
+import { EditorView } from '@codemirror/view';
 import { readFocusTarget } from '../layout/DocPane.svelte';
+import { openFileButton } from '../ui/EmptyState.svelte';
 
 /** One stop of F6: the box that counts as the area, and what takes focus there. */
 interface Area {
@@ -22,9 +24,16 @@ export function focusArea(direction: 1 | -1, root: HTMLElement, activePanelId: s
   const target =
     current !== -1
       ? areas[(current + direction + areas.length) % areas.length]
-      : // An empty window has no shown view, so the first area that way takes focus.
+      : // With no shown view, such as a pane not yet mounted, the first area that way.
         (areas.find((area) => area.shownView) ?? (direction === 1 ? areas[0] : areas[areas.length - 1]));
-  target.stop.focus();
+  focusStop(target.stop);
+}
+
+// As the app focuses a view (workspace.ts, App's focusActiveView), so no stop scrolls (Ruling 123).
+function focusStop(stop: HTMLElement): void {
+  const editor = stop.matches('.cm-content') ? EditorView.findFromDOM(stop) : null;
+  if (editor) editor.focus();
+  else stop.focus({ preventScroll: true });
 }
 
 function toolbarArea(root: HTMLElement): Area | null {
@@ -33,22 +42,27 @@ function toolbarArea(root: HTMLElement): Area | null {
   return stop ? { container: toolbar, stop } : null;
 }
 
-// The edge and the rail count as the outline; the stop is the outline's first control.
+// The edge and the rail count as the outline. The stop is the heading list's one tab stop, the
+// current heading, so Enter goes to it; with no headings, Collapse Outline (Ruling 120).
 function outlineArea(root: HTMLElement): Area | null {
   const column = root.querySelector('.outline-column');
   const nav = column?.querySelector('nav.outline');
-  const stop = nav ? firstControl(nav) : column?.querySelector<HTMLElement>('button.expand');
+  const rows = nav?.querySelector('.rows');
+  const stop = nav ? ((rows && firstControl(rows)) ?? firstControl(nav)) : column?.querySelector<HTMLElement>('button.expand');
   return column && stop ? { container: column, stop } : null;
 }
 
 // The pane's whole group counts, so focus on its tab strip, formatting toolbar or find bar
-// is in the document (Ruling 107).
+// is in the document (Ruling 107). With no pane, the empty state stands in (Ruling 121).
 function documentArea(root: HTMLElement, activePanelId: string | null): Area | null {
-  if (activePanelId === null) return null;
   const pane = [...root.querySelectorAll<HTMLElement>('[data-doc-pane]')].find(
     (el) => el.dataset.docPane === activePanelId,
   );
-  if (!pane) return null;
+  if (!pane) {
+    const openFile = openFileButton(root);
+    const empty = openFile?.closest('.empty-state');
+    return openFile && empty ? { container: empty, stop: openFile, shownView: true } : null;
+  }
   // Read makes the editor inert; in Edit the preview is hidden by CSS alone, so the editor wins.
   const editor = pane.querySelector<HTMLElement>('.cm-content');
   const stop = editor && usable(editor) ? editor : readFocusTarget(pane);

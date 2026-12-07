@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { a11yStrings } from '../a11y/strings';
   import Outline from '../ui/Outline.svelte';
   import {
     maxOutlineWidth,
@@ -44,7 +45,9 @@
     const step = event.key === 'ArrowRight' ? KEY_STEP_PX : event.key === 'ArrowLeft' ? -KEY_STEP_PX : 0;
     if (step === 0) return;
     event.preventDefault();
-    setOutlineWidth(Math.min(maxOutlineWidth(windowWidth), width + step));
+    // At a cap nothing is saved, so a narrow window never lowers the saved width (Ruling 117).
+    const next = Math.max(MIN_WIDTH, Math.min(maxOutlineWidth(windowWidth), width + step));
+    if (next !== width) setOutlineWidth(next);
   }
 
   // As dockview's sashes: listeners on the document, not pointer capture, which jsdom lacks.
@@ -144,6 +147,7 @@
         aria-valuenow={width}
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={maxOutlineWidth(windowWidth)}
+        aria-valuetext={a11yStrings.outlineWidth(width)}
         onkeydown={resizeByKey}
         {@attach resizable}
       ></div>
