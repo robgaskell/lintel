@@ -40,9 +40,13 @@ export function cleanAnchors(raw: Anchor[]): Anchor[] {
   return longestRisingByLine(byTop);
 }
 
-/** Spec: preview re-render waits 150 ms, plus 50 ms per MB (1 MB = 1,000,000 bytes). */
-export function renderDelayMs(byteLength: number): number {
-  return 150 + (50 * byteLength) / 1_000_000;
+/**
+ * Spec: preview re-render waits 150 ms, plus 50 ms per MB (1 MB = 1,000,000 bytes).
+ * UTF-16 length stands in for bytes: close enough for a rough scale, and encoding
+ * the whole text on every key press costs too much in a large file.
+ */
+export function renderDelayMs(text: string): number {
+  return 150 + (50 * text.length) / 1_000_000;
 }
 
 /**

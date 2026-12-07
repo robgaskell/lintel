@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Changed
+
+- Typing in very large files does less work on each key press.
+
 ## [0.2.4] - 2026-12-06
 
 Spell checking in English (UK) and English (US).
