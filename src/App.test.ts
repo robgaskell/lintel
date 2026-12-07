@@ -35,6 +35,8 @@ import { eventModule, updateState } from './test/fakes';
 import { readSource } from './test/source';
 import { applyTheme } from './lib/theme/theme';
 import { nextMisspelling } from './lib/spell/nextMisspelling';
+import { nextLintProblem } from './lib/lint/nextLintProblem';
+import { lintStrings } from './lib/lint/strings';
 import { spellExtension } from './lib/spell/spellExtension';
 import { spellStrings } from './lib/spell/strings';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -2450,6 +2452,22 @@ describe('App Next Misspelling (M2.2)', () => {
 
     expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings[key]);
     await vi.waitFor(() => expect(live(container)?.textContent).toBe(spellStrings[key]));
+  });
+});
+
+describe('App Next Lint Problem (M3.2)', () => {
+  it('says there are no more lint problems in the status bar, as a status a screen reader reads', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'the cat', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    const view = new EditorView({ doc: 'the cat', extensions: [editorExtensions(() => {})], parent: document.body });
+    onTestFinished(() => view.destroy());
+
+    expect(await nextLintProblem(view)).toBe(false);
+    flushSync();
+
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(lintStrings.noMoreProblems);
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(lintStrings.noMoreProblems));
   });
 });
 

@@ -143,6 +143,7 @@ export function lintExtension(
     lintedDoc,
     awaitingLint,
     openWhenLinted,
+    wakeLintWaiters,
     cancelWaitOnLeave,
     // The card goes once the text or the problems change. In the lint delay after an edit it can
     // still show the old problems, whose Fix then does nothing (lint.ts refuses them).
@@ -338,6 +339,36 @@ export function lintIsBehind(view: EditorView): boolean {
   return linted !== undefined && !linted?.eq(view.state.doc);
 }
 
+/** Most time lintCaughtUp waits for a lint that may never come, as when markdownlint fails to load. */
+const LINT_WAIT_MS = 2000;
+
+/**
+ * Resolves once the problems shown in `view` are from its current text, linting now if they
+ * are not, or after LINT_WAIT_MS whatever has happened (Ruling 90).
+ */
+export function lintCaughtUp(view: EditorView): Promise<void> {
+  if (!lintIsBehind(view)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const waiting = lintWaiters.get(view) ?? new Set();
+    lintWaiters.set(view, waiting);
+    const done = () => {
+      clearTimeout(timer);
+      waiting.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, LINT_WAIT_MS);
+    waiting.add(done);
+    forceLinting(view);
+  });
+}
+
+const lintWaiters = new WeakMap<EditorView, Set<() => void>>();
+
+const wakeLintWaiters = EditorView.updateListener.of((update) => {
+  const waiting = lintWaiters.get(update.view);
+  if (waiting?.size && !lintIsBehind(update.view)) for (const done of [...waiting]) done();
+});
+
 /** The lint card for `issues`, whose buttons act in `view` and then call `done`. */
 export function lintCardFor(view: EditorView, issues: LintIssue[], done: () => void): HTMLElement {
   const actions = cardActions(view);
@@ -426,8 +457,9 @@ export function keyboardCardView(
 function onCardKey(event: KeyboardEvent, card: HTMLElement, closeToEditor: () => void): void {
   const modified = event.ctrlKey || event.metaKey || event.altKey;
   if (event.key === 'Enter' || event.key === ' ') {
-    // Only a plain Enter acts, so a held or repeated Option+Enter cannot apply a fix.
-    const plain = event.key === 'Enter' && !modified && !event.shiftKey && !event.repeat;
+    // Only a plain press acts, so a held or repeated Option+Enter cannot apply a fix. Taking
+    // Space on keydown also stops the button's own click on keyup (Ruling 92).
+    const plain = !modified && !event.shiftKey && !event.repeat;
     if (plain && event.target instanceof HTMLButtonElement) event.target.click();
   } else if (modified) return;
   else if (event.key === 'Escape') closeToEditor();

@@ -32,12 +32,21 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
 
-// A held key must not reopen a dialog the first press already opened, nor skip past the
-// card Next Misspelling just opened.
-const NO_REPEAT = new Set(['print', 'open', 'save-as', 'settings', 'next-misspelling']);
+// A held key must not reopen a dialog or card the first press already opened, nor skip past
+// the card Next Misspelling or Next Lint Problem just opened.
+const NO_REPEAT = new Set([
+  'print',
+  'open',
+  'save-as',
+  'settings',
+  'next-misspelling',
+  'next-lint-problem',
+  'show-fixes',
+]);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
-// Find and Replace is not here: opening it twice is harmless (v0.2 Ruling 62).
+// Find and Replace and Show Fixes at Cursor are not here: the page runs them in the editor
+// too, which pairs the key with its menu echo (v0.2 Ruling 62, Ruling 91).
 const EDITOR_OWNED = new Set(['undo', 'redo', 'find']);
 
 function inEditor(target: EventTarget | null): boolean {
@@ -112,6 +121,7 @@ export function parseAccelerator(accelerator: string): Chord | null {
   // Digits by position, so AZERTY's Ctrl+& is still Ctrl+1.
   if (/^[0-9]$/.test(keyToken)) return { ...chord, key: { code: `Digit${keyToken}` } };
   if (keyToken.toLowerCase() === 'tab') return { ...chord, key: { code: 'Tab' } };
+  if (keyToken.toLowerCase() === 'enter') return { ...chord, key: { code: 'Enter' } };
   const fn = /^F([1-9]|1[0-9]|2[0-4])$/i.exec(keyToken);
   if (fn) return { ...chord, key: { code: `F${fn[1]}` } };
   const code = PUNCTUATION_CODES[keyToken];

@@ -17,6 +17,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Each Settings section now shows its name as a heading at the top. Choosing a section in the sidebar moves focus to that heading, so a screen reader says where you are.
 - A status bar notice with more to say, such as why a file did not open, is now a button. Press it to see the details in a panel above the status bar; Escape closes the panel. A broken lint config's error opens the same way. Before, these details showed only when you hovered.
 - The Window menu now has the tab items from the tab's right-click menu, for the active tab: Pin Tab (Unpin Tab on a pinned tab), Close Other Tabs, Close Tabs to the Right, Close All Tabs, Open in New Window, Copy Path, and Reveal in Finder (Show in Explorer on Windows, Show in Folder on Linux), so you can reach them from the keyboard. An item that does not apply is greyed out, as in the right-click menu. After you close tabs from it, focus goes to the document shown, or to Open a file when no tab is left.
+- Edit > Lint > Next Lint Problem (Cmd+' on macOS, F8 on Windows and Linux) moves the cursor to the next lint problem and opens its card, going back to the first problem after the last. With no problems, the status bar says "No more lint problems". Edit > Lint > Show Fixes at Cursor opens the card for the problem at the cursor, as Option+Enter (Alt+Enter on Windows and Linux) already did.
 
 ### Changed
 
@@ -37,6 +38,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Status bar notices no longer vanish at the first key or click. Shift, Ctrl, Alt, Cmd, mouse moves and clicks leave them alone. A notice now goes 10 seconds after your last key press, when you edit the document, when you press Escape (unless that Escape closes something else, such as Find or a list), or when the next notice comes. Screen readers read a notice's details after its text, one sentence per line.
 - Screen readers now read the update, conflict and remote-image banners, the large-file notice, a preview that could not be shown, "Installing update…" and problems in Settings when they appear. A conflict or a problem is read at once, and each failed save in Settings is read, even with the same reason. The large-file notice and a preview that could not be shown name the file. A tab in the background stays quiet until you show it. A notice that comes twice is read twice, and a notice is still read while an update installs.
 - Pinning or unpinning a tab, from its right-click menu or the Window menu, no longer loses keyboard focus when the tab moves. Focus stays in the document shown.
+- In the lint and spelling cards, Space now presses the button that has focus, as Enter does. Before, it did nothing.
 
 ## [0.2.4] - 2026-12-06
 

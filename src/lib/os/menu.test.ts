@@ -30,6 +30,10 @@ import { focusedSettingsWindow } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { spellStrings } from '../spell/strings';
 import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
+import { nextLintProblem } from '../lint/nextLintProblem';
+import { lintStrings } from '../lint/strings';
+import { lintExtension, lintSource } from '../lint/lintExtension';
+import { setDiagnostics } from '@codemirror/lint';
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
@@ -109,6 +113,7 @@ vi.mock('@tauri-apps/api/event', () => import('../../test/fakes').then((f) => f.
 vi.mock('@tauri-apps/api/core', () => import('../../test/fakes').then((f) => f.coreModule));
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '9.8.7') }));
 vi.mock('../spell/nextMisspelling', () => ({ nextMisspelling: vi.fn(async () => true) }));
+vi.mock('../lint/nextLintProblem', () => ({ nextLintProblem: vi.fn(async () => true) }));
 const recentList = vi.hoisted(() => ({ changed: new Set<() => void>() }));
 vi.mock('./recent', () => ({
   getRecent: vi.fn(),
@@ -628,15 +633,97 @@ describe('menuEntries', () => {
     ['macos', 'Cmd+;'],
     ['windows', 'F7'],
     ['linux', 'F7'],
-  ] as const)('puts Next Misspelling in Edit > Spelling, after Find and Replace, with %s key %s', (platform, key) => {
+  ] as const)('puts Next Misspelling in Edit > Spelling, last, after Lint, with %s key %s', (platform, key) => {
     const edit = (menuEntries(handlers(), [], platform) as Entry[]).find((e) => e.text === 'Edit')!;
     const texts = edit.items!.map((e) => e.text ?? e.item);
-    expect(texts.slice(-3)).toEqual(['Find and Replace…', 'Separator', spellStrings.spellingMenu]);
+    expect(texts.slice(-4)).toEqual(['Find and Replace…', 'Separator', lintStrings.lintMenu, spellStrings.spellingMenu]);
     const spelling = edit.items!.at(-1)!;
     expect(spelling.items!.map((e) => [e.id, e.text, e.accelerator])).toEqual([
       ['next-misspelling', spellStrings.nextMisspelling, key],
     ]);
     expect([spellStrings.spellingMenu, spellStrings.nextMisspelling]).toEqual(['Spelling', 'Next Misspelling']);
+  });
+
+  it.each([
+    ['macos', "Cmd+'"],
+    ['windows', 'F8'],
+    ['linux', 'F8'],
+  ] as const)('puts Next Lint Problem and Show Fixes at Cursor in Edit > Lint, before Spelling, on %s (Ruling 89)', (platform, key) => {
+    const edit = (menuEntries(handlers(), [], platform) as Entry[]).find((e) => e.text === 'Edit')!;
+    const lint = edit.items!.at(-2)!;
+    expect(lint.text).toBe('Lint');
+    expect(lint.items!.map((e) => [e.id, e.text, e.accelerator])).toEqual([
+      ['next-lint-problem', 'Next Lint Problem', key],
+      ['show-fixes', 'Show Fixes at Cursor', 'Alt+Enter'],
+    ]);
+    expect([lintStrings.lintMenu, lintStrings.nextLintProblem, lintStrings.showFixes]).toEqual([
+      'Lint',
+      'Next Lint Problem',
+      'Show Fixes at Cursor',
+    ]);
+  });
+
+  it('runs Next Lint Problem on the active editor, but not in Read, with no document or while Settings is focused', async () => {
+    const doc = createDoc({ path: '/l.md', raw: 'a ', hash: 'h', mode: 'edit' });
+    const view = new EditorView({ parent: document.body, doc: 'a ' });
+    onTestFinished(() => view.destroy());
+    const forget = registerView(doc.id, doc.id, view);
+    onTestFinished(forget);
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    const next = vi.mocked(nextLintProblem);
+    next.mockClear();
+    // Never answers: the menu action must not wait for the lint.
+    next.mockReturnValue(new Promise(() => {}));
+    onTestFinished(() => void next.mockImplementation(async () => true));
+    const item = byId(menuEntries(handlers(), [], 'windows') as Entry[], 'next-lint-problem');
+
+    item.action!();
+    await settle();
+    expect(next).toHaveBeenCalledExactlyOnceWith(view, expect.any(Function));
+    const shown = next.mock.calls[0][1]!;
+    expect(shown()).toBe(true);
+
+    doc.mode = 'read';
+    expect(shown()).toBe(false);
+    item.action!();
+    await settle();
+    doc.mode = 'split';
+    expect(shown()).toBe(true);
+    vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
+    item.action!();
+    await settle();
+    vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
+    forget();
+    item.action!();
+    await settle();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('runs Show Fixes at Cursor on the active editor, opening the card there, but not in Read', async () => {
+    const config = () => ({ default: false, MD009: true });
+    const doc = createDoc({ path: '/f.md', raw: 'a \n', hash: 'h', mode: 'read' });
+    const view = new EditorView({
+      state: EditorState.create({ doc: 'a \n', extensions: lintExtension(config, () => {}) }),
+      parent: document.body,
+    });
+    onTestFinished(() => view.destroy());
+    view.dispatch(setDiagnostics(view.state, await lintSource(config, () => {})(view)));
+    view.dispatch({ selection: { anchor: 1 } });
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    const item = byId(menuEntries(handlers(), [], 'macos') as Entry[], 'show-fixes');
+    const card = () => view.dom.querySelector('.cm-lintCard-keyboard');
+
+    item.action!();
+    await settle();
+    expect(card()).toBeNull();
+
+    doc.mode = 'edit';
+    item.action!();
+    await settle();
+    expect(card()?.textContent).toContain('MD009');
   });
 
   it('runs Next Misspelling on the active editor, but not in Read, with no document or while Settings is focused', async () => {

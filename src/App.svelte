@@ -75,6 +75,7 @@
   import { setDocumentLang } from './lib/spell/frontMatterLang';
   import { docLangOf, resolveSpellLang } from './lib/spell/language';
   import { setSpellNoticeShower } from './lib/spell/nextMisspelling';
+  import { setLintNoticeShower } from './lib/lint/nextLintProblem';
   import { spellStrings } from './lib/spell/strings';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import Announcer from './lib/ui/Announcer.svelte';
@@ -382,6 +383,7 @@
     const stopDrops = listenForDrops();
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
     setSpellNoticeShower((text) => showNotice(text));
+    setLintNoticeShower((text) => showNotice(text));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
     activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {

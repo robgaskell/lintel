@@ -16,6 +16,7 @@ import { openSearchPanel } from '@codemirror/search';
 import type { EditorView } from '@codemirror/view';
 import type { ViewMode } from '../docs/store.svelte';
 import { openFindReplace } from '../editor/commands';
+import { openCardAtCursor } from '../editor/issueCard';
 import { runHistoryCommand } from '../editor/setup';
 import { docs } from '../docs/store.svelte';
 import { activeDocId, activeFind, activeView } from '../editor/views';
@@ -31,6 +32,8 @@ import {
 import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
+import { nextLintProblem } from '../lint/nextLintProblem';
+import { lintStrings } from '../lint/strings';
 import { spellStrings } from '../spell/strings';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
@@ -524,6 +527,23 @@ function menuItems(
       },
       separator,
       {
+        text: lintStrings.lintMenu,
+        items: [
+          {
+            id: 'next-lint-problem',
+            text: lintStrings.nextLintProblem,
+            accelerator: mac ? "Cmd+'" : 'F8',
+            action: () => void onActive(startNextLintProblem),
+          },
+          {
+            id: 'show-fixes',
+            text: lintStrings.showFixes,
+            accelerator: 'Alt+Enter',
+            action: () => void onActive(openCardAtCursor),
+          },
+        ],
+      },
+      {
         text: spellStrings.spellingMenu,
         items: [
           {
@@ -704,6 +724,11 @@ function onActiveNow(command: (view: EditorView) => boolean): void {
 // onActive takes a synchronous command; the search answers through its notice (Ruling 86).
 function startNextMisspelling(view: EditorView): boolean {
   void nextMisspelling(view, () => activeView() === view && !activeIsRead());
+  return true;
+}
+
+function startNextLintProblem(view: EditorView): boolean {
+  void nextLintProblem(view, () => activeView() === view && !activeIsRead());
   return true;
 }
 

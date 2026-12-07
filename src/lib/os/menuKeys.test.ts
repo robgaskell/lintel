@@ -8,9 +8,16 @@ import { flatten, handlers, type Entry } from '../../test/menu';
 import { createDoc } from '../docs/store.svelte';
 import { registerView, setActiveDocSource } from '../editor/views';
 import { nextMisspelling } from '../spell/nextMisspelling';
+import { nextLintProblem } from '../lint/nextLintProblem';
+import { lintExtension, lintSource, setKeyboardCard } from '../lint/lintExtension';
+import { formattingKeymap } from '../editor/commands';
+import { setDiagnostics } from '@codemirror/lint';
+import { EditorState } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
 
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
 vi.mock('../spell/nextMisspelling', () => ({ nextMisspelling: vi.fn(async () => true) }));
+vi.mock('../lint/nextLintProblem', () => ({ nextLintProblem: vi.fn(async () => true) }));
 
 // Built apart from the parser, so a key it cannot read fails here.
 const KEY_CODES: Record<string, string> = {
@@ -19,8 +26,11 @@ const KEY_CODES: Record<string, string> = {
   '[': 'BracketLeft',
   ']': 'BracketRight',
   ';': 'Semicolon',
+  "'": 'Quote',
   Tab: 'Tab',
   F7: 'F7',
+  F8: 'F8',
+  Enter: 'Enter',
 };
 
 /** The keydown a US keyboard sends for a menu accelerator off macOS. */
@@ -301,6 +311,81 @@ describe('matching a key press to a chord', () => {
     expect(parseAccelerator('F07')).toBeNull();
   });
 
+  it('reads Enter by position, for Show Fixes at Cursor (Ruling 91)', () => {
+    const none = { ctrl: false, shift: false, alt: false, meta: false };
+    expect(parseAccelerator('Alt+Enter')).toEqual({ ...none, alt: true, key: { code: 'Enter' } });
+    expect(parseAccelerator('Option+enter')).toEqual({ ...none, alt: true, key: { code: 'Enter' } });
+  });
+
+  it.each(['windows', 'linux'] as const)(
+    'runs Next Lint Problem once on a real F8 press in the editor on %s, with its native echo too',
+    async (platform) => {
+      const doc = createDoc({ path: '/f8.md', raw: 'a ', hash: 'h', mode: 'edit' });
+      const view = new EditorView({ parent: document.body, doc: 'a ' });
+      onTestFinished(() => view.destroy());
+      onTestFinished(registerView(doc.id, doc.id, view));
+      setActiveDocSource({ activePanelId: () => doc.id });
+      onTestFinished(() => setActiveDocSource(null));
+      vi.mocked(nextLintProblem).mockClear();
+      const h = handlers();
+      listen(menuShortcuts(h, platform), platform);
+      const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === 'next-lint-problem')!;
+
+      const press = keydown('F8', 'F8');
+      view.contentDOM.dispatchEvent(press);
+      echo.action!('next-lint-problem');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(press.defaultPrevented).toBe(true);
+      expect(nextLintProblem).toHaveBeenCalledExactlyOnceWith(view, expect.any(Function));
+    },
+  );
+
+  it.each([
+    ['windows', 'key first'],
+    ['linux', 'key first'],
+    ['windows', 'echo first'],
+  ] as const)(
+    'opens the card once for a real Alt+Enter in the editor on %s, with its native echo, %s (Ruling 91)',
+    async (platform, order) => {
+      const config = () => ({ default: false, MD009: true });
+      const doc = createDoc({ path: '/ae.md', raw: 'a \n', hash: 'h', mode: 'edit' });
+      let opened = 0;
+      const view = new EditorView({
+        state: EditorState.create({
+          doc: 'a \n',
+          extensions: [
+            keymap.of(formattingKeymap),
+            lintExtension(config, () => {}),
+            EditorView.updateListener.of((u) => {
+              for (const tr of u.transactions) opened += tr.effects.filter((e) => e.is(setKeyboardCard) && e.value).length;
+            }),
+          ],
+        }),
+        parent: document.body,
+      });
+      onTestFinished(() => view.destroy());
+      view.dispatch(setDiagnostics(view.state, await lintSource(config, () => {})(view)));
+      view.dispatch({ selection: { anchor: 1 } });
+      onTestFinished(registerView(doc.id, doc.id, view));
+      setActiveDocSource({ activePanelId: () => doc.id });
+      onTestFinished(() => setActiveDocSource(null));
+      const h = handlers();
+      listen(menuShortcuts(h, platform), platform);
+      const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === 'show-fixes')!;
+      const press = keydown('Enter', 'Enter', { altKey: true });
+
+      if (order === 'echo first') echo.action!('show-fixes');
+      view.contentDOM.dispatchEvent(press);
+      if (order === 'key first') echo.action!('show-fixes');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(press.defaultPrevented).toBe(true);
+      expect(opened).toBe(1);
+      expect(view.dom.querySelector('.cm-lintCard-keyboard')).not.toBeNull();
+    },
+  );
+
   it.each(['windows', 'linux'] as const)(
     'runs Next Misspelling once on a real F7 press in the editor on %s, with its native echo too',
     async (platform) => {
@@ -515,6 +600,8 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     ['save-as', 'CmdOrCtrl+Shift+S'],
     ['settings', 'CmdOrCtrl+,'],
     ['next-misspelling', 'F7'],
+    ['next-lint-problem', 'F8'],
+    ['show-fixes', 'Alt+Enter'],
   ] as const)('a held key does not re-run %s, and is still stopped', (id, accelerator) => {
     const h = handlers();
     const table = menuShortcuts(h, 'windows');
