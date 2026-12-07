@@ -56,6 +56,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Pinning or unpinning a tab, from its right-click menu or the Window menu, no longer loses keyboard focus when the tab moves. Focus stays in the document shown.
 - In the lint and spelling cards, Space now presses the button that has focus, as Enter does. Before, it did nothing.
 - Pressing Next Misspelling again while a spelling card has focus now leaves focus in the new card. Before, focus went back to the text, so Enter typed a new line instead of choosing a suggestion.
+- On macOS, a lint or spelling card near the edge of a split group is no longer cut off at that edge. It happened after the document had been in a background tab or in Read. A card opened with the mouse also shows over a group whose editor has focus.
 
 ## [0.2.4] - 2026-12-06
 

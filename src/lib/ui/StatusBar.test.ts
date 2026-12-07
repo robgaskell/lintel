@@ -535,4 +535,10 @@ describe('StatusBar: its links are 24 px tall targets (M4.5)', () => {
   it('draws the focus ring inside the link, so the bar does not cut it off', () => {
     expect(cssRule(css, '.link:focus-visible')).toMatch(/outline-offset: -2px;/);
   });
+
+  // An inset ring on an unpadded link would touch its text (Ruling 201).
+  it('pads each link so its inside focus ring clears the text', () => {
+    expect(cssRule(css, '.link')).toMatch(/padding: 0 3px;/);
+    expect(cssRule(css, '.spell-lang')).toMatch(/padding: 0 4px;/);
+  });
 });

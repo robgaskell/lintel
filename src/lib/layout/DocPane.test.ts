@@ -1384,12 +1384,10 @@ describe('focus line (spec item 3)', () => {
   }
 
   it('draws a 2px accent line along the top of the focused editor or preview', () => {
-    const hosts = ruleFor('.editor-host', '.preview-host');
-    expect(hosts).toContain('position: relative;');
-    // Keeps the line's z-index inside the pane, under the lint list and status bar popups.
-    expect(hosts).toContain('isolation: isolate;');
-    // CodeMirror's tooltips can overflow the editor onto the preview.
-    expect(ruleFor('.editor-host')).toContain('z-index: 1;');
+    expect(ruleFor('.editor-host', '.preview-host')).toContain('position: relative;');
+    // Keeps the preview's line inside it, under the lint list and status bar popups.
+    // Its own rule, not the one shared with the editor host (Ruling 201).
+    expect(css).toMatch(/\*\/\s*\.preview-host \{\s*isolation: isolate;\s*\}/);
 
     const line = ruleFor('.editor-host:focus-within::before', '.preview-host:focus-within::before');
     for (const declaration of [
@@ -1403,27 +1401,36 @@ describe('focus line (spec item 3)', () => {
     ]) {
       expect(line).toContain(declaration);
     }
-    // CodeMirror's search panel sits at the top of the editor at z-index 300.
-    expect(Number(line.match(/z-index: (\d+);/)?.[1])).toBeGreaterThan(300);
+    // The Read find bar sits at the top of the preview.
+    expect(Number(css.match(/\*\/\s*\.preview-host:focus-within::before \{\s*z-index: (\d+);/)?.[1])).toBeGreaterThan(300);
   });
 
-  it("draws the editor with focus or the pointer above the next group's editor, so its cards are not covered (Ruling 193)", () => {
+  it("never makes the editor host a stacking context, so a card's own z-index beats every other group (Ruling 201)", () => {
+    // A context there capped the card: the next group's editor covered it, hovered or focused.
+    const editorRules = [...css.matchAll(/(?:^|\n)\s*([^{}\n]*\.editor-host[^{}\n]*) \{([^}]*)\}/g)]
+      .filter((m) => !m[1].includes('::before'))
+      .map((m) => m[2]);
+    for (const body of editorRules) expect(body).not.toMatch(/z-index|isolation|transform|contain:|filter|will-change/);
+  });
+
+  it("draws the editor's focus line above CodeMirror's find panel, under the outline edge, lint list and popups (Ruling 201)", () => {
     const z = (body: string) => Number(body.match(/z-index: (\d+);/)?.[1]);
-    const base = z(ruleFor('.editor-host'));
-    const hover = z(ruleFor('.editor-host:hover'));
-    const focused = z(ruleFor('.editor-host:focus-within'));
-    // Every host in the window shares one stacking context, so equal z-indexes go by DOM order.
-    expect(hover).toBeGreaterThan(base);
-    // A keyboard card stays on top while the pointer rests in another group.
-    expect(focused).toBeGreaterThan(hover);
-    // Above dockview's tab marks in the next group's tab bar.
-    const vendor = readSource('src/lib/layout/vendor/dockview.css');
-    const marks = [...vendor.matchAll(/z-index: (\d+);/g)].map((m) => Number(m[1])).filter((n) => n < 99);
-    expect(hover).toBeGreaterThan(Math.max(...marks));
-    // Still under the outline's edge, the lint list and the status bar popups (Ruling 24).
+    const line = z(ruleFor('.editor-host:focus-within::before'));
+    // CodeMirror's own .cm-panels is 300; Lintel's theme brings it down.
+    const panels = Number(readSource('src/lib/theme/editorTheme.ts').match(/'\.cm-panels': \{[^}]*zIndex: '(\d+)'/)?.[1]);
+    expect(line).toBeGreaterThan(panels);
     const outlineEdge = z(readSource('src/lib/layout/WindowOutline.svelte').match(/\.edge \{([^}]*)\}/)![1]);
-    expect(outlineEdge).toBe(99);
-    expect(focused).toBeLessThan(outlineEdge);
+    expect(line).toBeLessThan(outlineEdge);
+  });
+
+  // With no stacking context on the host, CodeMirror's own 500 would draw over the lint list (200).
+  it("draws CodeMirror's cards above the focus line and dockview's tab marks, under the outline edge (Ruling 201)", () => {
+    const z = (body: string) => Number(body.match(/z-index: (\d+);/)?.[1]);
+    const card = Number(readSource('src/lib/theme/editorTheme.ts').match(/'\.cm-tooltip': \{[^}]*zIndex: '(\d+)'/)?.[1]);
+    expect(card).toBeGreaterThan(z(ruleFor('.editor-host:focus-within::before')));
+    expect(card).toBeGreaterThan(10);
+    const outlineEdge = z(readSource('src/lib/layout/WindowOutline.svelte').match(/\.edge \{([^}]*)\}/)![1]);
+    expect(card).toBeLessThan(outlineEdge);
   });
 
   it('guard: the editor and the preview sit inside the hosts the line is drawn on', async () => {

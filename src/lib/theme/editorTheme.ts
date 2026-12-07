@@ -32,7 +32,9 @@ const view = EditorView.theme({
     backgroundColor: 'var(--search-match-current)',
     outline: '2px solid var(--text)',
   },
-  '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)' },
+  // Not CodeMirror's 300: the editor host is no stacking context (Ruling 201), so this would draw
+  // over the lint list and popups. It only needs to clear the scroller (0).
+  '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)', zIndex: '2' },
   '.cm-panels-top': { borderBottom: '1px solid var(--border)' },
   '.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
   '.cm-textfield': {
@@ -64,7 +66,10 @@ const view = EditorView.theme({
   },
   // One class more than the base theme's `.cm-panel.cm-search label`, so sheet order cannot decide.
   '.cm-panels .cm-panel.cm-search label': { fontSize: '13px' },
+  // Not CodeMirror's 500, which would draw over the lint list and popups (Ruling 201). 20 clears
+  // the next group's focus line (3) and dockview's tab marks (10), under the outline edge (99).
   '.cm-tooltip': {
+    zIndex: '20',
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',
     border: '1px solid var(--border)',

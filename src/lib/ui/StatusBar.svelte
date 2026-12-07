@@ -351,7 +351,7 @@
   /* 24 px tall in the 28 px bar: the lint count, Fix all and the update button. */
   .link {
     min-height: 24px;
-    padding: 0;
+    padding: 0 3px;
     border: 0;
     background: none;
     color: var(--accent);

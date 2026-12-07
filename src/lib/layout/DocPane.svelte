@@ -477,31 +477,19 @@
   .editor-host,
   .preview-host {
     position: relative;
-    isolation: isolate;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
   }
 
-  /* Above the preview, so CodeMirror's tooltips can overflow onto it. */
-  .editor-host {
-    z-index: 1;
+  /* Not on the editor host: a stacking context there capped CodeMirror's cards (z-index 500),
+     so the next group's editor covered them (Ruling 201). */
+  .preview-host {
+    isolation: isolate;
   }
 
-  /* All hosts share one stacking context, so the next group's editor would cover a card that
-     overflows into it. These sit above dockview's tab marks (10) and under the outline edge (99),
-     the lint list and the status bar popups. Focus wins over a pointer resting elsewhere. */
-  .editor-host:hover {
-    z-index: 11;
-  }
-
-  .editor-host:focus-within {
-    z-index: 12;
-  }
-
-  /* The focus sign (spec item 3). It sits inside the host so nothing clips it, and above
-     CodeMirror's search panel (z-index 300); the host's isolation keeps it under the rest
-     of the app. A border, not a background, so Windows high contrast keeps it. */
+  /* The focus sign (spec item 3), inside the host so nothing clips it. A border, not a
+     background, so Windows high contrast keeps it. */
   .editor-host:focus-within::before,
   .preview-host:focus-within::before {
     content: '';
@@ -509,9 +497,18 @@
     top: 0;
     right: 0;
     left: 0;
-    z-index: 301;
     border-top: 2px solid var(--accent);
     pointer-events: none;
+  }
+
+  /* Above the find panel (editorTheme.ts), under the outline edge, lint list and popups. */
+  .editor-host:focus-within::before {
+    z-index: 3;
+  }
+
+  /* Above the preview's own find bar; the host's isolation keeps it inside. */
+  .preview-host:focus-within::before {
+    z-index: 301;
   }
 
   .mode-split .editor-host {
