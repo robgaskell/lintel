@@ -28,10 +28,16 @@
   import { saveError } from './save.svelte';
   import { isMac } from '../lib/os/platform';
   import { SECTION_EVENT, SECTION_HEADING_ID } from './settingsWindow';
+  import { announce } from '../lib/ui/announce';
+  import Announcer from '../lib/ui/Announcer.svelte';
 
   let current = $state(known(new URLSearchParams(location.search).get('section')) ?? sections[0].id);
   let ready = $state(false);
   let loadError = $state('');
+  const problem = $derived(loadError || saveError.message);
+  $effect(() => {
+    if (problem) announce(problem, 'assertive');
+  });
   const Section = $derived(sections.find((s) => s.id === current)!.component);
   let heading = $state<HTMLHeadingElement>();
 
@@ -99,8 +105,8 @@
     {/each}
   </nav>
   <main>
-    {#if loadError || saveError.message}
-      <p class="error" role="alert">{loadError || saveError.message}</p>
+    {#if problem}
+      <p class="error">{problem}</p>
     {/if}
     <fieldset disabled={!ready} aria-labelledby={SECTION_HEADING_ID}>
       <h2 id={SECTION_HEADING_ID} class="section-heading" tabindex="-1" bind:this={heading}>
@@ -110,6 +116,7 @@
     </fieldset>
   </main>
 </div>
+<Announcer />
 
 <style>
   .settings-app {

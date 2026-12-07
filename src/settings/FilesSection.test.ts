@@ -159,6 +159,16 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
     expect(view.queryByText('These arrive in a later version.')).toBeNull();
   });
 
+  it('guard: keeps both outcome lines in the page, empty, until a result arrives (spec item 5)', () => {
+    const { container } = render(FilesSection);
+
+    for (const id of ['install-outcome', 'default-outcome']) {
+      const line = container.querySelector(`#${id}`);
+      expect(line?.getAttribute('role')).toBe('status');
+      expect(line?.textContent).toBe('');
+    }
+  });
+
   it('Install command-line tool asks Rust by event and shows the path it reports', async () => {
     const installed = 'Installed the lintel command at /Users/me/.local/bin/lintel. Add ~/.local/bin to your PATH.';
     const asked = rustAnswers(() => ({ ok: true, message: installed }));

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
+import { get } from 'svelte/store';
 import { cleanup, render } from '@testing-library/svelte';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
@@ -14,6 +15,7 @@ import { fakePreviewLayout } from '../../test/layout';
 import { stubHighlightApi } from '../../test/highlight';
 import { readSource } from '../../test/source';
 import katex from 'katex';
+import { announced } from './announce';
 import Preview from './Preview.svelte';
 
 vi.mock('../ipc', () => ({
@@ -172,7 +174,7 @@ describe('Preview remote images (spec: Remote images)', () => {
   const chartUri = `data:image/png;base64,${btoa('https://example.com/c.png')}`;
 
   function banner(container: Element) {
-    return [...container.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes(BANNER));
+    return [...container.querySelectorAll('.remote-images')].find((el) => el.textContent?.includes(BANNER));
   }
 
   function button(container: Element, name: string) {
@@ -181,10 +183,11 @@ describe('Preview remote images (spec: Remote images)', () => {
     )!;
   }
 
-  it("with 'ask', shows the banner and gives the image no network src", () => {
+  it("with 'ask', shows the banner and gives the image no network src", async () => {
     const { container } = show(CHART);
 
     expect(banner(container)).toBeDefined();
+    await vi.waitFor(() => expect(get(announced).polite).toContain(BANNER));
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('.image-alt')?.textContent).toBe('A chart');
     expect(fetchRemote).not.toHaveBeenCalled();
@@ -675,6 +678,17 @@ describe('Preview find (v0.2.1 M1.3)', () => {
 
     expect(bar).not.toBeNull();
     expect(document.activeElement).toBe(input);
+  });
+
+  it('guard: keeps the count an aria-live element in the open bar, empty before a search, filled in place after (spec item 5)', () => {
+    const { bar, type } = openFind(show('One cat.\n'));
+    const count = bar!.querySelector('.count')!;
+
+    expect(count.getAttribute('aria-live')).toBe('polite');
+    expect(count.textContent).toBe('');
+    type('cat');
+    expect(bar!.querySelector('.count')).toBe(count);
+    expect(count.textContent).toBe('1 of 1');
   });
 
   // Size C (v0.2.2 M1.2), as the editor's search panel.

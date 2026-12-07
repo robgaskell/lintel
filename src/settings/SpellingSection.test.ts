@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/svelte';
+import { get } from 'svelte/store';
 import { emit } from '@tauri-apps/api/event';
 import { events, fakeStore, listenCalls, resetFakes } from '../test/fakes';
 import { cssRule, readSource } from '../test/source';
 import { SPELLING_WORDS_CHANGED, spellRemoveWord, spellWords } from '../lib/ipc';
 import { loadSettings, settings, updateSettings } from '../lib/settings/settings.svelte';
+import { announced } from '../lib/ui/announce';
 import SpellingSection from './SpellingSection.svelte';
 
 // The real updateSettings and words-changed event on in-memory fakes; the two word commands
@@ -160,7 +162,9 @@ describe('SpellingSection: your words (spec item 10)', () => {
 
     await fireEvent.click(removeButton(view, 'colour'));
 
-    await vi.waitFor(() => expect(view.getByRole('alert').textContent).toBe('Could not remove “colour” from your words.'));
+    await vi.waitFor(() => expect(view.container.querySelector('.problem')?.textContent).toBe('Could not remove “colour” from your words.'));
+    await vi.waitFor(() => expect(get(announced).assertive).toBe('Could not remove “colour” from your words.'));
+    expect(view.container.querySelector('.problem')?.getAttribute('role')).toBeNull();
     expect(removeButton(view, 'colour')).toBeTruthy();
   });
 
@@ -248,12 +252,12 @@ describe('SpellingSection: your words (spec item 10)', () => {
     const view = render(SpellingSection);
     await vi.waitFor(() => removeButton(view, 'colour'));
     await fireEvent.click(removeButton(view, 'colour'));
-    await vi.waitFor(() => view.getByRole('alert'));
+    await vi.waitFor(() => expect(view.container.querySelector('.problem')).not.toBeNull());
 
     saved.words = ['colour'];
     await emit(SPELLING_WORDS_CHANGED, { added: [], removed: ['teh'] });
 
-    await vi.waitFor(() => expect(view.queryByRole('alert')).toBeNull());
+    await vi.waitFor(() => expect(view.container.querySelector('.problem')).toBeNull());
   });
 
   // Otherwise a word saved between the first fetch and the listen would never show.
@@ -281,7 +285,8 @@ describe('SpellingSection: your words (spec item 10)', () => {
     vi.mocked(spellWords).mockRejectedValueOnce(new Error('unreadable'));
     const view = render(SpellingSection);
 
-    await vi.waitFor(() => expect(view.getByRole('alert').textContent).toBe('Could not load your words.'));
+    await vi.waitFor(() => expect(view.container.querySelector('.problem')?.textContent).toBe('Could not load your words.'));
+    await vi.waitFor(() => expect(get(announced).assertive).toBe('Could not load your words.'));
     expect(view.queryByText('You have no saved words. Add to Dictionary saves a word here.')).toBeNull();
   });
 

@@ -178,6 +178,14 @@ describe('UpdatesSection (Ruling 343)', () => {
     expect(checkForUpdates).toHaveBeenCalledTimes(2);
   });
 
+  it('guard: keeps #update-result in the page, empty, before the first update state (Ruling 51)', () => {
+    const { container } = render(UpdatesSection);
+
+    const region = container.querySelector('#update-result');
+    expect(region?.getAttribute('role')).toBe('status');
+    expect(region?.textContent).toBe('');
+  });
+
   it('shows the last result', () => {
     const { container } = render(UpdatesSection);
 

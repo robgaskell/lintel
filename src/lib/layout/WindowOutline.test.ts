@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
+import { get } from 'svelte/store';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
 import { largeFileNotices } from '../os/open';
+import { announced } from '../ui/announce';
 import DocPane from './DocPane.svelte';
 import { outline, outlineSources } from './outline.svelte';
 import WindowOutline from './WindowOutline.svelte';
@@ -481,13 +483,14 @@ describe('WindowOutline beside a pane (Rulings 107, 108, 119, 122)', () => {
     };
   }
 
-  it('keeps the large-file notice to the document column, apart from the outline (Ruling 122)', () => {
+  it('keeps the large-file notice to the document column, apart from the outline (Ruling 122)', async () => {
     const doc = createDoc({ path: '/big.md', raw: '# x', hash: 'h', mode: 'edit' });
     largeFileNotices.add(doc.id);
     render(DocPane, { doc, panelId: doc.id });
     render(WindowOutline, { panelId: doc.id });
 
-    const notice = screen.getByRole('status');
+    const notice = screen.getByText(/^Large file: preview is off\./);
+    await vi.waitFor(() => expect(get(announced).polite).toBe(notice.textContent));
     expect(notice.closest('.doc-column')?.querySelector('nav')).toBeNull();
     expect(nav()).not.toBeNull();
     expect(nav()!.contains(notice)).toBe(false);

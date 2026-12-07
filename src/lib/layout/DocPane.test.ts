@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
+import { get } from 'svelte/store';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { StateField } from '@codemirror/state';
 import { EditorView, runScopeHandlers, type BlockInfo } from '@codemirror/view';
@@ -19,6 +20,7 @@ import {
 import { menuEntries, menuShortcuts, runHistory } from '../os/menu';
 import { byId, handlers } from '../../test/menu';
 import { renderMarkdown } from '../render/markdown';
+import { announced } from '../ui/announce';
 import { listenMenuKeys, PAIR_MS } from '../os/menuKeys';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
@@ -232,9 +234,9 @@ describe('DocPane large-file notice', () => {
   it('shows the notice until Split or Read is chosen, and not again after', () => {
     const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
     largeFileNotices.add(doc.id);
-    const { getByRole, queryByText } = render(DocPane, { doc, panelId: doc.id });
+    const { container, queryByText } = render(DocPane, { doc, panelId: doc.id });
 
-    expect(getByRole('status').textContent).toBe(NOTICE);
+    expect(container.querySelector('.doc-column > .notice')?.textContent).toBe(NOTICE);
 
     doc.mode = 'split';
     flushSync();
@@ -248,6 +250,15 @@ describe('DocPane large-file notice', () => {
   it('shows no notice for an ordinary doc', () => {
     const { queryByText } = pane('edit');
     expect(queryByText(NOTICE)).toBeNull();
+  });
+
+  it('is read through the announcer when it appears, with no live role of its own (spec item 5)', async () => {
+    const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
+    largeFileNotices.add(doc.id);
+    const { getByText } = render(DocPane, { doc, panelId: doc.id });
+
+    await vi.waitFor(() => expect(get(announced).polite).toBe(NOTICE));
+    expect(getByText(NOTICE).closest('[role], [aria-live]')).toBeNull();
   });
 });
 
@@ -263,24 +274,25 @@ describe('DocPane conflict banner', () => {
   }
 
   it('shows the banner for a conflict only, and Load disk version puts the disk text in the editor', async () => {
-    const { doc, editor, getByRole, queryByRole } = conflicted();
-    expect(getByRole('alert').textContent).toContain('a.md changed on disk');
+    const { doc, editor, getByRole, container } = conflicted();
+    expect(container.querySelector('.banner')?.textContent).toContain('a.md changed on disk');
+    await vi.waitFor(() => expect(get(announced).assertive).toBe('a.md changed on disk while you have unsaved edits.'));
 
     await fireEvent.click(getByRole('button', { name: 'Load disk version' }));
 
     await vi.waitFor(() => expect(editor.state.doc.toString()).toBe('theirs\n'));
     expect(doc.text).toBe('theirs\n');
-    expect(queryByRole('alert')).toBeNull();
+    expect(container.querySelector('.banner')).toBeNull();
   });
 
   it('Keep my edits hides the banner and leaves the editor alone', async () => {
-    const { doc, editor, getByRole, queryByRole } = conflicted();
+    const { doc, editor, getByRole, container } = conflicted();
 
     await fireEvent.click(getByRole('button', { name: 'Keep my edits' }));
 
     expect(editor.state.doc.toString()).toBe('old mine\n');
     expect(doc.external).toBe('none');
-    expect(queryByRole('alert')).toBeNull();
+    expect(container.querySelector('.banner')).toBeNull();
   });
 });
 
@@ -1110,6 +1122,18 @@ describe('shownPreview', () => {
 
     expect(view.container.querySelector('.render-error')).not.toBeNull();
     expect(shownPreview(doc.id)).toBeNull();
+  });
+
+  it('reads a render error at once through the announcer, with no live role of its own (spec item 5)', async () => {
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const { view } = readPane('/notes/broken.md', '# Broken\n');
+
+    const error = view.container.querySelector('.render-error')!;
+    await vi.waitFor(() => expect(get(announced).assertive).toBe('Error: render failed'));
+    expect(error.textContent).toBe('Error: render failed');
+    expect(error.getAttribute('role')).toBeNull();
   });
 });
 

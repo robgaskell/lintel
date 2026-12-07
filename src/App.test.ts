@@ -41,7 +41,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
 // App's one live region for notices, apart from the text shown (Ruling 91).
-const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.notice-live[role="status"]');
+const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.announcer[role="status"]');
 
 // App's own wiring is under test; everything it calls out to is faked.
 const fake = vi.hoisted(() => ({
@@ -568,6 +568,23 @@ describe('App update ready (Ruling 343)', () => {
     updates.send({ ...ready, revision: 5 });
     flushSync();
     expect(root.inert).toBeFalsy();
+  });
+
+  it('reads Installing update… through the announcer, which stays outside the inert content (spec item 5)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    updates.send(ready);
+    flushSync();
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('Lintel 0.1.1 is ready to install.'));
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('Installing update…'));
+    expect(container.querySelector<HTMLElement>('.app')!.inert).toBe(true);
+    expect(live(container)!.closest('.app')).toBeNull();
+    expect(container.querySelector('.installing')?.getAttribute('role')).toBeNull();
   });
 
   // A browser blurs whatever had focus when .app turns inert; jsdom does not, so the test does.
@@ -1375,10 +1392,11 @@ describe('App after a restore (Ruling 235)', () => {
     const { container } = render(App);
 
     await vi.waitFor(() =>
-      expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      expect(container.querySelector('.notice-bar .notice-text')?.textContent).toBe(
         '1 file from last session was not found',
       ),
     );
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('1 file from last session was not found'));
   });
 
   it('ticks View > Show Outline with the outline the restore brought back', async () => {
@@ -2517,6 +2535,21 @@ describe('App notices: an Escape another control takes keeps the notice (Ruling 
     const list = document.querySelector<HTMLElement>('#lint-list')!;
 
     await fireEvent.keyDown(document.activeElement ?? list, { key: 'Escape' });
+
+    expect(document.querySelector('#lint-list')).toBeNull();
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('keeps it when a window-level Escape closes the lint list (Ruling 58)', async () => {
+    const { a, getByRole, shown } = app();
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
+    flushSync();
+    await fireEvent.click(getByRole('button', { name: '1 lint warning' }));
+    expect(document.querySelector('#lint-list')).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    flushSync();
 
     expect(document.querySelector('#lint-list')).toBeNull();
     expect(shown()).toBe('a.md reloaded from disk');

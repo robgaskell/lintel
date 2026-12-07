@@ -16,4 +16,10 @@ export const a11yStrings = {
       .join(' '),
   // Print and export mount a preview with no document to name.
   preview: 'Preview',
+  // Read through the announcer when each appears (spec item 5).
+  updateReady: (version: string) => `Lintel ${version} is ready to install.`,
+  changedOnDisk: (fileName: string) => `${fileName} changed on disk while you have unsaved edits.`,
+  remoteImagesBlocked: 'This document has remote images. They were blocked to protect your privacy.',
+  largeFilePreviewOff: 'Large file: preview is off. Switch to Split or Read to render it.',
+  installingUpdate: 'Installing update…',
 };

@@ -75,6 +75,8 @@
   import { setSpellNoticeShower } from './lib/spell/nextMisspelling';
   import { spellStrings } from './lib/spell/strings';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
+  import Announcer from './lib/ui/Announcer.svelte';
+  import { announce } from './lib/ui/announce';
   import EmptyState, { openFileButton } from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
   import NoticeDetails, { NOTICE_DETAILS_ID, detailsContain } from './lib/ui/NoticeDetails.svelte';
@@ -220,9 +222,6 @@
   let notice = $state<string | null>(null);
   let noticeDetails = $state<string | null>(null);
   let clearNotice = () => {};
-  // What the live region holds: empty, then the text a task later, so a screen reader
-  // reads the same notice again when it comes twice (Ruling 91).
-  let spokenNotice = $state('');
   // The active doc's text when the notice came, so only an edit clears it, not a reload or a tab switch.
   let noticeBase: { id: string; text: string } | null = null;
   const noticeHasFocus = () => detailsContain(NOTICE_DETAILS_ID, document.activeElement);
@@ -231,8 +230,7 @@
     notice = text;
     noticeDetails = details;
     noticeBase = active ? { id: active.id, text: active.text } : null;
-    const spoken = details === null ? text : a11yStrings.noticeWithDetails(text, details);
-    const speak = setTimeout(() => (spokenNotice = spoken), 0);
+    announce(details === null ? text : a11yStrings.noticeWithDetails(text, details));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const count = () => {
       clearTimeout(timer);
@@ -255,8 +253,7 @@
       const refocus = noticeHasFocus();
       notice = null;
       noticeDetails = null;
-      spokenNotice = '';
-      clearTimeout(speak);
+      announce('');
       clearTimeout(timer);
       window.removeEventListener('keydown', onKeydown, true);
       window.removeEventListener('focusout', onFocusOut, true);
@@ -284,6 +281,9 @@
   const updateBar = $derived(updateReady && !update?.dismissed);
   // Until the relaunch, or a failed install unlocks it (Ruling 349).
   const installing = $derived(update?.status === 'installing');
+  $effect(() => {
+    if (installing) announce(a11yStrings.installingUpdate);
+  });
   $effect(() => setEditorsLocked(installing));
   // An inert .app loses its focus, so it goes back when the install ends with no relaunch (Ruling 39).
   // Taken before the DOM update that makes .app inert.
@@ -579,12 +579,12 @@
       {/if}
     </footer>
   {/if}
-  <!-- Always in the page: a live region added with its text already in it may not be read. -->
-  <div class="notice-live visually-hidden" role="status">{spokenNotice}</div>
 </div>
 {#if installing}
-  <div class="installing" role="status">Installing update…</div>
+  <div class="installing">{a11yStrings.installingUpdate}</div>
 {/if}
+<!-- Outside .app, so an install's inert never silences it. -->
+<Announcer />
 
 <style>
   .app {
@@ -635,15 +635,6 @@
     color: var(--text);
     font-size: 15px;
     font-weight: 600;
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   /* As in the status bar: the notice gives way, the link never shrinks or clips. Global, as

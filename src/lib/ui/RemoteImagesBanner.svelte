@@ -1,13 +1,19 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { a11yStrings } from '../a11y/strings';
+  import { announce } from './announce';
+
   let {
     onLoad,
     onAlwaysLoad,
     onDismiss,
   }: { onLoad: () => void; onAlwaysLoad: () => void; onDismiss: () => void } = $props();
+
+  onMount(() => announce(a11yStrings.remoteImagesBlocked));
 </script>
 
-<div class="notice remote-images" role="status">
-  <span class="text">This document has remote images. They were blocked to protect your privacy.</span>
+<div class="notice remote-images">
+  <span class="text">{a11yStrings.remoteImagesBlocked}</span>
   <button type="button" class="action" onclick={onLoad}>Load images</button>
   <button type="button" class="action" onclick={onAlwaysLoad}>Always load</button>
   <button type="button" class="close" aria-label="Keep images blocked" title="Keep images blocked" onclick={onDismiss}>

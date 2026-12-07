@@ -38,6 +38,8 @@
   import { toggleTask } from '../editor/tasks';
   import { goTo, registerFind, registerPane, registerView, takePendingGoTo, viewPlace } from '../editor/views';
   import { editorName, previewName } from '../a11y/names';
+  import { a11yStrings } from '../a11y/strings';
+  import { announce } from '../ui/announce';
   import { attachLint } from '../lint/lintState.svelte';
   import { attachSpelling } from '../spell/spellState.svelte';
   import { settings } from '../settings/settings.svelte';
@@ -57,6 +59,14 @@
   let result = $state.raw<RenderResult | null>(null);
   let renderedLines = $state(1);
   let renderError = $state<string | null>(null);
+  // Derived, so a change to another doc's notice does not read this one again.
+  const largeFile = $derived(largeFileNotices.has(doc.id));
+  $effect(() => {
+    if (largeFile) announce(a11yStrings.largeFilePreviewOff);
+  });
+  $effect(() => {
+    if (renderError) announce(renderError, 'assertive');
+  });
 
   // Restored from the session: scrolled to the top once the pane shows (Ruling 208).
   const startLine = untrack(() => takeStartTopLine(panelId));
@@ -395,8 +405,8 @@
       {#if doc.external === 'conflict'}
         <ConflictBanner fileName={doc.title} onKeep={() => keepMine(doc.id)} onLoad={() => loadDisk(doc.id)} />
       {/if}
-      {#if largeFileNotices.has(doc.id)}
-        <div class="notice" role="status">Large file: preview is off. Switch to Split or Read to render it.</div>
+      {#if largeFile}
+        <div class="notice">{a11yStrings.largeFilePreviewOff}</div>
       {/if}
       <div class="doc-row">
         <!-- Inert in Read, so keys never edit a hidden document. -->
@@ -405,7 +415,7 @@
         </div>
         <div class="preview-host">
           {#if renderError}
-            <p class="render-error" role="alert" tabindex="-1">{renderError}</p>
+            <p class="render-error" tabindex="-1">{renderError}</p>
           {:else if result}
             <Preview
               bind:this={preview}

@@ -4,6 +4,7 @@
   import { settings, type Settings } from '../lib/settings/settings.svelte';
   import { spellStrings } from '../lib/spell/strings';
   import { save } from './save.svelte';
+  import { announce } from '../lib/ui/announce';
 
   type Language = Settings['spelling']['language'];
 
@@ -15,6 +16,10 @@
   let words = $state<string[] | null>(null);
   let loadFailed = $state(false);
   let removeProblem = $state('');
+  const problem = $derived(loadFailed ? spellStrings.wordsNotLoaded : removeProblem);
+  $effect(() => {
+    if (problem) announce(problem, 'assertive');
+  });
   let list = $state<HTMLUListElement>();
   let empty = $state<HTMLParagraphElement>();
   let asked = 0;
@@ -112,8 +117,8 @@
 <div class="field">
   <span class="field-label" id="spell-words-label">{spellStrings.wordsLabel}</span>
   <p class="hint" id="spell-words-hint">{spellStrings.wordsHint}</p>
-  {#if loadFailed || removeProblem}
-    <p class="problem" role="alert">{loadFailed ? spellStrings.wordsNotLoaded : removeProblem}</p>
+  {#if problem}
+    <p class="problem">{problem}</p>
   {/if}
   {#if words?.length}
     <ul class="words" aria-labelledby="spell-words-label" aria-describedby="spell-words-hint" bind:this={list}>

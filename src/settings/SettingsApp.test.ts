@@ -194,22 +194,26 @@ describe('SettingsApp', () => {
   });
 
   it('shows a change that could not be saved in the window, since it has no dialogs (Ruling 160)', async () => {
-    const { getByRole, findByRole } = render(SettingsApp);
+    const { container, getByRole } = render(SettingsApp);
     load.finish();
     await vi.waitFor(() => expect(getByRole('button', { name: 'Dark' })).toHaveProperty('disabled', false));
     vi.mocked(updateSettings).mockRejectedValueOnce(new Error('Settings could not be loaded'));
 
     await fireEvent.click(getByRole('button', { name: 'Dark' }));
 
-    expect((await findByRole('alert')).textContent).toContain('Settings could not be loaded');
+    await vi.waitFor(() => expect(container.querySelector('p.error')?.textContent).toContain('Settings could not be loaded'));
+    await vi.waitFor(() => expect(getByRole('alert').textContent).toContain('Settings could not be loaded'));
+    expect(container.querySelector('p.error')?.getAttribute('role')).toBeNull();
   });
 
   it('keeps controls disabled and says why when settings cannot be loaded', async () => {
-    const { container, findByRole } = render(SettingsApp);
+    const { container, getByRole } = render(SettingsApp);
 
     load.finish('disk full');
 
-    expect((await findByRole('alert')).textContent).toContain('disk full');
+    await vi.waitFor(() => expect(container.querySelector('p.error')?.textContent).toContain('disk full'));
+    await vi.waitFor(() => expect(getByRole('alert').textContent).toContain('disk full'));
+    expect(container.querySelector('p.error')?.getAttribute('role')).toBeNull();
     expect(controls(container)).toBe(true);
     expect(followTheme).not.toHaveBeenCalled();
   });
