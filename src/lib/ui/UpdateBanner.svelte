@@ -25,6 +25,5 @@
   .update-banner {
     --banner-bg: var(--chrome);
     --banner-line: var(--toolbar-border);
-    --banner-button-line: var(--border);
   }
 </style>

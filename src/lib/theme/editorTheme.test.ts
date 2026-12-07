@@ -32,6 +32,7 @@ const TOKENS: Record<string, string> = {
   '--lint-active': '#0f0f0f',
   '--lint-card-shadow': '0px 1px 2px #111111',
   '--spell-error': '#121212',
+  '--control-border': '#131313',
   '--editor-bg': 'var(--bg)',
   '--editor-text': 'var(--text)',
 };
@@ -100,7 +101,8 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(getComputedStyle(panels).backgroundColor).toBe(rgb(TOKENS['--chrome']));
     expect(getComputedStyle(panels).borderBottomColor).toBe(rgb(TOKENS['--border']));
     expect(getComputedStyle(field).backgroundColor).toBe(rgb(TOKENS['--bg']));
-    expect(getComputedStyle(field).borderTopColor).toBe(rgb(TOKENS['--border']));
+    expect(getComputedStyle(field).borderTopColor).toBe(rgb(TOKENS['--control-border']));
+    expect(getComputedStyle(button).borderTopColor).toBe(rgb(TOKENS['--control-border']));
     expect(getComputedStyle(button).backgroundImage).toBe('none');
     expect(getComputedStyle(button).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(close).color).toBe(rgb(TOKENS['--muted']));
@@ -185,6 +187,10 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(getComputedStyle(unfocused).backgroundColor).toBe(rgb(TOKENS['--selection-unfocused']));
     expect(getComputedStyle(match).backgroundColor).toBe(rgb(TOKENS['--search-match']));
     expect(getComputedStyle(current).backgroundColor).toBe(rgb(TOKENS['--search-match-current']));
+    // Spec item 6: a second cue besides the fill.
+    expect(getComputedStyle(current).outlineWidth).toBe('2px');
+    expect(getComputedStyle(current).outlineStyle).toBe('solid');
+    expect(getComputedStyle(match).outlineStyle).not.toBe('solid');
     expect(getComputedStyle(cursor).borderLeftColor).toBe(rgb(TOKENS['--accent']));
     expect(getComputedStyle(tooltip).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(tooltip).borderTopColor).toBe(rgb(TOKENS['--border']));
@@ -269,7 +275,7 @@ describe('lint surfaces (Rulings 152, 272)', () => {
     expect(getComputedStyle(fix).color).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(off).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(off).color).toBe(rgb(TOKENS['--text']));
-    expect(getComputedStyle(off).borderTopColor).toBe(rgb(TOKENS['--border']));
+    expect(getComputedStyle(off).borderTopColor).toBe(rgb(TOKENS['--control-border']));
   });
 
   it('gives the Option+Enter card the hover card corners and shadow (Ruling 21)', async () => {

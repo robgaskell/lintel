@@ -19,6 +19,7 @@ export const DEFAULT_PALETTES: Readonly<{ light: Palette; dark: Palette }> = DEF
 const SYSTEM_READ_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
 const SYSTEM_EDIT_FONT = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace";
 const MIN_CONTRAST = 4.5;
+const MIN_BOUNDARY_CONTRAST = 3;
 const SEARCH_AMBER = '#FBBF24';
 const STORAGE_KEY = 'lintel:theme';
 
@@ -37,6 +38,12 @@ export function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** The lint and spelling underline colours, as tokens.css sets them for each theme. */
+export const UNDERLINE_COLOURS: Readonly<Record<ResolvedTheme, { lint: string; spell: string }>> = Object.freeze({
+  light: Object.freeze({ lint: '#B45309', spell: '#BE123C' }),
+  dark: Object.freeze({ lint: '#F0B37E', spell: '#FFB3C1' }),
+});
+
 /**
  * The theme variables for the palette of `resolved`: the plan's twelve keys plus the
  * surfaces derived from them (Rulings 129, 148, 149). Every colour is #RRGGBB except `--hover`;
@@ -48,6 +55,7 @@ export function cssVariables(s: Settings, resolved: ResolvedTheme): Record<strin
   const chrome = chromeFor(p, dark);
   const activeLine = mix(p.background, p.accent, dark ? 0.08 : 0.05);
   const muted = mutedFor(p.background, p.text, [chrome, p.background, activeLine]);
+  const controlBorder = controlBorderFor(p.background, p.text, [p.background, chrome]);
   return {
     '--bg': p.background,
     '--text': p.text,
@@ -57,6 +65,7 @@ export function cssVariables(s: Settings, resolved: ResolvedTheme): Record<strin
     '--chrome': chrome,
     '--border': mix(p.background, p.text, 0.14),
     '--muted': muted,
+    '--control-border': controlBorder,
     '--font-read': fontStack(s.readingFont, SYSTEM_READ_FONT),
     '--font-edit': editorFont(s).family,
     '--size-read': `${s.fontSize}px`,
@@ -112,7 +121,7 @@ export function restoreTheme({ defaultPalettes = false } = {}): void {
   if (!isSavedTheme(saved)) return;
   const vars = defaultPalettes
     ? cssVariables({ ...DEFAULT_SETTINGS, theme: saved.theme } as Settings, saved.theme)
-    : saved.vars;
+    : withControlBorder(saved.vars);
   paint(saved.theme, vars);
   setWindowTheme(saved.choice);
   setWindowBackground(vars['--bg']);
@@ -192,6 +201,8 @@ interface SavedTheme {
 // tampered record can never put anything else on <html> (Ruling 155).
 const HOVER = /^rgba\((\d{1,3}), (\d{1,3}), (\d{1,3}), (0|1|0?\.\d+)\)$/;
 const PX = /^(\d{1,2})px$/;
+// 0.2.4 saved every variable but this one (Ruling 60).
+const CONTROL_BORDER = '--control-border';
 
 function isSavedValue(name: string, value: unknown): boolean {
   if (typeof value !== 'string') return false;
@@ -234,12 +245,20 @@ function isSavedTheme(value: unknown): value is SavedTheme {
   if (theme !== 'light' && theme !== 'dark') return false;
   if (choice !== 'light' && choice !== 'dark' && choice !== 'system') return false;
   if (typeof vars !== 'object' || vars === null) return false;
-  const known = Object.keys(cssVariables(DEFAULT_SETTINGS as Settings, theme));
   const saved = vars as Record<string, unknown>;
+  const known = Object.keys(cssVariables(DEFAULT_SETTINGS as Settings, theme)).filter(
+    (name) => name !== CONTROL_BORDER || CONTROL_BORDER in saved,
+  );
   return (
     Object.keys(saved).length === known.length &&
     known.every((name) => isSavedValue(name, saved[name]))
   );
+}
+
+// The colours it is made from are in every saved record, 0.2.4's too.
+function withControlBorder(vars: Record<string, string>): Record<string, string> {
+  if (CONTROL_BORDER in vars) return vars;
+  return { ...vars, [CONTROL_BORDER]: controlBorderFor(vars['--bg'], vars['--text'], [vars['--bg'], vars['--chrome']]) };
 }
 
 // Light chrome is a shade toward the text; dark chrome a shade toward black, unless the
@@ -257,6 +276,18 @@ function mutedFor(background: string, text: string, surfaces: string[]): string 
   for (let percent = 50; percent < 100; percent++) {
     const candidate = mix(background, text, percent / 100);
     if (surfaces.every((surface) => contrastRatio(candidate, surface) >= MIN_CONTRAST)) return candidate;
+  }
+  return text;
+}
+
+/**
+ * The faintest text-into-background mix that reaches 3:1 on every surface, for control edges
+ * (WCAG 1.4.11). When none does, the text colour: the most the palette has (Ruling 59).
+ */
+export function controlBorderFor(background: string, text: string, surfaces: string[]): string {
+  for (let percent = 1; percent < 100; percent++) {
+    const candidate = mix(background, text, percent / 100);
+    if (surfaces.every((surface) => contrastRatio(candidate, surface) >= MIN_BOUNDARY_CONTRAST)) return candidate;
   }
   return text;
 }

@@ -82,7 +82,8 @@ describe('UpdateBanner layout', () => {
     const rule = component.match(/\.update-banner \{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/--banner-bg: var\(--chrome\)/);
     expect(rule).toMatch(/--banner-line: var\(--toolbar-border\)/);
-    expect(rule).toMatch(/--banner-button-line: var\(--border\)/);
+    // Ruling 63: every banner button takes --control-border from app.css.
+    expect(rule).not.toMatch(/--banner-button-line/);
   });
 
   it('has one primary button, Restart now, in the accent colour', () => {

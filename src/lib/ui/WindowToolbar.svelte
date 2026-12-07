@@ -74,7 +74,8 @@
     width: 32px;
     height: 30px;
     padding: 0;
-    border: 0;
+    /* Clear until pressed, so pressing does not change the size. */
+    border: 1px solid transparent;
     border-radius: 6px;
     background: transparent;
     color: var(--toolbar-icon);
@@ -97,6 +98,7 @@
   }
 
   button[aria-pressed='true'] {
+    border-color: var(--control-border);
     background: var(--hover);
     color: var(--accent);
   }

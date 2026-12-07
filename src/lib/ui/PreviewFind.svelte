@@ -142,7 +142,7 @@
     padding: 0.2em 0.5em;
     background: var(--bg);
     color: var(--text);
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 4px;
   }
 
@@ -165,7 +165,7 @@
     padding: 0.2em 1em;
     background: var(--bg);
     color: var(--text);
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 4px;
   }
 
@@ -196,8 +196,12 @@
     color: inherit;
   }
 
+  /* ::highlight cannot draw an outline, so the second cue is an underline. */
   :global(::highlight(lintel-find-current)) {
     background-color: var(--search-match-current, #fbc53a);
+    text-decoration-line: underline;
+    text-decoration-thickness: 2px;
+    text-decoration-color: var(--text, #1f1f1e);
   }
 
   :global(mark.lintel-find) {
@@ -207,5 +211,6 @@
 
   :global(mark.lintel-find.current) {
     background-color: var(--search-match-current);
+    outline: 2px solid var(--text);
   }
 </style>

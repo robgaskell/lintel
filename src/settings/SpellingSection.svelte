@@ -193,7 +193,7 @@
     min-width: 24px;
     min-height: 28px;
     padding: 0 10px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 6px;
     background: var(--bg);
     color: var(--text);

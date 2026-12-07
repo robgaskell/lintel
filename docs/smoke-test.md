@@ -197,6 +197,15 @@ Use no mouse or trackpad. Each control you reach shows a visible focus sign that
 - [ ] Lint config details (macOS, Windows and Linux): next to `notes.md`, save a `.markdownlint.json` that holds `{ "MD004": }`. The status bar says "Lint config error: .markdownlint.json". Press Tab until it has focus and press Enter: a panel above the status bar shows the error. Escape closes it and focus is back on the status text.
 - [ ] While an update installs (macOS, Windows and Linux): when an update is ready, choose **Update ready: restart**. While "Installing update…" shows, press Tab and Shift+Tab several times: focus reaches nothing under the overlay, and a screen reader reads nothing under it. If the install fails, the overlay goes and focus is back where it was before, or in the document.
 
+### Contrast and cues
+
+Check in the light and the dark theme.
+
+- [ ] Control edges (macOS, Windows and Linux): open Find in the editor (Cmd+F, Ctrl+F on Windows and Linux) and in Read, open the spelling language list in the status bar and a lint card's buttons, and in Settings look at the choice buttons, the selects, the font size box, the colour pickers and a word's Remove button in Spelling. Each has a clear grey edge you can see against the page and the window's frame. Show the update and conflict banners: their Later and Keep my edits buttons have the same edge.
+- [ ] Links (macOS, Windows and Linux): in Read, a link is underlined before you point at it. Print the document (Cmd+P, Ctrl+P on Windows and Linux) and export it as HTML: links are underlined in both.
+- [ ] Current match (macOS, Windows and Linux): in a document with three matches for a word, open Find in the editor and press Enter: the current match has a 2 px outline as well as its brighter fill, and the others have none. Do the same in Read: the current match has a 2 px underline where the webview paints with the CSS Highlight API, or a 2 px outline where it has none. Note which you saw. The check fails if the current match differs from the others only by colour.
+- [ ] Outline button (macOS, Windows and Linux): press the Outline button in the toolbar: while the outline shows, the button has a thin grey border round its fill. Press it again: the border goes, and the button and its neighbours do not move.
+
 ### VoiceOver (macOS)
 
 - [ ] macOS (names): with VoiceOver on, move into the editor: VoiceOver says "notes.md, Markdown source". Move to the preview: it says "notes.md, preview". Choose View > Split Right: the new editor is "notes.md, Markdown source, view 2"; split again and the next is "view 3". Save As `other.md`: every name now says `other.md`, and the cursor stays where it was. In a new untitled document, the editor is "Untitled-1, Markdown source" and the preview "Untitled-1, preview" (or the number its tab shows).

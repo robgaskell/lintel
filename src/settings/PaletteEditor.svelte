@@ -114,7 +114,7 @@
     width: 36px;
     height: 26px;
     padding: 0 2px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 6px;
     background: var(--bg);
   }

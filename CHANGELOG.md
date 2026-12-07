@@ -17,6 +17,13 @@ Each version's section becomes the notes of its GitHub release. See
 - Each Settings section now shows its name as a heading at the top. Choosing a section in the sidebar moves focus to that heading, so a screen reader says where you are.
 - A status bar notice with more to say, such as why a file did not open, is now a button. Press it to see the details in a panel above the status bar; Escape closes the panel. A broken lint config's error opens the same way. Before, these details showed only when you hovered.
 
+### Changed
+
+- Text fields, menus, buttons, colour pickers and the find bar's controls now have a darker edge, at least 3 to 1 against the page and the window's frame, so you can see where each one is. Custom colours get the same, worked out from your text and background colours.
+- Links in the preview, in print and in exported HTML are now underlined, not only coloured.
+- The current search match now has a second sign as well as its brighter colour: a 2 px outline in the editor, and a 2 px outline or underline in Read.
+- The Outline button shows a thin border while the outline is open, as well as its colour.
+
 ### Fixed
 
 - Switching tabs by keyboard, by the Window menu or by clicking a tab, or closing the active tab, now puts focus in the document shown: its preview in Read (or its error message if it could not be shown), its editor otherwise.

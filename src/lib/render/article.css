@@ -80,12 +80,8 @@
 
 .article .content a {
   color: var(--preview-link);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.article .content a:hover {
   text-decoration: underline;
+  cursor: pointer;
 }
 
 .article .content code {

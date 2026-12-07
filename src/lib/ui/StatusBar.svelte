@@ -386,7 +386,7 @@
     min-width: 12em;
     padding: 4px 0;
     color-scheme: var(--scheme);
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 6px;
     box-shadow: var(--lint-card-shadow);
     background: var(--bg);

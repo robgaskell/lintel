@@ -27,14 +27,18 @@ const view = EditorView.theme({
   '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--editor-text)' },
   '.cm-searchMatch': { backgroundColor: 'var(--search-match)' },
-  '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--search-match-current)' },
+  // The outline is a second cue besides the fill (WCAG 1.4.1).
+  '.cm-searchMatch.cm-searchMatch-selected': {
+    backgroundColor: 'var(--search-match-current)',
+    outline: '2px solid var(--text)',
+  },
   '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)' },
   '.cm-panels-top': { borderBottom: '1px solid var(--border)' },
   '.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
   '.cm-textfield': {
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',
-    border: '1px solid var(--border)',
+    border: '1px solid var(--control-border)',
     borderRadius: '4px',
   },
   '.cm-textfield:focus': { outline: '2px solid var(--accent)', outlineOffset: '-1px' },
@@ -42,7 +46,7 @@ const view = EditorView.theme({
     backgroundColor: 'var(--bg)',
     backgroundImage: 'none',
     color: 'var(--text)',
-    border: '1px solid var(--border)',
+    border: '1px solid var(--control-border)',
     borderRadius: '4px',
   },
   '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--toolbar-hover)' },
@@ -114,7 +118,7 @@ const view = EditorView.theme({
     // Spec item 14 (WCAG 2.5.8): a one-letter suggestion stays 24 px wide.
     minWidth: '24px',
     padding: '0 10px',
-    border: '1px solid var(--border)',
+    border: '1px solid var(--control-border)',
     borderRadius: '5px',
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',

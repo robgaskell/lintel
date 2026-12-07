@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, type Palette, type Settings } from '../settings/setti
 import {
   applyTheme,
   contrastRatio,
+  controlBorderFor,
   cssVariables,
   DEFAULT_PALETTES,
   followTheme,
@@ -207,6 +208,31 @@ describe('cssVariables', () => {
   it('uses the system stack for a font value that is not a font-family list (Ruling 152)', () => {
     const vars = cssVariables(settingsWith({ editorFont: 'Menlo; color: red' }), 'light');
     expect(vars['--font-edit']).toBe("ui-monospace, 'SF Mono', Menlo, Consolas, monospace");
+  });
+
+  // Spec item 6 and Ruling 59: the faintest mix at 3:1 on background and chrome.
+  it('derives the control border from the palette, at 3:1 on background and chrome', () => {
+    expect(cssVariables(settingsWith({}), 'light')['--control-border']).toBe('#8D8D8C'); // 51%
+    expect(cssVariables(settingsWith({}), 'dark')['--control-border']).toBe('#666665'); // 37%, below 50
+    for (const [palette, resolved] of [[SEPIA, 'light'], [NAVY, 'dark'], [BLACK, 'dark']] as const) {
+      const vars = cssVariables(withPalette(resolved, palette), resolved);
+      for (const surface of ['--bg', '--chrome']) {
+        expect(contrastRatio(vars['--control-border'], vars[surface]), `${palette.background} ${surface}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it('finds the faintest control border that reaches 3:1 on every surface given', () => {
+    // 41% of black on white is #969696, 2.96:1; 42% is #949494, 3.03:1.
+    expect(controlBorderFor('#FFFFFF', '#000000', ['#FFFFFF'])).toBe('#949494');
+    // A darker second surface needs a stronger mix.
+    expect(contrastRatio(controlBorderFor('#FFFFFF', '#000000', ['#FFFFFF', '#E0E0E0']), '#E0E0E0')).toBeGreaterThanOrEqual(3);
+    expect(controlBorderFor('#FFFFFF', '#000000', ['#FFFFFF', '#E0E0E0'])).not.toBe('#949494');
+  });
+
+  it('uses the text colour for the control border when no mix reaches 3:1 (Ruling 59)', () => {
+    // #999999 on white is 2.85:1.
+    expect(controlBorderFor('#FFFFFF', '#999999', ['#FFFFFF'])).toBe('#999999');
   });
 
   it('includes the twelve keys of the plan', () => {
@@ -503,12 +529,28 @@ describe('restoreTheme (Ruling 150)', () => {
     expect(root.dataset.theme).toBe('dark');
   });
 
+  // Ruling 60: 0.2.4 saved every key but --control-border.
+  it('restores a 0.2.4 record, which has no control border, and derives one', () => {
+    const vars: Record<string, string> = { ...cssVariables(withPalette('dark', NAVY), 'dark') };
+    const border = vars['--control-border'];
+    delete vars['--control-border'];
+    localStorage.setItem('lintel:theme', JSON.stringify({ theme: 'dark', choice: 'dark', vars }));
+
+    restoreTheme();
+
+    expect(root.dataset.theme).toBe('dark');
+    expect(root.style.getPropertyValue('--bg')).toBe('#0B1B33');
+    expect(border).toMatch(/^#[0-9A-F]{6}$/);
+    expect(root.style.getPropertyValue('--control-border')).toBe(border);
+  });
+
   it('refuses a record with any value of the wrong kind', () => {
     const bad: [string, Parameters<typeof saved>[0]][] = [
       ['theme', { theme: 'blue' }],
       ['choice', { choice: 'blue' }],
       ['unknown key', { vars: { color: '#FFFFFF' } }],
       ['missing key', { vars: { '--bg': undefined } }],
+      ['control border not a colour', { vars: { '--control-border': 'red' } }],
       ['colour name', { vars: { '--bg': 'red' } }],
       ['url in a colour', { vars: { '--bg': 'url(https://example.com/x)' } }],
       ['brace {', { vars: { '--chrome': '#FFF{' } }],

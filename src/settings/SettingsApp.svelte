@@ -223,7 +223,7 @@
   .settings-app :global(.choice) {
     height: 32px;
     padding: 0 14px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 6px;
     background: var(--bg);
     color: var(--text);
@@ -247,7 +247,7 @@
   .settings-app :global(input[type='number']) {
     height: 32px;
     padding: 0 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 6px;
     background: var(--bg);
     color: var(--text);
