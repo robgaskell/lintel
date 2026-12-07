@@ -1,6 +1,7 @@
 <script lang="ts">
   import { LINT_RULES } from '../lib/lint/rules';
   import { ruleKey } from '../lib/lint/ruleNames';
+  import { ruleDescription } from '../lib/lint/ruleText';
   import { ruleIsOn, setRuleOn } from '../lib/lint/ruleSettings';
   import { settings } from '../lib/settings/settings.svelte';
   import { save, track } from './save.svelte';
@@ -35,7 +36,7 @@
           />
           <span class="rule-name">{rule.id} {ruleKey(rule)}</span>
         </label>
-        <span class="hint" id="rule-{rule.id}">{rule.description}</span>
+        <span class="hint" id="rule-{rule.id}">{ruleDescription(rule.id)}</span>
       </li>
     {/each}
   </ul>

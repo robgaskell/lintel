@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { LintIssue } from '../lint/lint';
+  import { issueMessage } from '../lint/ruleText';
 
   const MAX_ROWS = 500;
 
@@ -172,7 +173,7 @@
             onclick={() => goTo(issue)}>
             <span class="line">Ln {issue.line}</span>
             <span class="rule">{issue.rule} {issue.alias}</span>
-            <span class="message">{issue.message}</span>
+            <span class="message">{issueMessage(issue)}</span>
           </button>
           {#if issue.fixable}
             <button

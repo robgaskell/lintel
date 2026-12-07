@@ -11,7 +11,9 @@ export interface LintIssue {
   line: number; // 1-based
   from: number; // document offset where the underline starts
   to: number; // document offset where it ends
-  message: string; // rule description plus detail
+  // Shown through issueMessage, so the description follows the UI language (Ruling 20).
+  description: string; // markdownlint's, for a rule the catalog lacks
+  detail: string | null; // markdownlint's, e.g. "Expected: dash; Actual: asterisk"
   fixable: boolean; // markdownlint supplied fixInfo
   raw: unknown; // the original markdownlint result, passed back to applyFixes
 }
@@ -206,7 +208,8 @@ function toIssue(result: LintError, text: string, starts: number[]): LintIssue {
     line: result.lineNumber,
     from,
     to,
-    message: result.errorDetail ? `${result.ruleDescription} [${result.errorDetail}]` : result.ruleDescription,
+    description: result.ruleDescription,
+    detail: result.errorDetail || null,
     fixable: result.fixInfo != null,
     raw: result,
   };

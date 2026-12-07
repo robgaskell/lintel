@@ -281,7 +281,7 @@ describe('lint surfaces (Rulings 152, 272)', () => {
   it('styles the hover card, its rule name and both buttons from tokens', () => {
     const v = mount('text', withLint);
     const tooltip = inside(v, 'div', 'cm-tooltip cm-tooltip-hover');
-    const issue = { rule: 'MD004', alias: 'ul-style', message: 'm', fixable: true } as LintIssue;
+    const issue = { rule: 'MD004', alias: 'ul-style', description: 'm', detail: null, fixable: true } as LintIssue;
     const card = renderLintCard([issue], { fix: () => {}, turnOff: () => {} });
     tooltip.append(card);
     const fix = card.querySelector('.cm-lintCard-fix')!;

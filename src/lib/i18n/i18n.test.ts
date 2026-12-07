@@ -20,7 +20,8 @@ function fixture(tag: string, messages: Record<string, unknown>): LanguageInfo {
 }
 
 const LANGUAGE_FILES = import.meta.glob<Record<string, unknown>>(
-  ['./*.ts', '!./*.test.ts', '!./{en,types,index.svelte,pseudo,check}.ts'],
+  // `*.rules.ts` are generated parts of a catalog, not languages (Ruling 22).
+  ['./*.ts', '!./*.test.ts', '!./*.rules.ts', '!./{en,types,index.svelte,pseudo,check}.ts'],
   { eager: true },
 );
 

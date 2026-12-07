@@ -1,10 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { fakeStore, resetFakes } from '../test/fakes';
 import { LINT_RULES } from '../lib/lint/rules';
 import { loadSettings, settings, updateSettings } from '../lib/settings/settings.svelte';
 import { saveError } from './save.svelte';
 import LintSection from './LintSection.svelte';
+import { en } from '../lib/i18n/en';
+import { registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
+import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 // The real updateSettings on in-memory fakes, watched, so rule writes merge as they do live.
 vi.mock('@tauri-apps/plugin-store', () => import('../test/fakes').then((f) => f.storeModule));
@@ -53,6 +57,20 @@ describe('LintSection', () => {
     const md004 = within(list).getByRole('switch', { name: 'MD004 ul-style' });
     expect(md004.getAttribute('aria-describedby')).toBeTruthy();
     expect(document.getElementById(md004.getAttribute('aria-describedby')!)!.textContent).toBe('Unordered list style');
+  });
+
+  it("describes MD018 with the catalog's text, which follows the UI language (M2.1)", () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = render(LintSection);
+    const md018 = getByRole('switch', { name: 'MD018 no-missing-space-atx' });
+    const description = () => document.getElementById(md018.getAttribute('aria-describedby')!)!.textContent;
+    expect(description()).toBe('No space after hash on atx style heading');
+
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(description()).toMatch(/^⟦No space after hash on atx style heading~+⟧$/u);
   });
 
   it('turns one rule off under its alias, removing its ID key (Ruling 270)', async () => {

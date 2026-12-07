@@ -2963,7 +2963,7 @@ describe('App notices: an Escape another control takes keeps the notice (Ruling 
 
   it('keeps it when Escape closes the lint list, from in the list', async () => {
     const { a, getByRole, shown } = app();
-    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, description: 'Trailing spaces', detail: null, fixable: false, raw: null };
     (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
     flushSync();
     await fireEvent.click(getByRole('button', { name: '1 lint warning' }));
@@ -2977,7 +2977,7 @@ describe('App notices: an Escape another control takes keeps the notice (Ruling 
 
   it('keeps it when a window-level Escape closes the lint list (Ruling 58)', async () => {
     const { a, getByRole, shown } = app();
-    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, description: 'Trailing spaces', detail: null, fixable: false, raw: null };
     (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
     flushSync();
     await fireEvent.click(getByRole('button', { name: '1 lint warning' }));

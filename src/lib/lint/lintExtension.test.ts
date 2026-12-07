@@ -35,6 +35,10 @@ import { listenTabSwitchKeys } from '../os/menuHandlers';
 import { editorExtensions, lockCompartment, lockExtension, runHistoryCommand } from '../editor/setup';
 import { closeFollower, followDoc, mainStateFor } from '../editor/docState';
 import { createDoc } from '../docs/store.svelte';
+import { message } from '@tauri-apps/plugin-dialog';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('./ruleSettings', () => ({ disableRule: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
@@ -76,7 +80,8 @@ function issue(overrides: Partial<LintIssue> = {}): LintIssue {
     line: 4,
     from: 9,
     to: 10,
-    message: 'Unordered list style [Expected: dash; Actual: asterisk]',
+    description: 'Unordered list style',
+    detail: 'Expected: dash; Actual: asterisk',
     fixable: true,
     raw: {},
     ...overrides,
@@ -243,7 +248,7 @@ describe('hover card (Ruling 273)', () => {
   });
 
   it('treats markdownlint text as text, not markup', () => {
-    const card = renderLintCard([issue({ message: '<img src=x onerror=alert(1)>' })], { fix: vi.fn(), turnOff: vi.fn() });
+    const card = renderLintCard([issue({ detail: '<img src=x onerror=alert(1)>' })], { fix: vi.fn(), turnOff: vi.fn() });
 
     expect(card.querySelector('img')).toBeNull();
   });
@@ -770,6 +775,20 @@ describe('keyboard card edge cases (Ruling 24)', () => {
     expect(card()!.getAttribute('aria-label')).toBe('Lint issues at the cursor');
   });
 
+  it('is named in the UI language', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    try {
+      const v = await keyboardEditor(ONE, 10);
+
+      press(v.contentDOM, ALT_ENTER);
+
+      expect(card()!.getAttribute('aria-label')).toMatch(/^⟦Lint issues at the cursor~+⟧$/u);
+    } finally {
+      setUiLanguage('en');
+    }
+  });
+
   it('closes when focus leaves the editor for somewhere else while the card is open', async () => {
     const v = await keyboardEditor(ONE, 10);
     const outside = document.body.appendChild(document.createElement('button'));
@@ -1080,5 +1099,83 @@ describe('gutter marker', () => {
 
     v.dispatch(setDiagnostics(v.state, []));
     expect(markedLines(v.state)).toEqual([]);
+  });
+});
+
+describe('lint text from the catalog (M2.1, Rulings 20 and 23)', () => {
+  beforeEach(() => registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) }));
+  afterEach(() => setUiLanguage('en'));
+
+  // markdownlint's own text is set apart, so a card showing it instead of the catalog's fails.
+  const md018 = () =>
+    issue({ rule: 'MD018', alias: 'no-missing-space-atx', description: 'from markdownlint', detail: null });
+  const text = (card: HTMLElement, selector: string) =>
+    [...card.querySelectorAll(selector)].map((el) => el.textContent);
+
+  it("shows MD018's catalog description, and markdownlint's detail after a description", () => {
+    const card = renderLintCard([md018(), issue()], { fix: vi.fn(), turnOff: vi.fn() });
+
+    expect(text(card, '.cm-lintCard-message')).toEqual([
+      'No space after hash on atx style heading',
+      'Unordered list style [Expected: dash; Actual: asterisk]',
+    ]);
+  });
+
+  it('wraps the description, buttons and source line in en-XA', () => {
+    setUiLanguage('en-XA');
+
+    const card = renderLintCard([md018()], { fix: vi.fn(), turnOff: vi.fn() });
+
+    expect(text(card, '.cm-lintCard-message')).toEqual([expect.stringMatching(/^⟦No space after hash on atx style heading~+⟧$/u)]);
+    expect(text(card, 'button')).toEqual([
+      expect.stringMatching(/^⟦Fix~+⟧$/u),
+      expect.stringMatching(/^⟦Turn off this rule~+⟧$/u),
+    ]);
+    expect(text(card, '.cm-lintCard-source')).toEqual([expect.stringMatching(/^⟦Rule from Lintel settings~+⟧$/u)]);
+  });
+
+  it("wraps the config file's source line in en-XA, and the detail stays markdownlint's", () => {
+    setUiLanguage('en-XA');
+
+    const card = renderLintCard([issue()], { fix: vi.fn(), turnOff: vi.fn() }, '.markdownlint.json');
+
+    expect(text(card, '.cm-lintCard-source')).toEqual([expect.stringMatching(/^⟦Rule set by \.markdownlint\.json~+⟧$/u)]);
+    expect(text(card, '.cm-lintCard-message')).toEqual([
+      expect.stringMatching(/^⟦⟦Unordered list style~+⟧ \[Expected: dash; Actual: asterisk\]~+⟧$/u),
+    ]);
+  });
+
+  it("gives CodeMirror's diagnostics the text in the UI language", async () => {
+    setUiLanguage('en-XA');
+    const v = editor('#T\n');
+
+    const diagnostics = await lintNow(v);
+
+    expect(diagnostics.length).toBeGreaterThan(0);
+    for (const diagnostic of diagnostics) expect(diagnostic.message).toMatch(/^⟦[^]*⟧$/u);
+  });
+
+  it('says in the UI language when a rule could not be turned off', async () => {
+    setUiLanguage('en-XA');
+    vi.mocked(disableRule).mockRejectedValueOnce(new Error('disk full'));
+    vi.mocked(message).mockClear();
+
+    cardActions(editor(TEXT)).turnOff(issue());
+
+    await vi.waitFor(() => expect(message).toHaveBeenCalledOnce());
+    expect(vi.mocked(message).mock.calls[0][0]).toMatch(/^⟦Could not turn off MD004: disk full~+⟧$/u);
+  });
+
+  it('says so in English as before', async () => {
+    vi.mocked(disableRule).mockRejectedValueOnce(new Error('disk full'));
+    vi.mocked(message).mockClear();
+
+    cardActions(editor(TEXT)).turnOff(issue());
+
+    await vi.waitFor(() => expect(message).toHaveBeenCalledOnce());
+    expect(vi.mocked(message).mock.calls[0]).toEqual([
+      'Could not turn off MD004: disk full',
+      { title: 'Lintel', kind: 'error' },
+    ]);
   });
 });

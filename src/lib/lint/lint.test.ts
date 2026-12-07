@@ -4,6 +4,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { applyFixes, type LintError } from 'markdownlint';
 import { changesBetween, fixAll, fixOne, lintText, type LintIssue } from './lint';
+import { issueMessage } from './ruleText';
 
 const TEXT = '# T\n\n- a\n* b\n';
 
@@ -58,10 +59,18 @@ describe('lintText', () => {
     expect([issue.line, issue.from, issue.to]).toEqual([4, 12, 13]);
   });
 
-  it("gives the rule's description plus markdownlint's detail as the message", () => {
-    expect(md004(lintText(TEXT, { default: true })).message).toBe(
-      'Unordered list style [Expected: dash; Actual: asterisk]',
-    );
+  it("keeps markdownlint's description and detail apart, so the shown text is built in the UI language", () => {
+    const issue = md004(lintText(TEXT, { default: true }));
+
+    expect([issue.description, issue.detail]).toEqual(['Unordered list style', 'Expected: dash; Actual: asterisk']);
+    expect(issueMessage(issue)).toBe('Unordered list style [Expected: dash; Actual: asterisk]');
+  });
+
+  it('has no detail when markdownlint gives none', () => {
+    const issue = lintText('#T\n', { default: true }).find((i) => i.rule === 'MD018');
+
+    expect(issue?.detail).toBeNull();
+    expect(issueMessage(issue!)).toBe('No space after hash on atx style heading');
   });
 
   it('leaves out a rule turned off by ID or alias (success criterion)', () => {

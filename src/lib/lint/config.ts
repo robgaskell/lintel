@@ -5,17 +5,41 @@ import { parse as parseYaml } from 'yaml';
 import { docs, setDocHooks, watchFailed, type DocState } from '../docs/store.svelte';
 import { viewFor } from '../editor/views';
 import { findLintConfig, unwatchPath, watchPath, type LintConfigError, type LintConfigResult } from '../ipc';
+import { t } from '../i18n/index.svelte';
+import type { Messages } from '../i18n/types';
 import { settings } from '../settings/settings.svelte';
 import { relint } from './lintExtension';
 
 /** The names find_lint_config looks for, in its order. */
 export const CONFIG_NAMES = ['.markdownlint.json', '.markdownlint.jsonc', '.markdownlint.yaml', '.markdownlint.yml'];
 
+/**
+ * Status bar text, kept as a catalog key and values so it follows the UI language. A plain
+ * string is a parser's own words, shown as they are.
+ */
+export type ConfigText =
+  | string
+  | { key: Extract<keyof Messages, `lint.config.${string}`>; values?: Record<string, string | number> };
+
+export function configText(text: ConfigText): string;
+export function configText(text: ConfigText | null): string | null;
+export function configText(text: ConfigText | null): string | null {
+  if (text === null || typeof text === 'string') return text;
+  return t(text.key, text.values);
+}
+
 export interface ParsedLintConfig {
   config: object | null;
-  error: string | null;
+  error: ConfigText | null;
   /** Something the file asks for that Lintel ignores. */
-  note: string | null;
+  note: ConfigText | null;
+}
+
+// Thrown while reading a file, with the text to show.
+class ConfigProblem extends Error {
+  constructor(readonly text: ConfigText) {
+    super(configText(text));
+  }
 }
 
 /**
@@ -29,13 +53,15 @@ export function parseLintConfig(r: LintConfigResult): ParsedLintConfig {
   try {
     value = withoutProto(r.format === 'yaml' ? parseYaml(text) : parseJson(text));
   } catch (err) {
-    return { config: null, error: err instanceof Error ? err.message : String(err), note: null };
+    const error = err instanceof ConfigProblem ? err.text : err instanceof Error ? err.message : String(err);
+    return { config: null, error, note: null };
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { config: null, error: 'Expected a set of rules, such as MD013: false.', note: null };
+    return { config: null, error: { key: 'lint.config.notRules' }, note: null };
   }
   const { extends: followed, ...rest } = value as Record<string, unknown>;
-  const note = followed == null ? null : `${baseName(r.path)}: extends is not followed`;
+  const note: ConfigText | null =
+    followed == null ? null : { key: 'lint.config.extendsNotFollowed', values: { name: baseName(r.path) } };
   return { config: rest, error: null, note };
 }
 
@@ -45,7 +71,7 @@ export function parseLintConfig(r: LintConfigResult): ParsedLintConfig {
  */
 function withoutProto(value: unknown, parents: object[] = []): unknown {
   if (typeof value !== 'object' || value === null) return value;
-  if (parents.includes(value)) throw new Error('The file refers to itself in a loop.');
+  if (parents.includes(value)) throw new ConfigProblem({ key: 'lint.config.loop' });
   const inside = [...parents, value];
   if (Array.isArray(value)) return value.map((item) => withoutProto(item, inside));
   const copy: Record<string, unknown> = {};
@@ -62,7 +88,8 @@ function parseJson(text: string): unknown {
   const { error, offset } = errors[0];
   // "CommaExpected" reads as "Comma expected".
   const what = printParseErrorCode(error).replace(/(?<=.)([A-Z])/g, (c) => ` ${c.toLowerCase()}`);
-  throw new Error(`${what} on line ${text.slice(0, offset).split('\n').length}.`);
+  const line = text.slice(0, offset).split('\n').length;
+  throw new ConfigProblem({ key: 'lint.config.jsonError', values: { problem: what, line } });
 }
 
 interface CachedConfig extends ParsedLintConfig {
@@ -122,12 +149,12 @@ export function configStatus(doc: DocState | undefined): { text: string; details
   if (!doc || !settings.lint.enabled) return null;
   const failure = failures.get(doc.id);
   if (failure) {
-    const text = failure.name === null ? 'Lint config error' : `Lint config error: ${failure.name}`;
+    const text = failure.name === null ? t('lint.config.error') : t('lint.config.errorIn', { name: failure.name });
     return { text, details: failure.message };
   }
   const file = doc.lintConfigPath ? cache.get(doc.lintConfigPath) : undefined;
-  if (file?.error) return { text: `Lint config error: ${file.name}`, details: file.error };
-  if (file?.note) return { text: file.note, details: null };
+  if (file?.error) return { text: t('lint.config.errorIn', { name: file.name }), details: configText(file.error) };
+  if (file?.note) return { text: configText(file.note), details: null };
   return null;
 }
 

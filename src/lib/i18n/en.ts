@@ -1,3 +1,4 @@
+import { enRules } from './en.rules';
 import type { Catalog } from './types';
 
 /**
@@ -55,6 +56,24 @@ export const en = {
   'lint.lintOff': 'Lint is off',
   'lint.notLinted': 'This document was not linted',
   'lint.lintUnfinished': 'Lint has not finished',
+  // Each rule's description: generated from markdownlint by scripts/gen-lint-rules.mjs (spec item 9).
+  ...enRules,
+  // markdownlint's detail, such as "Expected: dash; Actual: asterisk", stays English (spec item 9).
+  'lint.issueWithDetail': '{description} [{detail}]',
+  // The lint card.
+  'lint.card.label': 'Lint issues at the cursor',
+  'lint.card.fromSettings': 'Rule from Lintel settings',
+  'lint.card.setBy': 'Rule set by {source}',
+  'lint.card.fix': 'Fix',
+  'lint.card.turnOff': 'Turn off this rule',
+  'lint.card.turnOffFailed': 'Could not turn off {rule}: {error}',
+  // A lint config file's state in the status bar. `{problem}` is the JSON parser's own words.
+  'lint.config.error': 'Lint config error',
+  'lint.config.errorIn': 'Lint config error: {name}',
+  'lint.config.notRules': 'Expected a set of rules, such as MD013: false.',
+  'lint.config.extendsNotFollowed': '{name}: extends is not followed',
+  'lint.config.loop': 'The file refers to itself in a loop.',
+  'lint.config.jsonError': '{problem} on line {line}.',
 
   // Settings > Appearance > Language (spec item 4). Each language is listed by its own name.
   'settings.languageLabel': 'Language',
