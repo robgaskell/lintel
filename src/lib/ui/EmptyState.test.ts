@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
+import { cssRule, readSource } from '../../test/source';
 import EmptyState from './EmptyState.svelte';
 
 vi.mock('../os/platform', () => ({ isMac: () => true }));
@@ -71,5 +72,28 @@ describe('EmptyState focus (spec item 4, Ruling 31)', () => {
 
     expect(document.activeElement).toBe(other);
     other.remove();
+  });
+});
+
+describe('EmptyState heading (spec item 9)', () => {
+  it('has a level 1 heading "Lintel"', () => {
+    const { queryByRole } = empty();
+
+    expect(queryByRole('heading', { level: 1, name: 'Lintel' })).not.toBeNull();
+  });
+
+  // Out of flow, so the centred card does not move (Ruling 164).
+  it('hides the heading from sight but not from screen readers', () => {
+    const { queryByRole } = empty();
+    const heading = queryByRole('heading', { level: 1 });
+    const rule = cssRule(readSource('src/lib/ui/EmptyState.svelte'), '.visually-hidden');
+
+    expect(heading?.classList.contains('visually-hidden')).toBe(true);
+    expect(rule).toMatch(/(?:^|\s)position: absolute;/);
+    expect(rule).toMatch(/(?:^|\s)width: 1px;/);
+    expect(rule).toMatch(/(?:^|\s)height: 1px;/);
+    expect(rule).toMatch(/(?:^|\s)overflow: hidden;/);
+    expect(rule).toMatch(/(?:^|\s)clip-path: inset\(50%\);/);
+    expect(rule).not.toMatch(/display: none|visibility: hidden/);
   });
 });

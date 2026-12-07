@@ -81,7 +81,7 @@
 </script>
 
 <div class="field">
-  <span class="field-label" id="theme-label">Theme</span>
+  <h3 class="field-label" id="theme-label">Theme</h3>
   <div class="choices" role="group" aria-labelledby="theme-label">
     {#each themes as theme (theme.id)}
       <button
@@ -95,7 +95,7 @@
 </div>
 
 <div class="field">
-  <span class="field-label" id="accent-label">Accent colour</span>
+  <h3 class="field-label" id="accent-label">Accent colour</h3>
   <div class="choices accents" role="group" aria-labelledby="accent-label">
     {#each ACCENTS as accent (accent.name)}
       <button
@@ -161,9 +161,10 @@
 </label>
 
 <div class="field">
-  <span class="field-label" id="preview-label">Preview</span>
+  <h3 class="field-label" id="preview-label">Preview</h3>
   <div
     class="preview"
+    role="group"
     aria-labelledby="preview-label"
     style:background={palette.background}
     style:color={palette.text}
@@ -178,7 +179,7 @@
 </div>
 
 <div class="field">
-  <span class="field-label" id="remote-label">Remote images</span>
+  <h3 class="field-label" id="remote-label">Remote images</h3>
   <div class="choices" role="group" aria-labelledby="remote-label">
     {#each remoteChoices as choice (choice.id)}
       <button

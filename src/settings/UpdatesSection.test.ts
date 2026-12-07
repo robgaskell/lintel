@@ -386,3 +386,16 @@ describe('UpdatesSection (Ruling 343)', () => {
     expect(result(container)).toBe('Could not restart Lintel: no core');
   });
 });
+
+describe('UpdatesSection description (spec item 9)', () => {
+  it('describes the auto-check switch with its hint', () => {
+    const { queryByRole } = render(UpdatesSection);
+
+    expect(
+      queryByRole('switch', {
+        name: 'Check for updates automatically',
+        description: 'Lintel checks GitHub once a day and downloads an update in the background.',
+      }),
+    ).not.toBeNull();
+  });
+});

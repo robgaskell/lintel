@@ -134,12 +134,13 @@
     <input
       type="checkbox"
       role="switch"
+      aria-describedby="auto-check-hint"
       checked={settings.updates.autoCheck}
       onchange={(e) => save({ updates: { autoCheck: e.currentTarget.checked } })}
     />
     Check for updates automatically
   </label>
-  <span class="hint">Lintel checks GitHub once a day and downloads an update in the background.</span>
+  <span class="hint" id="auto-check-hint">Lintel checks GitHub once a day and downloads an update in the background.</span>
 </div>
 
 <div class="field">

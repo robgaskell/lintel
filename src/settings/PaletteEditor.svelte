@@ -59,7 +59,7 @@
     {@const list = `palette-${theme.id}-problems`}
     {@const leadIn = `palette-${theme.id}-problems-lead-in`}
     <div class="palette" role="group" aria-labelledby="palette-{theme.id}">
-      <span class="field-label" id="palette-{theme.id}">{theme.label} palette</span>
+      <h4 class="field-label" id="palette-{theme.id}">{theme.label} palette</h4>
       <div class="sample" style:background={p.background} style:color={p.text} style:border-color={p.accent}>
         Text, a <span style:color={p.link}>link</span> and
         <code style:background={p.codeBackground}>code</code>

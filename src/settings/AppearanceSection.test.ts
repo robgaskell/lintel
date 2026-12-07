@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFakes } from '../test/fakes';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { DEFAULT_SETTINGS, settings, updateSettings } from '../lib/settings/settings.svelte';
+import { cssRule, readSource } from '../test/source';
 import AppearanceSection from './AppearanceSection.svelte';
 
 // The real updateSettings on in-memory fakes, watched, so nested patches merge as they do live.
@@ -208,5 +209,34 @@ describe('AppearanceSection', () => {
     expect(updateSettings).toHaveBeenLastCalledWith({ remoteImages: 'block' });
     expect(getByRole('button', { name: 'Always block' }).getAttribute('aria-pressed')).toBe('true');
     expect(getByRole('button', { name: 'Ask' }).getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('AppearanceSection headings (spec item 9)', () => {
+  it('names each group with a level 3 heading, and leaves the field labels as they were', () => {
+    const { queryAllByRole } = render(AppearanceSection);
+
+    expect(queryAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Theme',
+      'Accent colour',
+      'Preview',
+      'Remote images',
+    ]);
+    expect(queryAllByRole('heading').every((h) => h.classList.contains('field-label'))).toBe(true);
+  });
+
+  it('gives the preview sample role="group", named by its heading', () => {
+    const { queryByRole, getByText } = render(AppearanceSection);
+
+    expect(queryByRole('group', { name: 'Preview' })).toBe(getByText('Field notes').parentElement);
+  });
+
+  // A UA h3 is bigger and has margins; the shared rule takes them off (Ruling 163).
+  it('keeps the look of the old labels: no heading size or margin', () => {
+    const rule = cssRule(readSource('src/settings/SettingsApp.svelte'), '.settings-app :global(.field-label)');
+
+    expect(rule).toMatch(/(?:^|\s)margin: 0;/);
+    expect(rule).toMatch(/(?:^|\s)font-size: inherit;/);
+    expect(rule).toMatch(/(?:^|\s)font-weight: 600;/);
   });
 });

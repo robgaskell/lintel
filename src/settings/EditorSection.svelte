@@ -11,7 +11,7 @@
 </script>
 
 <div class="field">
-  <span class="field-label" id="default-mode-label">Default mode for new tabs</span>
+  <h3 class="field-label" id="default-mode-label">Default mode for new tabs</h3>
   <div class="choices" role="group" aria-labelledby="default-mode-label">
     {#each modes as mode (mode.id)}
       <button

@@ -199,7 +199,10 @@
     gap: 8px;
   }
 
+  /* Some labels are h3 or h4 headings: this takes off the browser's heading size and margins. */
   .settings-app :global(.field-label) {
+    margin: 0;
+    font-size: inherit;
     font-weight: 600;
   }
 

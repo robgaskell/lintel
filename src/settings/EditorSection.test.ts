@@ -37,3 +37,13 @@ describe('EditorSection', () => {
     expect(getByRole('button', { name: 'Read' }).getAttribute('aria-pressed')).toBe('true');
   });
 });
+
+describe('EditorSection heading (spec item 9)', () => {
+  it('names the mode group with a level 3 heading', () => {
+    const { queryByRole } = render(EditorSection);
+
+    expect(queryByRole('heading', { level: 3, name: 'Default mode for new tabs' })?.classList.contains('field-label')).toBe(
+      true,
+    );
+  });
+});

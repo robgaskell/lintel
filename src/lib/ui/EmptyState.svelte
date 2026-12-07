@@ -7,6 +7,7 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { a11yStrings } from '../a11y/strings';
   import { isMac } from '../os/platform';
 
   let {
@@ -41,6 +42,7 @@
 </script>
 
 <div class="empty-state">
+  <h1 class="visually-hidden">{a11yStrings.emptyWindowHeading}</h1>
   <div class="card">
     <p class="lead">
       <button type="button" class="link open-file" bind:this={openButton} onclick={onOpen}>Open a file</button> ({mod}+O) or
@@ -73,6 +75,18 @@
     padding: 24px;
     background: var(--editor-bg);
     color: var(--muted-strong);
+  }
+
+  /* Out of flow, so the centred card does not move. */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .card {

@@ -115,7 +115,7 @@
 </div>
 
 <div class="field">
-  <span class="field-label" id="spell-words-label">{spellStrings.wordsLabel}</span>
+  <h3 class="field-label" id="spell-words-label">{spellStrings.wordsLabel}</h3>
   <p class="hint" id="spell-words-hint">{spellStrings.wordsHint}</p>
   {#if problem}
     <p class="problem">{problem}</p>

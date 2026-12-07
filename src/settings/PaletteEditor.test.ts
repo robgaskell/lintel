@@ -106,6 +106,8 @@ describe('PaletteEditor', () => {
     for (const theme of ['Light', 'Dark'] as const) {
       const group = within(getByRole('group', { name: `${theme} palette` }));
       const status = group.getByRole('status');
+      // A change reads the lead-in too, not just the new line (Ruling 108).
+      expect(status.getAttribute('aria-atomic'), theme).toBe('true');
       expect(status.textContent?.trim(), theme).toBe('');
       expect(group.queryByRole('list'), theme).toBeNull();
       expect(within(status).queryByText(LEAD_IN), theme).toBeNull();
@@ -246,5 +248,15 @@ describe('PaletteEditor', () => {
     expect(dark.getByRole('status').textContent?.trim()).toBe('');
     expect(dark.queryByRole('list')).toBeNull();
     expect(describedBy(dark, 'Text')).toEqual([]);
+  });
+});
+
+describe('PaletteEditor headings (spec item 9)', () => {
+  // Under the Accent colour h3, so a level deeper (Ruling 162).
+  it('names each palette group with a level 4 heading', () => {
+    const { queryAllByRole } = render(PaletteEditor);
+
+    expect(queryAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['Light palette', 'Dark palette']);
+    expect(queryAllByRole('heading').every((h) => h.classList.contains('field-label'))).toBe(true);
   });
 });

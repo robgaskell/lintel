@@ -6,6 +6,8 @@ export const a11yStrings = {
   previewNameOfView: (title: string, view: number) => `${title}, preview, view ${view}`,
   windowTitle: (title: string) => `${title} — Lintel`,
   windowTitleNoTab: 'Lintel',
+  // The empty window's hidden h1, so a screen reader's heading list has a top.
+  emptyWindowHeading: 'Lintel',
   // The notice's live region: its text, then each line of its details, as sentences, since
   // the region runs lines together.
   noticeWithDetails: (text: string, details: string) =>

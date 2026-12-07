@@ -350,3 +350,14 @@ describe('SpellingSection meets WCAG 2.2 AA (spec item 14)', () => {
     expect(cssRule(css, '.remove')).not.toMatch(/outline: (none|0)/);
   });
 });
+
+describe('SpellingSection heading (spec item 9)', () => {
+  it('names the word list with a level 3 heading', async () => {
+    saved.words = ['wrold'];
+    const view = render(SpellingSection);
+
+    await vi.waitFor(() => view.getByRole('list', { name: 'Your words' }));
+
+    expect(view.queryByRole('heading', { level: 3, name: 'Your words' })?.classList.contains('field-label')).toBe(true);
+  });
+});
