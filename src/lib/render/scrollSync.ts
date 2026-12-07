@@ -42,11 +42,11 @@ export function cleanAnchors(raw: Anchor[]): Anchor[] {
 
 /**
  * Spec: preview re-render waits 150 ms, plus 50 ms per MB (1 MB = 1,000,000 bytes).
- * UTF-16 length stands in for bytes: close enough for a rough scale, and encoding
- * the whole text on every key press costs too much in a large file.
+ * `length` is the text's UTF-16 length, which stands in for bytes: close enough for a
+ * rough scale, and it needs no copy or encoding of the text on each key press.
  */
-export function renderDelayMs(text: string): number {
-  return 150 + (50 * text.length) / 1_000_000;
+export function renderDelayMs(length: number): number {
+  return 150 + (50 * length) / 1_000_000;
 }
 
 /**

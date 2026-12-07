@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { flushSync } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
+import { Text } from '@codemirror/state';
 import { openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
 import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
 import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo, viewPanelId } from './lib/editor/views';
 import { undo } from '@codemirror/commands';
-import { closeFollower, followDoc } from './lib/editor/docState';
+import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
@@ -302,6 +303,21 @@ describe('App status bar (Ruling 120)', () => {
 
     expect(statusText(container)).toContain('3 words');
     expect(encode).not.toHaveBeenCalledWith(a.text);
+  });
+
+  it('counts each of several debounced edits', () => {
+    vi.useFakeTimers();
+    const a = createDoc({ path: '/a.md', raw: 'one two', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+
+    for (const words of [3, 4, 5]) {
+      dispatchToDoc(a.id, { changes: { from: 0, insert: 'more ' } });
+      flushSync();
+      vi.advanceTimersByTime(150);
+      flushSync();
+      expect(statusText(container)).toContain(`${words} words`);
+    }
   });
 
   it('shows reading time in Read mode', () => {
@@ -1307,14 +1323,16 @@ describe('App print root', () => {
     const b = createDoc({ path: '/b.md', raw: 'b', hash: 'h', mode: 'read' });
     fake.active = a.id;
     render(App);
-    expect(dropStalePrintRoot).toHaveBeenLastCalledWith({ id: a.id, text: 'a' });
+    expect(dropStalePrintRoot).toHaveBeenLastCalledWith(a);
+    const checks = vi.mocked(dropStalePrintRoot).mock.calls.length;
 
     a.text = 'a, edited';
     flushSync();
-    expect(dropStalePrintRoot).toHaveBeenLastCalledWith({ id: a.id, text: 'a, edited' });
+    expect(dropStalePrintRoot).toHaveBeenCalledTimes(checks + 1);
+    expect(dropStalePrintRoot).toHaveBeenLastCalledWith(a);
 
     setActive(b.id);
-    expect(dropStalePrintRoot).toHaveBeenLastCalledWith({ id: b.id, text: 'b' });
+    expect(dropStalePrintRoot).toHaveBeenLastCalledWith(b);
 
     docs.delete(b.id);
     setActive(null);
@@ -1912,6 +1930,26 @@ describe('App spelling language picker (M2.3, spec item 7)', () => {
     expect(a.text).toBe('# Notes\n');
     flushSync();
     expect(picker().textContent).toBe('English (UK)');
+  });
+
+  it('follows an edit in the status bar without copying the whole text on each key (spec: Large files)', () => {
+    vi.useFakeTimers();
+    settings.spelling.language = 'en-GB';
+    const { view, picker, container } = app('---\nlang: en-US\n---\none two\n');
+    const built = vi.spyOn(Text.prototype, 'toString');
+    onTestFinished(() => built.mockRestore());
+
+    view.dispatch({ changes: { from: 10, to: 15, insert: 'en-GB' } });
+    view.dispatch({ changes: { from: view.state.doc.length, insert: 'three\n' } });
+    flushSync();
+    expect(picker().textContent).toBe('English (UK)');
+    expect(statusText(container)).toContain('Unsaved');
+    expect(built).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(150);
+    flushSync();
+    expect(statusText(container)).toContain('3 words');
+    expect(built).toHaveBeenCalledTimes(1);
   });
 
   it('follows the system language for Automatic, and says so for a lang it does not know', () => {
