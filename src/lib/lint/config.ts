@@ -88,7 +88,8 @@ function parseJson(text: string): unknown {
   const { error, offset } = errors[0];
   // "CommaExpected" reads as "Comma expected".
   const what = printParseErrorCode(error).replace(/(?<=.)([A-Z])/g, (c) => ` ${c.toLowerCase()}`);
-  const line = text.slice(0, offset).split('\n').length;
+  // A string: a line number is a position, so it gets no digit grouping (Ruling 34).
+  const line = String(text.slice(0, offset).split('\n').length);
   throw new ConfigProblem({ key: 'lint.config.jsonError', values: { problem: what, line } });
 }
 

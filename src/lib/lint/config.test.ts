@@ -122,6 +122,13 @@ describe('parseLintConfig', () => {
     expect(parsed).toEqual({ config: { MD013: false }, error: null, note: null });
   });
 
+  // A line number is a position, so it gets no digit grouping (Ruling 34).
+  it('names a line past 999 as before, with no digit grouping', () => {
+    const parsed = parseLintConfig(result(`{\n${'\n'.repeat(1232)}  "MD013": false\n  "MD004": true\n}`));
+
+    expect(configText(parsed.error)).toBe('Comma expected on line 1235.');
+  });
+
   it('returns the YAML error for invalid YAML', () => {
     const parsed = parseLintConfig(result('MD013: [false\n', '/r/.markdownlint.yml', 'yaml'));
     expect(parsed.config).toBeNull();
@@ -381,25 +388,24 @@ describe('currentConfig and refreshConfig', () => {
       });
     });
 
-    it('wraps the extends note, the loop error and the no-rules error', async () => {
-      setUiLanguage('en-XA');
-      let opened = 0;
-      const status = async (text: string, path: string, format: LintConfigResult['format']) => {
-        const doc = open(`/repo/docs/${++opened}.md`);
+    // Each file is read in English first, so text fixed when it was read fails here.
+    it('wraps the extends note, the loop error and the no-rules error once the language changes', async () => {
+      const read = async (n: number, text: string, path: string, format: LintConfigResult['format']) => {
+        const doc = open(`/repo/docs/${n}.md`);
         vi.mocked(findLintConfig).mockResolvedValue(result(text, path, format));
         await refreshConfig(doc);
-        return configStatus(doc);
+        return doc;
       };
+      const extendsDoc = await read(1, '{ "extends": "base.json" }', REPO, 'json');
+      const loopDoc = await read(2, 'a: &x\n  b: *x\n', '/repo/a/.markdownlint.yaml', 'yaml');
+      const noRulesDoc = await read(3, '[1]', '/repo/b/.markdownlint.json', 'json');
+      expect(configStatus(extendsDoc)?.text).toBe('.markdownlint.json: extends is not followed');
 
-      expect((await status('{ "extends": "base.json" }', REPO, 'json'))?.text).toMatch(
-        /^⟦\.markdownlint\.json: extends is not followed~+⟧$/u,
-      );
-      expect((await status('a: &x\n  b: *x\n', '/repo/a/.markdownlint.yaml', 'yaml'))?.details).toMatch(
-        /^⟦The file refers to itself in a loop\.~+⟧$/u,
-      );
-      expect((await status('[1]', '/repo/b/.markdownlint.json', 'json'))?.details).toMatch(
-        /^⟦Expected a set of rules, such as MD013: false\.~+⟧$/u,
-      );
+      setUiLanguage('en-XA');
+
+      expect(configStatus(extendsDoc)?.text).toMatch(/^⟦\.markdownlint\.json: extends is not followed~+⟧$/u);
+      expect(configStatus(loopDoc)?.details).toMatch(/^⟦The file refers to itself in a loop\.~+⟧$/u);
+      expect(configStatus(noRulesDoc)?.details).toMatch(/^⟦Expected a set of rules, such as MD013: false\.~+⟧$/u);
     });
   });
 

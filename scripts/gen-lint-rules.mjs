@@ -1,18 +1,17 @@
 // Writes src/lib/lint/rules.ts (ids and aliases) and src/lib/i18n/en.rules.ts (English
 // descriptions, as catalog entries) from markdownlint's config schema (Ruling 269), read as a
 // file since the package exports no rule list. Run after upgrading markdownlint. --check writes
-// nothing and exits 1, naming the stale rules; --root <dir> reads and writes there instead.
+// nothing and exits 1, naming the stale rules. --root <dir> reads markdownlint and the two
+// files from that folder instead, for tests.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const args = process.argv.slice(2);
+const rootAt = args.indexOf('--root');
+const root = rootAt >= 0 ? `${args[rootAt + 1]}/` : fileURLToPath(new URL('..', import.meta.url));
 const pkg = `${root}node_modules/markdownlint/`;
 const version = JSON.parse(readFileSync(`${pkg}package.json`, 'utf8')).version;
 const schema = JSON.parse(readFileSync(`${pkg}schema/markdownlint-config-schema.json`, 'utf8'));
-
-const args = process.argv.slice(2);
-const rootAt = args.indexOf('--root');
-const outRoot = rootAt >= 0 ? `${args[rootAt + 1]}/` : root;
 
 // A rule's description reads "MD004/ul-style : Unordered list style : <url>".
 const rules = Object.entries(schema.properties)
@@ -57,10 +56,10 @@ const files = {
 };
 
 if (!args.includes('--check')) {
-  for (const [path, lines] of Object.entries(files)) writeFileSync(outRoot + path, lines.join('\n'));
+  for (const [path, lines] of Object.entries(files)) writeFileSync(root + path, lines.join('\n'));
 } else {
   const problems = Object.entries(files).flatMap(([path, lines]) => {
-    const stale = staleIn(outRoot + path, lines);
+    const stale = staleIn(root + path, lines);
     return stale === null ? [] : [`${path} is stale${stale.length ? ` for ${stale.join(', ')}` : ''}.`];
   });
   if (problems.length > 0) {
