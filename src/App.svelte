@@ -178,7 +178,7 @@
       words = countWords(text);
       return;
     }
-    const delay = renderDelayMs(new TextEncoder().encode(text).length);
+    const delay = renderDelayMs(text);
     const timer = setTimeout(() => (words = countWords(text)), delay);
     return () => clearTimeout(timer);
   });

@@ -118,10 +118,14 @@ describe('cleanAnchors', () => {
 });
 
 describe('renderDelayMs', () => {
-  it('is 150 ms plus 50 ms per MB of 1,000,000 bytes', () => {
-    expect(renderDelayMs(0)).toBe(150);
-    expect(renderDelayMs(1_000_000)).toBe(200);
-    expect(renderDelayMs(4_000_000)).toBe(350);
+  it('is 150 ms plus 50 ms per 1,000,000 characters', () => {
+    expect(renderDelayMs('')).toBe(150);
+    expect(renderDelayMs('x'.repeat(1_000_000))).toBe(200);
+    expect(renderDelayMs('x'.repeat(4_000_000))).toBe(350);
+  });
+
+  it('counts UTF-16 units, not UTF-8 bytes', () => {
+    expect(renderDelayMs('é'.repeat(1_000_000))).toBe(200);
   });
 });
 
