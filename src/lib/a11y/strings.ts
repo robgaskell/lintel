@@ -35,4 +35,7 @@ export const a11yStrings = {
   diagram: 'Diagram',
   // An image box's reason in print and export, which must not name a local path (Ruling 133).
   imageNotAvailable: 'Image not available',
+  // The names of a wide table's and code block's scroll regions.
+  table: 'Table',
+  code: 'Code',
 };

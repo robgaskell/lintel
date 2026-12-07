@@ -10,7 +10,8 @@ import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
 import Preview from '../ui/Preview.svelte';
-import { fakePreviewLayout } from '../../test/layout';
+import { fakePreviewLayout, fakeScrollWidths } from '../../test/layout';
+import { readSource } from '../../test/source';
 import { shownParts } from '../../test/visibleText';
 import { dropStalePrintRoot, listenBrowserPrint, printDoc, renderFrozen } from './print';
 
@@ -126,6 +127,12 @@ describe('printDoc', () => {
     const preview = readFileSync('src/lib/ui/Preview.svelte', 'utf8').replace(/\r\n/g, '\n');
     const visible = preview.match(/\.print \.content :global\(:is\(([^)]*)\)\) \{\s*overflow: visible;/)?.[1] ?? '';
     expect(visible.split(',').map((s) => s.trim())).toEqual(expect.arrayContaining(['pre', 'table', '.math-display']));
+  });
+
+  it('prints a wide table in full, past the box that scrolls it on screen (Ruling 145)', () => {
+    const preview = readSource('src/lib/ui/Preview.svelte').replace(/\r\n/g, '\n');
+    const visible = preview.match(/\.print \.content :global\(:is\(([^)]*)\)\) \{\s*overflow: visible;/)?.[1] ?? '';
+    expect(visible.split(',').map((s) => s.trim())).toContain('.table-scroll');
   });
 
   it('never splits a display formula across pages (Ruling 62)', async () => {
@@ -662,6 +669,32 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
       afterBrowserPrint();
     } finally {
       live.stop();
+    }
+  });
+
+  it('copies a wide table, code block and diagram without the tab stops the screen gave them (Ruling 144)', async () => {
+    const restoreWidths = fakeScrollWidths((el) => el.matches('.table-scroll, pre, .mermaid-diagram'));
+    const text = '| a |\n| - |\n\n```js\nx\n```\n\n![pic](pic.png)\n\n```mermaid\ngraph TD\n  accTitle: Sales\n  A-->B\n```\n';
+    const live = await livePreview(text, 'doc-live-wide');
+    try {
+      const shown = live.host.querySelector('.content')!;
+      expect(shown.querySelectorAll('[tabindex="0"]')).toHaveLength(3);
+      active = doc(text);
+      shownPreview = live.host.querySelector<HTMLElement>('.preview')!;
+      browserPrint();
+
+      const copy = document.querySelector<HTMLElement>('.print-root .content')!;
+      expect(copy.querySelector('.table-scroll > table')).not.toBeNull();
+      expect(copy.querySelectorAll('[tabindex], [role="region"], [aria-label="Table"], [aria-label="Code"]')).toHaveLength(0);
+      expect(copy.innerHTML).not.toMatch(/data-scroll/);
+      const diagram = copy.querySelector('.mermaid-diagram')!;
+      expect([diagram.getAttribute('role'), diagram.getAttribute('aria-label')]).toEqual(['img', 'Sales']);
+      // The screen keeps its own.
+      expect(shown.querySelectorAll('[tabindex="0"]')).toHaveLength(3);
+      afterBrowserPrint();
+    } finally {
+      live.stop();
+      restoreWidths();
     }
   });
 

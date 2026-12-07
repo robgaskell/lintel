@@ -60,7 +60,7 @@
   font-size: 1.07em;
 }
 
-.article .content :is(p, ul, ol, pre, table, blockquote, details, figure) {
+.article .content :is(p, ul, ol, pre, table, .table-scroll, blockquote, details, figure) {
   margin: 0 0 16px;
 }
 
@@ -118,8 +118,15 @@
 .article .content table {
   border-collapse: collapse;
   font-size: 0.93em;
-  display: block;
+}
+
+/* The wrapper scrolls, not the table: display: block would stop screen readers reading it as a table. */
+.article .content .table-scroll {
   overflow-x: auto;
+}
+
+.article .content .table-scroll > table {
+  margin: 0;
 }
 
 .article .content :is(th, td) {
@@ -167,12 +174,16 @@
 
 .article .content .mermaid-diagram {
   display: flex;
-  justify-content: center;
   overflow-x: auto;
 }
 
 .article .content .mermaid-diagram svg {
   height: auto;
+}
+
+/* Auto margins centre a narrow diagram; justify-content would put a wide one's left edge out of reach. */
+.article .content .mermaid-diagram > svg {
+  margin: 0 auto;
 }
 
 .article .content .mermaid-error {
@@ -187,6 +198,12 @@
   background: none;
   border: 0;
   padding: 0;
+}
+
+/* A wide block is a tab stop (scrollables.ts). Its ring sits inside, where the scroll box cannot clip it. */
+.article .content :is(.table-scroll, pre, .mermaid-diagram):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* The front matter card (FrontMatterCard.svelte). */

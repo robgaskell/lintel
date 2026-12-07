@@ -11,7 +11,7 @@ import { renderMarkdown } from '../render/markdown';
 import { renderMermaidIn } from '../render/mermaid';
 import { DEFAULT_SETTINGS, settings, updateSettings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
-import { fakePreviewLayout } from '../../test/layout';
+import { fakePreviewLayout, fakeScrollWidths } from '../../test/layout';
 import { stubHighlightApi } from '../../test/highlight';
 import { readSource } from '../../test/source';
 import { shownParts, visibleText } from '../../test/visibleText';
@@ -645,6 +645,97 @@ describe('Preview diagrams', () => {
     const wrapper = getByRole('img', { name: 'Diagram' });
     expect(wrapper.hasAttribute('aria-describedby')).toBe(false);
     expect(wrapper.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+  });
+});
+
+describe('Preview wide content (spec item 9)', () => {
+  const TABLE = '| Item | Price |\n|---|---:|\n| Tea | 2 |\n';
+  const DIAGRAM = '```mermaid\ngraph TD\n  accTitle: Sales\n  A-->B\n```\n';
+  let wide = true;
+  let restoreLayout: () => void;
+  let restoreWidths: () => void;
+  beforeEach(() => {
+    wide = true;
+    restoreLayout = fakePreviewLayout();
+    restoreWidths = fakeScrollWidths((el) => wide && el.matches('.table-scroll, pre, .mermaid-diagram'));
+  });
+  afterEach(() => {
+    restoreWidths();
+    restoreLayout();
+  });
+
+  it('marks a wide table after every patch, since the patch replaces it', async () => {
+    const { container, getByRole, rerender } = show(TABLE);
+    const first = getByRole('region', { name: 'Table' });
+    expect(first.getAttribute('tabindex')).toBe('0');
+
+    await rerender({ result: renderMarkdown('# Costs\n\n' + TABLE) });
+
+    const second = getByRole('region', { name: 'Table' });
+    expect(second).not.toBe(first);
+    expect(second.getAttribute('tabindex')).toBe('0');
+    expect(container.querySelector('.content')!.contains(second)).toBe(true);
+  });
+
+  it('marks a wide diagram drawn after the patch, which stays an image named by its accTitle (Ruling 142)', async () => {
+    const { container, getByRole } = show(DIAGRAM);
+    expect(container.querySelector('pre.mermaid-src')?.hasAttribute('tabindex')).toBe(false);
+
+    await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
+
+    const diagram = getByRole('img', { name: 'Sales' });
+    expect(diagram.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('marks the diagram drawn again for a new theme (Ruling 142)', async () => {
+    applyTheme(withTheme('light'));
+    const { container, getByRole } = show(DIAGRAM);
+    await vi.waitFor(() => expect(container.querySelector('svg')?.textContent).toContain('default:'));
+    const light = getByRole('img', { name: 'Sales' });
+
+    applyTheme(withTheme('dark'));
+
+    await vi.waitFor(() => expect(container.querySelector('svg')?.textContent).toContain('dark:'));
+    const dark = getByRole('img', { name: 'Sales' });
+    expect(dark).not.toBe(light);
+    expect(dark.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('marks and unmarks on a resize', () => {
+    const resized: (() => void)[] = [];
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(callback: () => void) {
+        resized.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      wide = false;
+      const { queryByRole } = show(TABLE);
+      expect(queryByRole('region', { name: 'Table' })).toBeNull();
+
+      wide = true;
+      for (const callback of resized) callback();
+      expect(queryByRole('region', { name: 'Table' })?.getAttribute('tabindex')).toBe('0');
+
+      wide = false;
+      for (const callback of resized) callback();
+      expect(queryByRole('region', { name: 'Table' })).toBeNull();
+      expect(document.querySelector('.content [tabindex]')).toBeNull();
+    } finally {
+      globalThis.ResizeObserver = original;
+    }
+  });
+
+  it('never marks the print root', async () => {
+    const { container } = render(Preview, { result: renderMarkdown(TABLE + '\n' + DIAGRAM), docId: 'doc-print', print: true });
+    await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(container.querySelector('.table-scroll')).not.toBeNull();
+    expect(container.querySelector('.content [tabindex], .content [role="region"]')).toBeNull();
   });
 });
 

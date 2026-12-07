@@ -22,6 +22,7 @@ Each version's section becomes the notes of its GitHub release. See
 - The outline's resize edge can now take focus with Tab: Right Arrow widens the outline by 16 px and Left Arrow narrows it, and screen readers say its width in pixels.
 - Screen readers now read a Mermaid diagram in the preview, print and exported HTML as one image. Its name is the diagram's `accTitle:` line and its description the `accDescr:` line (or an `accDescr { … }` block). A diagram without `accTitle` is called "Diagram".
 - Screen readers now read the error message of a formula that cannot be drawn inline, not only the formula's source. The message still shows when you hover.
+- A table, code block or diagram in the preview that is wider than its box can now take focus with Tab, so you can scroll it sideways with the arrow keys. A focus ring shows inside its edge. Screen readers call a wide table "Table" and a wide code block "Code"; a diagram keeps its own name.
 
 ### Changed
 
@@ -30,6 +31,8 @@ Each version's section becomes the notes of its GitHub release. See
 - An image the preview cannot show now says why under its alt text, such as "Remote images are blocked to protect your privacy.", instead of only when you hover. Screen readers read the alt text as its name and the reason as its description. In print and exported HTML the reason is always "Image not available", so no file path is printed or shared.
 - The current search match now has a second sign as well as its brighter colour: a 2 px outline in the editor, and a 2 px outline or underline in Read.
 - The Outline button shows a thin border while the outline is open, as well as its colour.
+- A wide table now scrolls inside a box of its own, so screen readers read it as a table again, with its rows and columns. In print it shows in full.
+- A wide diagram now scrolls from its left edge, instead of being centred with its left side out of reach.
 - The custom colours editor in Settings now says in plain words which colours are hard to tell apart, such as "The accent colour is too faint on the page." It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
 
 ### Fixed

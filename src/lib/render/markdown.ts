@@ -173,6 +173,20 @@ md.renderer.rules.fence = (tokens, idx) => {
   return `<pre${lineAttr}><code class="${cls}">${highlightCode(token.content, lang)}</code></pre>\n`;
 };
 
+// A wide table scrolls inside its wrapper, so it stays a table to screen readers. The wrapper
+// takes the line, as scroll sync reads only top-level blocks (Ruling 141).
+md.renderer.rules.table_open = (tokens, idx, options, _env, self) => {
+  const token = tokens[idx];
+  if (!token) return '';
+  const line = token.attrGet('data-source-line');
+  const lineAttr = line === null ? '' : ` data-source-line="${line}"`;
+  token.attrs = token.attrs?.filter(([name]) => name !== 'data-source-line') ?? null;
+  return `<div class="table-scroll"${lineAttr}>\n${self.renderToken(tokens, idx, options)}`;
+};
+
+md.renderer.rules.table_close = (tokens, idx, options, _env, self) =>
+  `${self.renderToken(tokens, idx, options)}</div>\n`;
+
 /** The plain text of a heading's parsed inline token. */
 export function headingText(inline: Token | undefined): string {
   const parts = (inline?.children ?? []).map((child): string => {
@@ -198,7 +212,7 @@ purify.addHook('uponSanitizeElement', (node, data) => {
 // A document must not restyle the app or draw fake UI over it (Rulings 67, 85).
 // What a document can still forge (h- ids, line numbers, math placeholders) is untrusted in later steps.
 const RENDERER_CLASS =
-  /^(hljs|hljs-[a-z0-9_-]+|language-.+|task-list-item(-checkbox)?|contains-task-list|mermaid-src|math-inline|math-display-style|math-display)$/;
+  /^(hljs|hljs-[a-z0-9_-]+|language-.+|task-list-item(-checkbox)?|contains-task-list|mermaid-src|table-scroll|math-inline|math-display-style|math-display)$/;
 purify.addHook('uponSanitizeAttribute', (_node, data) => {
   if (data.attrName === 'class') {
     data.attrValue = data.attrValue.split(/\s+/).filter((c) => RENDERER_CLASS.test(c)).join(' ');

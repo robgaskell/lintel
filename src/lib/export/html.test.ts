@@ -5,6 +5,7 @@ import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeText
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
+import { fakeScrollWidths } from '../../test/layout';
 import { readSource } from '../../test/source';
 import { shownParts } from '../../test/visibleText';
 import { buildStandaloneHtml, exportHtml, inlineFonts, mathCss } from './html';
@@ -255,6 +256,22 @@ describe('buildStandaloneHtml without maths', () => {
     const html = await buildStandaloneHtml(doc(NO_MATHS), { theme: 'light' });
 
     expect(lf(html)).toBe(lf(readSource('src/lib/export/fixtures/no-maths.html')));
+  });
+});
+
+describe('buildStandaloneHtml with wide content (spec item 9)', () => {
+  it('keeps the table wrapper, which scrolls a wide table, with no tab stops (Ruling 144)', async () => {
+    const restoreWidths = fakeScrollWidths((el) => el.matches('.table-scroll, pre, .mermaid-diagram'));
+    try {
+      const html = await buildStandaloneHtml(doc('| a |\n| - |\n\n```js\nx\n```\n'), { theme: 'light' });
+      const content = parse(html).querySelector('.content')!;
+
+      expect(content.querySelector(':scope > .table-scroll > table')).not.toBeNull();
+      expect(content.querySelectorAll('[tabindex], [role="region"]')).toHaveLength(0);
+      expect(html).not.toMatch(/data-scroll/);
+    } finally {
+      restoreWidths();
+    }
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { within } from '@testing-library/svelte';
 import { renderBody, renderMarkdown, slugify, taskMarkerOffsets } from './markdown';
 import { highlightCode } from './highlight';
 
@@ -11,6 +12,14 @@ function dom(html: string): DocumentFragment {
 describe('renderMarkdown: GitHub-flavoured blocks', () => {
   it('renders a table', () => {
     expect(renderMarkdown('| a | b |\n| - | - |\n| 1 | 2 |\n').html).toContain('<table');
+  });
+
+  it('wraps each table in a box that scrolls it, and the table is still a table (spec item 9)', () => {
+    const root = document.createElement('div');
+    root.innerHTML = renderMarkdown('| a | b |\n| - | - |\n| 1 | 2 |\n\n| c |\n| - |\n').html;
+    const wrappers = root.querySelectorAll(':scope > div.table-scroll');
+    expect(wrappers).toHaveLength(2);
+    for (const wrapper of wrappers) expect(within(wrapper as HTMLElement).getByRole('table')).toBe(wrapper.firstElementChild);
   });
 
   it('renders a checked task as a checked, disabled checkbox', () => {
@@ -139,6 +148,11 @@ describe('renderMarkdown: sanitising', () => {
     expect(dom(html).firstElementChild?.getAttribute('class')).toBe('hljs hljs-x task-list-item-checkbox');
   });
 
+  it("keeps a document's own table-scroll class; scrollables.test.ts shows it gains nothing (Ruling 140)", () => {
+    const html = renderMarkdown('<div class="table-scroll evil">a</div>\n').html;
+    expect(dom(html).firstElementChild?.getAttribute('class')).toBe('table-scroll');
+  });
+
   it('drops a document\'s own maths error classes, so it cannot forge an error box (Ruling 72)', () => {
     const html = renderMarkdown('<div class="math-error math-display">a</div>\n\n<span class="math-inline-error">b</span>\n').html;
     const [div, p] = [...dom(html).children];
@@ -245,7 +259,8 @@ describe('renderMarkdown: source lines', () => {
       ['p', '2'],
       ['ul', '4'],
       ['blockquote', '6'],
-      ['table', '8'],
+      // The table's wrapper carries its line, so scroll sync keeps it as an anchor (Ruling 141).
+      ['div', '8'],
       ['hr', '10'],
     ]);
   });
@@ -253,6 +268,11 @@ describe('renderMarkdown: source lines', () => {
   it('offsets the lines by the front matter', () => {
     const lines = topLevelLines(renderMarkdown(`---\nname: x\n---\n${fixture}`).html);
     expect(lines.map(([, line]) => line)).toEqual(['4', '5', '7', '9', '11', '13']);
+  });
+
+  it('puts the line on the table\'s wrapper only, never twice', () => {
+    const html = renderMarkdown('| a |\n| - |\n').html;
+    expect(html).toMatch(/^<div class="table-scroll" data-source-line="1">\n?<table>/);
   });
 
   it('puts the line on the <pre> of fenced and indented code', () => {

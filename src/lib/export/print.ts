@@ -5,6 +5,7 @@ import { currentPlatform, type Platform } from '../os/platform';
 import { renderMarkdown, type RenderResult } from '../render/markdown';
 import { a11yStrings } from '../a11y/strings';
 import { freshIds, type DiagramTheme } from '../render/mermaid';
+import { unmarkScrollables } from '../render/scrollables';
 import { settings } from '../settings/settings.svelte';
 import { cssVariables } from '../theme/theme';
 import Preview from '../ui/Preview.svelte';
@@ -125,7 +126,8 @@ function dropFallback() {
 }
 
 // A static copy of a shown preview, laid out as the print preview is, with nothing the
-// screen adds: find marks, live task boxes. Its banner and find bar sit outside it.
+// screen adds: find marks, live task boxes, tab stops on wide blocks. Its banner and find
+// bar sit outside it.
 function printCopy(preview: HTMLElement): HTMLElement {
   const copy = preview.cloneNode(true) as HTMLElement;
   copy.classList.add('reading', 'print');
@@ -138,6 +140,7 @@ function printCopy(preview: HTMLElement): HTMLElement {
   for (const box of copy.querySelectorAll('.mermaid-diagram, .image-alt')) freshIds(box);
   // The screen's reason can name a local path (Ruling 133).
   for (const reason of copy.querySelectorAll('.image-alt-reason')) reason.textContent = a11yStrings.imageNotAvailable;
+  unmarkScrollables(copy);
   return copy;
 }
 

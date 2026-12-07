@@ -1,0 +1,55 @@
+import { a11yStrings } from '../a11y/strings';
+
+// Which attributes markScrollables added, so it takes back only its own. A document cannot
+// write data- attributes (Ruling 87), so it cannot forge this one.
+const ADDED = 'data-scroll-marks';
+
+/**
+ * Makes each table, code block and diagram that is wider than its box a tab stop, so a
+ * keyboard can scroll it. One that fits again loses what this added.
+ */
+export function markScrollables(root: HTMLElement): void {
+  for (const [el, marks] of scrollables(root)) {
+    if (el.scrollWidth > el.clientWidth) mark(el, marks);
+    else unmark(el);
+  }
+}
+
+/** Takes every mark out of a copy that is not on screen, such as the print copy. */
+export function unmarkScrollables(root: ParentNode): void {
+  for (const el of root.querySelectorAll(`[${ADDED}]`)) unmark(el);
+}
+
+function scrollables(root: HTMLElement): [Element, Record<string, string>][] {
+  const found: [Element, Record<string, string>][] = [];
+  // A document can write this class too; around a table it gains nothing it could not write itself.
+  for (const el of root.querySelectorAll('.table-scroll')) {
+    if (hasChild(el, 'table')) found.push([el, { tabindex: '0', role: 'region', 'aria-label': a11yStrings.table }]);
+  }
+  // Fenced and indented code only: a diagram's source and an error's detail are not code.
+  for (const el of root.querySelectorAll('pre')) {
+    if (hasChild(el, 'code')) found.push([el, { tabindex: '0', role: 'region', 'aria-label': a11yStrings.code }]);
+  }
+  // Already an image with a name and description (M4.1); it needs only the tab stop.
+  for (const el of root.querySelectorAll('.mermaid-diagram')) found.push([el, { tabindex: '0' }]);
+  return found;
+}
+
+// Not :has(), which older WebKitGTK builds on Linux lack.
+function hasChild(el: Element, name: string): boolean {
+  return [...el.children].some((child) => child.localName === name);
+}
+
+function mark(el: Element, marks: Record<string, string>) {
+  if (el.hasAttribute(ADDED)) return;
+  const added = Object.keys(marks).filter((name) => !el.hasAttribute(name));
+  for (const name of added) el.setAttribute(name, marks[name]!);
+  el.setAttribute(ADDED, added.join(' '));
+}
+
+function unmark(el: Element) {
+  const added = el.getAttribute(ADDED);
+  if (added === null) return;
+  for (const name of added.split(' ').filter(Boolean)) el.removeAttribute(name);
+  el.removeAttribute(ADDED);
+}

@@ -15,6 +15,7 @@
   import { ImageLoader } from '../render/imageLoader';
   import { renderMathIn } from '../render/mathDraw';
   import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
+  import { markScrollables } from '../render/scrollables';
   import { settings, updateSettings } from '../settings/settings.svelte';
   import { resolvedTheme } from '../theme/theme';
   import '../theme/hljs.css';
@@ -213,6 +214,7 @@
     // Images, diagrams, the front matter card, a resize or the reading width move blocks.
     const observer = new ResizeObserver(() => {
       if (diagramsWaiting) drawDiagrams();
+      markWide();
       anchorsStale = true;
       scrollToLine(topLine);
     });
@@ -240,6 +242,7 @@
     renderMathIn(content);
     // Known diagrams go in now; new ones arrive later and the ResizeObserver re-syncs.
     drawDiagrams();
+    markWide();
     anchorsStale = true;
     scrollToLine(topLine);
     find?.refresh();
@@ -254,8 +257,16 @@
     diagramsDrawn = drawing;
     // A drawn diagram or error box replaces its source after the search ran. A newer draw searches for itself.
     void drawing.then((placed) => {
-      if (placed > 0 && diagramsDrawn === drawing) find?.refresh();
+      if (placed === 0 || diagramsDrawn !== drawing) return;
+      markWide();
+      find?.refresh();
     });
+  }
+
+  // Each patch and each drawn diagram brings new elements. The print root, which export uses
+  // too, is never marked: print and export must not carry the screen's tab stops.
+  function markWide() {
+    if (!print) markScrollables(content);
   }
 
   function measureAnchors(): Anchor[] {
@@ -473,7 +484,7 @@
     padding: 0;
   }
 
-  .print .content :global(:is(pre, table, .mermaid-diagram, .math-display)) {
+  .print .content :global(:is(pre, table, .table-scroll, .mermaid-diagram, .math-display)) {
     overflow: visible;
   }
 
@@ -483,9 +494,5 @@
 
   .print .content :global(pre) {
     white-space: pre-wrap;
-  }
-
-  .print .content :global(table) {
-    display: table;
   }
 </style>
