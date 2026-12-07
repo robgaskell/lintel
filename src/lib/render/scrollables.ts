@@ -6,12 +6,32 @@ const ADDED = 'data-scroll-marks';
 
 /**
  * Makes each table, code block and diagram that is wider than its box a tab stop, so a
- * keyboard can scroll it. One that fits again loses what this added.
+ * keyboard can scroll it. One that fits again loses what this added, once it loses focus.
  */
 export function markScrollables(root: HTMLElement): void {
   for (const [el, marks] of scrollables(root)) {
     if (el.scrollWidth > el.clientWidth) mark(el, marks);
-    else unmark(el);
+    // Taking the tab stop from a focused block would drop focus to the page.
+    else if (!el.contains(document.activeElement)) unmark(el);
+  }
+}
+
+/**
+ * Wraps each table not yet in a .table-scroll, such as one the document wrote as HTML,
+ * so every table scrolls in its own box. A line number moves to the wrapper, for scroll sync.
+ */
+export function wrapTables(root: ParentNode): void {
+  for (const table of root.querySelectorAll('table')) {
+    if (table.parentElement?.classList.contains('table-scroll')) continue;
+    const wrapper = table.ownerDocument.createElement('div');
+    wrapper.className = 'table-scroll';
+    const line = table.getAttribute('data-source-line');
+    if (line !== null) {
+      wrapper.setAttribute('data-source-line', line);
+      table.removeAttribute('data-source-line');
+    }
+    table.replaceWith(wrapper);
+    wrapper.append(table);
   }
 }
 

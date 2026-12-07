@@ -32,7 +32,7 @@ Each version's section becomes the notes of its GitHub release. See
 - The current search match now has a second sign as well as its brighter colour: a 2 px outline in the editor, and a 2 px outline or underline in Read.
 - The Outline button shows a thin border while the outline is open, as well as its colour.
 - A wide table now scrolls inside a box of its own, so screen readers read it as a table again, with its rows and columns. In print it shows in full.
-- A wide diagram now scrolls from its left edge, instead of being centred with its left side out of reach.
+- A diagram wider than the preview now shows at full size and scrolls sideways from its left edge, instead of shrinking to fit. Print and exported HTML still fit it to the page.
 - The custom colours editor in Settings now says in plain words which colours are hard to tell apart, such as "The accent colour is too faint on the page." It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
 
 ### Fixed

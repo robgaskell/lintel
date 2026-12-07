@@ -94,7 +94,9 @@ function diagramBox(svg: string, source: string): HTMLElement {
   box.setAttribute('aria-label', title || a11yStrings.diagram);
   const template = document.createElement('template');
   template.innerHTML = svg; // already sanitised by renderOne
-  template.content.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+  const drawing = template.content.querySelector('svg');
+  drawing?.setAttribute('aria-hidden', 'true');
+  if (drawing) drawAtNaturalWidth(drawing);
   box.append(template.content);
   if (description) {
     const hidden = document.createElement('span');
@@ -107,6 +109,15 @@ function diagramBox(svg: string, source: string): HTMLElement {
   copies += 1;
   suffixIds(box, `-c${copies}`);
   return box;
+}
+
+// Mermaid draws at 100% wide, capped at its natural width. The fixed width lets a wide
+// diagram scroll instead of shrinking; print and export cap it again (Ruling 154).
+function drawAtNaturalWidth(svg: SVGSVGElement) {
+  const natural = /^(\d+(?:\.\d+)?)px$/.exec(svg.style.maxWidth)?.[1];
+  if (natural === undefined) return;
+  svg.setAttribute('width', natural);
+  svg.style.removeProperty('max-width');
 }
 
 // Read as mermaid reads them: a statement starts a line or follows `;`, the text runs to the

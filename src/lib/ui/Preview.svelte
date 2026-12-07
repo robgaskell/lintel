@@ -15,7 +15,7 @@
   import { ImageLoader } from '../render/imageLoader';
   import { renderMathIn } from '../render/mathDraw';
   import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
-  import { markScrollables } from '../render/scrollables';
+  import { markScrollables, wrapTables } from '../render/scrollables';
   import { settings, updateSettings } from '../settings/settings.svelte';
   import { resolvedTheme } from '../theme/theme';
   import '../theme/hljs.css';
@@ -219,7 +219,12 @@
       scrollToLine(topLine);
     });
     observer.observe(page);
-    return () => observer.disconnect();
+    // A late font can widen a block without resizing the page.
+    document.fonts?.addEventListener('loadingdone', markWide);
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener('loadingdone', markWide);
+    };
   });
 
   // Parsed into an inert template first, so no relative src ever requests the app origin.
@@ -232,6 +237,7 @@
     remoteWasAllowed = remote;
     imagesLoading = [];
     remoteHeldBack = prepareImages(template.content, path, remote);
+    wrapTables(template.content);
     const focusedTask = taskBox(document.activeElement)?.dataset.taskOffset;
     content.replaceChildren(template.content);
     // A toggle re-renders its box; focus stays on it, so Space works again.
@@ -494,5 +500,10 @@
 
   .print .content :global(pre) {
     white-space: pre-wrap;
+  }
+
+  /* The screen draws a diagram at full width and scrolls it; paper has no scroll. */
+  .print .content :global(.mermaid-diagram > svg) {
+    max-width: 100%;
   }
 </style>

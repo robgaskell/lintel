@@ -135,6 +135,12 @@ describe('printDoc', () => {
     expect(visible.split(',').map((s) => s.trim())).toContain('.table-scroll');
   });
 
+  it('prints a diagram fitted to the page, though the screen draws it at full width (Ruling 154)', () => {
+    const preview = readSource('src/lib/ui/Preview.svelte').replace(/\r\n/g, '\n');
+    const rule = preview.match(/\.print \.content :global\(\.mermaid-diagram > svg\) \{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/max-width: 100%;/);
+  });
+
   it('never splits a display formula across pages (Ruling 62)', async () => {
     const { readFileSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as {
       readFileSync(path: string, encoding: 'utf8'): string;

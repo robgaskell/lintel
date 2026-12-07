@@ -327,8 +327,10 @@
   height: auto;
 }
 
-/* Auto margins centre a narrow diagram; justify-content would put a wide one's left edge out of reach. */
+/* Auto margins centre a narrow diagram; justify-content would put a wide one's left edge out of reach.
+   flex: none keeps it at full width, so a wide one scrolls instead of shrinking. */
 .article .content .mermaid-diagram > svg {
+  flex: none;
   margin: 0 auto;
 }
 
@@ -438,6 +440,11 @@ html {
 
 body {
   margin: 0;
+}
+
+/* A diagram fits the page, as on paper; the preview scrolls a wide one instead. */
+.article .content .mermaid-diagram > svg {
+  max-width: 100%;
 }
 
 </style>

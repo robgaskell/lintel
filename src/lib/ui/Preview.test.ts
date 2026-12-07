@@ -729,6 +729,50 @@ describe('Preview wide content (spec item 9)', () => {
     }
   });
 
+  it("scrolls a table the document wrote as HTML in a wrapper of its own, marked like any other (Ruling 155)", () => {
+    const { container, getAllByRole } = show('<table data-source-line="1"><tr><td>Raw</td></tr></table>\n\n' + TABLE);
+    const wrappers = [...container.querySelectorAll('.content > .table-scroll')];
+    expect(wrappers.map((el) => el.firstElementChild?.localName)).toEqual(['table', 'table']);
+    expect(container.querySelector('.table-scroll .table-scroll')).toBeNull();
+    // Scroll sync reads top-level lines, so a line the document wrote moves to the wrapper.
+    expect([wrappers[0]!.getAttribute('data-source-line'), wrappers[0]!.firstElementChild!.hasAttribute('data-source-line')]).toEqual(['1', false]);
+    expect(getAllByRole('region', { name: 'Table' })).toEqual(wrappers);
+  });
+
+  it('checks widths again when fonts finish loading, and stops when it goes (Ruling 156)', () => {
+    const fonts = new EventTarget();
+    const removed = vi.spyOn(fonts, 'removeEventListener');
+    Object.defineProperty(document, 'fonts', { value: fonts, configurable: true });
+    try {
+      wide = false;
+      const { queryByRole, unmount } = show(TABLE);
+      expect(queryByRole('region', { name: 'Table' })).toBeNull();
+
+      wide = true;
+      fonts.dispatchEvent(new Event('loadingdone'));
+      expect(queryByRole('region', { name: 'Table' })).not.toBeNull();
+
+      unmount();
+      expect(removed).toHaveBeenCalledWith('loadingdone', expect.any(Function));
+    } finally {
+      delete (document as unknown as Record<string, unknown>).fonts;
+    }
+  });
+
+  it("draws a diagram at its natural width, which mermaid gives as a max-width, so a wide one can scroll (Ruling 154)", async () => {
+    mermaid.render.mockImplementation(async (id: string) => ({
+      svg: `<svg id="${id}" width="100%" style="max-width: 1234.5px; background-color: white;" viewBox="0 0 1234.5 80" xmlns="http://www.w3.org/2000/svg"><text>wide</text></svg>`,
+    }));
+    // A source of its own, so no earlier test's drawing comes from the cache.
+    const { container } = show('```mermaid\ngraph LR; Wide\n```\n');
+    await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
+
+    const svg = container.querySelector<SVGSVGElement>('.mermaid-diagram svg')!;
+    expect(svg.getAttribute('width')).toBe('1234.5');
+    expect(svg.style.maxWidth).toBe('');
+    expect(svg.style.backgroundColor).toBe('white');
+  });
+
   it('never marks the print root', async () => {
     const { container } = render(Preview, { result: renderMarkdown(TABLE + '\n' + DIAGRAM), docId: 'doc-print', print: true });
     await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
@@ -1056,6 +1100,23 @@ describe('Preview find (v0.2.1 M1.3)', () => {
       openFind(view).type('needle');
       // 500 - (200 - 40) / 2.
       expect(pre.scrollLeft).toBe(420);
+    } finally {
+      rangeRect.mockRestore();
+    }
+  });
+
+  it('centres a match sideways in a wide table, by scrolling its wrapper (Ruling 158)', () => {
+    const view = show('| a | b |\n| - | - |\n| far | to the right, needle |\n');
+    const wrapper = view.container.querySelector<HTMLElement>('.table-scroll')!;
+    Object.defineProperty(wrapper, 'scrollWidth', { value: 1000 });
+    Object.defineProperty(wrapper, 'clientWidth', { value: 200 });
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 200, width: 200 } as DOMRect);
+    const rangeRect = vi
+      .spyOn(Range.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ left: 500, right: 540, width: 40, top: 0, bottom: 0, height: 0 } as DOMRect);
+    try {
+      openFind(view).type('needle');
+      expect(wrapper.scrollLeft).toBe(420);
     } finally {
       rangeRect.mockRestore();
     }

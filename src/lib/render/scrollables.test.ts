@@ -104,6 +104,39 @@ describe('markScrollables (spec item 9)', () => {
     expect(within(root).getByRole('img', { name: 'Sales' })).toBe(blocks[2]);
   });
 
+  it('marks a block once however often it runs, and then takes every mark away (Ruling 158)', () => {
+    const root = preview(renderMarkdown(TABLE).html);
+    const wrapper = root.querySelector('.table-scroll')!;
+    const before = wrapper.getAttributeNames();
+    wide.add(wrapper);
+    markScrollables(root);
+    markScrollables(root);
+    expect(wrapper.getAttribute('tabindex')).toBe('0');
+
+    wide.clear();
+    markScrollables(root);
+
+    expect(wrapper.getAttributeNames()).toEqual(before);
+  });
+
+  it('keeps the marks on a block that has focus, so focus is not lost, until it leaves (Ruling 156)', () => {
+    const root = preview(renderMarkdown(TABLE).html);
+    const wrapper = root.querySelector<HTMLElement>('.table-scroll')!;
+    wide.add(wrapper);
+    markScrollables(root);
+    wrapper.focus();
+    expect(document.activeElement).toBe(wrapper);
+
+    wide.clear();
+    markScrollables(root);
+    expect([document.activeElement, wrapper.getAttribute('tabindex')]).toEqual([wrapper, '0']);
+
+    wrapper.blur();
+    markScrollables(root);
+    expect(wrapper.hasAttribute('tabindex')).toBe(false);
+    expect(within(root).queryByRole('region')).toBeNull();
+  });
+
   it("keeps what the document wrote itself when it takes its marks away", () => {
     const root = preview('<pre aria-label="Shell" tabindex="-1"><code>ls</code></pre>');
     const pre = root.querySelector('pre')!;
@@ -155,8 +188,10 @@ describe('article.css for wide content (spec item 9)', () => {
   const css = readSource('src/lib/render/article.css');
 
   it('keeps a table a table, and scrolls its wrapper sideways', () => {
-    expect(cssRule(css, '.article .content table')).not.toMatch(/display:/);
-    expect(cssRule(css, '.article .content table')).not.toMatch(/overflow/);
+    const table = cssRule(css, '.article .content table');
+    expect(table).toMatch(/border-collapse: collapse;/);
+    expect(table).not.toMatch(/display:/);
+    expect(table).not.toMatch(/overflow/);
     expect(cssRule(css, '.article .content .table-scroll')).toMatch(/overflow-x: auto;/);
   });
 
@@ -173,7 +208,18 @@ describe('article.css for wide content (spec item 9)', () => {
   });
 
   it("centres a diagram with auto margins, so a wide one's left edge stays in reach (Ruling 146)", () => {
-    expect(cssRule(css, '.article .content .mermaid-diagram')).not.toMatch(/justify-content/);
+    const box = cssRule(css, '.article .content .mermaid-diagram');
+    expect(box).toMatch(/overflow-x: auto;/);
+    expect(box).not.toMatch(/justify-content/);
     expect(cssRule(css, '.article .content .mermaid-diagram > svg')).toMatch(/margin: 0 auto;/);
+  });
+
+  it('never shrinks a diagram to fit, so a wide one scrolls (Ruling 154)', () => {
+    expect(cssRule(css, '.article .content .mermaid-diagram > svg')).toMatch(/flex: none;/);
+  });
+
+  it('fits a diagram to the page in exported HTML, as before (Ruling 154)', () => {
+    const page = readSource('src/lib/export/html.css');
+    expect(cssRule(page, '.article .content .mermaid-diagram > svg')).toMatch(/max-width: 100%;/);
   });
 });
