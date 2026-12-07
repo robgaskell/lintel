@@ -40,9 +40,11 @@ export const a11yStrings = {
   code: 'Code',
   // Outline rows are links, not headings, so the name carries the level.
   outlineRow: (text: string, level: number) => `${text}, heading level ${level}`,
-  // What a tab adds to its title, in this order (spec item 1).
-  tabPinned: 'pinned',
-  tabUnsavedChanges: 'unsaved changes',
+  // A tab's title, then what the tab shows (spec item 1).
+  tabName: (title: string, state: { pinned: boolean; unsaved: boolean; badge: string | null }) =>
+    [title, state.pinned ? 'pinned' : null, state.unsaved ? 'unsaved changes' : null, state.badge]
+      .filter((part) => part !== null)
+      .join(', '),
   tabUpdated: 'updated',
   tabDeletedOnDisk: 'deleted on disk',
   tabChangedOnDisk: 'changed on disk',

@@ -652,7 +652,7 @@ export class Workspace {
     let component: ReturnType<typeof mount> | null = null;
     return {
       element,
-      init: ({ params, api, tabLocation }) => {
+      init: ({ params, api, containerApi, tabLocation }) => {
         const docId = (params as unknown as PanelParams).docId;
         const doc = docs.get(docId);
         if (!doc) return;
@@ -663,7 +663,17 @@ export class Workspace {
             panelId: api.id,
             onClose: () => void this.closeView(api.id),
             // The overflow list's copy of a tab adds no name and no listener (Ruling 150).
-            api: tabLocation === 'header' ? api : null,
+            api:
+              tabLocation === 'header' ?
+                {
+                  onDidTitleChange: (listener) => api.onDidTitleChange(listener),
+                  onDidGroupChange: (listener) => api.onDidGroupChange(listener),
+                  onDidMove: (listener) =>
+                    containerApi.onDidMovePanel((e) => {
+                      if (e.panel.id === api.id) listener();
+                    }),
+                }
+              : null,
           },
         });
       },

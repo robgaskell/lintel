@@ -1,7 +1,13 @@
 <script lang="ts" module>
-  import type { DockviewPanelApi } from 'dockview-core';
+  type Listen = (listener: () => void) => { dispose(): void };
 
-  export type TabApi = Pick<DockviewPanelApi, 'onDidTitleChange' | 'onDidGroupChange'>;
+  /** The dockview events after which its tab may hold the bare title again. */
+  export interface TabApi {
+    onDidTitleChange: Listen;
+    onDidGroupChange: Listen;
+    // Any move of this panel, within its group too.
+    onDidMove: Listen;
+  }
 </script>
 
 <script lang="ts">
@@ -26,12 +32,12 @@
 
   $effect(nameTab);
 
-  // dockview writes the bare title on a title change, and into the new tab after a move,
-  // after this listener runs; so name the tab again once it is done.
+  // dockview writes the bare title on a title change, and into the new tab it builds for a
+  // move, after these events fire; so name the tab again once it is done.
   $effect(() => {
     if (!api) return;
     const later = () => queueMicrotask(nameTab);
-    const listeners = [api.onDidTitleChange(later), api.onDidGroupChange(later)];
+    const listeners = [api.onDidTitleChange(later), api.onDidGroupChange(later), api.onDidMove(later)];
     return () => listeners.forEach((listener) => listener.dispose());
   });
 

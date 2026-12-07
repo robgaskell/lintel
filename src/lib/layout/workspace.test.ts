@@ -2360,6 +2360,36 @@ describe('tab names (spec item 1)', () => {
     expect(tabNamed('b.md, pinned')).toBeTruthy();
   });
 
+  // Ruling 168: a move within a group builds a new tab with the bare title, and the doc does not change.
+  it('keeps the full name when a tab moves within its group', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    for (const doc of [a, b, c]) ws.openDoc(doc);
+    c.text = 'edited';
+    await tick();
+
+    dockview().getPanel(c.id)!.api.moveTo({ index: 0 });
+    await tick();
+
+    expect(ws.docIdsInOrder()).toEqual([c.id, a.id, b.id]);
+    expect(tabNamed('c.md, unsaved changes')).toBeTruthy();
+  });
+
+  it('keeps the full name of a pinned tab that unpinning another moves', async () => {
+    const [p1, p2] = ['p1.md', 'p2.md'].map(fileDoc);
+    ws.openDoc(p1);
+    ws.openDoc(p2);
+    ws.setPinned(p1.id, true);
+    ws.setPinned(p2.id, true);
+    p2.text = 'edited';
+    await tick();
+
+    ws.setPinned(p1.id, false);
+    await tick();
+
+    expect(ws.docIdsInOrder()).toEqual([p2.id, p1.id]);
+    expect(tabNamed('p2.md, pinned, unsaved changes')).toBeTruthy();
+  });
+
   it('names the tabs of a restored layout', async () => {
     const a = fileDoc('a.md');
     ws.openDoc(a);
@@ -2395,13 +2425,17 @@ describe('tab names (spec item 1)', () => {
         live.add(listener);
         return { dispose: () => live.delete(listener) };
       };
-      return { api: { id, onDidTitleChange: event, onDidGroupChange: event }, live };
+      return {
+        api: { id, onDidTitleChange: event, onDidGroupChange: event },
+        containerApi: { onDidMovePanel: event },
+        live,
+      };
     }
 
     function build(docId: string, tabLocation: TabPartInitParameters['tabLocation'], wrapper: HTMLElement) {
       const renderer = (ws as unknown as { createTab(): ITabRenderer }).createTab();
-      const { api, live } = fakeApi(docId);
-      renderer.init({ params: { docId }, api, tabLocation } as unknown as TabPartInitParameters);
+      const { api, containerApi, live } = fakeApi(docId);
+      renderer.init({ params: { docId }, api, containerApi, tabLocation } as unknown as TabPartInitParameters);
       wrapper.append(renderer.element);
       document.body.append(wrapper);
       onTestFinished(() => wrapper.remove());

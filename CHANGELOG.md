@@ -23,7 +23,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Screen readers now read a Mermaid diagram in the preview, print and exported HTML as one image. Its name is the diagram's `accTitle:` line and its description the `accDescr:` line (or an `accDescr { … }` block). A diagram without `accTitle` is called "Diagram".
 - Screen readers now read the error message of a formula that cannot be drawn inline, not only the formula's source. The message still shows when you hover.
 - A table, code block or diagram in the preview that is wider than its box can now take focus with Tab, so you can scroll it sideways with the arrow keys. A focus ring shows inside its edge. Screen readers call a wide table "Table" and a wide code block "Code"; a diagram keeps its own name.
-- Screen readers now name each tab by what it shows: the file name, then "pinned", "unsaved changes", and "updated", "deleted on disk" or "changed on disk" when they apply, such as "notes.md, pinned, unsaved changes". The name follows saving and Save As. Outline rows now say their level, such as "Goals, heading level 2".
+- Screen readers now name each tab by what it shows: the file name, then "pinned", "unsaved changes", and "updated", "deleted on disk" or "changed on disk" when they apply, such as "notes.md, pinned, unsaved changes". The name follows saving and Save As. Outline rows now say their level, such as "Goals, heading level 2", and show their whole heading on hover only when it is cut off.
 
 ### Changed
 

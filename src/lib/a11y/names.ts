@@ -23,10 +23,5 @@ const BADGE: Record<DocState['external'], string | null> = {
 
 /** What the tab shows, in words. A deleted doc is dirty, as its dot says (Ruling 152). */
 export function tabName(doc: DocState): string {
-  const parts = [doc.title];
-  if (doc.pinned) parts.push(a11yStrings.tabPinned);
-  if (isDirty(doc)) parts.push(a11yStrings.tabUnsavedChanges);
-  const badge = BADGE[doc.external];
-  if (badge) parts.push(badge);
-  return parts.join(', ');
+  return a11yStrings.tabName(doc.title, { pinned: doc.pinned, unsaved: isDirty(doc), badge: BADGE[doc.external] });
 }

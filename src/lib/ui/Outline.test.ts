@@ -32,6 +32,31 @@ describe('Outline', () => {
     expect(within(view.container).getByRole('link', { name: 'Goals, heading level 2' }).textContent).toBe('Goals');
   });
 
+  // Ruling 169: a title on every row made a screen reader read the heading twice.
+  describe('a row title', () => {
+    function hover(scrollWidth: number) {
+      const goals: Heading[] = [{ level: 2, text: 'Goals', id: 'h-goals', line: 3 }];
+      const view = render(Outline, { headings: goals, activeLine: 3, onPick: vi.fn() });
+      const row = within(view.container).getByRole('link');
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: 100 });
+      Object.defineProperty(row, 'scrollWidth', { configurable: true, value: scrollWidth });
+      expect(row.hasAttribute('title')).toBe(false);
+      return { row, enter: () => fireEvent.pointerEnter(row) };
+    }
+
+    it('shows the full text when the row is cut off', async () => {
+      const { row, enter } = hover(180);
+      await enter();
+      expect(row.getAttribute('title')).toBe('Goals');
+    });
+
+    it('is left off when the text fits', async () => {
+      const { row, enter } = hover(100);
+      await enter();
+      expect(row.hasAttribute('title')).toBe(false);
+    });
+  });
+
   it('marks the heading at activeLine as current', () => {
     const { links } = outline(5);
 
