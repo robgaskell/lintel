@@ -134,12 +134,10 @@ function accessibleText(source: string): { title: string; description: string } 
   return { title: plainText(title), description: plainText(description) };
 }
 
-// Mermaid strips tags; a template parses them without running or loading anything.
+// Mermaid strips tags. DOMPurify keeps only the text, and drops what script and style hold.
 function plainText(text: string): string {
-  const template = document.createElement('template');
-  template.innerHTML = text;
-  for (const el of template.content.querySelectorAll('script, style')) el.remove();
-  return (template.content.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const fragment = DOMPurify.sanitize(text, { ALLOWED_TAGS: [], KEEP_CONTENT: true, RETURN_DOM_FRAGMENT: true });
+  return (fragment.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
 /** Renames the ids in a copy of a drawn diagram or image box, which sits in the page beside the original. */

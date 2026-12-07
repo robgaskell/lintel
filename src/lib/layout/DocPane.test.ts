@@ -1379,7 +1379,7 @@ describe('focus line (spec item 3)', () => {
 
   /** The body of the rule whose selector list is exactly `selectors`, at the start of a line. */
   function ruleFor(...selectors: string[]): string {
-    const list = selectors.map((s) => s.replace(/[.:]/g, '\\$&')).join(',\\s*');
+    const list = selectors.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(',\\s*');
     return css.match(new RegExp(`(?:^|\\n)\\s*${list} \\{([^}]*)\\}`))?.[1] ?? '';
   }
 
