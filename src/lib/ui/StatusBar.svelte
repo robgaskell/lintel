@@ -340,7 +340,9 @@
     }
   }
 
+  /* 24 px tall in the 28 px bar: the lint count, Fix all and the update button. */
   .link {
+    min-height: 24px;
     padding: 0;
     border: 0;
     background: none;
@@ -354,9 +356,10 @@
     font-weight: 600;
   }
 
+  /* An offset would put the ring past the bar's edge, which clips it. */
   .link:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: 0;
     border-radius: 2px;
   }
 

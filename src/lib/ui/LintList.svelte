@@ -172,7 +172,7 @@
             onclick={() => goTo(issue)}>
             <span class="line">Ln {issue.line}</span>
             <span class="rule">{issue.rule} {issue.alias}</span>
-            <span class="message" title={issue.message}>{issue.message}</span>
+            <span class="message">{issue.message}</span>
           </button>
           {#if issue.fixable}
             <button
@@ -318,11 +318,10 @@
     font-weight: 700;
   }
 
+  /* Wraps, so the whole message shows; anywhere breaks a long URL in it. */
   .message {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .fix {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { runHistory, type MenuHandlers } from '../os/menu';
   import { isMac } from '../os/platform';
+  import { tip } from './tip';
 
   let {
     handlers,
@@ -13,7 +14,6 @@
   const mac = isMac();
   const cmd = mac ? '⌘' : 'Ctrl+';
   const redoKeys = mac ? '⇧⌘Z' : 'Ctrl+Shift+Z';
-  const tip = (name: string, keys?: string) => (keys ? `${name} (${keys})` : name);
 
   // Any press in the row, greyed buttons, dividers and gaps included, leaves focus in the
   // editor or find field, so typing carries on and Undo acts there.

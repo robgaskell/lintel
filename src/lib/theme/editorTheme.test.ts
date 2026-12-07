@@ -169,6 +169,25 @@ describe('editorTheme (Rulings 92, 130)', () => {
     }
   });
 
+  // Ruling 88: the × was very small. At the right edge it sits inside the panel's 24px padding.
+  it('gives the search close button a 24 by 24 px target at the right edge, whatever the sheet order', () => {
+    const v = mount('text');
+    openSearchPanel(v);
+    const close = v.dom.querySelector<HTMLElement>('.cm-panel.cm-search [name=close]')!;
+    const size = () => {
+      const style = getComputedStyle(close);
+      return [style.minWidth, style.minHeight, style.right];
+    };
+    expect(size()).toEqual(['24px', '24px', '0px']);
+
+    const undo = baseRuleLast('.cm-panel.cm-search [name=close]', (style) => style.right === '4px');
+    try {
+      expect(size()).toEqual(['24px', '24px', '0px']);
+    } finally {
+      undo();
+    }
+  });
+
   it('calls the "by word" option "whole word"', () => {
     const v = mount('text');
     openSearchPanel(v);

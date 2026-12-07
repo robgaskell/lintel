@@ -117,6 +117,7 @@
   .find-bar {
     position: relative;
     padding: 2px 6px 4px;
+    padding-right: 24px;
     background: var(--chrome);
     color: var(--text);
     border-top: 1px solid var(--border);
@@ -177,10 +178,13 @@
     color: var(--muted);
   }
 
+  /* A 24 px target (Ruling 88), in the bar's right padding. */
   .close {
     position: absolute;
     top: 0;
-    right: 4px;
+    right: 0;
+    min-width: 24px;
+    min-height: 24px;
     padding: 0;
     margin: 0;
     font: inherit;

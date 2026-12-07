@@ -30,9 +30,6 @@
   .text {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   button {
@@ -53,6 +50,8 @@
   }
 
   .close {
+    min-width: 24px;
+    min-height: 24px;
     color: var(--muted-strong);
     font-size: 14px;
     line-height: 1;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { get } from 'svelte/store';
+import { cssRule, readSource } from '../../test/source';
 import { announced } from './announce';
 import RemoteImagesBanner from './RemoteImagesBanner.svelte';
 
@@ -37,5 +38,19 @@ describe('RemoteImagesBanner', () => {
     await fireEvent.click(getByRole('button', { name: 'Keep images blocked' }));
     expect(onDismiss).toHaveBeenCalledOnce();
     expect(onLoad).toHaveBeenCalledOnce();
+  });
+});
+
+describe('RemoteImagesBanner: target size and wrapping (spec item 10)', () => {
+  const css = readSource('src/lib/ui/RemoteImagesBanner.svelte');
+
+  it('gives the × a 24 by 24 px target', () => {
+    expect(cssRule(css, '.close')).toMatch(/min-width: 24px;/);
+    expect(cssRule(css, '.close')).toMatch(/min-height: 24px;/);
+  });
+
+  it('wraps its text instead of cutting it short', () => {
+    expect(cssRule(css, '.text')).toMatch(/min-width: 0;/);
+    expect(css).not.toMatch(/white-space: nowrap|text-overflow: ellipsis/);
   });
 });

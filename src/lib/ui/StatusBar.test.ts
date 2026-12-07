@@ -480,3 +480,19 @@ describe('StatusBar: an F6 stop of its own (spec item 8, Ruling 102)', () => {
     expect(rule).toMatch(/outline-offset: -2px/);
   });
 });
+
+describe('StatusBar: its links are 24 px tall targets (M4.5)', () => {
+  const css = readSource('src/lib/ui/StatusBar.svelte');
+
+  // One rule covers the lint count, Fix all and the update button (Ruling 166).
+  it('makes every link at least 24 px tall', () => {
+    expect(cssRule(css, '.link')).toMatch(/min-height: 24px;/);
+    const { container } = bar({ lintCount: 3, lintFixable: true, onLintList: vi.fn(), onFixAll: vi.fn(), update: 'ready' });
+    const links = [...container.querySelectorAll('button.link')].map((b) => b.textContent);
+    expect(links).toEqual(['3 lint warnings', 'Fix all', 'Update ready: restart']);
+  });
+
+  it('draws the focus ring against the link, so the 28 px bar does not cut it off', () => {
+    expect(cssRule(css, '.link:focus-visible')).toMatch(/outline-offset: 0;/);
+  });
+});

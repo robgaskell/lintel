@@ -27,6 +27,8 @@ Each version's section becomes the notes of its GitHub release. See
 - Each titled group in Settings, such as Theme, Accent colour and Rules, is now a heading under its section's heading, so a screen reader's list of headings shows them. They look the same as before. Screen readers call the colour sample under Appearance the "Preview" group.
 - In Settings, screen readers now read a note after the switch's name: on the lint switch, that a folder's .markdownlint file overrides these rules; on Check for updates automatically, how often Lintel checks.
 - A window with no tabs now has a heading "Lintel" that screen readers find and that does not show on screen.
+- The formatting toolbar's buttons now show their shortcut in the tooltip, such as "Bold (⌘B)" ("Bold (Ctrl+B)" on Windows and Linux), as the window toolbar does. Screen readers read it after the button's name.
+- The known issues page now has an Accessibility section: what this release does not fix yet, and what comes later.
 
 ### Changed
 
@@ -38,6 +40,8 @@ Each version's section becomes the notes of its GitHub release. See
 - A wide table now scrolls inside a box of its own, so screen readers read it as a table again, with its rows and columns. In print it shows in full.
 - A diagram wider than the preview now shows at full size and scrolls sideways from its left edge, instead of shrinking to fit. Print and exported HTML still fit it to the page.
 - The custom colours editor in Settings now says in plain words which colours are hard to tell apart, such as "The accent colour is too faint on the page." It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
+- The close buttons of Find in the editor and in Read, and of the remote-images banner, are now at least 24 by 24 px, so they are easier to hit. The status bar's lint warnings count, Fix all and update buttons are at least 24 px tall.
+- Long messages in the lint list, and the remote-images banner's text, now wrap onto more lines instead of being cut off.
 
 ### Fixed
 

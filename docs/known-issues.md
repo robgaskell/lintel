@@ -321,14 +321,60 @@ Lintel reads front matter only between two `---` lines. A block closed with `...
 allows, shows as text, and the status bar language picker will not change it. Close the
 block with `---` instead.
 
-## Two files with the same name sound the same to a screen reader
+## Accessibility
+
+Lintel's accessibility work comes in two parts. These are the gaps the first part leaves.
+
+### A screen reader's read-all stops near the screen in the editor
+
+The editor (CodeMirror) builds only the lines on screen and a few around them. When a
+screen reader reads the whole editor from the cursor, it stops at the last line built. To
+hear the whole document, read it in Read, where the preview holds all of it, or move down
+the editor line by line.
+
+### Linux: Orca reads less in the editor
+
+On Linux, Lintel runs in WebKitGTK, whose support for editable text is weaker than that of
+macOS and Windows. Orca may say less in the editor than VoiceOver or Narrator do, as you move
+or type. Read shows the same text in the preview.
+
+### Coming in part 2
+
+- Zooming the whole window, so the toolbar, tabs and status bar grow with the text.
+- Reflow: using Lintel in a window 320 px wide without scrolling sideways.
+- Resizing panes and moving tabs between groups from the keyboard.
+- Windows High Contrast themes.
+- Underlined access keys in the menus on Windows and Linux.
+
+### The outline's edge is a narrow drag target
+
+The edge you drag to resize the outline is 4 px wide, and there is no way to resize it with
+single clicks. From the keyboard, press Tab until the edge has focus, then use the Left and
+Right Arrow keys.
+
+### F6 does not stop on the update banner
+
+F6 and Shift+F6 skip the banner that says an update is ready. Press Tab to reach its buttons.
+
+### Linux: holding F6 down may move focus more than once
+
+GTK may repeat a held F6, so focus can move on through several areas. Press F6 once for each
+move.
+
+### Each wide table or code block is a landmark
+
+A table or code block wider than its box is a region of its own, called "Table" or "Code",
+so you can scroll it from the keyboard. A screen reader's list of landmarks shows one entry
+for each, which can make the list long.
+
+### Two files with the same name sound the same to a screen reader
 
 Two open files with the same name in different folders, such as `a/notes.md` and
 `b/notes.md`, get the same editor, preview and tab names. A window whose active tab is
 one of them has the same title, "notes.md — Lintel", as a window showing the other. Hover a
 tab to see its full path.
 
-## The conflict banner's buttons have a faint edge on its tint
+### The conflict banner's buttons have a faint edge on its tint
 
 In the banner that says a file changed on disk while you have unsaved edits, the edge of
 Keep my edits is 2.81 to 1 against the banner's amber tint in the light theme and 2.43 to 1

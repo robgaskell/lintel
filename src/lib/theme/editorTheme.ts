@@ -54,6 +54,8 @@ const view = EditorView.theme({
   // more than the base theme's selector, as for the labels below.
   '.cm-panels .cm-panel.cm-search': { paddingRight: '24px' },
   '.cm-panel.cm-search [name=close]': { color: 'var(--muted)' },
+  // A 24 px target (Ruling 88), moved to the edge so it fills the padding and no more.
+  '.cm-panels .cm-panel.cm-search [name=close]': { minWidth: '24px', minHeight: '24px', right: '0' },
   // Size C, as the toolbar and menus. CodeMirror's 70% and 80% follow the editor font.
   '.cm-panel.cm-search .cm-textfield, .cm-panel.cm-search .cm-button': {
     boxSizing: 'border-box',
