@@ -247,7 +247,8 @@
   let notice = $state<string | null>(null);
   let noticeDetails = $state<string | null>(null);
   let clearNotice = () => {};
-  // The active doc's text when the notice came, so only an edit clears it, not a reload or a tab switch.
+  // The active doc's text when the notice came, so neither the reload that raised it nor a tab
+  // switch clears it. Any later change to the text, a reload included, does.
   let noticeBase: { id: string; text: string } | null = null;
   // A bar that F6 focused itself holds the notice too (Ruling 119).
   const holdsNotice = (node: Node | null) =>

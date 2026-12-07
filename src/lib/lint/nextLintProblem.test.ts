@@ -84,6 +84,19 @@ describe('Next Lint Problem (spec item 8)', () => {
     expect(card()).not.toBeNull();
   });
 
+  it('pressed again from inside its card, leaves focus in the new card (Ruling 184)', async () => {
+    const view = await linted(TWO, 1);
+    view.focus();
+    await nextLintProblem(view);
+    expect(card()!.contains(document.activeElement)).toBe(true);
+
+    expect(await nextLintProblem(view)).toBe(true);
+    await microtasks();
+
+    expect(cursorLine(view)).toBe(5);
+    expect(card()!.contains(document.activeElement)).toBe(true);
+  });
+
   it('returns false and says "No more lint problems" when there is none', async () => {
     const show = noticeSpy();
     const view = await linted('a\nb\n', 1);

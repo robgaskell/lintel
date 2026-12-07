@@ -85,6 +85,20 @@ describe('nextMisspelling', () => {
     expect(notices).toEqual([]);
   });
 
+  it('pressed again from inside its card, leaves focus in the new card (Ruling 184)', async () => {
+    const v = mount('teh cat wrold');
+    v.focus();
+    await nextMisspelling(v);
+    const card = () => document.querySelector('.cm-lintCard-keyboard')!;
+    expect(card().contains(document.activeElement)).toBe(true);
+
+    expect(await nextMisspelling(v)).toBe(true);
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+
+    expect(selected(v)).toBe('wrold');
+    expect(card().contains(document.activeElement)).toBe(true);
+  });
+
   it('starts after the cursor', async () => {
     const v = mount('teh cat wrold', 4);
 

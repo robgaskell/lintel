@@ -55,6 +55,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Screen readers now read the update, conflict and remote-image banners, the large-file notice, a preview that could not be shown, "Installing update…" and problems in Settings when they appear. A conflict or a problem is read at once, and each failed save in Settings is read, even with the same reason. The large-file notice and a preview that could not be shown name the file. A tab in the background stays quiet until you show it. A notice that comes twice is read twice, and a notice is still read while an update installs.
 - Pinning or unpinning a tab, from its right-click menu or the Window menu, no longer loses keyboard focus when the tab moves. Focus stays in the document shown.
 - In the lint and spelling cards, Space now presses the button that has focus, as Enter does. Before, it did nothing.
+- Pressing Next Misspelling again while a spelling card has focus now leaves focus in the new card. Before, focus went back to the text, so Enter typed a new line instead of choosing a suggestion.
 
 ## [0.2.4] - 2026-12-06
 

@@ -61,6 +61,25 @@ describe('syncWindowTitle', () => {
     await vi.waitFor(() => expect(error).toHaveBeenCalledWith(expect.anything(), failure));
     error.mockRestore();
   });
+
+  it('tries a title again after setting it failed (Ruling 185)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setTitle.mockRejectedValueOnce(new Error('denied'));
+    syncWindowTitle('notes.md — Lintel');
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    error.mockRestore();
+
+    syncWindowTitle('notes.md — Lintel');
+
+    expect(setTitle).toHaveBeenCalledTimes(2);
+  });
+
+  it('guard: a quick switch back to the first title is not skipped while the second is being set', () => {
+    syncWindowTitle('a.md — Lintel');
+    syncWindowTitle('Lintel');
+
+    expect(setTitle).toHaveBeenLastCalledWith('Lintel');
+  });
 });
 
 describe('set-title permission', () => {

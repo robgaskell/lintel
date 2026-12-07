@@ -462,9 +462,10 @@ export function keyboardCardView(
       view.contentDOM.removeEventListener('focusout', onFocusOut);
       // Closed by an edit, cursor move or lint result while focused: focus goes back to the text.
       // When the editor itself is destroyed the card is still set, so nothing happens.
+      // A new card that took focus first keeps it (Ruling 184).
       if (hasFocus && !isOpen()) {
         queueMicrotask(() => {
-          if (view.dom.isConnected && !view.hasFocus) view.focus();
+          if (view.dom.isConnected && !view.dom.contains(document.activeElement)) view.focus();
         });
       }
     },
