@@ -5,7 +5,7 @@ import { a11yStrings } from '../a11y/strings';
 const ADDED = 'data-scroll-marks';
 
 /**
- * Makes each table, code block and diagram that is wider than its box a tab stop, so a
+ * Makes each table, code block, diagram and display formula wider than its box a tab stop, so a
  * keyboard can scroll it. One that fits again loses what this added, once it loses focus.
  */
 export function markScrollables(root: HTMLElement): void {
@@ -57,6 +57,8 @@ function scrollables(root: HTMLElement): [Element, Record<string, string>][] {
   }
   // Already an image with a name and description (M4.1); it needs only the tab stop.
   for (const el of root.querySelectorAll('.mermaid-diagram')) found.push([el, { tabindex: '0' }]);
+  // KaTeX's MathML names a formula (Ruling 189).
+  for (const el of root.querySelectorAll('.math-display')) found.push([el, { tabindex: '0' }]);
   return found;
 }
 

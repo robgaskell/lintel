@@ -380,3 +380,17 @@ In the banner that says a file changed on disk while you have unsaved edits, the
 Keep my edits is 2.81 to 1 against the banner's amber tint in the light theme and 2.43 to 1
 in the dark theme, below the 3 to 1 Lintel uses elsewhere. The button's text names it, and
 the edge is at least 3 to 1 against the page and the window's frame.
+
+### A custom palette can hide the focus ring on a wide code block
+
+The ring on a wide code block that has focus is drawn in the accent colour on the code
+background. The custom colours editor checks the accent against the page and the window's
+frame, but not against the code background, so it gives no warning when the two are close.
+The default palettes pass.
+
+### Focus on a wide diagram or table can drop to the page
+
+If the preview redraws while a wide diagram, table or code block has focus, focus goes to
+the page. This happens when the theme changes, for example when macOS turns dark at sunset,
+when the file changes on disk, or when you allow remote images. Press Tab to reach the block
+again.

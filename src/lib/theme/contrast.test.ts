@@ -43,10 +43,18 @@ function auditPairs(resolved: ResolvedTheme): Pair[] {
     { pair: 'Muted text on chrome', fore: v['--muted'], back: v['--chrome'], needed: 4.5 },
     { pair: 'Control border on background', fore: v['--control-border'], back: v['--bg'], needed: 3 },
     { pair: 'Control border on chrome', fore: v['--control-border'], back: v['--chrome'], needed: 3 },
-    // The Outline button's pressed border is --control-border, drawn on the toolbar's chrome.
-    { pair: 'Pressed button border on chrome', fore: v['--control-border'], back: v['--chrome'], needed: 3 },
+    // Read from WindowToolbar.svelte, so a change to the pressed border or the bar is checked (Ruling 190).
+    { pair: 'Pressed button border on chrome', fore: v[pressed.border], back: v[pressed.bar], needed: 3 },
   ];
 }
+
+// The tokens of the Outline button's pressed border and of the toolbar it is drawn on.
+const pressed = (() => {
+  const css = styleOf('src/lib/ui/WindowToolbar.svelte');
+  const token = (selector: string, property: string) =>
+    new RegExp(`(?:^|[;\\s])${property}:\\s*var\\((--[\\w-]+)\\)`).exec(ruleFor(css, selector))?.[1] ?? 'missing';
+  return { border: token("button[aria-pressed='true']", 'border-color'), bar: token('.window-toolbar', 'background') };
+})();
 
 // The declarations of every rule whose selector list holds `selector`, comments removed.
 function ruleFor(css: string, selector: string): string {
@@ -91,6 +99,13 @@ describe('default palettes against the audit table (spec item 6)', () => {
       expect(short).toEqual([]);
     });
   }
+
+  it("reads the pressed Outline button's border and bar from WindowToolbar.svelte (Ruling 190)", () => {
+    const v = cssVariables(DEFAULT_SETTINGS as Settings, 'light');
+    expect(pressed).toEqual({ border: expect.stringMatching(/^--/), bar: expect.stringMatching(/^--/) });
+    expect(v[pressed.border]).toMatch(/^#/);
+    expect(v[pressed.bar]).toMatch(/^#/);
+  });
 
   it('takes the underline colours from tokens.css', () => {
     const tokens = source('src/lib/theme/tokens.css');
@@ -173,8 +188,10 @@ describe('controls draw their edge in --control-border (spec item 6)', () => {
 });
 
 describe('cues that do not rely on colour alone (spec item 6)', () => {
-  it('underlines links in the preview, print and export', () => {
-    expect(ruleFor(source('src/lib/render/article.css'), '.article .content a')).toMatch(/text-decoration: underline;/);
+  it('underlines links in the preview, print and export, but not a jump target such as <a id> (Ruling 192)', () => {
+    const article = source('src/lib/render/article.css');
+    expect(ruleFor(article, '.article .content a[href]')).toMatch(/text-decoration: underline;/);
+    expect(ruleFor(article, '.article .content a')).not.toMatch(/text-decoration: underline;/);
   });
 
   it("outlines Read's current <mark> by 2 px", () => {

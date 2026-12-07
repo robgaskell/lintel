@@ -316,7 +316,7 @@
           fill(img, url, remoteImages);
         } else {
           heldBack += 1;
-          img.replaceWith(altBox(img, 'Remote images are blocked to protect your privacy.'));
+          img.replaceWith(altBox(img, 'Remote images are blocked to protect your privacy.', { spokenOnly: true }));
         }
         continue;
       }
@@ -350,14 +350,15 @@
   // The reason shows under the alt text and is the description: a title would reach neither
   // keyboard users nor every screen reader (spec item 5). Text inside a role="img" box does
   // not name it; aria-label does. Print and export never show a reason, which can name a path.
-  function altBox(img: HTMLImageElement, why: string): HTMLElement {
+  // `spokenOnly`: the remote-images banner already says it once on screen (Ruling 187).
+  function altBox(img: HTMLImageElement, why: string, { spokenOnly = false } = {}): HTMLElement {
     const box = document.createElement('span');
     box.className = 'image-alt';
     box.setAttribute('role', 'img');
     const name = img.alt || 'Image';
     box.setAttribute('aria-label', name);
     const reason = document.createElement('span');
-    reason.className = 'image-alt-reason';
+    reason.className = spokenOnly && !print ? 'image-alt-reason sr-only' : 'image-alt-reason';
     reasonIds += 1;
     reason.id = `image-reason-${reasonIds}`;
     reason.textContent = print ? a11yStrings.imageNotAvailable : why;

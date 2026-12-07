@@ -670,8 +670,8 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
         expect(copy.contains(target)).toBe(true);
       }
       expect(shownParts(copy.querySelector('.image-alt'))).toEqual(['web', 'Image not available']);
-      // The screen keeps its own reason.
-      expect(shownParts(live.host.querySelector('.image-alt'))).toEqual(['web', 'Remote images are blocked to protect your privacy.']);
+      // On screen the privacy reason is for screen readers only (Ruling 187); the copy shows its own.
+      expect(shownParts(live.host.querySelector('.image-alt'))).toEqual(['web']);
       afterBrowserPrint();
     } finally {
       live.stop();

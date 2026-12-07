@@ -86,6 +86,18 @@ describe('markScrollables (spec item 9)', () => {
     expect(within(root).queryByRole('region')).toBeNull();
   });
 
+  it('gives a wide display formula only a tab stop, as KaTeX names it (Ruling 189)', () => {
+    const root = preview('<div class="math-display"><span class="katex"><math><mi>x</mi></math></span></div>');
+    const formula = root.firstElementChild!;
+    wide.add(formula);
+
+    markScrollables(root);
+
+    expect(formula.getAttribute('tabindex')).toBe('0');
+    expect(formula.hasAttribute('role')).toBe(false);
+    expect(formula.hasAttribute('aria-label')).toBe(false);
+  });
+
   it('takes its marks away again when the content no longer overflows', () => {
     const root = preview(
       renderMarkdown(TABLE + '\n' + CODE).html +
@@ -186,6 +198,7 @@ describe('markScrollables (spec item 9)', () => {
 
 describe('article.css for wide content (spec item 9)', () => {
   const css = readSource('src/lib/render/article.css');
+  const maths = readSource('src/lib/render/math.css');
 
   it('keeps a table a table, and scrolls its wrapper sideways', () => {
     const table = cssRule(css, '.article .content table');
@@ -205,6 +218,14 @@ describe('article.css for wide content (spec item 9)', () => {
     const ring = cssRule(css, '.article .content :is(.table-scroll, pre, .mermaid-diagram):focus-visible');
     expect(ring).toMatch(/outline: 2px solid var\(--accent\);/);
     expect(ring).toMatch(/outline-offset: -2px;/);
+    // Ruling 189: a wide formula gets the same ring.
+    expect(cssRule(maths, '.article .content .math-display:focus-visible')).toBe(ring);
+  });
+
+  it('keeps hidden text inside each scroll box, so it cannot widen the preview (Ruling 188)', () => {
+    expect(cssRule(css, '.article .sr-only')).toMatch(/position: absolute;/);
+    expect(cssRule(css, '.article .content :is(.table-scroll, pre, .mermaid-diagram)')).toMatch(/position: relative;/);
+    expect(cssRule(maths, '.article .content .math-display')).toMatch(/position: relative;/);
   });
 
   it("centres a diagram with auto margins, so a wide one's left edge stays in reach (Ruling 146)", () => {

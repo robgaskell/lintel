@@ -118,7 +118,7 @@ describe('Preview images', () => {
 
     expect(container.querySelector('img')).toBeNull();
     const box = container.querySelector('.image-alt');
-    expect(shownParts(box)).toEqual(['A chart', BLOCKED]);
+    expect(shownParts(box)).toEqual(['A chart']);
     expect(readImage).not.toHaveBeenCalled();
     expect(fetchRemote).not.toHaveBeenCalled();
   });
@@ -184,7 +184,7 @@ describe('Preview images for screen readers (spec item 9)', () => {
 
     const box = getByRole('img', { name: 'A chart', description: 'Remote images are blocked to protect your privacy.' });
     expect(box.hasAttribute('title')).toBe(false);
-    expect(shownParts(box)).toEqual(['A chart', BLOCKED]);
+    expect(shownParts(box)).toEqual(['A chart']);
   });
 
   it('names a broken image by its alt text and gives the load error as its description', async () => {
@@ -210,8 +210,22 @@ describe('Preview images for screen readers (spec item 9)', () => {
     const ids = [...container.querySelectorAll('.image-alt')].map((box) => box.getAttribute('aria-describedby'));
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
-    // Ruling 133: the description is the reason everyone sees, not hidden text.
-    expect(ids.every((id) => id && container.querySelector(`.image-alt > #${id}.image-alt-reason:not(.sr-only)`))).toBe(true);
+    expect(ids.every((id) => id && container.querySelector(`.image-alt > #${id}.image-alt-reason`))).toBe(true);
+  });
+
+  it('hides the privacy reason on screen, as the banner says it once, but shows every other reason (Ruling 187)', async () => {
+    readImage.mockRejectedValue('Could not read /notes/gone.png: No such file or directory');
+    const { container, getByRole } = show('![Web](https://example.com/w.png) ![Far](ftp://example.com/f.png) ![Gone](gone.png)\n');
+
+    const web = getByRole('img', { name: 'Web', description: BLOCKED });
+    expect(web.querySelector('.image-alt-reason')!.classList.contains('sr-only')).toBe(true);
+    expect(shownParts(web)).toEqual(['Web']);
+    expect(shownParts(getByRole('img', { name: 'Far' }))).toEqual(['Far', 'Lintel loads images from http and https addresses only.']);
+    await vi.waitFor(() =>
+      expect(shownParts(getByRole('img', { name: 'Gone' }))).toEqual(['Gone', 'Could not read /notes/gone.png: No such file or directory']),
+    );
+    // Only the banner says it, not each image; Find skips .sr-only text too.
+    expect(visibleText(container.querySelector('.content'))).not.toContain('privacy');
   });
 
   it('points each description at its own pane when two previews show images (Ruling 135)', () => {
@@ -249,7 +263,7 @@ describe('Preview remote images (spec: Remote images)', () => {
     expect(banner(container)).toBeDefined();
     await vi.waitFor(() => expect(get(announced).polite).toContain(BANNER));
     expect(container.querySelector('img')).toBeNull();
-    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['A chart', BLOCKED]);
+    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['A chart']);
     expect(fetchRemote).not.toHaveBeenCalled();
   });
 
@@ -302,7 +316,7 @@ describe('Preview remote images (spec: Remote images)', () => {
 
     expect(banner(container)).toBeUndefined();
     expect(container.querySelector('img')).toBeNull();
-    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['A chart', BLOCKED]);
+    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['A chart']);
     expect(fetchRemote).not.toHaveBeenCalled();
   });
 
@@ -321,7 +335,7 @@ describe('Preview remote images (spec: Remote images)', () => {
     const { container } = show(CHART);
 
     expect(banner(container)).toBeUndefined();
-    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['A chart', BLOCKED]);
+    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['A chart']);
     expect(fetchRemote).not.toHaveBeenCalled();
   });
 

@@ -80,8 +80,12 @@
 
 .article .content a {
   color: var(--preview-link);
-  text-decoration: underline;
   cursor: pointer;
+}
+
+/* A jump target such as <a id> has no href and is not a link (Ruling 192). */
+.article .content a[href] {
+  text-decoration: underline;
 }
 
 .article .content code {
@@ -200,6 +204,11 @@
   background: none;
   border: 0;
   padding: 0;
+}
+
+/* Keeps .sr-only text, which is absolute, inside the scroll box (Ruling 188). */
+.article .content :is(.table-scroll, pre, .mermaid-diagram) {
+  position: relative;
 }
 
 /* A wide block is a tab stop (scrollables.ts). Its ring sits inside, where the scroll box cannot clip it. */
