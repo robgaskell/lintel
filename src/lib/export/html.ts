@@ -4,6 +4,7 @@ import { writeTextFile } from '../ipc';
 import articleCss from '../render/article.css?inline';
 import { classifyHref, classifyImageSrc, headingIdFor, resolveTarget, webImageUrl } from '../render/links';
 import { renderMarkdown, type Heading } from '../render/markdown';
+import { a11yStrings } from '../a11y/strings';
 import type { DiagramTheme } from '../render/mermaid';
 import { settings } from '../settings/settings.svelte';
 import hljsCss from '../theme/hljs.css?inline';
@@ -22,8 +23,6 @@ const MATHS_CSP = `${CSP}; font-src data:`;
 const KATEX_FONTS = import.meta.glob<string>('/node_modules/katex/dist/fonts/*.woff2', { query: '?inline', import: 'default' });
 // Attributes that load something whatever their value looks like.
 const REMOTE_ATTRS = ['srcset', 'poster', 'background', 'ping'];
-// The alt box's own reason can name a local path, and the file is shared (Rulings 319 and 129).
-const ALT_BOX_REASON = 'Image not available';
 
 type ExportDoc = Pick<DocState, 'id' | 'path' | 'title' | 'text'>;
 
@@ -69,7 +68,8 @@ async function build(doc: ExportDoc, theme: DiagramTheme): Promise<{ html: strin
   document.body.append(host);
   try {
     await renderFrozen(doc, host, { result: { ...result, html: template.innerHTML }, theme });
-    for (const reason of host.querySelectorAll('.image-alt > .sr-only')) reason.textContent = ALT_BOX_REASON;
+    // The alt box's own reason can name a local path, and the file is shared (Rulings 319, 129, 133).
+    for (const reason of host.querySelectorAll('.image-alt-reason')) reason.textContent = a11yStrings.imageNotAvailable;
     return { html: page(withoutMarkdownExtension(doc.title), theme, host.innerHTML, maths), unembedded };
   } finally {
     host.remove();

@@ -188,3 +188,19 @@ describe('cues that do not rely on colour alone (spec item 6)', () => {
     expect(rule).toMatch(/text-decoration-thickness: 2px;/);
   });
 });
+
+describe("an image box's reason (Ruling 133)", () => {
+  const article = source('src/lib/render/article.css');
+  const token = ruleFor(article, '.article .content .image-alt-reason').match(/(?:^|[;\s])color:\s*var\((--[\w-]+)\)/)?.[1];
+
+  for (const resolved of ['light', 'dark'] as const) {
+    it(`reaches 4.5:1 on the page in ${resolved}`, () => {
+      expect(token).toBeDefined();
+      // The page is --editor-bg, which is --bg.
+      expect(ruleFor(article, '.article')).toMatch(/background: var\(--editor-bg\);/);
+      expect(source('src/lib/theme/tokens.css')).toMatch(/--editor-bg: var\(--bg\);/);
+      const v = cssVariables(DEFAULT_SETTINGS as Settings, resolved);
+      expect(contrastRatio(v[token!], v['--bg'])).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+});

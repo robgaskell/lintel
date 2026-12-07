@@ -11,7 +11,7 @@ import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
 import Preview from '../ui/Preview.svelte';
 import { fakePreviewLayout } from '../../test/layout';
-import { visibleText } from '../../test/visibleText';
+import { shownParts } from '../../test/visibleText';
 import { dropStalePrintRoot, listenBrowserPrint, printDoc, renderFrozen } from './print';
 
 vi.mock('../ipc', () => ({
@@ -240,7 +240,7 @@ describe('printDoc', () => {
   it('prints remote images only when the doc already shows them', async () => {
     await printDoc(doc('![Far](https://example.com/far.png)\n'), { pdfHint: false });
     expect(printed[0].root!.querySelector('img')).toBeNull();
-    expect(visibleText(printed[0].root!.querySelector('.image-alt'))).toBe('Far');
+    expect(shownParts(printed[0].root!.querySelector('.image-alt'))).toEqual(['Far', 'Image not available']);
     expect(printed[0].root!.querySelector('.remote-images, button')).toBeNull();
     expect(fetchRemoteImage).not.toHaveBeenCalled();
 
@@ -292,6 +292,16 @@ describe('printDoc', () => {
     expect(document.querySelector('.print-root')).toBeNull();
   });
 
+  it('prints "Image not available" for an image it cannot read, never the error or its path (Ruling 133)', async () => {
+    vi.mocked(readImageAsDataUri).mockRejectedValue('Could not read /Users/alice/private/b.png: No such file or directory');
+    await printDoc(doc('![Plan](b.png)\n'), { pdfHint: false });
+
+    const root = printed[0].root!;
+    expect(shownParts(root.querySelector('.image-alt'))).toEqual(['Plan', 'Image not available']);
+    expect(root.innerHTML).not.toContain('/Users/alice');
+    expect(root.innerHTML).not.toContain('Could not read');
+  });
+
   it('freezes the printed root: allowing remote images later fetches nothing (Ruling 302)', async () => {
     await printDoc(doc('![Far](https://example.com/far.png)\n'), { pdfHint: false });
 
@@ -301,7 +311,7 @@ describe('printDoc', () => {
     await later(null);
 
     expect(fetchRemoteImage).not.toHaveBeenCalled();
-    expect(visibleText(document.querySelector('.print-root .image-alt'))).toBe('Far');
+    expect(shownParts(document.querySelector('.print-root .image-alt'))).toEqual(['Far', 'Image not available']);
   });
 
   it('prints only the later of two overlapping prints (Ruling 303)', async () => {
@@ -638,13 +648,17 @@ describe('listenBrowserPrint (v0.2.1 Ruling 10)', () => {
       expect(new Set(ids).size).toBe(ids.length);
       for (const [selector, description] of [
         ['.mermaid-diagram', 'By month'],
-        ['.image-alt', 'Remote images are blocked to protect your privacy.'],
+        // Ruling 133: the printed reason never names a path.
+        ['.image-alt', 'Image not available'],
       ]) {
         const box = copy.querySelector(selector)!;
         const target = document.getElementById(box.getAttribute('aria-describedby')!);
         expect(target?.textContent).toBe(description);
         expect(copy.contains(target)).toBe(true);
       }
+      expect(shownParts(copy.querySelector('.image-alt'))).toEqual(['web', 'Image not available']);
+      // The screen keeps its own reason.
+      expect(shownParts(live.host.querySelector('.image-alt'))).toEqual(['web', 'Remote images are blocked to protect your privacy.']);
       afterBrowserPrint();
     } finally {
       live.stop();

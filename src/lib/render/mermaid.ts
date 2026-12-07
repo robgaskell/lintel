@@ -109,13 +109,26 @@ function diagramBox(svg: string, source: string): HTMLElement {
   return box;
 }
 
-// Mermaid's own lines: `accTitle: …`, `accDescr: …` and `accDescr { … }`, which may span lines.
+// Read as mermaid reads them: a statement starts a line or follows `;`, the text runs to the
+// line's end, `accDescr { … }` may span lines, the last of each wins, and `%%` lines are comments.
+const ACC_LINE = /(?:^|;)[ \t]*(?:accTitle\s*:\s*([^\n]*)|accDescr\s*:\s*([^\n]*)|accDescr\s*\{\s*([^}]*)\})/gm;
+
 function accessibleText(source: string): { title: string; description: string } {
-  const title = /^[ \t]*accTitle[ \t]*:(.*)$/m.exec(source)?.[1] ?? '';
-  const description =
-    /^[ \t]*accDescr[ \t]*:(.*)$/m.exec(source)?.[1] ?? /^[ \t]*accDescr[ \t]*\{([^}]*)\}/m.exec(source)?.[1] ?? '';
-  const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
-  return { title: tidy(title), description: tidy(description) };
+  let title = '';
+  let description = '';
+  for (const [, line, descr, block] of source.replace(/^\s*%%(?!\{)[^\n]+\n?/gm, '').matchAll(ACC_LINE)) {
+    if (line !== undefined) title = line;
+    else description = descr ?? block ?? '';
+  }
+  return { title: plainText(title), description: plainText(description) };
+}
+
+// Mermaid strips tags; a template parses them without running or loading anything.
+function plainText(text: string): string {
+  const template = document.createElement('template');
+  template.innerHTML = text;
+  for (const el of template.content.querySelectorAll('script, style')) el.remove();
+  return (template.content.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
 /** Renames the ids in a copy of a drawn diagram or image box, which sits in the page beside the original. */

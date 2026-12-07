@@ -3,6 +3,7 @@ import { message } from '@tauri-apps/plugin-dialog';
 import type { DocState } from '../docs/store.svelte';
 import { currentPlatform, type Platform } from '../os/platform';
 import { renderMarkdown, type RenderResult } from '../render/markdown';
+import { a11yStrings } from '../a11y/strings';
 import { freshIds, type DiagramTheme } from '../render/mermaid';
 import { settings } from '../settings/settings.svelte';
 import { cssVariables } from '../theme/theme';
@@ -135,6 +136,8 @@ function printCopy(preview: HTMLElement): HTMLElement {
   }
   // Each points at its hidden description by id, which the copy must not repeat (Ruling 130).
   for (const box of copy.querySelectorAll('.mermaid-diagram, .image-alt')) freshIds(box);
+  // The screen's reason can name a local path (Ruling 133).
+  for (const reason of copy.querySelectorAll('.image-alt-reason')) reason.textContent = a11yStrings.imageNotAvailable;
   return copy;
 }
 

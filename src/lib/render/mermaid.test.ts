@@ -294,6 +294,39 @@ describe('renderMermaidIn', () => {
       for (const [i, c] of [first, second].entries()) expect(c.querySelector(`#${ids[i]}`)!.textContent).toBe('Twice');
     });
 
+    // Ruling 137: read as mermaid reads them.
+    const nameAndDescription = async (source: string) => {
+      const container = page(source);
+      await renderMermaidIn(container, 'light');
+      const wrapper = container.querySelector('.mermaid-diagram')!;
+      const id = wrapper.getAttribute('aria-describedby');
+      return [wrapper.getAttribute('aria-label'), id ? document.getElementById(id)?.textContent : null];
+    };
+
+    it('takes the last accTitle and the last accDescr', async () => {
+      const source = 'graph TD\n  accTitle: First\n  accDescr: One\n  accTitle: Last\n  accDescr: Two\n  A';
+      expect(await nameAndDescription(source)).toEqual(['Last', 'Two']);
+    });
+
+    it('does not read a line inside an accDescr block as accTitle', async () => {
+      const source = 'graph TD\n  accDescr {\n  accTitle: Inside\n  }\n  A';
+      expect(await nameAndDescription(source)).toEqual(['Diagram', 'accTitle: Inside']);
+    });
+
+    it('takes the later of an accDescr block and a one-line accDescr', async () => {
+      expect(await nameAndDescription('graph TD\n  accDescr: Line\n  accDescr {\n  Block\n  }\n  A')).toEqual(['Diagram', 'Block']);
+      expect(await nameAndDescription('graph TD\n  accDescr {\n  Block\n  }\n  accDescr: Line\n  A')).toEqual(['Diagram', 'Line']);
+    });
+
+    it('reads an accTitle after a semicolon on one line', async () => {
+      expect(await nameAndDescription('graph TD; accTitle: Sales')).toEqual(['Sales', null]);
+    });
+
+    it('strips tags from the name and description', async () => {
+      const source = 'graph TD\n  accTitle: <b>Sales</b><script>x()</script>\n  accDescr: By <i>month</i> &amp; year\n  A';
+      expect(await nameAndDescription(source)).toEqual(['Sales', 'By month & year']);
+    });
+
     it('keeps the SVG for Word as it was: not hidden', async () => {
       const svg = await renderMermaidToSvg('graph TD\n  accTitle: Sales\n  A', 'light');
 

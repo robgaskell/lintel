@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
 import { readSource } from '../../test/source';
-import { visibleText } from '../../test/visibleText';
+import { shownParts } from '../../test/visibleText';
 import { buildStandaloneHtml, exportHtml, inlineFonts, mathCss } from './html';
 
 vi.mock('../ipc', () => ({
@@ -190,7 +190,7 @@ describe('buildStandaloneHtml', () => {
   it('leaves an untitled doc\'s relative images as alt boxes, but embeds absolute ones', async () => {
     const page = parse(await buildStandaloneHtml(doc('![Rel](img/a.png) ![Abs](/abs/d.png)\n', null, 'Untitled-1'), { theme: 'light' }));
 
-    expect(visibleText(page.querySelector('.image-alt'))).toBe('Rel');
+    expect(shownParts(page.querySelector('.image-alt'))).toEqual(['Rel', 'Image not available']);
     expect(page.querySelectorAll('img')).toHaveLength(1);
     expect(readImageAsDataUri).toHaveBeenCalledTimes(1);
     expect(readImageAsDataUri).toHaveBeenCalledWith('/abs/d.png');
@@ -602,13 +602,17 @@ describe('buildStandaloneHtml privacy (Ruling 307)', () => {
     expect(html).not.toContain('Could not read');
     const page = parse(html);
     const boxes = [...page.querySelectorAll('.image-alt')];
-    expect(boxes.map((box) => visibleText(box))).toEqual(['Chart', 'Image', 'Drive', 'Far']);
+    // Ruling 133: the reason shows, and in the file it is always this.
+    expect(boxes.map((box) => shownParts(box))).toEqual(
+      ['Chart', 'Image', 'Drive', 'Far'].map((alt) => [alt, 'Image not available']),
+    );
     for (const box of boxes) expect(box.hasAttribute('title')).toBe(false);
-    // Ruling 129: the hidden reason is replaced, as the title was. A parsed page has no window
-    // for getByRole, so the description is found by id.
+    // A parsed page has no window for getByRole, so the description is found by id.
     expect(boxes.map((box) => box.getAttribute('aria-label'))).toEqual(['Chart', 'Image', 'Drive', 'Far']);
     for (const box of boxes) {
-      expect(page.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Image not available');
+      const reason = page.getElementById(box.getAttribute('aria-describedby') ?? '');
+      expect(reason?.textContent).toBe('Image not available');
+      expect(reason?.matches('.image-alt > .image-alt-reason:not(.sr-only)')).toBe(true);
     }
   });
 

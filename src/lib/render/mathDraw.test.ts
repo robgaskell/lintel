@@ -572,6 +572,9 @@ describe('math.css', () => {
       'clip-path': 'inset(50%)',
       'white-space': 'nowrap',
       border: '0',
+      // Ruling 134: a copied selection never carries hidden text.
+      '-webkit-user-select': 'none',
+      'user-select': 'none',
     });
   });
 });

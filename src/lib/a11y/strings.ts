@@ -33,4 +33,6 @@ export const a11yStrings = {
   outlineWidth: (px: number) => `${px} pixels`,
   // A diagram's name when its source has no accTitle line.
   diagram: 'Diagram',
+  // An image box's reason in print and export, which must not name a local path (Ruling 133).
+  imageNotAvailable: 'Image not available',
 };

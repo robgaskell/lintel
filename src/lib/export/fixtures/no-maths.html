@@ -297,6 +297,12 @@
   font-size: 13px;
 }
 
+.article .content .image-alt-reason {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .article .content :is(.mermaid-diagram, .mermaid-error) {
   margin: 0 0 24px;
   padding: 20px;
@@ -393,7 +399,7 @@
   color: var(--card-label);
 }
 
-/* Read by screen readers, never shown: why an image is missing, what a diagram shows. */
+/* Read by screen readers, never shown or copied: what a diagram shows, a formula's error. */
 .article .sr-only {
   position: absolute;
   width: 1px;
@@ -404,6 +410,8 @@
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* The exported page: the article (article.css) scrolls as an ordinary web page. */

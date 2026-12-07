@@ -325,8 +325,9 @@
     if (print) imagesLoading.push(loading);
   }
 
-  // A title reaches neither keyboard users nor every screen reader, so the reason is a hidden
-  // description (Ruling 127). Text inside a role="img" box does not name it; aria-label does.
+  // The reason shows under the alt text and is the description: a title would reach neither
+  // keyboard users nor every screen reader (spec item 5). Text inside a role="img" box does
+  // not name it; aria-label does. Print and export never show a reason, which can name a path.
   function altBox(img: HTMLImageElement, why: string): HTMLElement {
     const box = document.createElement('span');
     box.className = 'image-alt';
@@ -334,10 +335,10 @@
     const name = img.alt || 'Image';
     box.setAttribute('aria-label', name);
     const reason = document.createElement('span');
-    reason.className = 'sr-only';
+    reason.className = 'image-alt-reason';
     reasonIds += 1;
     reason.id = `image-reason-${reasonIds}`;
-    reason.textContent = why;
+    reason.textContent = print ? a11yStrings.imageNotAvailable : why;
     box.setAttribute('aria-describedby', reason.id);
     box.append(name, reason);
     return box;
