@@ -222,7 +222,7 @@
   let activeTooLarge = $state(false);
   $effect(() => {
     const doc = active;
-    const known = doc ? tooLargeByLength(doc.text.length) : false;
+    const known = doc ? tooLargeByLength(textSource(doc).length) : false;
     if (known !== null) {
       activeTooLarge = known;
       return;
@@ -252,7 +252,7 @@
   let clearNotice = () => {};
   // The active doc's text when the notice came, so neither the reload that raised it nor a tab
   // switch clears it. Any later change to the text, a reload included, does.
-  let noticeBase: { id: string; text: string } | null = null;
+  let noticeBase: { id: string; text: ReturnType<typeof textSource> } | null = null;
   // A bar that F6 focused itself holds the notice too (Ruling 119).
   const holdsNotice = (node: Node | null) =>
     detailsContain(NOTICE_DETAILS_ID, node) || (node instanceof Element && node.matches('.status-bar, .notice-bar'));
@@ -261,7 +261,7 @@
     clearNotice();
     notice = text;
     noticeDetails = details;
-    noticeBase = active ? { id: active.id, text: active.text } : null;
+    noticeBase = active ? { id: active.id, text: textSource(active) } : null;
     const spoken = details === null ? text : a11yStrings.noticeWithDetails(text, details);
     announce(spoken);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -300,7 +300,9 @@
   }
   $effect(() => {
     if (!active) return;
-    const { id, text } = active;
+    const { id } = active;
+    // A new value after every edit, so this compares without copying the text.
+    const text = textSource(active);
     untrack(() => {
       if (notice !== null && noticeBase?.id === id && noticeBase.text !== text) clearNotice();
       else noticeBase = { id, text };

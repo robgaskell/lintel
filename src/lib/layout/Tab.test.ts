@@ -66,7 +66,7 @@ describe('Tab', () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'abc', hash: 'h', mode: 'edit' });
     const view = followDoc(doc, document.body, []);
     onTestFinished(() => closeFollower(view));
-    const { container } = render(Tab, { doc, panelId: doc.id, onClose: vi.fn() });
+    const { container } = render(Tab, { doc, panelId: doc.id, api: null, onClose: vi.fn() });
     const dirty = () => container.querySelector('[aria-label="Unsaved changes"]') !== null;
 
     view.dispatch({ changes: { from: 3, insert: 'd' } });
