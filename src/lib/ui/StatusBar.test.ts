@@ -453,7 +453,7 @@ describe('StatusBar: the picker meets WCAG 2.2 AA (spec item 14)', () => {
 
   it('shows focus on the button and the items, inside the bar so it is not cut off', () => {
     expect(rule('.spell-lang:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
-    expect(rule('.spell-lang:focus-visible')).toMatch(/outline-offset: 0/);
+    expect(rule('.spell-lang:focus-visible')).toMatch(/outline-offset: -2px;/);
     expect(rule('.lang-choice:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
   });
 
@@ -492,7 +492,8 @@ describe('StatusBar: its links are 24 px tall targets (M4.5)', () => {
     expect(links).toEqual(['3 lint warnings', 'Fix all', 'Update ready: restart']);
   });
 
-  it('draws the focus ring against the link, so the 28 px bar does not cut it off', () => {
-    expect(cssRule(css, '.link:focus-visible')).toMatch(/outline-offset: 0;/);
+  // The bar clips to 27 px, too little for a ring outside a 24 px button.
+  it('draws the focus ring inside the link, so the bar does not cut it off', () => {
+    expect(cssRule(css, '.link:focus-visible')).toMatch(/outline-offset: -2px;/);
   });
 });

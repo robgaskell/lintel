@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { isMac } from '../os/platform';
+import { hint } from './formattingHint';
 import Toolbar from './Toolbar.svelte';
 
 vi.mock('../os/platform', async (original) => ({
@@ -57,7 +58,22 @@ describe('Toolbar: shortcut hints (M4.5)', () => {
   it('names each button by its action and describes it with the hint', () => {
     const { getByRole } = render(Toolbar, { panelId: 'p1', mode: 'edit', formatting: true, onModeChange: vi.fn() });
 
-    expect(getByRole('button', { name: 'Bold', description: 'Bold (⌘B)' })).toBeTruthy();
-    expect(getByRole('button', { name: 'Code block', description: 'Code block (⇧⌘C)' })).toBeTruthy();
+    for (const [name, description] of [
+      ['Bold', 'Bold (⌘B)'],
+      ['Italic', 'Italic (⌘I)'],
+      ['Heading', 'Heading (⇧⌘H)'],
+      ['Link', 'Link (⌘K)'],
+      ['Bulleted list', 'Bulleted list (⇧⌘8)'],
+      ['Task list', 'Task list (⇧⌘9)'],
+      ['Insert table', 'Insert table (⇧⌘T)'],
+      ['Code block', 'Code block (⇧⌘C)'],
+    ]) {
+      expect(getByRole('button', { name, description })).toBeTruthy();
+    }
+  });
+
+  it('gives a command with no key binding its plain name', () => {
+    expect(hint('Nothing', () => false, true)).toBe('Nothing');
+    expect(hint('Nothing', () => false, false)).toBe('Nothing');
   });
 });

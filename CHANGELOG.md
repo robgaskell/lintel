@@ -41,7 +41,7 @@ Each version's section becomes the notes of its GitHub release. See
 - A diagram wider than the preview now shows at full size and scrolls sideways from its left edge, instead of shrinking to fit. Print and exported HTML still fit it to the page.
 - The custom colours editor in Settings now says in plain words which colours are hard to tell apart, such as "The accent colour is too faint on the page." It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
 - The close buttons of Find in the editor and in Read, and of the remote-images banner, are now at least 24 by 24 px, so they are easier to hit. The status bar's lint warnings count, Fix all and update buttons are at least 24 px tall.
-- Long messages in the lint list, and the remote-images banner's text, now wrap onto more lines instead of being cut off.
+- Long messages in the lint list, and the remote-images banner's text, now wrap onto more lines instead of being cut off. A lint message shows in full, so you no longer need to hover to see it.
 
 ### Fixed
 

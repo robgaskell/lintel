@@ -353,6 +353,7 @@ describe('LintList: long messages (M4.5)', () => {
 
     const message = cssRule(css, '.message');
     expect(message).toMatch(/min-width: 0;/);
+    expect(message).toMatch(/overflow-wrap: anywhere;/);
     expect(message).not.toMatch(/white-space: nowrap|text-overflow: ellipsis/);
     expect(rows()[0]!.querySelector('.message')!.hasAttribute('title')).toBe(false);
   });

@@ -356,10 +356,10 @@
     font-weight: 600;
   }
 
-  /* An offset would put the ring past the bar's edge, which clips it. */
+  /* Inside the box: the bar clips to 27 px, too little for a ring outside a 24 px button. */
   .link:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 0;
+    outline-offset: -2px;
     border-radius: 2px;
   }
 
@@ -381,10 +381,10 @@
     cursor: default;
   }
 
-  /* No offset, so the bar's overflow: hidden does not cut the ring off. */
+  /* Inside the box, as .link's, so the bar's overflow: hidden does not cut the ring off. */
   .spell-lang:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 0;
+    outline-offset: -2px;
   }
 
   /* The lint list's look (LintList.svelte), as a small menu just above the bar. */
