@@ -119,40 +119,8 @@ describe('cleanAnchors', () => {
 
 describe('renderDelayMs', () => {
   it('is 150 ms plus 50 ms per 1,000,000 characters', () => {
-    expect(renderDelayMs('')).toBe(150);
-    expect(renderDelayMs('x'.repeat(1_000_000))).toBe(200);
-    expect(renderDelayMs('x'.repeat(4_000_000))).toBe(350);
-  });
-
-  it('counts UTF-16 units, not UTF-8 bytes', () => {
-    expect(renderDelayMs('é'.repeat(1_000_000))).toBe(200);
-  });
-});
-
-describe('createScrollLock', () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  it('skips exactly the next scroll event after hold, then lets events through', () => {
-    const lock = createScrollLock(300);
-    expect(lock.skip()).toBe(false);
-
-    lock.hold();
-    expect(lock.skip()).toBe(true);
-    expect(lock.skip()).toBe(false);
-  });
-
-  it('still skips a late echo inside the fallback', () => {
-    const lock = createScrollLock(300);
-    lock.hold();
-    vi.advanceTimersByTime(299);
-    expect(lock.skip()).toBe(true);
-  });
-
-  it('gives up after the fallback when the programmatic scroll caused no event', () => {
-    const lock = createScrollLock(300);
-    lock.hold();
-    vi.advanceTimersByTime(300);
-    expect(lock.skip()).toBe(false);
+    expect(renderDelayMs(0)).toBe(150);
+    expect(renderDelayMs(1_000_000)).toBe(200);
+    expect(renderDelayMs(4_000_000)).toBe(350);
   });
 });

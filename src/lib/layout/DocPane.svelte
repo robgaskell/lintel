@@ -48,7 +48,7 @@
   import { extractHeadings } from '../render/headings';
   import { renderMarkdown, type Heading, type RenderResult } from '../render/markdown';
   import { createScrollLock, renderDelayMs } from '../render/scrollSync';
-  import type { DocState, ViewMode } from '../docs/store.svelte';
+  import { textSource, type DocState, type ViewMode } from '../docs/store.svelte';
   import { outline, outlineSources } from './outline.svelte';
 
   // `panelId` names this view's tab; `doc.id` names the document it shows.
@@ -253,18 +253,24 @@
   let previewShown = false;
   let renderedText: string | null = null;
   $effect(() => {
-    const text = doc.text;
+    // The text is read when rendered, not on each key.
+    const length = textSource(doc).length;
     const shown = doc.mode !== 'edit';
     const justShown = shown && !previewShown;
     previewShown = shown;
-    if (!shown || text === renderedText) return;
+    if (!shown) return;
     if (justShown || renderedText === null) {
-      renderNow(text);
+      renderChanged();
       return;
     }
-    const timer = setTimeout(() => renderNow(text), renderDelayMs(text));
+    const timer = setTimeout(renderChanged, renderDelayMs(length));
     return () => clearTimeout(timer);
   });
+
+  function renderChanged() {
+    const text = doc.text;
+    if (text !== renderedText) renderNow(text);
+  }
 
   // A debounced render can still be on its way; a render error shows no preview.
   function currentPreview(): HTMLElement | null {
@@ -293,26 +299,36 @@
   let extracted = $state.raw<Heading[]>([]);
   let extractedText: string | null = null;
   let columnOpen = untrack(() => outline.visible && !outline.collapsed);
+  let seenSource: unknown = null;
   $effect(() => {
-    const text = doc.text;
+    const source = textSource(doc);
+    // An edit waits for the debounce to read the text; any other change may take it now.
+    const edited = source !== seenSource;
+    seenSource = source;
     const open = outline.visible && !outline.collapsed;
     const justOpened = open && !columnOpen;
     columnOpen = open;
-    if (!open || doc.mode !== 'edit' || paneHidden || text === extractedText) return;
-    if (result && renderedText === text) {
-      extracted = result.headings;
-      extractedText = text;
-      return;
-    }
-    if (justOpened) {
-      extracted = extractHeadings(text);
-      extractedText = text;
-      return;
+    if (!open || doc.mode !== 'edit' || paneHidden) return;
+    if (!edited || justOpened) {
+      const text = doc.text;
+      if (text === extractedText) return;
+      if (result && renderedText === text) {
+        extracted = result.headings;
+        extractedText = text;
+        return;
+      }
+      if (justOpened) {
+        extracted = extractHeadings(text);
+        extractedText = text;
+        return;
+      }
     }
     const timer = setTimeout(() => {
-      extracted = extractHeadings(text);
+      const text = doc.text;
+      if (text === extractedText) return;
+      extracted = result && renderedText === text ? result.headings : extractHeadings(text);
       extractedText = text;
-    }, renderDelayMs(text));
+    }, renderDelayMs(source.length));
     return () => clearTimeout(timer);
   });
   const headings = $derived(doc.mode !== 'edit' && result ? result.headings : extracted);

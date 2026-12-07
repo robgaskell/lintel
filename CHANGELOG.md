@@ -32,7 +32,7 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Changed
 
-- Typing in very large files does less work on each key press.
+- Typing in a large file does less work on each key press: it no longer copies or encodes the whole document.
 - Text fields, menus, buttons, colour pickers and the find bar's controls now have a darker edge, at least 3 to 1 against the page and the window's frame, so you can see where each one is. Custom colours get a 3 to 1 edge too, worked out from your text and background colours, when the text colour itself reaches 3 to 1 against the background.
 - Links in the preview, in print and in exported HTML are now underlined, not only coloured.
 - An image the preview cannot show now says why under its alt text, such as "Save the document to show relative images.", instead of only when you hover. A remote image blocked for privacy does not repeat the banner's sentence under each image; screen readers still read it. Screen readers read the alt text as its name and the reason as its description. In print and exported HTML the reason is always "Image not available", so no file path is printed or shared.

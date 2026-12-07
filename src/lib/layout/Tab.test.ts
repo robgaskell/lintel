@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync, tick } from 'svelte';
+import { undo } from '@codemirror/commands';
 import { render, screen } from '@testing-library/svelte';
-import { tick } from 'svelte';
 import { createDoc, docs, type DocState } from '../docs/store.svelte';
+import { closeFollower, followDoc } from '../editor/docState';
+import { runHistoryCommand } from '../editor/setup';
 import Tab, { type TabApi } from './Tab.svelte';
 
 vi.mock('../ipc', () => ({
@@ -57,6 +60,26 @@ describe('Tab', () => {
     const { container } = tab('none');
     const text = container.querySelector('.lintel-tab')?.textContent ?? '';
     expect(text).not.toMatch(/Updated|Deleted on disk|Changed on disk/);
+  });
+
+  it('drops the unsaved mark when an undo puts the saved text back', () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'abc', hash: 'h', mode: 'edit' });
+    const view = followDoc(doc, document.body, []);
+    onTestFinished(() => closeFollower(view));
+    const { container } = render(Tab, { doc, panelId: doc.id, onClose: vi.fn() });
+    const dirty = () => container.querySelector('[aria-label="Unsaved changes"]') !== null;
+
+    view.dispatch({ changes: { from: 3, insert: 'd' } });
+    flushSync();
+    expect(dirty()).toBe(true);
+    view.dispatch({ changes: { from: 4, insert: 'e' } });
+    flushSync();
+    expect(dirty()).toBe(true);
+
+    runHistoryCommand(view, undo);
+    flushSync();
+    expect(doc.text).toBe('abc');
+    expect(dirty()).toBe(false);
   });
 });
 

@@ -1,5 +1,7 @@
+import type { Text } from '@codemirror/state';
 import type { SpellLang } from '../ipc';
 import { FENCE, OPEN_FENCE, parseFrontMatter, splitFrontMatter } from '../render/frontMatter';
+import { frontMatterBlock } from './words';
 
 // The English codes spec item 5 lists as UK spelling.
 const UK_CODES = new Set(['en-gb', 'en-au', 'en-nz', 'en-ie', 'en-za', 'en-in', 'en-ca']);
@@ -22,7 +24,7 @@ export function resolveSpellLang(
 }
 
 /** The front matter `lang` value as text, or null if there is none. */
-export function docLangOf(text: string): string | null {
+export function docLangOf(text: string | Text): string | null {
   return yamlLangOf(splitFrontMatter(frontMatterHead(text)).yaml);
 }
 
@@ -56,7 +58,11 @@ function langKeyOf(frontMatter: Record<string, unknown>): string | undefined {
 }
 
 // The App reads this on every keystroke, so it reads lines only up to the closing fence.
-function frontMatterHead(text: string): string {
+function frontMatterHead(text: string | Text): string {
+  if (typeof text !== 'string') {
+    const block = frontMatterBlock(text);
+    return block ? text.sliceString(0, text.line(block.close).to) : '';
+  }
   let end = text.indexOf('\n');
   if (end === -1 || !OPEN_FENCE.test(withoutCR(text.slice(0, end)))) return '';
   while (end !== -1) {
