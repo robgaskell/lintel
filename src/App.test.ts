@@ -1194,6 +1194,61 @@ describe('App Window menu tab items (spec item 8)', () => {
     expect(inC()).not.toBeNull();
   });
 
+  describe('Pin Tab and focus (Ruling 99)', () => {
+    async function threeTabs(mode: ViewMode) {
+      fake.realWorkspace = true;
+      const view = render(App);
+      await vi.waitFor(() => expect(fake.workspace).not.toBeNull());
+      const ws = fake.workspace as Workspace;
+      const [a, b, c] = ['a', 'b', 'c'].map((name) =>
+        createDoc({ path: `/notes/${name}.md`, raw: `# ${name}\n`, hash: 'h', mode }),
+      );
+      for (const doc of [a, b, c]) ws.openDoc(doc);
+      const inC = (inside: string) => document.activeElement?.closest(`[data-doc-pane="${c.id}"] ${inside}`) ?? null;
+      return { ...view, ws, c, inC };
+    }
+    const afterMoves = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('puts focus in the shown view when the right-click menu pins the focused tab, which moves', async () => {
+      const { ws, c, inC } = await threeTabs('edit');
+      await vi.waitFor(() => expect(inC('.cm-editor')).not.toBeNull());
+      const tab = document.querySelector<HTMLElement>(`.lintel-tab[data-doc-id="${c.id}"]`)!.closest<HTMLElement>('.dv-tab')!;
+      tab.focus();
+      expect(document.activeElement).toBe(tab);
+
+      ws.setPinned(c.id, true); // as the right-click menu's Pin Tab does
+      await afterMoves();
+
+      expect(inC('.cm-editor')).not.toBeNull();
+    });
+
+    it('leaves focus on a status bar button when the active tab is pinned', async () => {
+      const { ws, c, inC, getByRole } = await threeTabs('edit');
+      await vi.waitFor(() => expect(inC('.cm-editor')).not.toBeNull());
+      (lintIssues as Map<string, LintIssue[] | null>).set(c.id, []);
+      const lint = await vi.waitFor(() => getByRole('button', { name: '0 lint warnings' }));
+      lint.focus();
+
+      ws.setPinned(c.id, true);
+      await afterMoves();
+
+      expect(document.activeElement).toBe(lint);
+    });
+
+    it('keeps focus in the preview of a tab in Read that Pin Tab moves', async () => {
+      const { c, inC } = await threeTabs('read');
+      await vi.waitFor(() => expect(inC('')).not.toBeNull());
+      expect(inC('.cm-editor')).toBeNull();
+      const before = document.activeElement;
+
+      vi.mocked(menuShortcuts).mock.lastCall![0].tabAction('tab-pin');
+      await vi.waitFor(() => expect(c.pinned).toBe(true));
+      await afterMoves();
+
+      expect(document.activeElement).toBe(before);
+    });
+  });
+
   describe('Open in New Window above the move limit (Ruling 95)', () => {
     const LIMIT = 10_000_000;
     function activeDoc() {
@@ -1213,6 +1268,17 @@ describe('App Window menu tab items (spec item 8)', () => {
 
       expect(tooLargeToMove).not.toHaveBeenCalled();
       expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: true, tooLarge: false }));
+    });
+
+    it('never encodes a small doc, even after the pause in typing', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'one two';
+      flushSync();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(tooLargeToMove).not.toHaveBeenCalled();
     });
 
     it('greys it out at once, without encoding, once the text is longer than the limit', async () => {
