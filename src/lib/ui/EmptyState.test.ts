@@ -82,6 +82,13 @@ describe('EmptyState heading (spec item 9)', () => {
     expect(queryByRole('heading', { level: 1, name: 'Lintel' })).not.toBeNull();
   });
 
+  // An unseen focus stop would fail WCAG 2.4.7.
+  it('keeps the hidden heading out of the tab order', () => {
+    const { queryByRole } = empty();
+
+    expect(queryByRole('heading', { level: 1 })?.hasAttribute('tabindex')).toBe(false);
+  });
+
   // Out of flow, so the centred card does not move (Ruling 164).
   it('hides the heading from sight but not from screen readers', () => {
     const { queryByRole } = empty();
