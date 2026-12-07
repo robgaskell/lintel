@@ -5,7 +5,7 @@
   import { SPELL_LANGS, type SpellLang } from '../ipc';
   import type { ResolvedSpellLang } from '../spell/language';
   import { spellStrings } from '../spell/strings';
-  import NoticeDetails, { NOTICE_DETAILS_ID } from './NoticeDetails.svelte';
+  import NoticeDetails, { detailsContain, NOTICE_DETAILS_ID } from './NoticeDetails.svelte';
 
   let {
     line,
@@ -50,6 +50,14 @@
   const SAVE_LABEL = { saved: 'Saved', unsaved: 'Unsaved', untitled: 'Not saved yet' } as const;
 
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+  const LINT_CONFIG_DETAILS = 'lint-config-details';
+  let footer = $state<HTMLElement>();
+  const lintConfigButton = $derived(lintConfigStatus !== null && lintConfigStatus.details !== null);
+  // Before the button goes, or focus would drop to the page (Ruling 196).
+  $effect.pre(() => {
+    if (!lintConfigButton && detailsContain(LINT_CONFIG_DETAILS, document.activeElement)) footer?.focus();
+  });
 
   const langShown = $derived(
     spellLang === null
@@ -151,7 +159,7 @@
 </script>
 
 <!-- F6 focuses the bar itself when it holds no control (Ruling 2). -->
-<footer class="status-bar" tabindex="-1" aria-label={a11yStrings.statusBar}>
+<footer class="status-bar" tabindex="-1" aria-label={a11yStrings.statusBar} bind:this={footer}>
   <!-- The count comes first: the facts change width with the mode, and would move it. -->
   <span class="group left">
     {#if lintCount !== null}
@@ -175,7 +183,7 @@
       <NoticeDetails
         text={lintConfigStatus.text}
         details={lintConfigStatus.details}
-        id="lint-config-details"
+        id={LINT_CONFIG_DETAILS}
         class="lint-config"
       />
     {/if}

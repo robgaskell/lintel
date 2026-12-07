@@ -4,8 +4,7 @@
   /** The dockview events after which its tab may hold the bare title again. */
   export interface TabApi {
     onDidTitleChange: Listen;
-    onDidGroupChange: Listen;
-    // Any move of this panel, within its group too.
+    // Any move of this panel, within its group or to another (Ruling 198).
     onDidMove: Listen;
   }
 </script>
@@ -37,7 +36,7 @@
   $effect(() => {
     if (!api) return;
     const later = () => queueMicrotask(nameTab);
-    const listeners = [api.onDidTitleChange(later), api.onDidGroupChange(later), api.onDidMove(later)];
+    const listeners = [api.onDidTitleChange(later), api.onDidMove(later)];
     return () => listeners.forEach((listener) => listener.dispose());
   });
 

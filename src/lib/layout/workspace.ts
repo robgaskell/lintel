@@ -667,7 +667,6 @@ export class Workspace {
               tabLocation === 'header' ?
                 {
                   onDidTitleChange: (listener) => api.onDidTitleChange(listener),
-                  onDidGroupChange: (listener) => api.onDidGroupChange(listener),
                   onDidMove: (listener) =>
                     containerApi.onDidMovePanel((e) => {
                       if (e.panel.id === api.id) listener();

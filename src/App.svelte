@@ -702,8 +702,10 @@
     }
   }
 
+  /* 24 px tall, as the status bar's update button (spec item 10). */
   .update {
     flex: none;
+    min-height: 24px;
     padding: 0;
     border: 0;
     background: none;

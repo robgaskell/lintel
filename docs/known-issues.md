@@ -342,7 +342,7 @@ or type. Read shows the same text in the preview.
 
 - Zooming the whole window, so the toolbar, tabs and status bar grow with the text.
 - Reflow: using Lintel in a window 320 px wide without scrolling sideways.
-- Resizing panes and moving tabs between groups from the keyboard.
+- Resizing panes, reordering tabs within a group, and moving tabs between groups from the keyboard.
 - Windows High Contrast themes.
 - Underlined access keys in the menus on Windows and Linux.
 

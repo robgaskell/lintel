@@ -763,6 +763,38 @@ describe('Workspace focus on tab activation (spec item 4, Ruling 26)', () => {
     },
   );
 
+  it.each(BOTH)('%s: closing a focused middle tab moves focus to the next tab, not the one before (Ruling 38)', async (_title, mode) => {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((n) => createDoc({ path: `/notes/${n}.md`, raw: `# ${n}\n`, hash: 'h', mode }));
+    for (const doc of [a, b, c, d]) ws.openDoc(doc);
+    flushSync();
+    await settle();
+    const dvTab = (id: string) => tabFor(id).closest<HTMLElement>('.dv-tab')!;
+    dvTab(b.id).focus();
+
+    await ws.closeView(b.id);
+    await settle();
+
+    expect(ws.docIdsInOrder()).toEqual([a.id, c.id, d.id]);
+    expect(document.activeElement).toBe(dvTab(c.id));
+  });
+
+  it.each(BOTH)('%s: cancelling the save prompt for a focused inactive tab keeps the tab and its focus', async (_title, mode) => {
+    const [a, b] = ['a', 'b'].map((n) => createDoc({ path: `/notes/${n}.md`, raw: `# ${n}\n`, hash: 'h', mode }));
+    for (const doc of [a, b]) ws.openDoc(doc);
+    flushSync();
+    await settle();
+    a.text = 'changed';
+    messageDialog.mockResolvedValue('Cancel');
+    const dvTab = (id: string) => tabFor(id).closest<HTMLElement>('.dv-tab')!;
+    dvTab(a.id).focus();
+
+    expect(await ws.closeView(a.id)).toBe(false);
+    await settle();
+
+    expect(ws.docIdsInOrder()).toEqual([a.id, b.id]);
+    expect(document.activeElement).toBe(dvTab(a.id));
+  });
+
   it.each(BOTH)(
     "%s: the tab menu's Close on a focused tab alone in an inactive group focuses the active shown view (Ruling 38)",
     async (_title, mode, selector) => {
@@ -2347,6 +2379,24 @@ describe('tab names (spec item 1)', () => {
     expect(tabNamed('b.md, pinned')).toBeTruthy();
   });
 
+  it('keeps the full name when the tab moves into a group that is already open (Ruling 198)', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(b);
+    ws.openDoc(c, { referenceId: a.id, direction: 'right' });
+    ws.setPinned(b.id, true);
+    await tick();
+    const panel = dockview().getPanel(b.id)!;
+    const other = dockview().getPanel(c.id)!.group;
+    expect(other).not.toBe(panel.group);
+
+    panel.api.moveTo({ group: other });
+    await tick();
+
+    expect(dockview().getPanel(b.id)!.group).toBe(other);
+    expect(tabNamed('b.md, pinned')).toBeTruthy();
+  });
+
   it('keeps the full name when pinning moves the tab to the front', async () => {
     const [a, b] = ['a.md', 'b.md'].map(fileDoc);
     ws.openDoc(a);
@@ -2450,7 +2500,7 @@ describe('tab names (spec item 1)', () => {
         return { dispose: () => live.delete(listener) };
       };
       return {
-        api: { id, onDidTitleChange: event, onDidGroupChange: event },
+        api: { id, onDidTitleChange: event },
         containerApi: { onDidMovePanel: event },
         live,
       };

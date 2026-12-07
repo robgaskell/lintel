@@ -488,6 +488,17 @@
     z-index: 1;
   }
 
+  /* All hosts share one stacking context, so the next group's editor would cover a card that
+     overflows into it. These sit above dockview's tab marks (10) and under the outline edge (99),
+     the lint list and the status bar popups. Focus wins over a pointer resting elsewhere. */
+  .editor-host:hover {
+    z-index: 11;
+  }
+
+  .editor-host:focus-within {
+    z-index: 12;
+  }
+
   /* The focus sign (spec item 3). It sits inside the host so nothing clips it, and above
      CodeMirror's search panel (z-index 300); the host's isolation keeps it under the rest
      of the app. A border, not a background, so Windows high contrast keeps it. */

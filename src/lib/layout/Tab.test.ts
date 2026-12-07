@@ -17,7 +17,7 @@ function fakeApi() {
     listeners.add(listener);
     return { dispose: () => listeners.delete(listener) };
   };
-  const api: TabApi = { onDidTitleChange: event, onDidGroupChange: event, onDidMove: event };
+  const api: TabApi = { onDidTitleChange: event, onDidMove: event };
   return { api, listeners };
 }
 

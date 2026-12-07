@@ -663,6 +663,10 @@ describe('App update ready (Ruling 343)', () => {
     expect(css).toMatch(/\.notice-text \{[^}]*min-width: 0[^}]*overflow: hidden[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/);
   });
 
+  it("makes the empty window's Update ready: restart at least 24 px tall, as in the status bar (Ruling 195)", () => {
+    expect(cssRule(readSource('src/App.svelte'), '.update')).toMatch(/min-height: 24px;/);
+  });
+
   it("keeps a 24 px target when the empty window's notice is a button (Ruling 57)", () => {
     expect(readSource('src/App.svelte')).toMatch(/button\.notice-text \{[^}]*min-width: 24px/);
   });

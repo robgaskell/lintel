@@ -74,6 +74,45 @@ describe('StatusBar', () => {
     expect(queryByRole('button', { name: 'Lint config: .markdownlint.json' })).toBeNull();
   });
 
+  describe('moves focus to the bar when the focused lint config button goes (Ruling 196, spec item 4)', () => {
+    const ERROR = { text: 'Lint config error: .markdownlint.json', details: 'Comma expected on line 3.' };
+
+    for (const [why, next] of [
+      ['the config is fixed', null],
+      ['the error becomes a note', { text: 'Lint config: .markdownlint.json', details: null }],
+    ] as const) {
+      it(`when ${why}`, async () => {
+        const { getByRole, rerender } = bar({ lintConfigStatus: ERROR });
+        getByRole('button', { name: ERROR.text }).focus();
+
+        await rerender({ lintConfigStatus: next });
+
+        expect(document.activeElement).toBe(getByRole('contentinfo', { name: 'Status bar' }));
+      });
+    }
+
+    it('from its open panel too', async () => {
+      const { getByRole, rerender } = bar({ lintConfigStatus: ERROR });
+      await fireEvent.click(getByRole('button', { name: ERROR.text }));
+      document.getElementById('lint-config-details')!.focus();
+
+      await rerender({ lintConfigStatus: null });
+
+      expect(document.activeElement).toBe(getByRole('contentinfo', { name: 'Status bar' }));
+    });
+
+    it('guard: leaves focus alone when it is elsewhere', async () => {
+      const outside = document.body.appendChild(document.createElement('button'));
+      onTestFinished(() => outside.remove());
+      const { rerender } = bar({ lintConfigStatus: ERROR });
+      outside.focus();
+
+      await rerender({ lintConfigStatus: null });
+
+      expect(document.activeElement).toBe(outside);
+    });
+  });
+
   it('makes a notice with details a button that opens them (spec item 5)', async () => {
     const { getByRole } = bar({ notice: 'Could not open 1 file: b.bin', noticeDetails: 'Could not open /b.bin: not UTF-8' });
 

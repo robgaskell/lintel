@@ -1407,6 +1407,25 @@ describe('focus line (spec item 3)', () => {
     expect(Number(line.match(/z-index: (\d+);/)?.[1])).toBeGreaterThan(300);
   });
 
+  it("draws the editor with focus or the pointer above the next group's editor, so its cards are not covered (Ruling 193)", () => {
+    const z = (body: string) => Number(body.match(/z-index: (\d+);/)?.[1]);
+    const base = z(ruleFor('.editor-host'));
+    const hover = z(ruleFor('.editor-host:hover'));
+    const focused = z(ruleFor('.editor-host:focus-within'));
+    // Every host in the window shares one stacking context, so equal z-indexes go by DOM order.
+    expect(hover).toBeGreaterThan(base);
+    // A keyboard card stays on top while the pointer rests in another group.
+    expect(focused).toBeGreaterThan(hover);
+    // Above dockview's tab marks in the next group's tab bar.
+    const vendor = readSource('src/lib/layout/vendor/dockview.css');
+    const marks = [...vendor.matchAll(/z-index: (\d+);/g)].map((m) => Number(m[1])).filter((n) => n < 99);
+    expect(hover).toBeGreaterThan(Math.max(...marks));
+    // Still under the outline's edge, the lint list and the status bar popups (Ruling 24).
+    const outlineEdge = z(readSource('src/lib/layout/WindowOutline.svelte').match(/\.edge \{([^}]*)\}/)![1]);
+    expect(outlineEdge).toBe(99);
+    expect(focused).toBeLessThan(outlineEdge);
+  });
+
   it('guard: the editor and the preview sit inside the hosts the line is drawn on', async () => {
     const { getByRole, findByRole } = pane('split');
 
