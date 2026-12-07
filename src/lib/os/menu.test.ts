@@ -1011,6 +1011,39 @@ describe('buildAppMenu', () => {
       expect(h.tabAction).toHaveBeenCalledWith('tab-close-all');
     });
 
+    it('keeps a change made while the first build waits for the app version (Ruling 97)', async () => {
+      vi.resetModules();
+      const fresh = await import('./menu');
+      const { getVersion } = await import('@tauri-apps/api/app');
+      const menuApi = await import('@tauri-apps/api/menu');
+      let giveVersion = (_: string) => {};
+      vi.mocked(getVersion).mockReturnValueOnce(new Promise((resolve) => (giveVersion = resolve)));
+      const real = vi.mocked(menuApi.MenuItem.new).getMockImplementation()!;
+      let builtFirst = false;
+      vi.mocked(menuApi.MenuItem.new).mockImplementation(async (opts) => {
+        const item = await real(opts);
+        if (!builtFirst) {
+          builtFirst = true;
+          // Back to how it was when the build started, once the entries are made.
+          void fresh.setTabMenuState(NO_TAB);
+          void fresh.setSplitEnabled(true);
+        }
+        return item;
+      });
+      onTestFinished(() => void vi.mocked(menuApi.MenuItem.new).mockImplementation(real));
+      vi.mocked(menuApi.MenuItem.new).mockClear();
+
+      const building = fresh.buildAppMenu(handlers(), []);
+      await settle();
+      await fresh.setTabMenuState(fileTab);
+      await fresh.setSplitEnabled(false);
+      giveVersion('9.8.7');
+      await building;
+
+      const live: LiveItem[] = await Promise.all(vi.mocked(menuApi.MenuItem.new).mock.results.map((r) => r.value));
+      for (const item of live) expect([item.id, item.enabled]).toEqual([item.id, /^split-/.test(item.id)]);
+    });
+
     it('starts greyed out before App has said which tab is active', async () => {
       vi.resetModules();
       const fresh = await import('./menu');

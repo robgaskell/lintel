@@ -269,12 +269,14 @@ export function buildAppMenu(
 }
 
 async function install(h: MenuHandlers, recent: string[] | null, force: boolean): Promise<void> {
+  const version = await appVersion();
+  // Taken after the wait, as the entries are built from the same values.
   const checked = outline.visible;
   const toolbarShown = settings.showToolbar;
   const splittable = splitEnabled;
   const tabsBuilt = tabState;
   const label = getCurrentWindow().label;
-  const entries = menuEntries(h, recent, currentPlatform(), await appVersion());
+  const entries = menuEntries(h, recent, currentPlatform(), version);
   stampBuildIds(entries, `${label}#${++generation}`);
   const check = await liveCheckItem(entries, 'toggle-outline');
   const toolbarCheck = await liveCheckItem(entries, 'show-toolbar');

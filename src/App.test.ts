@@ -22,7 +22,7 @@ import { menuShortcuts, setOutlineChecked, setSplitEnabled, setTabMenuState, tak
 import { listenMenuKeys } from './lib/os/menuKeys';
 import { keepUnhandledEscape } from './lib/os/escapeKey';
 import { currentPlatform } from './lib/os/platform';
-import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
+import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeToMove } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
 import { knownRecent, recentMayHaveChanged } from './lib/os/recent';
@@ -132,12 +132,16 @@ vi.mock('./lib/os/escapeKey', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/os/escapeKey')>()),
   keepUnhandledEscape: vi.fn(() => fake.stopEscape),
 }));
-vi.mock('./lib/os/windows', () => ({
-  listenForAdoption: vi.fn(() => () => {}),
-  listenForDragOut: vi.fn(() => fake.stopDragOut),
-  listenForReveal: vi.fn(() => () => {}),
-  tooLargeToMove: vi.fn(() => false),
-}));
+vi.mock('./lib/os/windows', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./lib/os/windows')>();
+  return {
+    listenForAdoption: vi.fn(() => () => {}),
+    listenForDragOut: vi.fn(() => fake.stopDragOut),
+    listenForReveal: vi.fn(() => () => {}),
+    tooLargeByLength: actual.tooLargeByLength,
+    tooLargeToMove: vi.fn(actual.tooLargeToMove),
+  };
+});
 vi.mock('./lib/os/open', () => ({
   setWorkspace: vi.fn(),
   listenForOpenFiles: vi.fn(),
@@ -1167,6 +1171,92 @@ describe('App Window menu tab items (spec item 8)', () => {
     await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, pinned: true }));
     await ws.closeDoc(a.id);
     await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: false })));
+  });
+
+  it('keeps focus in the editor of a tab that Pin Tab moves (Ruling 94)', async () => {
+    fake.realWorkspace = true;
+    render(App);
+    await vi.waitFor(() => expect(fake.workspace).not.toBeNull());
+    const ws = fake.workspace as Workspace;
+    const [a, b, c] = ['a', 'b', 'c'].map((name) =>
+      createDoc({ path: `/notes/${name}.md`, raw: `# ${name}\n`, hash: 'h', mode: 'edit' }),
+    );
+    ws.openDoc(a);
+    ws.openDoc(b);
+    ws.openDoc(c);
+    const inC = () => document.activeElement?.closest(`[data-doc-pane="${c.id}"] .cm-editor`) ?? null;
+    await vi.waitFor(() => expect(inC()).not.toBeNull());
+
+    vi.mocked(menuShortcuts).mock.lastCall![0].tabAction('tab-pin');
+
+    await vi.waitFor(() => expect(c.pinned).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inC()).not.toBeNull();
+  });
+
+  describe('Open in New Window above the move limit (Ruling 95)', () => {
+    const LIMIT = 10_000_000;
+    function activeDoc() {
+      const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+      fake.active = a.id;
+      render(App);
+      return a;
+    }
+
+    it('works out a small doc from its length, without encoding it, as you type', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'one';
+      a.text = 'one two';
+      flushSync();
+
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+      expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: true, tooLarge: false }));
+    });
+
+    it('greys it out at once, without encoding, once the text is longer than the limit', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'x'.repeat(LIMIT + 1);
+      flushSync();
+
+      expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ tooLarge: true }));
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+    });
+
+    it('encodes a doc near the limit once, 250 ms after the last change, and greys the item out', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+      vi.mocked(tooLargeToMove).mockReturnValue(true);
+      onTestFinished(() => void vi.mocked(tooLargeToMove).mockReset());
+
+      a.text = 'x'.repeat(4_000_000);
+      flushSync();
+      a.text = 'x'.repeat(4_000_001);
+      flushSync();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+      expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ tooLarge: false }));
+
+      await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ tooLarge: true })));
+      expect(tooLargeToMove).toHaveBeenCalledOnce();
+    });
+
+    it('stops its check when the window closes', async () => {
+      const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+      fake.active = a.id;
+      const { unmount } = render(App);
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'x'.repeat(4_000_000);
+      flushSync();
+      unmount();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+    });
   });
 
   it('focuses the active editor after Close Other Tabs, and Open a file after Close All Tabs (Ruling 84)', async () => {

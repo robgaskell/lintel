@@ -868,16 +868,18 @@ describe('tabItemEnabled, the rule both menus share (Ruling 82)', () => {
     const doc = untitled();
     doc.pinned = true;
 
-    expect(activeTabState(doc, true)).toEqual({
+    expect(activeTabState(doc, true, false)).toEqual({
       hasTab: true,
       hasPath: false,
       pinned: true,
       hasRight: true,
       tooLarge: false,
     });
+    // App works out the size, on a debounce, so typing stays cheap (Ruling 95).
     doc.text = 'é'.repeat(5_000_001);
-    expect(activeTabState(doc, false)).toMatchObject({ hasRight: false, tooLarge: true });
-    expect(activeTabState(undefined, true)).toMatchObject({ hasTab: false, hasRight: false });
+    expect(activeTabState(doc, false, false)).toMatchObject({ hasRight: false, tooLarge: false });
+    expect(activeTabState(doc, false, true)).toMatchObject({ tooLarge: true });
+    expect(activeTabState(undefined, true, true)).toMatchObject({ hasTab: false, hasRight: false, tooLarge: false });
   });
 });
 

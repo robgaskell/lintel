@@ -113,6 +113,20 @@ describe('Window menu tab actions (spec item 8)', () => {
     expect(d.focusActiveView).not.toHaveBeenCalled();
   });
 
+  // The menu bar is shared, and a click can land before the window it belongs to has rebuilt it (Ruling 96).
+  it('does nothing unless its own window is focused', async () => {
+    const d = deps();
+    docs.set('doc-1', { id: 'doc-1' } as DocState);
+    mainWindow.isFocused.mockResolvedValue(false);
+
+    makeMenuHandlers(d).tabAction('tab-close-all');
+    await settle();
+    await settle();
+
+    expect(mainWindow.isFocused).toHaveBeenCalled();
+    expect(runTabAction).not.toHaveBeenCalled();
+  });
+
   it.each(['tab-close-others', 'tab-close-right', 'tab-close-all'] as const)(
     'focuses the shown view, or Open a file, once %s has closed its tabs (Ruling 84)',
     async (id) => {
@@ -131,13 +145,14 @@ describe('Window menu tab actions (spec item 8)', () => {
     },
   );
 
-  it('leaves focus alone after an action that closes nothing', async () => {
+  // Pin moves the tab; the workspace keeps focus then (Ruling 94).
+  it('leaves focus alone after an action that closes and moves nothing', async () => {
     const d = deps();
     docs.set('doc-1', { id: 'doc-1' } as DocState);
     const h = makeMenuHandlers(d);
 
-    for (const id of ['tab-pin', 'tab-new-window', 'tab-copy-path', 'tab-reveal'] as const) h.tabAction(id);
-    await vi.waitFor(() => expect(runTabAction).toHaveBeenCalledTimes(4));
+    for (const id of ['tab-new-window', 'tab-copy-path', 'tab-reveal'] as const) h.tabAction(id);
+    await vi.waitFor(() => expect(runTabAction).toHaveBeenCalledTimes(3));
     await settle();
 
     expect(d.focusActiveView).not.toHaveBeenCalled();

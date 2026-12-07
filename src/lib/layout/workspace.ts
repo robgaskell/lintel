@@ -528,6 +528,7 @@ export class Workspace {
     const order = [...panels.filter((p) => isPinned(p.id)), ...panels.filter((p) => !isPinned(p.id))];
     if (order.every((panel, i) => panel === panels[i])) return;
     const active = this.api.activePanel;
+    const hadFocus = order.some((panel) => this.panes.get(panel.id)?.contains(document.activeElement));
     this.sorting = true;
     try {
       order.forEach((panel, i) => {
@@ -541,6 +542,9 @@ export class Workspace {
     }
     // Moving a group's shown tab also makes that group the active one.
     if (active && this.api.activePanel !== active) active.api.setActive();
+    // A moved pane leaves the page for a moment, which drops its focus to body (Ruling 94).
+    const shown = this.api.activePanel;
+    if (shown && (hadFocus || document.activeElement === document.body)) this.focusShownView(shown.id);
   }
 
   // dockview closes a focused tab on Delete or Backspace by removing its panel, which would

@@ -36,6 +36,7 @@ Each version's section becomes the notes of its GitHub release. See
 - While an update installs, Tab no longer reaches the controls under "Installing update…". If the install fails, focus goes back to where it was.
 - Status bar notices no longer vanish at the first key or click. Shift, Ctrl, Alt, Cmd, mouse moves and clicks leave them alone. A notice now goes 10 seconds after your last key press, when you edit the document, when you press Escape (unless that Escape closes something else, such as Find or a list), or when the next notice comes. Screen readers read a notice's details after its text, one sentence per line.
 - Screen readers now read the update, conflict and remote-image banners, the large-file notice, a preview that could not be shown, "Installing update…" and problems in Settings when they appear. A conflict or a problem is read at once, and each failed save in Settings is read, even with the same reason. The large-file notice and a preview that could not be shown name the file. A tab in the background stays quiet until you show it. A notice that comes twice is read twice, and a notice is still read while an update installs.
+- Pinning or unpinning a tab, from its right-click menu or the Window menu, no longer loses keyboard focus when the tab moves. Focus stays in the document shown.
 
 ## [0.2.4] - 2026-12-06
 

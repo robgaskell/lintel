@@ -96,6 +96,8 @@ export function makeMenuHandlers({
     const panelId = workspace.activePanelId();
     const doc = panelId === null ? undefined : docs.get(docIdOfPanel(panelId));
     if (panelId === null || !doc) return;
+    // The menu bar is shared; a click before this window's rebuild would act on another window's tab.
+    if (!(await currentWindow().isFocused())) return;
     await runTabAction(id, workspace, doc, panelId);
     if (REFOCUS_AFTER.has(id)) focusActiveView();
   }

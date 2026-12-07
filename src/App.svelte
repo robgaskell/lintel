@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
@@ -68,7 +68,7 @@
   } from './lib/os/updater';
   import { handleCloseRequested } from './lib/os/window';
   import { syncWindowTitle } from './lib/os/windowTitle';
-  import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
+  import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeByLength, tooLargeToMove } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
   import type { SpellLang } from './lib/ipc';
@@ -91,6 +91,7 @@
   const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
   // main.ts shows the window by then even if its restore has not settled (Ruling 242).
   const OPEN_FILES_DEADLINE_MS = 2000;
+  const MOVE_CHECK_MS = 250;
   const label = getCurrentWindow().label;
 
   let host: HTMLElement;
@@ -215,8 +216,20 @@
 
   // Set in onMount, where the workspace is.
   let syncTabMenu = () => {};
+  // Encoding a doc near the move limit takes milliseconds, so it waits for a pause in typing (Ruling 95).
+  let activeTooLarge = $state(false);
+  $effect(() => {
+    const doc = active;
+    const known = doc ? tooLargeByLength(doc.text.length) : false;
+    if (known !== null) {
+      activeTooLarge = known;
+      return;
+    }
+    const timer = setTimeout(() => (activeTooLarge = tooLargeToMove(doc!)), MOVE_CHECK_MS);
+    return () => clearTimeout(timer);
+  });
   // Pin, Save As and passing the move limit fire no layout event, so they are watched here (Ruling 81).
-  const activeTabFacts = $derived(JSON.stringify(activeTabState(active, false)));
+  const activeTabFacts = $derived(JSON.stringify(activeTabState(active, false, activeTooLarge)));
   $effect(() => {
     void activeTabFacts;
     untrack(() => syncTabMenu());
@@ -387,7 +400,7 @@
       const panelId = workspace.activePanelId();
       const doc = panelId === null ? undefined : docs.get(docIdOfPanel(panelId));
       const hasRight = panelId !== null && workspace.panelIdsToSide(panelId, 'right').length > 0;
-      setTabMenuState(activeTabState(doc, hasRight)).catch((err) =>
+      setTabMenuState(activeTabState(doc, hasRight, activeTooLarge)).catch((err) =>
         console.error('Could not update the Window menu tab items:', err),
       );
     };
@@ -412,8 +425,7 @@
       outline,
       setOutlineChecked,
       setToolbarChecked,
-      // After the DOM update, so an empty window's Open a file is there to take focus.
-      focusActiveView: () => void tick().then(focusActiveView),
+      focusActiveView,
     });
     const menuHandlers = handlers;
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());

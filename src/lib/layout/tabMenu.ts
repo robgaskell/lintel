@@ -88,9 +88,9 @@ export function tabItemEnabled(id: TabMenuId, tab: TabFacts): boolean {
   }
 }
 
-export function activeTabState(doc: DocState | undefined, hasRight: boolean): TabMenuState {
+export function activeTabState(doc: DocState | undefined, hasRight: boolean, tooLarge: boolean): TabMenuState {
   if (!doc) return { hasTab: false, hasPath: false, pinned: false, hasRight: false, tooLarge: false };
-  return { hasTab: true, hasPath: doc.path !== null, pinned: doc.pinned, hasRight, tooLarge: tooLargeToMove(doc) };
+  return { hasTab: true, hasPath: doc.path !== null, pinned: doc.pinned, hasRight, tooLarge };
 }
 
 /** The tab menu's items for `doc`, in order. Separators exist only in the native menu. */
