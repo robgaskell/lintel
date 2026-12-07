@@ -9,7 +9,7 @@ import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from 
 import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
 import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo, viewPanelId } from './lib/editor/views';
 import { undo } from '@codemirror/commands';
-import { closeFollower, followDoc } from './lib/editor/docState';
+import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
 import { findLintConfig } from './lib/ipc';
@@ -303,6 +303,21 @@ describe('App status bar (Ruling 120)', () => {
 
     expect(statusText(container)).toContain('3 words');
     expect(encode).not.toHaveBeenCalledWith(a.text);
+  });
+
+  it('counts each of several debounced edits', () => {
+    vi.useFakeTimers();
+    const a = createDoc({ path: '/a.md', raw: 'one two', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+
+    for (const words of [3, 4, 5]) {
+      dispatchToDoc(a.id, { changes: { from: 0, insert: 'more ' } });
+      flushSync();
+      vi.advanceTimersByTime(150);
+      flushSync();
+      expect(statusText(container)).toContain(`${words} words`);
+    }
   });
 
   it('shows reading time in Read mode', () => {

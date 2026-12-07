@@ -6,11 +6,12 @@ import {
   type ChangeSet,
   type Extension,
   type StateCommand,
+  type Text,
   type TransactionSpec,
 } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { history, isolateHistory } from '@codemirror/commands';
-import { docs, setEditorText, type DocState } from '../docs/store.svelte';
+import { docs, setEditorText, textSource, type DocState } from '../docs/store.svelte';
 import { editorsLocked, historyRoute, lockExempt } from './setup';
 
 /**
@@ -52,7 +53,7 @@ export function followDoc(doc: DocState, parent: HTMLElement, extensions: Extens
   const found = entry(doc.id, doc);
   found.doc = doc;
   // Text set while no view was open, which no path does today.
-  if (found.views.size === 0 && found.main.doc.toString() !== doc.text) found.main = mainState(doc.text);
+  if (found.views.size === 0 && !sameText(found.main.doc, textSource(doc))) found.main = mainState(doc.text);
   const view = new EditorView({
     parent,
     state: EditorState.create({ doc: found.main.doc, extensions: [extensions, historyRoute.of(runOnDoc)] }),
@@ -100,6 +101,12 @@ function entry(docId: string, doc = docs.get(docId)): Shared {
   found = { doc, main: mainState(doc.text), views: new Set() };
   shared.set(docId, found);
   return found;
+}
+
+// Length first, so a large text is seldom copied to compare it.
+function sameText(main: Text, other: string | Text): boolean {
+  if (main.length !== other.length) return false;
+  return typeof other === 'string' ? main.toString() === other : main.eq(other);
 }
 
 function mainState(text: string): EditorState {

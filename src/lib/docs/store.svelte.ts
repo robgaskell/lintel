@@ -156,9 +156,8 @@ function newDoc(fields: DocState): DocState {
 
 /** Gives the doc the editor's text after an edit, without copying it. */
 export function setEditorText(doc: DocState, text: Text): void {
-  const live = liveTexts.get(doc);
-  if (live) live.source = text;
-  else doc.text = text.toString();
+  // Every doc is made by newDoc.
+  liveTexts.get(doc)!.source = text;
 }
 
 /**

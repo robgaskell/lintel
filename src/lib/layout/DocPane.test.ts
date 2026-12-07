@@ -236,6 +236,19 @@ describe('DocPane modes', () => {
     expect(encode).not.toHaveBeenCalledWith(doc.text);
   });
 
+  it('re-renders each of several debounced edits', () => {
+    vi.useFakeTimers();
+    const { doc, q } = pane('split', '# One\n');
+
+    for (const [from, to, title] of [[2, 5, 'Two'], [2, 5, 'Six'], [2, 5, 'Ten']] as const) {
+      dispatchToDoc(doc.id, { changes: { from, to, insert: title } });
+      flushSync();
+      vi.advanceTimersByTime(150);
+      flushSync();
+      expect(q('.preview h1')?.textContent).toBe(title);
+    }
+  });
+
   it('copies the text for the preview only when the debounce ends, not on each key (spec: Large files)', () => {
     vi.useFakeTimers();
     const { doc, q } = pane('split');

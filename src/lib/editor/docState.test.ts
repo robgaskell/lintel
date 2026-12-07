@@ -366,6 +366,21 @@ describe('the text of a large doc (spec: Large files)', () => {
     expect(hasUnsavedEdits(doc)).toBe(false);
   });
 
+  it('opens a first view again without copying the text, keeping its history', () => {
+    const doc = createDoc({ path: null, raw: 'hello world', hash: '', mode: 'edit' });
+    const first = followDoc(doc, document.body, editorExtensions());
+    type(first, 11, '!');
+    closeFollower(first);
+    const built = vi.spyOn(Text.prototype, 'toString');
+    onTestFinished(() => built.mockRestore());
+
+    const again = follower(doc);
+    expect(built).not.toHaveBeenCalled();
+    expect(undoDepth(mainStateFor(doc.id))).toBe(1);
+    built.mockRestore();
+    expect(text(again)).toBe('hello world!');
+  });
+
   it('hands over the latest text in a copy of the doc', () => {
     const { doc, a } = twoViews();
 
