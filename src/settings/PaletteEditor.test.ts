@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFakes } from '../test/fakes';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { DEFAULT_SETTINGS, settings, updateSettings } from '../lib/settings/settings.svelte';
@@ -13,10 +13,16 @@ vi.mock('../lib/settings/settings.svelte', async (importOriginal) => {
   return { ...real, updateSettings: vi.fn(real.updateSettings) };
 });
 
-// Saves go through the update queue; one macrotask lets them land.
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+// Saves go through the update queue, and the problem list follows 500 ms after the last
+// change (Ruling 85); running the fake clock past both lets them land.
+const settle = () => vi.advanceTimersByTimeAsync(600);
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
+  vi.useFakeTimers();
   resetFakes();
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   vi.mocked(updateSettings).mockClear();
@@ -160,7 +166,7 @@ describe('PaletteEditor', () => {
       'Accent on chrome: 1.7 to 1, needs 3 to 1',
       'Background colour on accent: 1.9 to 1, needs 4.5 to 1',
     ]);
-    expect(describedFields(light)).toEqual(['Background', 'Accent']);
+    expect(describedFields(light)).toEqual(['Background', 'Text', 'Accent']);
   });
 
   it('shows the edited colours in a sample, as this window does not wear them (Ruling 158)', async () => {
@@ -170,6 +176,32 @@ describe('PaletteEditor', () => {
     await settle();
 
     expect(light.getByText(/^Text, a/).style.background).toBe('rgb(16, 32, 48)');
+  });
+
+  // Dragging in the macOS colour panel fires input all the way through (Ruling 85).
+  it('changes the status once for five quick colour changes, after they stop, while saving each', async () => {
+    const light = palette('Light');
+    const status = light.getByRole('status');
+    let changes = 0;
+    const observer = new MutationObserver(() => changes++);
+    observer.observe(status, { childList: true, subtree: true, characterData: true });
+
+    for (const value of ['#bbbbbb', '#aaaaaa', '#cccccc', '#dddddd', '#999999']) {
+      await fireEvent.input(light.getByLabelText('Accent'), { target: { value } });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    const shownWhileDragging = problems(light);
+    const describedWhileDragging = describedBy(light, 'Accent');
+
+    await vi.advanceTimersByTimeAsync(500);
+    observer.disconnect();
+
+    expect(changes).toBe(1);
+    expect(updateSettings).toHaveBeenCalledTimes(5);
+    expect(shownWhileDragging).toEqual([]);
+    expect(describedWhileDragging).toBeNull();
+    expect(problems(light)[0]).toBe('Accent on background: 2.8 to 1, needs 3 to 1');
+    expect(describedBy(light, 'Accent')).toBe(light.getByRole('list'));
   });
 
   it('puts back the default colours of a theme but keeps its accent (Ruling 162)', async () => {

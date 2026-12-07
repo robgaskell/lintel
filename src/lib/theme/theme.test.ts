@@ -168,7 +168,8 @@ describe('paletteProblems (spec item 7)', () => {
       'Link on background': ['link', 'background'],
       'Text on code background': ['text', 'codeBackground'],
       'Accent on background': ['accent', 'background'],
-      'Accent on chrome': ['accent', 'background'],
+      // chromeFor mixes text into light and very dark backgrounds (Ruling 86).
+      'Accent on chrome': ['accent', 'background', 'text'],
       'Background colour on accent': ['background', 'accent'],
       'Lint underline on background': ['background'],
       'Spelling underline on background': ['background'],

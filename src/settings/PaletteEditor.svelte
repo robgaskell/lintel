@@ -1,6 +1,12 @@
 <script lang="ts">
   import { settings, type Palette } from '../lib/settings/settings.svelte';
-  import { DEFAULT_PALETTES, PAIR_INPUTS, paletteProblems, type ResolvedTheme } from '../lib/theme/theme';
+  import {
+    DEFAULT_PALETTES,
+    PAIR_INPUTS,
+    paletteProblems,
+    type ContrastProblem,
+    type ResolvedTheme,
+  } from '../lib/theme/theme';
   import { problemSentence } from '../lib/theme/strings';
   import { save } from './save.svelte';
 
@@ -20,6 +26,24 @@
     save({ palettes: { [theme]: { [key]: value.toUpperCase() } } });
   }
 
+  const LIST_DELAY_MS = 500;
+
+  function currentProblems(): Record<ResolvedTheme, ContrastProblem[]> {
+    return {
+      light: paletteProblems(settings.palettes.light, 'light'),
+      dark: paletteProblems(settings.palettes.dark, 'dark'),
+    };
+  }
+
+  // The macOS colour panel fires input all through a drag, so the list (a live region)
+  // follows only once the colours stop changing; saving does not wait (Ruling 85).
+  let shown = $state(currentProblems());
+  $effect(() => {
+    const next = currentProblems();
+    const timer = setTimeout(() => (shown = next), LIST_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+
   // The accent is chosen with the swatches, so it is kept (Ruling 162).
   function restoreDefaults(theme: ResolvedTheme) {
     const { background, text, link, codeBackground } = DEFAULT_PALETTES[theme];
@@ -30,7 +54,7 @@
 <div class="palette-editor" id="palette-editor">
   {#each themes as theme (theme.id)}
     {@const p = settings.palettes[theme.id]}
-    {@const problems = paletteProblems(p, theme.id)}
+    {@const problems = shown[theme.id]}
     {@const weak = new Set(problems.flatMap((problem) => PAIR_INPUTS[problem.pair]))}
     {@const list = `palette-${theme.id}-problems`}
     <div class="palette" role="group" aria-labelledby="palette-{theme.id}">
@@ -112,6 +136,11 @@
     border: 1px solid var(--control-border);
     border-radius: 6px;
     background: var(--bg);
+  }
+
+  /* Takes back the group's gap while empty; display: none would stop it being a live region. */
+  .problems:not(:has(li)) {
+    margin-top: -8px;
   }
 
   .problems ul {

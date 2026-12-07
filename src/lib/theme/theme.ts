@@ -68,15 +68,15 @@ interface CheckedPair {
 }
 
 // The pairs a custom palette is checked against (spec item 7); fore and back name theme
-// variables. Chrome counts as the background it is shaded from, and the underline colours
-// are fixed, so only the background feeds them (Ruling 73).
+// variables. Chrome counts as the background and text it is mixed from, and the underline
+// colours are fixed, so only the background feeds them (Rulings 73, 86).
 const CHECKED_PAIRS: readonly CheckedPair[] = [
   { pair: pairNames.textOnBackground, fore: '--text', back: '--bg', needed: 4.5, inputs: ['text', 'background'] },
   { pair: pairNames.textOnChrome, fore: '--text', back: '--chrome', needed: 4.5, inputs: ['text', 'background'] },
   { pair: pairNames.linkOnBackground, fore: '--link', back: '--bg', needed: 4.5, inputs: ['link', 'background'] },
   { pair: pairNames.textOnCodeBackground, fore: '--text', back: '--code-bg', needed: 4.5, inputs: ['text', 'codeBackground'] },
   { pair: pairNames.accentOnBackground, fore: '--accent', back: '--bg', needed: 3, inputs: ['accent', 'background'] },
-  { pair: pairNames.accentOnChrome, fore: '--accent', back: '--chrome', needed: 3, inputs: ['accent', 'background'] },
+  { pair: pairNames.accentOnChrome, fore: '--accent', back: '--chrome', needed: 3, inputs: ['accent', 'background', 'text'] },
   { pair: pairNames.backgroundOnAccent, fore: '--bg', back: '--accent', needed: 4.5, inputs: ['background', 'accent'] },
   { pair: pairNames.lintUnderlineOnBackground, fore: '--lint-warning', back: '--bg', needed: 3, inputs: ['background'] },
   { pair: pairNames.spellingUnderlineOnBackground, fore: '--spell-error', back: '--bg', needed: 3, inputs: ['background'] },
@@ -334,7 +334,8 @@ function chromeFor(p: Palette, dark: boolean): string {
 
 // The faintest text-into-background mix from 50% up that reads at 4.5:1 on every surface
 // muted text sits on. When even the text colour cannot, muted is the text colour: the
-// most contrast the palette has, still below 4.5:1 (the palette editor warns, Ruling 149).
+// most contrast the palette has, still below 4.5:1. The palette editor warns about text on
+// the background and chrome, but not on the active line.
 function mutedFor(background: string, text: string, surfaces: string[]): string {
   for (let percent = 50; percent < 100; percent++) {
     const candidate = mix(background, text, percent / 100);
