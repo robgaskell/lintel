@@ -1,16 +1,46 @@
+<script lang="ts" module>
+  import type { DockviewPanelApi } from 'dockview-core';
+
+  export type TabApi = Pick<DockviewPanelApi, 'onDidTitleChange' | 'onDidGroupChange'>;
+</script>
+
 <script lang="ts">
+  import { tabName } from '../a11y/names';
   import { isDirty, type DocState } from '../docs/store.svelte';
 
-  let { doc, panelId, onClose }: { doc: DocState; panelId: string; onClose: () => void } = $props();
+  let {
+    doc,
+    panelId,
+    onClose,
+    api,
+  }: { doc: DocState; panelId: string; onClose: () => void; api: TabApi | null } = $props();
 
   const dirty = $derived(isDirty(doc));
+
+  let root: HTMLDivElement | undefined = $state();
+
+  // Only dockview's role="tab" wrapper is named; an overflow-list row has no api (Ruling 150).
+  function nameTab() {
+    if (api) root?.closest('.dv-tab[role="tab"]')?.setAttribute('aria-label', tabName(doc));
+  }
+
+  $effect(nameTab);
+
+  // dockview writes the bare title on a title change, and into the new tab after a move,
+  // after this listener runs; so name the tab again once it is done.
+  $effect(() => {
+    if (!api) return;
+    const later = () => queueMicrotask(nameTab);
+    const listeners = [api.onDidTitleChange(later), api.onDidGroupChange(later)];
+    return () => listeners.forEach((listener) => listener.dispose());
+  });
 
   // Set while the pointer is down on the close mark, so only a real press closes.
   let armed = false;
   let closedByPointer = false;
 </script>
 
-<div class="lintel-tab" class:is-dirty={dirty} data-panel-id={panelId} data-doc-id={doc.id} title={doc.path ?? doc.title}>
+<div bind:this={root} class="lintel-tab" class:is-dirty={dirty} data-panel-id={panelId} data-doc-id={doc.id} title={doc.path ?? doc.title}>
   {#if doc.pinned}
     <svg class="pin" aria-label="Pinned" role="img" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 17v5" /><path d="M9 10.76V6h6v4.76l2 3.24H7z" /><path d="M8 3h8" />

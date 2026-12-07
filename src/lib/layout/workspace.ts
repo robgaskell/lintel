@@ -652,13 +652,19 @@ export class Workspace {
     let component: ReturnType<typeof mount> | null = null;
     return {
       element,
-      init: ({ params, api }) => {
+      init: ({ params, api, tabLocation }) => {
         const docId = (params as unknown as PanelParams).docId;
         const doc = docs.get(docId);
         if (!doc) return;
         component = mount(Tab, {
           target: element,
-          props: { doc, panelId: api.id, onClose: () => void this.closeView(api.id) },
+          props: {
+            doc,
+            panelId: api.id,
+            onClose: () => void this.closeView(api.id),
+            // The overflow list's copy of a tab adds no name and no listener (Ruling 150).
+            api: tabLocation === 'header' ? api : null,
+          },
         });
       },
       dispose: () => {

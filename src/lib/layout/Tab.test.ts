@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { createDoc, docs, type DocState } from '../docs/store.svelte';
-import Tab from './Tab.svelte';
+import Tab, { type TabApi } from './Tab.svelte';
 
 vi.mock('../ipc', () => ({
   watchPath: vi.fn(async () => {}),
@@ -10,10 +11,30 @@ vi.mock('../ipc', () => ({
 
 beforeEach(() => docs.clear());
 
+function fakeApi() {
+  const listeners = new Set<() => void>();
+  const event = (listener: () => void) => {
+    listeners.add(listener);
+    return { dispose: () => listeners.delete(listener) };
+  };
+  const api = { onDidTitleChange: event, onDidGroupChange: event } as unknown as TabApi;
+  return { api, listeners };
+}
+
+// The role="tab" element dockview builds around each tab renderer (Ruling 153).
+function dockviewTab(role: string | null = 'tab'): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'dv-tab';
+  if (role) wrapper.setAttribute('role', role);
+  document.body.append(wrapper);
+  onTestFinished(() => wrapper.remove());
+  return wrapper;
+}
+
 function tab(external: DocState['external']) {
   const doc = createDoc({ path: '/notes/a.md', raw: '', hash: 'h', mode: 'edit' });
   doc.external = external;
-  return render(Tab, { doc, panelId: doc.id, onClose: vi.fn() });
+  return render(Tab, { target: dockviewTab(), props: { doc, panelId: doc.id, onClose: vi.fn(), api: fakeApi().api } });
 }
 
 describe('Tab', () => {
@@ -36,5 +57,66 @@ describe('Tab', () => {
     const { container } = tab('none');
     const text = container.querySelector('.lintel-tab')?.textContent ?? '';
     expect(text).not.toMatch(/Updated|Deleted on disk|Changed on disk/);
+  });
+});
+
+describe('Tab name', () => {
+  function named(change: Partial<Pick<DocState, 'pinned' | 'text'>>) {
+    const doc = createDoc({ path: '/notes/notes.md', raw: '', hash: 'h', mode: 'edit' });
+    Object.assign(doc, change);
+    const { api, listeners } = fakeApi();
+    const wrapper = dockviewTab();
+    const view = render(Tab, { target: wrapper, props: { doc, panelId: doc.id, onClose: vi.fn(), api } });
+    return { ...view, doc, wrapper, listeners };
+  }
+
+  it('names the enclosing tab by what the tab shows', async () => {
+    named({ pinned: true, text: 'edited' });
+    await tick();
+
+    expect(screen.getByRole('tab', { name: 'notes.md, pinned, unsaved changes' })).toBeTruthy();
+  });
+
+  it('updates the name when the doc is saved', async () => {
+    const { doc } = named({ pinned: true, text: 'edited' });
+    await tick();
+
+    doc.savedText = doc.text;
+    await tick();
+
+    expect(screen.getByRole('tab', { name: 'notes.md, pinned' })).toBeTruthy();
+  });
+
+  // dockview writes the bare title on a title change, after this tab's own listener runs.
+  it('writes the name again after a title change', async () => {
+    const { wrapper, listeners } = named({ pinned: true });
+    await tick();
+
+    for (const listener of listeners) listener();
+    wrapper.setAttribute('aria-label', 'notes.md');
+    await tick();
+
+    expect(wrapper.getAttribute('aria-label')).toBe('notes.md, pinned');
+  });
+
+  it('drops its listeners when unmounted', async () => {
+    const { unmount, listeners } = named({});
+    await tick();
+    expect(listeners.size).toBeGreaterThan(0);
+
+    unmount();
+
+    expect(listeners.size).toBe(0);
+  });
+
+  // Ruling 150: an overflow-list row is a copy of the tab, in a wrapper with no role.
+  it('labels nothing in the overflow list', async () => {
+    const doc = createDoc({ path: '/notes/notes.md', raw: '', hash: 'h', mode: 'edit' });
+    doc.pinned = true;
+    const wrapper = dockviewTab(null);
+    render(Tab, { target: wrapper, props: { doc, panelId: doc.id, onClose: vi.fn(), api: null } });
+    await tick();
+
+    expect(wrapper.hasAttribute('aria-label')).toBe(false);
   });
 });

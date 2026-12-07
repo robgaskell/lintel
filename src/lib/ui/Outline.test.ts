@@ -25,6 +25,13 @@ describe('Outline', () => {
     expect(links[1].getAttribute('href')).toBe('#h-before-you-start');
   });
 
+  it('names each row by its text and heading level', () => {
+    const goals: Heading[] = [{ level: 2, text: 'Goals', id: 'h-goals', line: 3 }];
+    const view = render(Outline, { headings: goals, activeLine: 3, onPick: vi.fn() });
+
+    expect(within(view.container).getByRole('link', { name: 'Goals, heading level 2' }).textContent).toBe('Goals');
+  });
+
   it('marks the heading at activeLine as current', () => {
     const { links } = outline(5);
 

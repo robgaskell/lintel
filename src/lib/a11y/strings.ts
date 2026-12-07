@@ -38,4 +38,12 @@ export const a11yStrings = {
   // The names of a wide table's and code block's scroll regions.
   table: 'Table',
   code: 'Code',
+  // Outline rows are links, not headings, so the name carries the level.
+  outlineRow: (text: string, level: number) => `${text}, heading level ${level}`,
+  // What a tab adds to its title, in this order (spec item 1).
+  tabPinned: 'pinned',
+  tabUnsavedChanges: 'unsaved changes',
+  tabUpdated: 'updated',
+  tabDeletedOnDisk: 'deleted on disk',
+  tabChangedOnDisk: 'changed on disk',
 };

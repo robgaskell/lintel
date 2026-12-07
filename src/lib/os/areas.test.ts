@@ -124,7 +124,7 @@ describe('focusArea (F6, spec item 8)', () => {
     next();
     expect(focused()).toBe(button('New'));
     next();
-    expect(focused()).toBe(heading('Intro'));
+    expect(focused()).toBe(heading('Intro, heading level 1'));
     next();
     expect(focused()).toBe(view.contentDOM);
   });
@@ -134,7 +134,7 @@ describe('focusArea (F6, spec item 8)', () => {
     view.contentDOM.focus();
 
     previous();
-    expect(focused()).toBe(heading('Intro'));
+    expect(focused()).toBe(heading('Intro, heading level 1'));
     previous();
     expect(focused()).toBe(button('New'));
     previous();
@@ -177,7 +177,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
     previous();
 
-    expect(focused()).toBe(heading('Goals'));
+    expect(focused()).toBe(heading('Goals, heading level 2'));
   });
 
   it('stops on Collapse Outline when the outline has no headings (Ruling 120)', () => {
@@ -208,7 +208,7 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(preview());
     expect(preview().classList.contains('preview')).toBe(true);
     previous();
-    expect(focused()).toBe(heading('Intro'));
+    expect(focused()).toBe(heading('Intro, heading level 1'));
   });
 
   it('stops on the render error in Read when the preview could not be shown (Ruling 106)', () => {
@@ -238,7 +238,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
     formatting.focus();
     previous();
-    expect(focused()).toBe(heading('Intro'));
+    expect(focused()).toBe(heading('Intro, heading level 1'));
   });
 
   it('counts the outline edge as the outline', () => {
@@ -300,7 +300,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
   it('focuses the editor through its view, as the app does (Ruling 123)', () => {
     const { view, next } = windowParts();
-    heading('Intro').focus();
+    heading('Intro, heading level 1').focus();
     const viewFocus = vi.spyOn(view, 'focus');
 
     next();
@@ -311,7 +311,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
   it('focuses the preview and the other stops without scrolling (Ruling 123)', () => {
     const { preview, next } = windowParts({ mode: 'read' });
-    heading('Intro').focus();
+    heading('Intro, heading level 1').focus();
     const previewFocus = vi.spyOn(preview(), 'focus');
     const statusFocus = vi.spyOn(button('2 lint warnings'), 'focus');
 
@@ -333,7 +333,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
     next();
 
-    expect(focused()).toBe(heading('Intro'));
+    expect(focused()).toBe(heading('Intro, heading level 1'));
   });
 
   it('skips a disabled control and focuses the next one in the area', () => {

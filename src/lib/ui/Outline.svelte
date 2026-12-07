@@ -22,6 +22,8 @@
 </script>
 
 <script lang="ts">
+  import { a11yStrings } from '../a11y/strings';
+
   let {
     headings,
     activeLine,
@@ -138,6 +140,7 @@
           aria-current={row.active ? 'true' : undefined}
           tabindex={row.tabStop ? 0 : -1}
           data-index={i}
+          aria-label={a11yStrings.outlineRow(text, level)}
           title={text}
           style:padding-left="{8 + 12 * (level - 1)}px"
           onclick={(event) => onClick(event, row)}

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
+import { within } from '@testing-library/svelte';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
 import { setTopLine, topLineOf } from '../docs/cursor.svelte';
@@ -18,6 +19,8 @@ import {
   PanelTransfer,
   type DockviewApi,
   type DockviewGroupPanel,
+  type ITabRenderer,
+  type TabPartInitParameters,
 } from 'dockview-core';
 import { viewPanelId } from '../editor/views';
 import { PANE_MOVED } from './DocPane.svelte';
@@ -2281,5 +2284,153 @@ describe('Workspace views of one buffer (M4.2)', () => {
     expect(ws.panelIdsInOrder()).toEqual([]);
     expect(docs.has(a.id)).toBe(false);
     expect(messageDialog).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('tab names (spec item 1)', () => {
+  const tabNamed = (name: string) => within(host).getByRole('tab', { name });
+  const dockview = () => (ws as unknown as { api: DockviewApi }).api;
+
+  it('names a pinned tab with unsaved edits by its state, and updates the name on save', async () => {
+    const a = fileDoc('notes.md');
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    a.text = 'edited';
+    await tick();
+
+    expect(tabNamed('notes.md, pinned, unsaved changes')).toBe(host.querySelector('.dv-tab'));
+
+    a.savedText = a.text;
+    await tick();
+    expect(tabNamed('notes.md, pinned')).toBeTruthy();
+  });
+
+  it('adds the badge each tab shows', async () => {
+    const [u, d, c] = ['u.md', 'd.md', 'c.md'].map(fileDoc);
+    for (const doc of [u, d, c]) ws.openDoc(doc);
+    u.external = 'updated';
+    d.external = 'deleted';
+    c.external = 'conflict';
+    await tick();
+
+    expect(tabNamed('u.md, updated')).toBeTruthy();
+    expect(tabNamed('d.md, unsaved changes, deleted on disk')).toBeTruthy();
+    expect(tabNamed('c.md, changed on disk')).toBeTruthy();
+  });
+
+  // Save As sets the title, awaits, then calls refreshTab; dockview then writes the bare title.
+  it('keeps the full name after a rename through refreshTab', async () => {
+    const a = createDoc({ path: null, raw: '', hash: '', mode: 'split' });
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    await tick();
+    a.title = 'saved.md';
+    await tick();
+
+    ws.refreshTab(a.id);
+    await tick();
+
+    expect(tabNamed('saved.md, pinned')).toBeTruthy();
+  });
+
+  it('keeps the full name when the tab moves to another group', async () => {
+    const [a, b] = ['a.md', 'b.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(b);
+    ws.setPinned(b.id, true);
+    await tick();
+
+    const panel = dockview().getPanel(b.id)!;
+    panel.api.moveTo({ group: panel.group, position: 'right' });
+    await tick();
+
+    expect(tabNamed('b.md, pinned')).toBeTruthy();
+  });
+
+  it('keeps the full name when pinning moves the tab to the front', async () => {
+    const [a, b] = ['a.md', 'b.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(b);
+    await tick();
+
+    ws.setPinned(b.id, true);
+    await tick();
+
+    expect(ws.docIdsInOrder()).toEqual([b.id, a.id]);
+    expect(tabNamed('b.md, pinned')).toBeTruthy();
+  });
+
+  it('names the tabs of a restored layout', async () => {
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    const layout = ws.toJSON();
+
+    ws.fromJSON(layout);
+    await tick();
+
+    expect(tabNamed('a.md, pinned')).toBeTruthy();
+  });
+
+  // Earlier sessions must still load, so dockview keeps storing the bare title.
+  it('stores the bare title in the saved layout', async () => {
+    const a = fileDoc('notes.md');
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    a.text = 'edited';
+    a.title = 'renamed.md';
+    await tick();
+    ws.refreshTab(a.id);
+    await tick();
+
+    const panels = (ws.toJSON() as { panels: Record<string, { title?: string }> }).panels;
+    expect(panels[a.id].title).toBe('renamed.md');
+  });
+
+  // Ruling 150: the overflow list builds a second renderer per row, in a wrapper with no role.
+  describe('a tab renderer built by createTab', () => {
+    function fakeApi(id: string) {
+      const live = new Set<unknown>();
+      const event = (listener: unknown) => {
+        live.add(listener);
+        return { dispose: () => live.delete(listener) };
+      };
+      return { api: { id, onDidTitleChange: event, onDidGroupChange: event }, live };
+    }
+
+    function build(docId: string, tabLocation: TabPartInitParameters['tabLocation'], wrapper: HTMLElement) {
+      const renderer = (ws as unknown as { createTab(): ITabRenderer }).createTab();
+      const { api, live } = fakeApi(docId);
+      renderer.init({ params: { docId }, api, tabLocation } as unknown as TabPartInitParameters);
+      wrapper.append(renderer.element);
+      document.body.append(wrapper);
+      onTestFinished(() => wrapper.remove());
+      return { renderer, live };
+    }
+
+    it('drops its listeners on dispose', async () => {
+      const a = fileDoc('a.md');
+      const wrapper = Object.assign(document.createElement('div'), { className: 'dv-tab' });
+      wrapper.setAttribute('role', 'tab');
+      const { renderer, live } = build(a.id, 'header', wrapper);
+      await tick();
+      expect(live.size).toBeGreaterThan(0);
+
+      renderer.dispose!();
+
+      expect(live.size).toBe(0);
+    });
+
+    it('in the overflow list adds no label and no listeners', async () => {
+      const a = fileDoc('a.md');
+      a.pinned = true;
+      const wrapper = Object.assign(document.createElement('div'), { className: 'dv-tab' });
+      const { renderer, live } = build(a.id, 'headerOverflow', wrapper);
+      await tick();
+
+      expect(wrapper.hasAttribute('aria-label')).toBe(false);
+      expect(live.size).toBe(0);
+      renderer.dispose!();
+    });
   });
 });
