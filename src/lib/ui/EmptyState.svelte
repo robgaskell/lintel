@@ -22,7 +22,7 @@
     onOpenRecent: (path: string) => void;
   } = $props();
 
-  const mod = isMac() ? 'Cmd' : 'Ctrl';
+  const mac = isMac();
   let openButton = $state<HTMLButtonElement>();
 
   // Checked a tick after mount: the last tab's pane, which may hold focus, leaves the page
@@ -46,7 +46,7 @@
   <div class="card">
     <!-- One entry, so a translation can put the two buttons in its own order (Ruling 40). -->
     <p class="lead">
-      {#each tParts('window.openOrCreate', { mod }) as part, i (i)}{#if part.slot === 'open'}<button
+      {#each tParts('window.openOrCreate', { mod: t(mac ? 'keys.cmd' : 'keys.ctrl') }) as part, i (i)}{#if part.slot === 'open'}<button
             type="button"
             class="link open-file"
             bind:this={openButton}

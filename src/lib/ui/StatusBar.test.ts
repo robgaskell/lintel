@@ -476,10 +476,10 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     expect(getByRole('button', { name: 'label-unknown-us-zz' }).textContent).toBe('unknown-us-zz');
   });
 
-  // An empty fixture `de` shows English words with German digit grouping (spec item 6).
+  // An empty fixture `de-x-fixture`, a tag that never ships, shows English words with German digit grouping.
   it('groups counts in the UI language, but never the line and column (Ruling 34)', async () => {
-    registerLanguage({ tag: 'de', nativeName: 'Deutsch', messages: {} });
-    setUiLanguage('de');
+    registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: {} });
+    setUiLanguage('de-x-fixture');
     onTestFinished(() => setUiLanguage('en'));
     const { text, rerender } = bar({ line: 1234, col: 5678, words: 1234, lintCount: 1234, lintFixable: false, onLintList: vi.fn() });
 

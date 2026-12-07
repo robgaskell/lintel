@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { render } from '@testing-library/svelte';
 import { isMac } from '../os/platform';
 import { hint } from './formattingHint';
 import Toolbar from './Toolbar.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../os/platform', async (original) => ({
   ...(await original<typeof import('../os/platform')>()),
@@ -52,6 +54,24 @@ describe('Toolbar: shortcut hints (M4.5)', () => {
       'Insert table (Ctrl+Shift+T)',
       'Code block (Ctrl+Shift+C)',
     ]);
+  });
+
+  // German keyboards say Strg and Umschalt (Ruling 55).
+  it('names the keys in the UI language on Windows and Linux, and again in a new one', () => {
+    registerLanguage({
+      tag: 'xx-keys',
+      nativeName: 'xx-keys',
+      messages: { 'keys.ctrl': 'Strg', 'keys.shift': 'Umschalt', 'keys.cmd': 'Befehl' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(isMac).mockReturnValue(false);
+    const buttons = formatting();
+
+    setUiLanguage('xx-keys');
+    flushSync();
+
+    expect(buttons[0]!.title).toBe('Bold (Strg+B)');
+    expect(buttons[2]!.title).toBe('Heading (Strg+Umschalt+H)');
   });
 
   // The name stays the action; the hint is the accessible description, from the title.

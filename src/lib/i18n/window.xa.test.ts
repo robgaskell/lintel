@@ -15,14 +15,14 @@ import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 import { updateState } from '../../test/fakes';
 import { fakePreviewLayout } from '../../test/layout';
 import App from '../../App.svelte';
+import LintList from '../ui/LintList.svelte';
+import Outline from '../ui/Outline.svelte';
 import { registerLanguage, setUiLanguage, t } from './index.svelte';
 import { en } from './en';
 import { pseudoLocalize } from './pseudo';
 
 // The document window in en-XA shows nothing outside ⟦…⟧ (spec item 3, Ruling 39).
 // Mocks copied from App.test.ts: App's own wiring runs, what it calls out to is faked.
-
-// App's own wiring is under test; everything it calls out to is faked.
 const fake = vi.hoisted(() => ({
   active: null as string | null,
   activeListeners: new Set<(id: string | null) => void>(),
@@ -212,14 +212,15 @@ const FIXTURE_TEXT = 'fixture content';
 
 // What may stay outside ⟦…⟧, each with its reason. Anything else is English the catalog missed.
 const GLYPHS = new Set(['B', 'I', 'H', '×', '↑', '↓', '·']);
-const SHORTCUT = /^\((?:⇧?⌘|Ctrl\+(?:Shift\+)?)[A-Z0-9\\]\)$/;
+// Brackets, plus signs, macOS symbols and one key; a key name such as Ctrl is a catalog entry.
+const SHORTCUT = /^\(?[+⇧⌥⌃⌘]*[A-Z0-9\\]?\)?$/u;
 const EXCEPTIONS: { reason: string; allows: (token: string, where: Where) => boolean }[] = [
   {
     reason: 'formatting glyphs: B, I, H on the formatting buttons, × close marks, ↑ ↓ find arrows, · separators',
     allows: (token, where) => where.kind === 'text' && GLYPHS.has(token),
   },
   {
-    reason: "tip()'s shortcut suffix, such as (⌘N): keys, not words",
+    reason: "what is left of tip()'s shortcut, such as (⌘N) or ( +N) around ⟦Ctrl⟧: symbols and a key (Ruling 55)",
     allows: (token, where) => where.kind === 'title' && SHORTCUT.test(token),
   },
   {
@@ -241,11 +242,15 @@ const EXCEPTIONS: { reason: string; allows: (token: string, where: Where) => boo
 // keeps what it said before the switch (workspace.test.ts checks it speaks the UI language).
 const SKIPPED = 'style, script, .cm-content, .cm-gutters, .dv-live-region';
 
-type Where = { kind: 'text' | 'aria-label' | 'title' | 'placeholder'; whole: string; role: string | null };
+// Every attribute whose text a user sees or hears.
+const ATTRIBUTES = ['aria-label', 'aria-valuetext', 'aria-description', 'aria-roledescription', 'title', 'placeholder', 'alt'] as const;
+
+type Where = { kind: 'text' | (typeof ATTRIBUTES)[number]; whole: string; role: string | null };
 
 // Brackets go innermost first: a wrapped title can sit inside a wrapped window title.
 function outsideBrackets(text: string): string {
-  let rest = text.split(FIXTURE_NAME).join(' ').split(FIXTURE_TEXT).join(' ');
+  // The find bar's marks split the fixture text, which the scan then spaces apart.
+  let rest = text.split(FIXTURE_NAME).join(' ').replace(/fixture\s+content/g, ' ');
   for (let before = ''; before !== rest; ) {
     before = rest;
     rest = rest.replace(/⟦[^⟦⟧]*⟧/g, ' ');
@@ -272,7 +277,7 @@ function leaks(root: HTMLElement): string[] {
   let text = '';
   for (let node = walker.nextNode(); node; node = walker.nextNode()) text += ` ${node.nodeValue}`;
   check(text, { kind: 'text', whole: text, role: null });
-  for (const kind of ['aria-label', 'title', 'placeholder'] as const) {
+  for (const kind of ATTRIBUTES) {
     for (const el of root.querySelectorAll(`[${kind}]`)) {
       const value = el.getAttribute(kind)!;
       check(value, { kind, whole: value, role: el.getAttribute('role') });
@@ -397,6 +402,47 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     scanned(container);
     expect(leaks(container)).toEqual([]);
     expect(lastTitle()).toMatch(/^⟦Lintel~+⟧$/);
+  });
+
+  it('shows the front matter card, an outline row, a refused image, a find count and an empty lint list only from the catalog', async () => {
+    const raw = `---\n${FIXTURE_NAME}: ${FIXTURE_TEXT}\n---\n# ${FIXTURE_TEXT}\n\n![${FIXTURE_TEXT}](ftp://example.com/a.png)\n\n${FIXTURE_TEXT}\n`;
+    const { container, doc } = await openWindow({ raw, mode: 'read' });
+    (lintIssues as Map<string, LintIssue[] | null>).set(doc.id, [issue]);
+    flushSync();
+    await fireEvent.click(container.querySelector<HTMLElement>('.status-bar button.lint')!);
+    (lintIssues as Map<string, LintIssue[] | null>).set(doc.id, []);
+    setUiLanguage('en-XA');
+    flushSync();
+    activeFind()!();
+    flushSync();
+    await fireEvent.input(container.querySelector<HTMLInputElement>('.find-bar input')!, { target: { value: 'content' } });
+
+    expect(container.querySelector('.front-matter')).not.toBeNull();
+    expect(container.querySelector('.outline-column .row')).not.toBeNull();
+    expect(container.querySelector('.image-alt-reason:not(.sr-only)')).not.toBeNull();
+    expect(container.querySelector('.find-bar .count')?.textContent).toMatch(/^⟦1 of \d+~+⟧$/u);
+    expect(container.querySelector('#lint-list .row')).toBeNull();
+    scanned(container);
+    expect(leaks(container)).toEqual([]);
+  });
+
+  it('shows the lint list and the outline past their row limits only from the catalog', () => {
+    setUiLanguage('en-XA');
+    const lint = render(LintList, {
+      issues: Array.from({ length: 501 }, (_, i) => ({ ...issue, line: i + 1 })),
+      onFix: vi.fn(),
+      onFixAll: vi.fn(),
+      onGoTo: vi.fn(),
+      onClose: vi.fn(),
+    });
+    const headings = Array.from({ length: 5001 }, (_, i) => ({ level: 1 as const, text: FIXTURE_TEXT, id: `h-${i}`, line: i + 1 }));
+    const nav = render(Outline, { headings, activeLine: 1, onPick: vi.fn() });
+
+    for (const { container } of [lint, nav]) {
+      expect(container.querySelector('.more')?.textContent).toMatch(/⟦.*1.*~+⟧/u);
+      scanned(container);
+      expect(leaks(container)).toEqual([]);
+    }
   });
 
   // A regression guard: titles followed the language before M2.3 (Ruling 37).

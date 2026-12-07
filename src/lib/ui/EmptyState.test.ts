@@ -1,9 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { cssRule, readSource } from '../../test/source';
 import EmptyState from './EmptyState.svelte';
+import { isMac } from '../os/platform';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
-vi.mock('../os/platform', () => ({ isMac: () => true }));
+vi.mock('../os/platform', () => ({ isMac: vi.fn(() => true) }));
 
 function empty(recent: string[] = []) {
   const props = { recent, onOpen: vi.fn(), onNew: vi.fn(), onOpenRecent: vi.fn() };
@@ -21,6 +24,26 @@ describe('EmptyState (Ruling 106)', () => {
     await fireEvent.click(getByRole('button', { name: 'create one' }));
     expect(onOpen).toHaveBeenCalledOnce();
     expect(onNew).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [true, 'Befehl'],
+    [false, 'Strg'],
+  ])('names the key in the UI language, and again in a new one, on macOS: %s (Ruling 55)', (mac, key) => {
+    registerLanguage({
+      tag: 'xx-keys',
+      nativeName: 'xx-keys',
+      messages: { 'keys.ctrl': 'Strg', 'keys.shift': 'Umschalt', 'keys.cmd': 'Befehl' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(isMac).mockReturnValue(mac);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+    const { container } = empty();
+
+    setUiLanguage('xx-keys');
+    flushSync();
+
+    expect(container.textContent?.replace(/\s+/g, ' ')).toContain(`Open a file (${key}+O) or create one (${key}+N)`);
   });
 
   it('lists recent files and opens the one clicked', async () => {

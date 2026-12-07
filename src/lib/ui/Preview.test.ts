@@ -955,6 +955,20 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     return marks.findIndex((m) => m.classList.contains('current'));
   };
 
+  // Both are counts, so both are grouped (Ruling 56); an empty fixture `de-x-fixture` groups with dots.
+  it('groups both numbers of the match count in the UI language', () => {
+    registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: {} });
+    setUiLanguage('de-x-fixture');
+    onTestFinished(() => setUiLanguage('en'));
+    const view = show(`${'t '.repeat(1234)}\n`);
+    const { count, type, key } = openFind(view);
+
+    type('t');
+    expect(count()).toBe('1 of 1.234');
+    key('Enter', { shiftKey: true });
+    expect(count()).toBe('1.234 of 1.234');
+  });
+
   it('opens a find bar with its field focused', () => {
     const view = show('Text.\n');
 

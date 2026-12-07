@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { runHistory, type MenuHandlers } from '../os/menu';
 import { isMac } from '../os/platform';
 import { readSource } from '../../test/source';
 import WindowToolbar from './WindowToolbar.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../os/menu', () => ({ runHistory: vi.fn(async () => {}) }));
 vi.mock('../os/platform', () => ({ isMac: vi.fn(() => true) }));
@@ -31,6 +33,25 @@ beforeEach(() => {
 });
 
 describe('WindowToolbar (v0.2 item 5)', () => {
+  // German keyboards say Strg and Umschalt (Ruling 55).
+  it('names the keys in its tooltips in the UI language on Windows and Linux, and again in a new one', () => {
+    registerLanguage({
+      tag: 'xx-keys',
+      nativeName: 'xx-keys',
+      messages: { 'keys.ctrl': 'Strg', 'keys.shift': 'Umschalt', 'keys.cmd': 'Befehl' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(isMac).mockReturnValue(false);
+    const { button } = toolbar();
+
+    setUiLanguage('xx-keys');
+    flushSync();
+
+    expect(button('New').title).toBe('New (Strg+N)');
+    expect(button('Redo').title).toBe('Redo (Strg+Umschalt+Z)');
+    expect(button('Split Right').title).toBe('Split Right (Strg+\\)');
+  });
+
   it('shows New, Open, Save, Undo, Redo, Split Right, Split Down and Outline in that order', () => {
     const { buttons, getByRole } = toolbar();
 

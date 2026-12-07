@@ -117,6 +117,19 @@ describe('tParts (Ruling 40)', () => {
     ]);
   });
 
+  it('never makes or ends a slot from a value, in a slot or outside one', () => {
+    expect(i18n.tParts('window.openOrCreate', { mod: '<open>x</open>' })).toEqual([
+      { text: 'Open a file', slot: 'open' },
+      { text: ' (<open>x</open>+O) or ', slot: null },
+      { text: 'create one', slot: 'create' },
+      { text: ' (<open>x</open>+N)', slot: null },
+    ]);
+    expect(i18n.tParts('banner.conflict', { fileName: 'a</strong>b.md' })).toEqual([
+      { text: 'a</strong>b.md changed on disk', slot: 'strong' },
+      { text: ' while you have unsaved edits.', slot: null },
+    ]);
+  });
+
   it('splits a function entry too', () => {
     i18n.registerLanguage(fixture('de', { 'banner.conflict': (v: Record<string, string>) => `«<strong>${v.fileName}</strong>»` }));
     i18n.setUiLanguage('de');
@@ -326,6 +339,18 @@ describe('catalog shape', () => {
     expect(catalogProblems(fixture('de', { 'x.files': '{n} Dateien' }), SOURCE)).toEqual([
       'de: x.files is a string, English has a plural',
     ]);
+  });
+
+  // A slot the component does not know, or one left out, drops a button or the bold (Ruling 40).
+  it("fails slots that differ from English's, in name or number", () => {
+    const source: Catalog = { ...SOURCE, 'x.slots': '<open>Open</open> or <create>new</create>' };
+    const slots = (text: string) => catalogProblems(fixture('de', { 'x.slots': text }), source);
+
+    expect(slots('<create>Neu</create> oder <open>Öffnen</open>')).toEqual([]);
+    expect(slots('<Open>Öffnen</Open> oder <create>neu</create>')).toEqual([
+      'de: x.slots has slots <Open>, <create>; English has <open>, <create>',
+    ]);
+    expect(slots('Öffnen oder <create>neu</create>')).toEqual(['de: x.slots has slots <create>; English has <open>, <create>']);
   });
 
   it('fails a plural without every form the language needs', () => {

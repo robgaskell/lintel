@@ -23,6 +23,12 @@ describe('ConflictBanner', () => {
     );
   });
 
+  it('puts the file and what happened to it in bold, as the artboard does', () => {
+    const { container } = banner();
+
+    expect([...container.querySelectorAll('.banner-message strong')].map((b) => b.textContent)).toEqual(['plan.md changed on disk']);
+  });
+
   it('is read at once through the announcer when it appears, with no live role of its own (spec item 5)', async () => {
     const { container } = banner();
 

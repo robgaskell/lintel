@@ -255,6 +255,12 @@ export const en = {
   'doc.untitled': 'Untitled-{n}',
   'doc.movedBack': '{title} (moved back)',
 
+  // Key names in shortcuts on Windows and Linux. macOS shows its symbols instead (Ruling 55).
+  'keys.ctrl': 'Ctrl',
+  'keys.shift': 'Shift',
+  // The empty window spells out the macOS key, as it is a sentence, not a tooltip.
+  'keys.cmd': 'Cmd',
+
   // The document window. Each surface has its own keys, even where a menu says the same (Ruling 41).
   // `<name>…</name>` marks text the window shows as a control or in bold (tParts, Ruling 40).
   'window.openOrCreate': '<open>Open a file</open> ({mod}+O) or <create>create one</create> ({mod}+N)',
@@ -324,7 +330,7 @@ export const en = {
   'outline.noHeadings': 'No headings',
   // Rows past the first 5,000.
   'outline.moreHeadings': { one: '… {n} more heading', other: '… {n} more headings' },
-  // The find bar in Read. `{current}` is a place in the list, so it is a string (Ruling 34).
+  // The find bar in Read. Both numbers are counts, so both are grouped (Ruling 56).
   'find.label': 'Find in document',
   'find.field': 'Find',
   'find.previous': 'Previous match',

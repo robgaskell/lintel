@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ViewMode } from '../docs/store.svelte';
-  import { isMac } from '../os/platform';
   import { t } from '../i18n/index.svelte';
+  import { shortcut } from './shortcut';
   import { tip } from './tip';
 
   let { mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode) => void } = $props();
@@ -12,7 +12,6 @@
     { value: 'split', label: 'toolbar.modeSplit', key: '2' },
     { value: 'read', label: 'toolbar.modeRead', key: '3' },
   ] as const satisfies readonly { value: ViewMode; label: string; key: string }[];
-  const mod = isMac() ? '⌘' : 'Ctrl+';
 </script>
 
 <div class="mode-switch" role="group" aria-label={t('toolbar.viewMode')}>
@@ -20,7 +19,7 @@
     <button
       type="button"
       aria-pressed={mode === m.value}
-      title={tip(t(m.label), `${mod}${m.key}`)}
+      title={tip(t(m.label), shortcut(m.key))}
       onmousedown={(e) => e.preventDefault()}
       onclick={() => onChange(m.value)}>{t(m.label)}</button
     >

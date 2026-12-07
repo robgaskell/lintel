@@ -71,10 +71,10 @@ describe('LintList (spec item 9a)', () => {
     expect(field('message')).toEqual([expect.stringMatching(/^⟦No space after hash on atx style heading~+⟧$/u)]);
   });
 
-  // An empty fixture `de`: English words, German digit grouping (spec item 6, Ruling 34).
+  // An empty fixture `de-x-fixture`, a tag that never ships: English words, German grouping (Ruling 34).
   it('groups the counts in the UI language, but never a line number', () => {
-    registerLanguage({ tag: 'de', nativeName: 'Deutsch', messages: {} });
-    setUiLanguage('de');
+    registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: {} });
+    setUiLanguage('de-x-fixture');
     onTestFinished(() => setUiLanguage('en'));
     const [one] = lintText('# T\n\nTrailing \n', CONFIG);
     const issues = Array.from({ length: 1234 }, (_, i) => ({ ...one!, line: 1001 + i }));

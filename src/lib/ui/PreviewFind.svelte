@@ -25,7 +25,7 @@
   const paint = untrack(() => createFindPaint(root));
 
   const status = $derived(
-    !/\S/u.test(query) ? '' : count === 0 ? t('find.noResults') : t('find.matchOf', { current: String(current + 1), count }),
+    !/\S/u.test(query) ? '' : count === 0 ? t('find.noResults') : t('find.matchOf', { current: current + 1, count }),
   );
 
   onMount(() => {
