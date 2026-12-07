@@ -1,8 +1,8 @@
 import type { Entry, Messages, Plural, Translation } from './types';
 
 /**
- * The `en-XA` pseudo-language, for tests only: every entry wrapped in ⟦…⟧ and 40 % longer,
- * so text outside the catalog, and text that would clip, shows.
+ * The `en-XA` pseudo-language: every entry wrapped in ⟦…⟧ and 40 % longer, so text outside
+ * the catalog, and text that would clip, shows. i18n.test.ts fails if app code imports it.
  */
 export function pseudoLocalize(messages: Messages): Translation {
   return Object.fromEntries(Object.entries(messages).map(([key, entry]) => [key, pseudo(entry as Entry)])) as Translation;

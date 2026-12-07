@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { catalogProblems } from './check';
 import { en } from './en';
 import { pseudoLocalize } from './pseudo';
@@ -19,8 +19,28 @@ function fixture(tag: string, messages: Record<string, unknown>): LanguageInfo {
   return { tag, nativeName: tag, messages: messages as Translation };
 }
 
+const LANGUAGE_FILES = import.meta.glob<Record<string, unknown>>(
+  ['./*.ts', '!./*.test.ts', '!./{en,types,index.svelte,pseudo,check}.ts'],
+  { eager: true },
+);
+
+function isLanguageInfo(v: unknown): v is LanguageInfo {
+  if (typeof v !== 'object' || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return typeof o.tag === 'string' && typeof o.nativeName === 'string' && typeof o.messages === 'object' && o.messages !== null;
+}
+
+// Each language file must export exactly one LanguageInfo, or the shape check never sees it.
+function languageExports(files: Record<string, Record<string, unknown>>): { infos: LanguageInfo[]; problems: string[] } {
+  const found = Object.entries(files).map(([path, module]) => [path, Object.values(module).filter(isLanguageInfo)] as const);
+  return {
+    infos: found.flatMap(([, infos]) => infos),
+    problems: found.filter(([, infos]) => infos.length !== 1).map(([path, infos]) => `${path} exports ${infos.length} LanguageInfo, not 1`),
+  };
+}
+
 describe('t', () => {
-  it('fills a key moved from the a11y strings', () => {
+  it('fills a key moved from a11y/strings.ts', () => {
     expect(i18n.t('a11y.editorName', { title: 'notes.md' })).toBe('notes.md, Markdown source');
   });
 
@@ -37,6 +57,24 @@ describe('t', () => {
     i18n.setUiLanguage('de');
 
     expect(i18n.t('a11y.editorName', { title: 'notes.md' })).toBe('notes.md, Markdown-Quelltext');
+  });
+
+  it('formats a number value for the language in use', () => {
+    i18n.registerLanguage(fixture('de', {}));
+    i18n.setUiLanguage('de');
+
+    expect(i18n.t('a11y.outlineWidth', { px: 1234 })).toBe('1.234 pixels');
+  });
+
+  it('makes one number format per language, not one per call', () => {
+    const made = vi.spyOn(Intl, 'NumberFormat');
+    onTestFinished(() => made.mockRestore());
+
+    i18n.t('a11y.outlineWidth', { px: 1 });
+    i18n.t('a11y.outlineWidth', { px: 2 });
+    i18n.plural('a11y.outlineWidth', 3);
+
+    expect(made).toHaveBeenCalledTimes(1);
   });
 
   it('calls a function entry with the values', () => {
@@ -61,6 +99,21 @@ describe('plural', () => {
 
     expect(i18n.plural(FILES, 1)).toBe('1 Datei');
     expect(i18n.plural(FILES, 1234)).toBe('1.234 Dateien');
+  });
+
+  it("uses the plural rules of the language in use", () => {
+    const forms = { one: '{n} plik', few: '{n} pliki', many: '{n} plików', other: '{n} pliku' };
+    i18n.registerLanguage(fixture('pl', { [FILES]: forms }));
+    i18n.setUiLanguage('pl');
+
+    expect([1, 2, 5, 1.5].map((n) => i18n.plural(FILES, n))).toEqual(['1 plik', '2 pliki', '5 plików', '1,5 pliku']);
+  });
+
+  it('uses the other form when an entry lacks the form asked for', () => {
+    i18n.registerLanguage(fixture('pl', { [FILES]: { one: '{n} plik', other: '{n} pliku' } }));
+    i18n.setUiLanguage('pl');
+
+    expect(i18n.plural(FILES, 2)).toBe('2 pliku');
   });
 
   it('fills other named values beside the count', () => {
@@ -101,6 +154,14 @@ describe('resolveLanguage', () => {
     expect(i18n.resolveLanguage('auto', ['pt-BR'])).toBe('pt-BR');
   });
 
+  it('ignores case in tags', () => {
+    i18n.registerLanguage(fixture('pt-BR', {}));
+    i18n.registerLanguage(fixture('de', {}));
+
+    expect(i18n.resolveLanguage('auto', ['pt-br'])).toBe('pt-BR');
+    expect(i18n.resolveLanguage('auto', ['DE-at'])).toBe('de');
+  });
+
   it('uses a chosen language, and the system for one Lintel lacks', () => {
     i18n.registerLanguage(fixture('de', {}));
 
@@ -130,6 +191,31 @@ describe('the en-XA pseudo-language', () => {
   });
 });
 
+describe('test-only modules', () => {
+  // en-XA is registered only in tests (spec item 3), and check.ts is a test aid.
+  it('are imported by no app file', () => {
+    const app = import.meta.glob<string>(['../../**/*.{ts,svelte}', '!../../**/*.test.ts'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    });
+    const importer = /(?:from|import)\s*['"](?:[^'"]*\/i18n|\.)\/(?:pseudo|check)['"]/;
+
+    expect(Object.keys(app).length).toBeGreaterThan(50);
+    expect(Object.keys(app).filter((path) => importer.test(app[path]))).toEqual([]);
+  });
+});
+
+describe('pseudoLocalize', () => {
+  it('wraps each plural form and the result of a function entry', () => {
+    const messages = { 'x.files': { one: '{n} file', other: '{n} files' }, 'x.fn': (v: Record<string, string>) => `Hi ${v.name}` };
+    const pseudo = pseudoLocalize(messages as unknown as Messages) as unknown as typeof messages;
+
+    expect(pseudo['x.files']).toEqual({ one: '⟦{n} file~~~~⟧', other: '⟦{n} files~~~~⟧' });
+    expect(pseudo['x.fn']({ name: 'Ann' })).toBe('⟦Hi Ann~~~⟧');
+  });
+});
+
 describe('catalog shape', () => {
   const SOURCE: Catalog = {
     'x.text': 'Text',
@@ -145,6 +231,15 @@ describe('catalog shape', () => {
 
   it('fails a key English lacks', () => {
     expect(catalogProblems(fixture('de', { 'x.extra': 'Extra' }), SOURCE)).toEqual(['de: x.extra is not in English']);
+  });
+
+  it("fails a key that is only on English's prototype", () => {
+    expect(catalogProblems(fixture('de', { toString: 'Text' }), SOURCE)).toEqual(['de: toString is not in English']);
+  });
+
+  it('fails a placeholder English does not have, and allows one left out', () => {
+    expect(catalogProblems(fixture('de', { 'x.text': 'Text {titel}' }), SOURCE)).toEqual(['de: x.text has {titel}, which English lacks']);
+    expect(catalogProblems(fixture('de', { 'x.files': { one: 'eine Datei', other: '{n} Dateien' } }), SOURCE)).toEqual([]);
   });
 
   it('fails a value whose shape differs from English', () => {
@@ -168,16 +263,30 @@ describe('catalog shape', () => {
     ).toEqual([]);
   });
 
-  it('passes English, en-XA and every language file', () => {
-    const files = import.meta.glob<Record<string, unknown>>(
-      ['./*.ts', '!./*.test.ts', '!./{en,types,index.svelte,pseudo,check}.ts'],
-      { eager: true },
-    );
-    const shipped = Object.values(files)
-      .flatMap((module) => Object.values(module))
-      .filter((v): v is LanguageInfo => typeof v === 'object' && v !== null && 'tag' in v && 'messages' in v);
-    const all = [fixture('en', en), { tag: 'en-XA', nativeName: 'Pseudo', messages: pseudoLocalize(en) }, ...shipped];
+  it('counts a file that exports no LanguageInfo, or more than one', () => {
+    const info = fixture('de', {});
+    const { infos, problems } = languageExports({
+      './de.ts': { de: info },
+      './fr.ts': { fr: { 'x.text': 'Texte' } },
+      './it.ts': { it: { tag: 'it', messages: {} } },
+      './nl.ts': { a: info, b: info },
+    });
 
+    expect(infos).toEqual([info, info, info]);
+    expect(problems).toEqual([
+      './fr.ts exports 0 LanguageInfo, not 1',
+      './it.ts exports 0 LanguageInfo, not 1',
+      './nl.ts exports 2 LanguageInfo, not 1',
+    ]);
+  });
+
+  // No language file ships yet, so 0 files is allowed; each one found must be checked.
+  it(`passes English, en-XA and all ${Object.keys(LANGUAGE_FILES).length} language files`, () => {
+    const { infos, problems } = languageExports(LANGUAGE_FILES);
+    const all = [fixture('en', en), { tag: 'en-XA', nativeName: 'Pseudo', messages: pseudoLocalize(en) }, ...infos];
+
+    expect(problems).toEqual([]);
+    expect(infos).toHaveLength(Object.keys(LANGUAGE_FILES).length);
     expect(all.flatMap((info) => catalogProblems(info))).toEqual([]);
   });
 });

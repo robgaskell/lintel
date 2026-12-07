@@ -44,7 +44,7 @@ export function t(key: keyof Messages, values: Values = {}): string {
 /** The entry's form for `n`, with `{n}` as a number in the UI language. */
 export function plural(key: keyof Messages, n: number, values: Values = {}): string {
   const entry = lookup(key);
-  const all = { ...values, n: new Intl.NumberFormat(state.tag).format(n) };
+  const all = { ...values, n: formatNumber(n) };
   if (typeof entry === 'function') return entry(all);
   if (typeof entry === 'string') return fill(entry, all);
   const form = (entry as Plural)[new Intl.PluralRules(state.tag).select(n)] ?? entry.other;
@@ -66,6 +66,18 @@ function fill(template: string, values: Values): string {
   return template.replace(/\{(\w+)\}/g, (whole, name: string) => {
     const value = values[name];
     if (value === undefined) return whole;
-    return typeof value === 'number' ? new Intl.NumberFormat(state.tag).format(value) : value;
+    return typeof value === 'number' ? formatNumber(value) : value;
   });
+}
+
+// One formatter per language: the outline names up to 5,000 rows at once.
+const numberFormats = new Map<string, Intl.NumberFormat>();
+
+function formatNumber(n: number): string {
+  let format = numberFormats.get(state.tag);
+  if (!format) {
+    format = new Intl.NumberFormat(state.tag);
+    numberFormats.set(state.tag, format);
+  }
+  return format.format(n);
 }

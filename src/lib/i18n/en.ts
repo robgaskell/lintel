@@ -1,8 +1,8 @@
 import type { Catalog } from './types';
 
 /**
- * The source catalog: every string the interface shows or speaks. Keys are stable ids, never
- * the English text. Each full sentence is one entry with named values such as `{title}`.
+ * The English source catalog, which every other language is checked against. Keys are stable
+ * ids, never the English text. Each full sentence is one entry with named values such as `{title}`.
  */
 export const en = {
   // Accessibility: names and sentences a user hears.
