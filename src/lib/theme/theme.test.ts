@@ -544,6 +544,24 @@ describe('restoreTheme (Ruling 150)', () => {
     expect(root.style.getPropertyValue('--control-border')).toBe(border);
   });
 
+  it('refuses a 0.2.4 record with a key it never had, or missing a second key (Ruling 60)', () => {
+    const old = (change: Record<string, string | undefined>) => {
+      const vars: Record<string, string | undefined> = { ...cssVariables(settingsWith({}), 'dark'), ...change };
+      delete vars['--control-border'];
+      return JSON.stringify({ theme: 'dark', choice: 'dark', vars });
+    };
+    for (const [why, record] of [
+      ['junk key', old({ '--junk': '#FFFFFF' })],
+      ['missing --bg', old({ '--bg': undefined })],
+      ['missing --hover', old({ '--hover': undefined })],
+    ]) {
+      localStorage.setItem('lintel:theme', record);
+      restoreTheme();
+      expect(root.dataset.theme, why).toBeUndefined();
+      expect(root.getAttribute('style'), why).toBeNull();
+    }
+  });
+
   it('refuses a record with any value of the wrong kind', () => {
     const bad: [string, Parameters<typeof saved>[0]][] = [
       ['theme', { theme: 'blue' }],

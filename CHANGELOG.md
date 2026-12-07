@@ -19,7 +19,7 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Changed
 
-- Text fields, menus, buttons, colour pickers and the find bar's controls now have a darker edge, at least 3 to 1 against the page and the window's frame, so you can see where each one is. Custom colours get the same, worked out from your text and background colours.
+- Text fields, menus, buttons, colour pickers and the find bar's controls now have a darker edge, at least 3 to 1 against the page and the window's frame, so you can see where each one is. Custom colours get a 3 to 1 edge too, worked out from your text and background colours, when the text colour itself reaches 3 to 1 against the background.
 - Links in the preview, in print and in exported HTML are now underlined, not only coloured.
 - The current search match now has a second sign as well as its brighter colour: a 2 px outline in the editor, and a 2 px outline or underline in Read.
 - The Outline button shows a thin border while the outline is open, as well as its colour.

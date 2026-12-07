@@ -327,3 +327,10 @@ Two open files with the same name in different folders, such as `a/notes.md` and
 `b/notes.md`, get the same editor, preview and tab names. A window whose active tab is
 one of them has the same title, "notes.md — Lintel", as a window showing the other. Hover a
 tab to see its full path.
+
+## The conflict banner's buttons have a faint edge on its tint
+
+In the banner that says a file changed on disk while you have unsaved edits, the edge of
+Keep my edits is 2.81 to 1 against the banner's amber tint in the light theme and 2.43 to 1
+in the dark theme, below the 3 to 1 Lintel uses elsewhere. The button's text names it, and
+the edge is at least 3 to 1 against the page and the window's frame.

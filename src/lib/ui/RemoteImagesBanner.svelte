@@ -45,6 +45,10 @@
   }
 
   .action {
+    min-height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
     color: var(--accent);
   }
 

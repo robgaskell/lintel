@@ -44,6 +44,23 @@ function ruleFor(css: string, selector: string): string {
     .join('');
 }
 
+// `:global(x)` read as `x`, so a selector and its states compare as plain CSS.
+const unwrap = (selector: string) => selector.replace(/:global\(((?:[^()]|\([^()]*\))*)\)/g, '$1').trim();
+
+// The declarations of every rule for `selector` or its :hover, :focus or :active forms.
+function stateRules(css: string, selector: string): string[] {
+  const plain = unwrap(selector);
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) =>
+      m[1].split(',').some((s) => {
+        const each = unwrap(s);
+        return each === plain || [':hover', ':focus', ':active'].some((state) => each.startsWith(plain + state));
+      }),
+    )
+    .map((m) => m[2]);
+}
+
 function styleOf(path: string): string {
   const text = source(path);
   return path.endsWith('.svelte') ? (text.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '') : text;
@@ -110,13 +127,25 @@ describe('controls draw their edge in --control-border (spec item 6)', () => {
     ['src/lib/ui/PreviewFind.svelte', '.button'],
     ['src/lib/ui/StatusBar.svelte', '.lang-list'],
     ['src/app.css', '.banner-button'],
+    ['src/lib/ui/RemoteImagesBanner.svelte', '.action'],
   ];
 
   for (const [path, selector] of controls) {
     it(`${selector} in ${path}`, () => {
       expect(ruleFor(styleOf(path), selector)).toMatch(/border: 1px solid var\(--control-border\);/);
     });
+
+    // :focus also covers :focus-visible.
+    it(`${selector} in ${path} keeps that edge on hover, focus and press`, () => {
+      const rules = stateRules(styleOf(path), selector);
+      expect(rules.length).toBeGreaterThan(0);
+      for (const rule of rules) expect(rule).not.toMatch(/var\(--border\)/);
+    });
   }
+
+  it('keeps the remote-images buttons 24 px tall', () => {
+    expect(ruleFor(styleOf('src/lib/ui/RemoteImagesBanner.svelte'), '.action')).toMatch(/min-height: 24px;/);
+  });
 
   it('leaves no banner its own button line (Ruling 63)', () => {
     expect(source('src/app.css')).not.toMatch(/--banner-button-line/);
