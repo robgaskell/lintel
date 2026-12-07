@@ -262,7 +262,7 @@
       renderNow(text);
       return;
     }
-    const timer = setTimeout(() => renderNow(text), renderDelayMs(new TextEncoder().encode(text).length));
+    const timer = setTimeout(() => renderNow(text), renderDelayMs(text));
     return () => clearTimeout(timer);
   });
 
@@ -312,7 +312,7 @@
     const timer = setTimeout(() => {
       extracted = extractHeadings(text);
       extractedText = text;
-    }, renderDelayMs(new TextEncoder().encode(text).length));
+    }, renderDelayMs(text));
     return () => clearTimeout(timer);
   });
   const headings = $derived(doc.mode !== 'edit' && result ? result.headings : extracted);

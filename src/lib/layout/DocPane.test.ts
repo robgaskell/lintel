@@ -229,6 +229,22 @@ describe('DocPane modes', () => {
     flushSync();
     expect(q('.preview h1')?.textContent).toBe('Changed');
   });
+
+  it('times the preview debounce without encoding the document on each edit', () => {
+    vi.useFakeTimers();
+    const { doc, q } = pane('split');
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    onTestFinished(() => encode.mockRestore());
+
+    doc.text = '# Changed\n';
+    flushSync();
+    vi.advanceTimersByTime(150);
+    flushSync();
+
+    expect(q('.preview h1')?.textContent).toBe('Changed');
+    // jsdom's URL parser encodes too, so only the document's own text counts.
+    expect(encode).not.toHaveBeenCalledWith(doc.text);
+  });
 });
 
 describe('DocPane large-file notice', () => {
@@ -808,6 +824,21 @@ describe('DocPane outline source', () => {
     vi.advanceTimersByTime(150);
     flushSync();
     expect(headingsOf(doc.id)).toEqual(['A', 'C', 'E']);
+  });
+
+  it('times the Edit-mode heading debounce without encoding the document on each edit', () => {
+    vi.useFakeTimers();
+    const { doc } = pane('edit', src);
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    onTestFinished(() => encode.mockRestore());
+
+    doc.text = '# Only\n';
+    flushSync();
+    vi.advanceTimersByTime(150);
+    flushSync();
+
+    expect(headingsOf(doc.id)).toEqual(['Only']);
+    expect(encode).not.toHaveBeenCalledWith(doc.text);
   });
 });
 

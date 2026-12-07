@@ -309,6 +309,23 @@ describe('App status bar (Ruling 120)', () => {
     expect(statusText(container)).toContain('1 word ·');
   });
 
+  it('times the word count debounce without encoding the document on each edit', () => {
+    vi.useFakeTimers();
+    const a = createDoc({ path: '/a.md', raw: 'one two', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    onTestFinished(() => encode.mockRestore());
+
+    a.text = 'one two three';
+    flushSync();
+    vi.advanceTimersByTime(150);
+    flushSync();
+
+    expect(statusText(container)).toContain('3 words');
+    expect(encode).not.toHaveBeenCalledWith(a.text);
+  });
+
   it('shows reading time in Read mode', () => {
     const a = createDoc({ path: '/a.md', raw: 'one two', hash: 'h', mode: 'read' });
     fake.active = a.id;
