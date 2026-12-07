@@ -7,6 +7,7 @@ import { exportDocx } from '../export/docx';
 import { exportHtml } from '../export/html';
 import { printDoc } from '../export/print';
 import { copyNotices } from '../ipc';
+import { runTabAction, type TabActionId } from '../layout/tabMenu';
 import type { Workspace } from '../layout/workspace';
 import { settings, updateSettings } from '../settings/settings.svelte';
 import { REPO_URL, type MenuHandlers } from './menu';
@@ -29,6 +30,11 @@ export interface MenuHandlerDeps {
     | 'nextTab'
     | 'previousTab'
     | 'split'
+    | 'closeOthers'
+    | 'closeToSide'
+    | 'panelIdsToSide'
+    | 'closeAll'
+    | 'setPinned'
   >;
   currentWindow(): {
     destroy(): Promise<void>;
@@ -40,7 +46,12 @@ export interface MenuHandlerDeps {
   outline: { visible: boolean };
   setOutlineChecked(checked: boolean): Promise<void>;
   setToolbarChecked(checked: boolean): Promise<void>;
+  /** Focuses the active tab's shown view, or Open a file in an empty window. */
+  focusActiveView(): void;
 }
+
+// A native menu item leaves focus where it was, which may be a control these close or hide (Ruling 84).
+const REFOCUS_AFTER = new Set<TabActionId>(['tab-close-others', 'tab-close-right', 'tab-close-all']);
 
 /** What each menu item does. Every handler shows its own errors in a dialog. */
 export function makeMenuHandlers({
@@ -49,6 +60,7 @@ export function makeMenuHandlers({
   outline,
   setOutlineChecked,
   setToolbarChecked,
+  focusActiveView,
 }: MenuHandlerDeps): MenuHandlers {
   async function saveActive(as: boolean) {
     const id = workspace.activeDocId();
@@ -78,6 +90,14 @@ export function makeMenuHandlers({
   async function exportActiveAsHtml() {
     const doc = activeDoc();
     if (doc) await exportHtml(doc);
+  }
+
+  async function runOnActiveTab(id: TabActionId) {
+    const panelId = workspace.activePanelId();
+    const doc = panelId === null ? undefined : docs.get(docIdOfPanel(panelId));
+    if (panelId === null || !doc) return;
+    await runTabAction(id, workspace, doc, panelId);
+    if (REFOCUS_AFTER.has(id)) focusActiveView();
   }
 
   async function exportActiveAsDocx() {
@@ -160,6 +180,7 @@ export function makeMenuHandlers({
         const id = workspace.activePanelId();
         if (id) workspace.split(id, direction);
       })(),
+    tabAction: (id) => forDoc(() => runOnActiveTab(id))(),
   };
 }
 

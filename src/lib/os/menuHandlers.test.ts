@@ -14,6 +14,7 @@ import { exportDocx } from '../export/docx';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { copyNotices } from '../ipc';
 import { settings, updateSettings } from '../settings/settings.svelte';
+import { runTabAction } from '../layout/tabMenu';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn() }));
 vi.mock('../docs/store.svelte', () => ({ docs: new Map(), saveDoc: vi.fn(), saveDocAs: vi.fn() }));
@@ -33,6 +34,7 @@ vi.mock('../settings/settings.svelte', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../settings/settings.svelte')>();
   return { ...actual, updateSettings: vi.fn(async (patch: object) => void Object.assign(actual.settings, patch)) };
 });
+vi.mock('../layout/tabMenu', () => ({ runTabAction: vi.fn(async () => {}) }));
 vi.mock('../../settings/settingsWindow', () => ({
   focusedSettingsWindow: vi.fn(async () => null),
   openSettingsWindow: vi.fn(async () => {}),
@@ -59,11 +61,17 @@ function deps(): MenuHandlerDeps {
       nextTab: vi.fn(),
       previousTab: vi.fn(),
       split: vi.fn(),
+      closeOthers: vi.fn(async () => {}),
+      closeToSide: vi.fn(async () => {}),
+      panelIdsToSide: vi.fn(() => []),
+      closeAll: vi.fn(async () => {}),
+      setPinned: vi.fn(),
     },
     currentWindow: vi.fn(() => mainWindow),
     outline: { visible: true },
     setOutlineChecked: vi.fn(async () => {}),
     setToolbarChecked: vi.fn(async () => {}),
+    focusActiveView: vi.fn(),
   };
 }
 
@@ -73,6 +81,67 @@ beforeEach(() => {
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
   docs.clear();
   settings.showToolbar = true;
+});
+
+describe('Window menu tab actions (spec item 8)', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('runs the action on the active tab and its doc', async () => {
+    const d = deps();
+    vi.mocked(d.workspace.activePanelId).mockReturnValue('doc-1~2');
+    const doc = { id: 'doc-1', path: '/notes/a.md' } as DocState;
+    docs.set(doc.id, doc);
+
+    makeMenuHandlers(d).tabAction('tab-close-right');
+
+    await vi.waitFor(() => expect(runTabAction).toHaveBeenCalledWith('tab-close-right', d.workspace, doc, 'doc-1~2'));
+  });
+
+  it('does nothing while the Settings window has focus, or with no tab', async () => {
+    const d = deps();
+    docs.set('doc-1', { id: 'doc-1' } as DocState);
+    vi.mocked(focusedSettingsWindow).mockResolvedValueOnce({} as never);
+    const h = makeMenuHandlers(d);
+
+    h.tabAction('tab-close-all');
+    await settle();
+    vi.mocked(d.workspace.activePanelId).mockReturnValue(null);
+    h.tabAction('tab-close-all');
+    await settle();
+
+    expect(runTabAction).not.toHaveBeenCalled();
+    expect(d.focusActiveView).not.toHaveBeenCalled();
+  });
+
+  it.each(['tab-close-others', 'tab-close-right', 'tab-close-all'] as const)(
+    'focuses the shown view, or Open a file, once %s has closed its tabs (Ruling 84)',
+    async (id) => {
+      const d = deps();
+      docs.set('doc-1', { id: 'doc-1' } as DocState);
+      let finish = () => {};
+      vi.mocked(runTabAction).mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+
+      makeMenuHandlers(d).tabAction(id);
+      await vi.waitFor(() => expect(runTabAction).toHaveBeenCalled());
+      await settle();
+      expect(d.focusActiveView).not.toHaveBeenCalled();
+      finish();
+
+      await vi.waitFor(() => expect(d.focusActiveView).toHaveBeenCalledOnce());
+    },
+  );
+
+  it('leaves focus alone after an action that closes nothing', async () => {
+    const d = deps();
+    docs.set('doc-1', { id: 'doc-1' } as DocState);
+    const h = makeMenuHandlers(d);
+
+    for (const id of ['tab-pin', 'tab-new-window', 'tab-copy-path', 'tab-reveal'] as const) h.tabAction(id);
+    await vi.waitFor(() => expect(runTabAction).toHaveBeenCalledTimes(4));
+    await settle();
+
+    expect(d.focusActiveView).not.toHaveBeenCalled();
+  });
 });
 
 describe('makeMenuHandlers', () => {

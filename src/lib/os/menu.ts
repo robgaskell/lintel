@@ -20,6 +20,14 @@ import { runHistoryCommand } from '../editor/setup';
 import { docs } from '../docs/store.svelte';
 import { activeDocId, activeFind, activeView } from '../editor/views';
 import { outline } from '../layout/outline.svelte';
+import {
+  newWindowLabel,
+  pinLabel,
+  REVEAL_LABEL,
+  tabItemEnabled,
+  type TabActionId,
+  type TabMenuState,
+} from '../layout/tabMenu';
 import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
@@ -48,6 +56,8 @@ export interface MenuHandlers {
   nextTab(): void;
   previousTab(): void;
   split(direction: 'right' | 'below'): void;
+  /** Runs a tab item on the active tab; nothing while the Settings window has focus. */
+  tabAction(id: TabActionId): void;
   openNotices(): void;
   openGithub(): void;
 }
@@ -94,6 +104,45 @@ let splitEnabled = true;
 export async function setSplitEnabled(enabled: boolean): Promise<void> {
   splitEnabled = enabled;
   await Promise.all(splitItems.map((item) => item.setEnabled(enabled)));
+}
+
+const TAB_IDS: TabActionId[] = [
+  'tab-pin',
+  'tab-close-others',
+  'tab-close-right',
+  'tab-close-all',
+  'tab-new-window',
+  'tab-copy-path',
+  'tab-reveal',
+];
+let tabItems = new Map<TabActionId, MenuItem>();
+// Off until App says which tab is active, so a first build never shows them on.
+let tabState: TabMenuState = { hasTab: false, hasPath: false, pinned: false, hasRight: false, tooLarge: false };
+
+/** Greys out or relabels the Window menu's tab items to fit the active tab, without a rebuild. */
+export async function setTabMenuState(state: TabMenuState): Promise<void> {
+  if (sameTabState(state, tabState)) return;
+  tabState = state;
+  await applyTabState(tabItems, state);
+}
+
+function sameTabState(a: TabMenuState, b: TabMenuState): boolean {
+  return (Object.keys(a) as (keyof TabMenuState)[]).every((key) => a[key] === b[key]);
+}
+
+async function applyTabState(items: Map<TabActionId, MenuItem>, state: TabMenuState): Promise<void> {
+  await Promise.all(
+    [...items].map(async ([id, item]) => {
+      await item.setEnabled(tabItemOn(id, state));
+      if (id === 'tab-pin') await item.setText(pinLabel(state.pinned));
+      if (id === 'tab-new-window') await item.setText(newWindowLabel(state.tooLarge));
+    }),
+  );
+}
+
+// No Window item closes to the left, so hasLeft is never read.
+function tabItemOn(id: TabActionId, state: TabMenuState): boolean {
+  return state.hasTab && tabItemEnabled(id, { ...state, hasLeft: false });
 }
 
 // One rebuild per burst, such as opening several files at once.
@@ -223,6 +272,7 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   const checked = outline.visible;
   const toolbarShown = settings.showToolbar;
   const splittable = splitEnabled;
+  const tabsBuilt = tabState;
   const label = getCurrentWindow().label;
   const entries = menuEntries(h, recent, currentPlatform(), await appVersion());
   stampBuildIds(entries, `${label}#${++generation}`);
@@ -233,11 +283,16 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
     const item = await liveMenuItem(entries, base);
     if (item) splits.push(item);
   }
+  const tabs = new Map<TabActionId, MenuItem>();
+  for (const id of TAB_IDS) {
+    const item = await liveMenuItem(entries, id);
+    if (item) tabs.set(id, item);
+  }
   const menu = await Menu.new({ items: entries });
   // Focus can move while the menu is built; the window that has it then builds its own.
   if (!force && !(await getCurrentWindow().isFocused())) {
     holdsMenu = false;
-    await Promise.all([menu, check, toolbarCheck, ...splits].map((unused) => unused?.close()));
+    await Promise.all([menu, check, toolbarCheck, ...splits, ...tabs.values()].map((unused) => unused?.close()));
     return;
   }
   const previous = await menu.setAsAppMenu();
@@ -246,18 +301,22 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   const previousCheck = outlineItem;
   const previousToolbarCheck = toolbarItem;
   const previousSplits = splitItems;
+  const previousTabs = tabItems;
   outlineItem = check;
   toolbarItem = toolbarCheck;
   splitItems = splits;
+  tabItems = tabs;
   // Each menu holds native resources and action channels until closed (Ruling 37).
   await previous?.close();
   await previousCheck?.close();
   await previousToolbarCheck?.close();
   await Promise.all(previousSplits.map((item) => item.close()));
+  await Promise.all([...previousTabs.values()].map((item) => item.close()));
   // The outline, the toolbar setting or the active tab may have changed during the build.
   if (outline.visible !== checked) await check?.setChecked(outline.visible);
   if (settings.showToolbar !== toolbarShown) await toolbarCheck?.setChecked(settings.showToolbar);
   if (splitEnabled !== splittable) await setSplitEnabled(splitEnabled);
+  if (!sameTabState(tabState, tabsBuilt)) await applyTabState(tabs, tabState);
 }
 
 /**
@@ -528,6 +587,25 @@ function menuItems(
       action: () => h.previousTab(),
     },
   ];
+  // The tab's right-click items, for the active tab, so the keyboard reaches them (spec item 8).
+  const tabItem = (id: TabActionId, text: string): MenuItemOptions => ({
+    id,
+    text,
+    enabled: tabItemOn(id, tabState),
+    action: () => h.tabAction(id),
+  });
+  const tabActions: MenuEntry[] = [
+    tabItem('tab-pin', pinLabel(tabState.pinned)),
+    separator,
+    tabItem('tab-close-others', 'Close Other Tabs'),
+    tabItem('tab-close-right', 'Close Tabs to the Right'),
+    tabItem('tab-close-all', 'Close All Tabs'),
+    separator,
+    tabItem('tab-new-window', newWindowLabel(tabState.tooLarge)),
+    tabItem('tab-copy-path', 'Copy Path'),
+    tabItem('tab-reveal', REVEAL_LABEL[platform]),
+  ];
+  const tabEntries: MenuEntry[] = [...tabSwitching, separator, ...tabActions];
   // Tauri registers submenus with these ids as the macOS Window and Help menus.
   const window: SubmenuOptions = {
     id: '__tauri_window_menu__',
@@ -535,12 +613,12 @@ function menuItems(
     // GTK supports neither Minimize nor Maximize, so Linux gets the tab items only.
     items:
       platform === 'linux'
-        ? tabSwitching
+        ? tabEntries
         : [
             { item: 'Minimize' },
             { item: 'Maximize' },
             separator,
-            ...tabSwitching,
+            ...tabEntries,
             ...(mac ? [separator, { item: 'BringAllToFront' } as const] : []),
           ],
   };

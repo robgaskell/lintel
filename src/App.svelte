@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
@@ -28,6 +28,7 @@
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { outline } from './lib/layout/outline.svelte';
+  import { activeTabState } from './lib/layout/tabMenu';
   import WindowOutline from './lib/layout/WindowOutline.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
   import type { LintIssue } from './lib/lint/lint';
@@ -38,6 +39,7 @@
     menuShortcuts,
     setOutlineChecked,
     setSplitEnabled,
+    setTabMenuState,
     setToolbarChecked,
     syncAppMenu,
     takeAppMenu,
@@ -211,6 +213,15 @@
     untrack(() => scheduleWindowSave(label));
   });
 
+  // Set in onMount, where the workspace is.
+  let syncTabMenu = () => {};
+  // Pin, Save As and passing the move limit fire no layout event, so they are watched here (Ruling 81).
+  const activeTabFacts = $derived(JSON.stringify(activeTabState(active, false)));
+  $effect(() => {
+    void activeTabFacts;
+    untrack(() => syncTabMenu());
+  });
+
   // The last print stays in the page while its doc is active and unchanged (Ruling 302).
   $effect(() => {
     dropStalePrintRoot(active && { id: active.id, text: active.text });
@@ -362,6 +373,7 @@
     activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {
       activePanelId = id;
+      syncTabMenu();
       // A go-to from Read belongs to the tab it was chosen in (Ruling 26).
       clearPendingGoTos();
     });
@@ -371,9 +383,19 @@
       canSplit = workspace.activePanelId() !== null;
       setSplitEnabled(canSplit).catch((err) => console.error('Could not update View > Split:', err));
     };
+    syncTabMenu = () => {
+      const panelId = workspace.activePanelId();
+      const doc = panelId === null ? undefined : docs.get(docIdOfPanel(panelId));
+      const hasRight = panelId !== null && workspace.panelIdsToSide(panelId, 'right').length > 0;
+      setTabMenuState(activeTabState(doc, hasRight)).catch((err) =>
+        console.error('Could not update the Window menu tab items:', err),
+      );
+    };
     syncSplit();
+    syncTabMenu();
     const stopLayout = workspace.onLayoutChange(() => {
       syncSplit();
+      syncTabMenu();
       scheduleWindowSave(label);
     });
     const stopQuit = listenForQuitRequests();
@@ -390,6 +412,8 @@
       outline,
       setOutlineChecked,
       setToolbarChecked,
+      // After the DOM update, so an empty window's Open a file is there to take focus.
+      focusActiveView: () => void tick().then(focusActiveView),
     });
     const menuHandlers = handlers;
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());
@@ -475,6 +499,7 @@
         console.error('Could not tick View > Show Outline:', err),
       );
       syncSplit();
+      syncTabMenu();
     });
     return () => {
       disposed = true;

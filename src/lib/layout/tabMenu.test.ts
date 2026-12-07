@@ -8,7 +8,7 @@ import { popupMenu, releasePath } from '../ipc';
 import { createDoc, docs, removeDoc, trackHandoff, untitledCounter, type DocState } from '../docs/store.svelte';
 import { openDocInNewWindow } from '../os/windows';
 import { viewPanelId } from '../editor/views';
-import { showTabMenu, tabMenuItems } from './tabMenu';
+import { activeTabState, runTabAction, showTabMenu, tabItemEnabled, tabMenuItems } from './tabMenu';
 import { Workspace } from './workspace';
 
 type FakeItem = {
@@ -813,6 +813,71 @@ describe('right-clicking a tab', () => {
     expect(popupMenu).not.toHaveBeenCalled();
     await showTabMenu(a.id);
     expect(popupMenu).toHaveBeenCalledOnce();
+  });
+});
+
+describe('runTabAction, which the Window menu shares (spec item 8)', () => {
+  it('runs each Window menu action on the tab and doc given', async () => {
+    const [a, b, c, d] = ['a.md', 'b.md', 'c.md', 'd.md'].map(fileDoc);
+    open(a, b, c, d);
+
+    await runTabAction('tab-copy-path', ws, b, b.id);
+    expect(writeText).toHaveBeenCalledWith('/notes/b.md');
+    await runTabAction('tab-reveal', ws, b, b.id);
+    expect(revealItemInDir).toHaveBeenCalledWith('/notes/b.md');
+    await runTabAction('tab-new-window', ws, b, b.id);
+    expect(openDocInNewWindow).toHaveBeenCalledWith(b.id);
+    await runTabAction('tab-close-right', ws, b, b.id);
+    expect([a, b, c, d].map((doc) => docs.has(doc.id))).toEqual([true, true, false, false]);
+    await runTabAction('tab-close-others', ws, b, b.id);
+    expect([docs.has(a.id), docs.has(b.id)]).toEqual([false, true]);
+    await runTabAction('tab-pin', ws, b, b.id);
+    expect(b.pinned).toBe(true);
+    const e = fileDoc('e.md');
+    open(e);
+    await runTabAction('tab-close-all', ws, e, e.id);
+    expect([docs.has(b.id), docs.has(e.id)]).toEqual([true, false]); // b is pinned
+  });
+
+  it('copies and reveals nothing for an untitled doc', async () => {
+    const doc = untitled();
+    open(doc);
+
+    await runTabAction('tab-copy-path', ws, doc, doc.id);
+    await runTabAction('tab-reveal', ws, doc, doc.id);
+
+    expect(writeText).not.toHaveBeenCalled();
+    expect(revealItemInDir).not.toHaveBeenCalled();
+  });
+});
+
+describe('tabItemEnabled, the rule both menus share (Ruling 82)', () => {
+  const facts = { hasPath: true, hasLeft: true, hasRight: true, tooLarge: false };
+
+  it('turns off Copy Path and Reveal without a path, and Open in New Window above the limit', () => {
+    expect(tabItemEnabled('tab-copy-path', { ...facts, hasPath: false })).toBe(false);
+    expect(tabItemEnabled('tab-reveal', { ...facts, hasPath: false })).toBe(false);
+    expect(tabItemEnabled('tab-new-window', { ...facts, tooLarge: true })).toBe(false);
+    expect(tabItemEnabled('tab-close-right', { ...facts, hasRight: false })).toBe(false);
+    for (const id of ['tab-pin', 'tab-close-others', 'tab-close-all', 'tab-new-window', 'tab-copy-path'] as const) {
+      expect(tabItemEnabled(id, facts)).toBe(true);
+    }
+  });
+
+  it('gives the Window menu the state of the active tab, or none', () => {
+    const doc = untitled();
+    doc.pinned = true;
+
+    expect(activeTabState(doc, true)).toEqual({
+      hasTab: true,
+      hasPath: false,
+      pinned: true,
+      hasRight: true,
+      tooLarge: false,
+    });
+    doc.text = 'é'.repeat(5_000_001);
+    expect(activeTabState(doc, false)).toMatchObject({ hasRight: false, tooLarge: true });
+    expect(activeTabState(undefined, true)).toMatchObject({ hasTab: false, hasRight: false });
   });
 });
 

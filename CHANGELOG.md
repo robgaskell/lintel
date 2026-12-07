@@ -16,6 +16,7 @@ Each version's section becomes the notes of its GitHub release. See
 - The editor or preview that has focus now shows a thin accent line along its top, so you can see where your keys will go. The current-line highlight shows only in the editor that has focus.
 - Each Settings section now shows its name as a heading at the top. Choosing a section in the sidebar moves focus to that heading, so a screen reader says where you are.
 - A status bar notice with more to say, such as why a file did not open, is now a button. Press it to see the details in a panel above the status bar; Escape closes the panel. A broken lint config's error opens the same way. Before, these details showed only when you hovered.
+- The Window menu now has the tab items from the tab's right-click menu, for the active tab: Pin Tab (Unpin Tab on a pinned tab), Close Other Tabs, Close Tabs to the Right, Close All Tabs, Open in New Window, Copy Path, and Reveal in Finder (Show in Explorer on Windows, Show in Folder on Linux), so you can reach them from the keyboard. An item that does not apply is greyed out, as in the right-click menu. After you close tabs from it, focus goes to the document shown, or to Open a file when no tab is left.
 
 ### Changed
 

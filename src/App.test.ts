@@ -18,7 +18,7 @@ import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
-import { menuShortcuts, setOutlineChecked, setSplitEnabled, takeAppMenu } from './lib/os/menu';
+import { menuShortcuts, setOutlineChecked, setSplitEnabled, setTabMenuState, takeAppMenu } from './lib/os/menu';
 import { listenMenuKeys } from './lib/os/menuKeys';
 import { keepUnhandledEscape } from './lib/os/escapeKey';
 import { currentPlatform } from './lib/os/platform';
@@ -79,6 +79,7 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
       return () => fake.layoutListeners.delete(cb);
     }
     isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
+    panelIdsToSide = () => [];
     dispose() {}
   }
   return {
@@ -119,6 +120,7 @@ vi.mock('./lib/os/menu', () => ({
   syncAppMenu: vi.fn(() => () => {}),
   setOutlineChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
+  setTabMenuState: vi.fn(async () => {}),
   setToolbarChecked: vi.fn(async () => {}),
   takeAppMenu: vi.fn(),
   runHistory: vi.fn(async () => {}),
@@ -134,6 +136,7 @@ vi.mock('./lib/os/windows', () => ({
   listenForAdoption: vi.fn(() => () => {}),
   listenForDragOut: vi.fn(() => fake.stopDragOut),
   listenForReveal: vi.fn(() => () => {}),
+  tooLargeToMove: vi.fn(() => false),
 }));
 vi.mock('./lib/os/open', () => ({
   setWorkspace: vi.fn(),
@@ -1135,6 +1138,58 @@ describe('App View > Split (spec item 11)', () => {
 
     fake.focusHandler!({ payload: true });
     expect(setSplitEnabled).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('App Window menu tab items (spec item 8)', () => {
+  const fileTab = { hasTab: true, hasPath: true, pinned: false, hasRight: false, tooLarge: false };
+
+  it('follows the active tab, the tabs to its right and its pin (Ruling 81)', async () => {
+    fake.realWorkspace = true;
+    render(App);
+    await vi.waitFor(() => expect(fake.workspace).not.toBeNull());
+    expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: false }));
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+
+    ws.openDoc(a);
+    ws.openDoc(b);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, hasPath: false }));
+    ws.activate(a.id);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, hasRight: true }));
+    ws.setPinned(a.id, true);
+    await vi.waitFor(() =>
+      expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, hasRight: true, pinned: true }),
+    );
+    // The active tab stays; only the layout changes.
+    await ws.closeDoc(b.id);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, pinned: true }));
+    await ws.closeDoc(a.id);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: false })));
+  });
+
+  it('focuses the active editor after Close Other Tabs, and Open a file after Close All Tabs (Ruling 84)', async () => {
+    fake.realWorkspace = true;
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('[role="toolbar"][aria-label="Window"]')).not.toBeNull());
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode: 'edit' });
+    ws.openDoc(a);
+    ws.openDoc(b);
+    await vi.waitFor(() => expect(document.activeElement?.closest(`[data-doc-pane="${b.id}"]`)).not.toBeNull());
+    const h = vi.mocked(menuShortcuts).mock.lastCall![0];
+    const elsewhere = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Window"] button')!;
+
+    elsewhere.focus();
+    h.tabAction('tab-close-others');
+    await vi.waitFor(() => expect(docs.has(a.id)).toBe(false));
+    await vi.waitFor(() => expect(document.activeElement?.closest(`[data-doc-pane="${b.id}"]`)).not.toBeNull());
+
+    elsewhere.focus();
+    h.tabAction('tab-close-all');
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' })));
   });
 });
 

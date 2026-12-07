@@ -34,6 +34,7 @@ export function handlers(): MenuHandlers {
     nextTab: vi.fn(),
     previousTab: vi.fn(),
     split: vi.fn(),
+    tabAction: vi.fn(),
     openNotices: vi.fn(),
     openGithub: vi.fn(),
   };
