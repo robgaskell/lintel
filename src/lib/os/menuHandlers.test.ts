@@ -113,8 +113,8 @@ describe('Window menu tab actions (spec item 8)', () => {
     expect(d.focusActiveView).not.toHaveBeenCalled();
   });
 
-  // The menu bar is shared, and a click can land before the window it belongs to has rebuilt it (Ruling 96).
-  it('does nothing unless its own window is focused', async () => {
+  // The shared macOS menu bar can take a click before its window has rebuilt it (Ruling 96).
+  it('on macOS, does nothing unless its own window is focused', async () => {
     const d = deps();
     docs.set('doc-1', { id: 'doc-1' } as DocState);
     mainWindow.isFocused.mockResolvedValue(false);
@@ -125,6 +125,20 @@ describe('Window menu tab actions (spec item 8)', () => {
 
     expect(mainWindow.isFocused).toHaveBeenCalled();
     expect(runTabAction).not.toHaveBeenCalled();
+  });
+
+  // There isFocused can be false while WebView2 has the keys (Ruling 17), so the items would go dead.
+  it('on Windows and Linux, acts even when isFocused says the window is not focused (Ruling 98)', async () => {
+    const d = deps();
+    const doc = { id: 'doc-1' } as DocState;
+    docs.set(doc.id, doc);
+    mainWindow.isFocused.mockResolvedValue(false);
+    vi.mocked(isMac).mockReturnValue(false);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+
+    makeMenuHandlers(d).tabAction('tab-close-all');
+
+    await vi.waitFor(() => expect(runTabAction).toHaveBeenCalledWith('tab-close-all', d.workspace, doc, 'doc-1'));
   });
 
   it.each(['tab-close-others', 'tab-close-right', 'tab-close-all'] as const)(
