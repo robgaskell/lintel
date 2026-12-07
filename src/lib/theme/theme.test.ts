@@ -138,26 +138,37 @@ describe('paletteProblems (spec item 7)', () => {
     expect(names(black, 'dark')).toEqual(['Lint underline on background', 'Spelling underline on background']);
   });
 
-  // Ruling 74: rounding to nearest would show "3 to 1, needs 3 to 1" for a failing pair.
+  // Ruling 74: rounding to nearest would make a failing ratio equal the one it needs.
   it('rounds the ratio down, so 2.96 shows as 2.9 and 4.46 as 4.4', () => {
     const accent = paletteProblems({ ...DEFAULT_PALETTES.light, accent: '#969696' }, 'light');
     expect(contrastRatio('#969696', '#FFFFFF')).toBeCloseTo(2.96, 2);
     expect(accent[0]).toEqual({ pair: 'Accent on background', ratio: 2.9, needed: 3 });
-    expect(problemSentence(accent[0])).toBe('Accent on background: 2.9 to 1, needs 3 to 1');
 
     const text = paletteProblems({ ...DEFAULT_PALETTES.light, text: '#188580' }, 'light');
     expect(contrastRatio('#188580', '#FFFFFF')).toBeCloseTo(4.46, 2);
     expect(text[0]).toEqual({ pair: 'Text on background', ratio: 4.4, needed: 4.5 });
-    expect(problemSentence(text[0])).toBe('Text on background: 4.4 to 1, needs 4.5 to 1');
   });
 
-  it('writes a problem as one sentence with the ratio and what it needs', () => {
-    expect(problemSentence({ pair: 'Accent on background', ratio: 2.1, needed: 3 })).toBe(
-      'Accent on background: 2.1 to 1, needs 3 to 1',
-    );
-    expect(problemSentence({ pair: 'Text on chrome', ratio: 1, needed: 4.5 })).toBe(
-      'Text on chrome: 1.0 to 1, needs 4.5 to 1',
-    );
+  // Ruling 87: plain sentences, no ratios.
+  it('writes each of the nine pairs as its own plain sentence', () => {
+    const sentence = (pair: string) => problemSentence({ pair, ratio: 1, needed: 4.5 });
+    expect(sentence('Text on background')).toBe('Text is hard to read on the page.');
+    expect(sentence('Text on chrome')).toBe('Text is hard to read on the toolbar and status bar.');
+    expect(sentence('Link on background')).toBe('Links are hard to read on the page.');
+    expect(sentence('Text on code background')).toBe('Code is hard to read on its background.');
+    expect(sentence('Accent on background')).toBe('The accent colour is too faint on the page.');
+    expect(sentence('Accent on chrome')).toBe('The accent colour is too faint on the toolbar and status bar.');
+    expect(sentence('Background colour on accent')).toBe('Text on accent-coloured buttons is hard to read.');
+    expect(sentence('Lint underline on background')).toBe('Lint underlines are hard to see on the page.');
+    expect(sentence('Spelling underline on background')).toBe('Spelling underlines are hard to see on the page.');
+  });
+
+  it('gives every checked pair a sentence with no ratio and a full stop', () => {
+    for (const pair of Object.keys(PAIR_INPUTS)) {
+      const text = problemSentence({ pair, ratio: 2.1, needed: 3 });
+      expect(text, pair).toMatch(/^[A-Z].*\.$/);
+      expect(text, pair).not.toMatch(/to 1|needs|2\.1/);
+    }
   });
 
   // Ruling 73: chrome counts as the background it is shaded from; underline colours are fixed.

@@ -46,6 +46,8 @@ function problems(group: ReturnType<typeof within>): string[] {
     .map((item) => item.textContent ?? '');
 }
 
+const LEAD_IN = 'Some colours are hard to tell apart:';
+
 // Which of the five fields point at the palette's problem list.
 function describedFields(group: ReturnType<typeof within>): string[] {
   const list = group.queryByRole('list');
@@ -95,13 +97,14 @@ describe('PaletteEditor', () => {
       const status = group.getByRole('status');
       expect(status.textContent?.trim(), theme).toBe('');
       expect(group.queryByRole('list'), theme).toBeNull();
+      expect(within(status).queryByText(LEAD_IN), theme).toBeNull();
       for (const label of ['Background', 'Text', 'Accent', 'Link', 'Code background']) {
         expect(group.getByLabelText(label).hasAttribute('aria-describedby'), label).toBe(false);
       }
     }
   });
 
-  it('lists each failing pair with its ratio when text is under 4.5:1, and still saves (Ruling 145)', async () => {
+  it('lists each failing pair in plain words when text is under 4.5:1, and still saves (Ruling 145)', async () => {
     const light = palette('Light');
     const status = light.getByRole('status');
 
@@ -111,9 +114,9 @@ describe('PaletteEditor', () => {
     expect(updateSettings).toHaveBeenLastCalledWith({ palettes: { light: { text: '#999999' } } });
     expect(light.getByRole('status')).toBe(status);
     expect(problems(light)).toEqual([
-      'Text on background: 2.8 to 1, needs 4.5 to 1',
-      'Text on chrome: 2.7 to 1, needs 4.5 to 1',
-      'Text on code background: 2.5 to 1, needs 4.5 to 1',
+      'Text is hard to read on the page.',
+      'Text is hard to read on the toolbar and status bar.',
+      'Code is hard to read on its background.',
     ]);
     expect(describedFields(light)).toEqual(['Background', 'Text', 'Code background']);
     expect(light.queryByText('Low contrast: hard to read')).toBeNull();
@@ -127,7 +130,7 @@ describe('PaletteEditor', () => {
     await fireEvent.input(dark.getByLabelText('Link'), { target: { value: '#333333' } });
     await settle();
 
-    expect(problems(dark)).toEqual(['Link on background: 1.4 to 1, needs 4.5 to 1']);
+    expect(problems(dark)).toEqual(['Links are hard to read on the page.']);
     expect(describedFields(dark)).toEqual(['Background', 'Link']);
     expect(problems(light)).toEqual([]);
   });
@@ -140,8 +143,8 @@ describe('PaletteEditor', () => {
     await settle();
 
     expect(problems(light)).toEqual([
-      'Text on chrome: 4.3 to 1, needs 4.5 to 1',
-      'Text on code background: 4.1 to 1, needs 4.5 to 1',
+      'Text is hard to read on the toolbar and status bar.',
+      'Code is hard to read on its background.',
     ]);
   });
 
@@ -151,7 +154,7 @@ describe('PaletteEditor', () => {
     await fireEvent.input(light.getByLabelText('Code background'), { target: { value: '#333333' } });
     await settle();
 
-    expect(problems(light)).toEqual(['Text on code background: 1.3 to 1, needs 4.5 to 1']);
+    expect(problems(light)).toEqual(['Code is hard to read on its background.']);
     expect(describedFields(light)).toEqual(['Text', 'Code background']);
   });
 
@@ -162,11 +165,26 @@ describe('PaletteEditor', () => {
     await settle();
 
     expect(problems(light)).toEqual([
-      'Accent on background: 1.9 to 1, needs 3 to 1',
-      'Accent on chrome: 1.7 to 1, needs 3 to 1',
-      'Background colour on accent: 1.9 to 1, needs 4.5 to 1',
+      'The accent colour is too faint on the page.',
+      'The accent colour is too faint on the toolbar and status bar.',
+      'Text on accent-coloured buttons is hard to read.',
     ]);
     expect(describedFields(light)).toEqual(['Background', 'Text', 'Accent']);
+  });
+
+  // Ruling 87: one live region, so the lead-in and the sentences are heard together.
+  it('puts the sentences under a plain lead-in in the status, with no ratios', async () => {
+    const light = palette('Light');
+    const status = light.getByRole('status');
+
+    await fireEvent.input(light.getByLabelText('Accent'), { target: { value: '#bbbbbb' } });
+    await settle();
+
+    const leadIn = within(status).getByText(LEAD_IN);
+    const list = within(status).getByRole('list');
+    expect(leadIn.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(problems(light)[0]).toBe('The accent colour is too faint on the page.');
+    expect(status.textContent).not.toMatch(/to 1|needs/);
   });
 
   it('shows the edited colours in a sample, as this window does not wear them (Ruling 158)', async () => {
@@ -200,14 +218,14 @@ describe('PaletteEditor', () => {
     expect(updateSettings).toHaveBeenCalledTimes(5);
     expect(shownWhileDragging).toEqual([]);
     expect(describedWhileDragging).toBeNull();
-    expect(problems(light)[0]).toBe('Accent on background: 2.8 to 1, needs 3 to 1');
+    expect(problems(light)[0]).toBe('The accent colour is too faint on the page.');
     expect(describedBy(light, 'Accent')).toBe(light.getByRole('list'));
   });
 
   it('puts back the default colours of a theme but keeps its accent (Ruling 162)', async () => {
     await updateSettings({ palettes: { dark: { text: '#333333', accent: '#5EEAD4' } } });
     const dark = palette('Dark');
-    expect(problems(dark)).toContain('Text on background: 1.4 to 1, needs 4.5 to 1');
+    expect(problems(dark)).toContain('Text is hard to read on the page.');
 
     await fireEvent.click(dark.getByRole('button', { name: 'Restore default colours' }));
     await settle();

@@ -7,7 +7,7 @@
     type ContrastProblem,
     type ResolvedTheme,
   } from '../lib/theme/theme';
-  import { problemSentence } from '../lib/theme/strings';
+  import { paletteProblemsLeadIn, problemSentence } from '../lib/theme/strings';
   import { save } from './save.svelte';
 
   const themes: { id: ResolvedTheme; label: string }[] = [
@@ -76,10 +76,11 @@
           <label for={id}>{colour.label}</label>
         </div>
       {/each}
-      <!-- Always in the page, so screen readers hear the list when it changes (spec item 7).
-           No empty list: some screen readers read "list, 0 items". -->
+      <!-- Always in the page, so screen readers hear the lead-in and list when they change
+           (spec item 7). No empty list: some screen readers read "list, 0 items". -->
       <div class="problems" role="status">
         {#if problems.length > 0}
+          <p>{paletteProblemsLeadIn}</p>
           <ul id={list}>
             {#each problems as problem (problem.pair)}
               <li>{problemSentence(problem)}</li>
@@ -141,6 +142,11 @@
   /* Takes back the group's gap while empty; display: none would stop it being a live region. */
   .problems:not(:has(li)) {
     margin-top: -8px;
+  }
+
+  .problems p {
+    margin: 0 0 2px;
+    font-size: 12px;
   }
 
   .problems ul {

@@ -47,7 +47,7 @@ export const UNDERLINE_COLOURS: Readonly<Record<ResolvedTheme, { lint: string; s
 
 export interface ContrastProblem {
   pair: string;
-  /** Rounded down to one decimal, so a failing ratio never shows as the one it needs (Ruling 74). */
+  /** Rounded down to one decimal, so a failing ratio never equals the one it needs (Ruling 74). */
   ratio: number;
   needed: 3 | 4.5;
 }

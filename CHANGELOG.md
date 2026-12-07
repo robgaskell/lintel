@@ -24,7 +24,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Links in the preview, in print and in exported HTML are now underlined, not only coloured.
 - The current search match now has a second sign as well as its brighter colour: a 2 px outline in the editor, and a 2 px outline or underline in Read.
 - The Outline button shows a thin border while the outline is open, as well as its colour.
-- The custom colours editor in Settings now lists each pair of colours that is hard to tell apart, with its contrast and what it needs, such as "Accent on background: 2.1 to 1, needs 3 to 1". It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
+- The custom colours editor in Settings now says in plain words which colours are hard to tell apart, such as "The accent colour is too faint on the page." It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
 
 ### Fixed
 
