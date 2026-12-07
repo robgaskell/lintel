@@ -327,6 +327,14 @@ describe('renderMermaidIn', () => {
       expect(await nameAndDescription(source)).toEqual(['Sales', 'By month & year']);
     });
 
+    it('ignores an accTitle after ";" on a %% comment line', async () => {
+      expect(await nameAndDescription('graph TD\n  %% note; accTitle: Hidden\n  A')).toEqual(['Diagram', null]);
+    });
+
+    it('drops the text of a <style> tag', async () => {
+      expect(await nameAndDescription('graph TD\n  accTitle: <style>p{}</style>Sales\n  A')).toEqual(['Sales', null]);
+    });
+
     it('keeps the SVG for Word as it was: not hidden', async () => {
       const svg = await renderMermaidToSvg('graph TD\n  accTitle: Sales\n  A', 'light');
 
