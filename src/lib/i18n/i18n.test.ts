@@ -66,6 +66,14 @@ describe('t', () => {
     expect(i18n.t('a11y.outlineWidth', { px: 1234 })).toBe('1.234 pixels');
   });
 
+  it('keeps a number format for each language', () => {
+    i18n.registerLanguage(fixture('de', {}));
+
+    expect(i18n.t('a11y.outlineWidth', { px: 1234 })).toBe('1,234 pixels');
+    i18n.setUiLanguage('de');
+    expect(i18n.t('a11y.outlineWidth', { px: 1234 })).toBe('1.234 pixels');
+  });
+
   it('makes one number format per language, not one per call', () => {
     const made = vi.spyOn(Intl, 'NumberFormat');
     onTestFinished(() => made.mockRestore());
@@ -114,6 +122,12 @@ describe('plural', () => {
     i18n.setUiLanguage('pl');
 
     expect(i18n.plural(FILES, 2)).toBe('2 pliku');
+  });
+
+  it('calls a function entry with the count and the values', () => {
+    i18n.registerLanguage(fixture('en', { [FILES]: (v: Record<string, string>) => `${v.n} item(s) in ${v.dir}` }));
+
+    expect(i18n.plural(FILES, 1234, { dir: 'docs' })).toBe('1,234 item(s) in docs');
   });
 
   it('fills other named values beside the count', () => {
@@ -231,6 +245,10 @@ describe('catalog shape', () => {
 
   it('fails a key English lacks', () => {
     expect(catalogProblems(fixture('de', { 'x.extra': 'Extra' }), SOURCE)).toEqual(['de: x.extra is not in English']);
+  });
+
+  it('skips a key whose value is undefined', () => {
+    expect(catalogProblems(fixture('de', { 'x.files': undefined }), SOURCE)).toEqual([]);
   });
 
   it("fails a key that is only on English's prototype", () => {
