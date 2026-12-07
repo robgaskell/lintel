@@ -235,6 +235,25 @@ describe('the tab menu in en-XA', () => {
     expect(labels.filter((label) => !label.startsWith('<menu.tab.'))).toEqual([]);
   });
 
+  const pseudo = (english: string) => `⟦${english}${'~'.repeat(Math.ceil(english.length * 0.4))}⟧`;
+
+  it.each([
+    ['en', 'The new window did not start.'],
+    ['en-XA', pseudo('The new window did not start.')],
+  ])('shows just the sentence when a move from the menu fails, in %s (Ruling 47)', async (tag, sentence) => {
+    setUiLanguage(tag);
+    const a = fileDoc('a.md');
+    open(a);
+    // As windows.ts rejects: the bare sentence, like Rust's errors.
+    vi.mocked(openDocInNewWindow).mockRejectedValueOnce(sentence);
+
+    await showTabMenu(a.id);
+    choose(idOf(tag === 'en' ? 'Open in New Window' : pseudo('Open in New Window')));
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expect(messageDialog.mock.calls[0]).toEqual([sentence, { title: 'Lintel', kind: 'error' }]);
+  });
+
   it('relabels the shared menu in the language in use each time it opens', async () => {
     const a = fileDoc('a.md');
     open(a);

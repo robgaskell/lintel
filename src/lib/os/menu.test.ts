@@ -1230,6 +1230,27 @@ describe('buildAppMenu', () => {
       expect([item.text, item.enabled]).toEqual(['Open in New Window (too large)', false]);
     });
 
+    it('relabels Pin and Open in New Window live from the Window menu keys, not the tab menu keys (Ruling 41)', async () => {
+      const tabKeys = Object.keys(en).filter((key) => key.startsWith('menu.tab.'));
+      registerLanguage({
+        tag: 'en-XB',
+        nativeName: 'XB',
+        messages: Object.fromEntries(tabKeys.map((key) => [key, `<${key}>`])) as Translation,
+      });
+      setUiLanguage('en-XB');
+      onTestFinished(() => setUiLanguage('en'));
+      await setTabMenuState(fileTab);
+      await buildAppMenu(handlers(), []);
+      const items = await tabItems();
+
+      await setTabMenuState({ ...fileTab, pinned: true, tooLarge: true });
+      const relabelled = [items['tab-pin'].text, items['tab-new-window'].text];
+      await setTabMenuState(fileTab);
+      relabelled.push(items['tab-pin'].text, items['tab-new-window'].text);
+
+      expect(relabelled).toEqual(['Unpin Tab', 'Open in New Window (too large)', 'Pin Tab', 'Open in New Window']);
+    });
+
     it('keeps the state across a rebuild, and a change made mid-build', async () => {
       const h = handlers();
       await setTabMenuState({ ...fileTab, pinned: true, hasPath: false });

@@ -389,6 +389,15 @@ describe('closeDocWithPrompt', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it('asks about unsaved changes in words of their own, not the deleted-file question', async () => {
+    const doc = dirtyDoc();
+    messageDialog.mockResolvedValue('Cancel');
+
+    await closeDocWithPrompt(doc.id);
+
+    expect(messageDialog.mock.calls[0][0]).toBe('Do you want to save the changes you made to "a.md"?');
+  });
+
   it('offers Save, Don\'t Save and Cancel, naming the doc', async () => {
     const doc = dirtyDoc();
     messageDialog.mockResolvedValue('Cancel');
