@@ -1407,10 +1407,15 @@ describe('focus line (spec item 3)', () => {
 
   it("never makes the editor host a stacking context, so a card's own z-index beats every other group (Ruling 201)", () => {
     // A context there capped the card: the next group's editor covered it, hovered or focused.
-    const editorRules = [...css.matchAll(/(?:^|\n)\s*([^{}\n]*\.editor-host[^{}\n]*) \{([^}]*)\}/g)]
-      .filter((m) => !m[1].includes('::before'))
-      .map((m) => m[2]);
-    for (const body of editorRules) expect(body).not.toMatch(/z-index|isolation|transform|contain:|filter|will-change/);
+    // Every rule whose selector list names the host, over as many lines as it takes. A rule that
+    // only styles the host's ::before is fine: that makes no context on the host.
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selectors]) =>
+      selectors.split(',').some((s) => s.includes('.editor-host') && !s.includes('::')),
+    );
+    expect(rules.length).toBeGreaterThan(1);
+    for (const [, selectors, body] of rules) {
+      expect(`${selectors.trim()} { ${body.trim()} }`).not.toMatch(/(z-index|isolation|transform|filter|contain|will-change):/);
+    }
   });
 
   it("draws the editor's focus line above CodeMirror's find panel, under the outline edge, lint list and popups (Ruling 201)", () => {

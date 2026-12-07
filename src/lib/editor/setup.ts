@@ -183,20 +183,20 @@ const lintListCover = EditorView.coveredMargins.of((view) => {
   return list ? { bottom: list.getBoundingClientRect().top, elt: list } : null;
 });
 
-/**
- * Extensions for one markdown editor; `onChange` gets the full text after each edit. The
- * history itself is not here: docState keeps it in the document's main state.
- */
-// CodeMirror's Safari check reads where a new tooltip at left 0px landed, to spot a transformed
-// ancestor. Read while the editor is hidden (a background tab, Read), it turns the editor's tooltips
-// absolute for good, and dockview's groups then clip cards at their edge (Ruling 201). Lintel has no
-// transformed ancestor, so a new tooltip starts 1px off that mark and the check never runs.
+// CodeMirror's Safari check reads where a new tooltip at left 0px landed. Read while the editor is
+// hidden (a background tab, Read), it makes tooltips absolute for good, and dockview clips cards at the
+// group edge (Ruling 201). Lintel has no transformed ancestor, so new tooltips start at -1px instead.
+// An editor built with a tooltip already in its state skips this; Lintel builds none that way.
 export const fixedTooltips = EditorView.updateListener.of((update) => {
   for (const el of update.view.dom.children) {
     if (el instanceof HTMLElement && el.classList.contains('cm-tooltip') && el.style.left === '0px') el.style.left = '-1px';
   }
 });
 
+/**
+ * Extensions for one markdown editor; `onChange` gets the full text after each edit. The
+ * history itself is not here: docState keeps it in the document's main state.
+ */
 export function editorExtensions(onChange?: (text: string) => void): Extension[] {
   return [
     // minimalSetup less its history; editorTheme replaces its highlighting.
