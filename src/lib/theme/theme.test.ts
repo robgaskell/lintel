@@ -8,11 +8,14 @@ import {
   cssVariables,
   DEFAULT_PALETTES,
   followTheme,
+  PAIR_INPUTS,
+  paletteProblems,
   resolvedTheme,
   resolveTheme,
   restoreTheme,
   setsWindowAppearance,
 } from './theme';
+import { problemSentence } from './strings';
 import { setWindowAppearance } from '../ipc';
 import builtAppCss from '../../app.css?inline';
 
@@ -89,6 +92,87 @@ describe('contrastRatio', () => {
       expect(contrastRatio(palette.text, palette.background)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(palette.link, palette.background)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe('paletteProblems (spec item 7)', () => {
+  const names = (p: Partial<Palette>, theme: 'light' | 'dark' = 'light') =>
+    paletteProblems({ ...DEFAULT_PALETTES[theme], ...p }, theme).map((problem) => problem.pair);
+
+  it('guard: finds no problem in either default palette', () => {
+    expect(paletteProblems(DEFAULT_PALETTES.light, 'light')).toEqual([]);
+    expect(paletteProblems(DEFAULT_PALETTES.dark, 'dark')).toEqual([]);
+  });
+
+  it('reports a weak accent on white with its ratio rounded to one decimal and the 3:1 it needs', () => {
+    const problems = paletteProblems({ ...DEFAULT_PALETTES.light, accent: '#BBBBBB' }, 'light');
+
+    expect(problems.find((p) => p.pair === 'Accent on background')).toEqual({
+      pair: 'Accent on background',
+      ratio: 1.9,
+      needed: 3,
+    });
+  });
+
+  // Each case changes one or two colours; the list is exactly the pairs that fall short.
+  it('reports each of the nine pairs when it fails, and not when it passes', () => {
+    expect(names({ text: '#999999' })).toEqual(['Text on background', 'Text on chrome', 'Text on code background']);
+    // 4.54:1 on white, under 4.5:1 on the chrome.
+    expect(names({ text: '#767676' })).toEqual(['Text on chrome', 'Text on code background']);
+    expect(names({ link: '#BBBBBB' })).toEqual(['Link on background']);
+    expect(names({ codeBackground: '#333333' })).toEqual(['Text on code background']);
+    expect(names({ accent: '#BBBBBB' })).toEqual(['Accent on background', 'Accent on chrome', 'Background colour on accent']);
+    // 3.07:1 on white, 2.84:1 on the chrome.
+    expect(names({ accent: '#939393' })).toEqual(['Accent on chrome', 'Background colour on accent']);
+    expect(names({ accent: '#888888' })).toEqual(['Background colour on accent']);
+    const black = { text: '#000000', accent: '#000000', link: '#000000' };
+    expect(names({ ...black, background: '#C0C0C0', codeBackground: '#C0C0C0' })).toEqual(['Lint underline on background']);
+    const white = { text: '#FFFFFF', accent: '#FFFFFF', link: '#FFFFFF' };
+    expect(names({ ...white, background: '#202020', codeBackground: '#202020' })).toEqual(['Spelling underline on background']);
+  });
+
+  it("checks the underlines against each theme's own underline colours", () => {
+    // Light theme underlines are dark, dark theme ones light, so a pale background suits only one.
+    const black = { text: '#000000', accent: '#000000', link: '#000000', background: '#D8D8D8', codeBackground: '#D8D8D8' };
+    expect(names(black, 'light')).toEqual([]);
+    expect(names(black, 'dark')).toEqual(['Lint underline on background', 'Spelling underline on background']);
+  });
+
+  // Ruling 74: rounding to nearest would show "3 to 1, needs 3 to 1" for a failing pair.
+  it('rounds the ratio down, so 2.96 shows as 2.9 and 4.46 as 4.4', () => {
+    const accent = paletteProblems({ ...DEFAULT_PALETTES.light, accent: '#969696' }, 'light');
+    expect(contrastRatio('#969696', '#FFFFFF')).toBeCloseTo(2.96, 2);
+    expect(accent[0]).toEqual({ pair: 'Accent on background', ratio: 2.9, needed: 3 });
+    expect(problemSentence(accent[0])).toBe('Accent on background: 2.9 to 1, needs 3 to 1');
+
+    const text = paletteProblems({ ...DEFAULT_PALETTES.light, text: '#188580' }, 'light');
+    expect(contrastRatio('#188580', '#FFFFFF')).toBeCloseTo(4.46, 2);
+    expect(text[0]).toEqual({ pair: 'Text on background', ratio: 4.4, needed: 4.5 });
+    expect(problemSentence(text[0])).toBe('Text on background: 4.4 to 1, needs 4.5 to 1');
+  });
+
+  it('writes a problem as one sentence with the ratio and what it needs', () => {
+    expect(problemSentence({ pair: 'Accent on background', ratio: 2.1, needed: 3 })).toBe(
+      'Accent on background: 2.1 to 1, needs 3 to 1',
+    );
+    expect(problemSentence({ pair: 'Text on chrome', ratio: 1, needed: 4.5 })).toBe(
+      'Text on chrome: 1.0 to 1, needs 4.5 to 1',
+    );
+  });
+
+  // Ruling 73: chrome counts as the background it is shaded from; underline colours are fixed.
+  it('names the palette fields that feed each pair', () => {
+    expect(PAIR_INPUTS).toEqual({
+      'Text on background': ['text', 'background'],
+      'Text on chrome': ['text', 'background'],
+      'Link on background': ['link', 'background'],
+      'Text on code background': ['text', 'codeBackground'],
+      'Accent on background': ['accent', 'background'],
+      'Accent on chrome': ['accent', 'background'],
+      'Background colour on accent': ['background', 'accent'],
+      'Lint underline on background': ['background'],
+      'Spelling underline on background': ['background'],
+    });
   });
 });
 
@@ -554,6 +638,8 @@ describe('restoreTheme (Ruling 150)', () => {
       ['junk key', old({ '--junk': '#FFFFFF' })],
       ['missing --bg', old({ '--bg': undefined })],
       ['missing --hover', old({ '--hover': undefined })],
+      // Same key count as a good record, so only the per-key check refuses it (Ruling 79).
+      ['junk key in place of --bg', old({ '--junk': '#FFFFFF', '--bg': undefined })],
     ]) {
       localStorage.setItem('lintel:theme', record);
       restoreTheme();

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type Palette, type Settings } from '../settings/settings.svelte';
-import { contrastRatio, cssVariables, UNDERLINE_COLOURS, type ResolvedTheme } from './theme';
+import {
+  contrastPairs,
+  contrastRatio,
+  cssVariables,
+  DEFAULT_PALETTES,
+  UNDERLINE_COLOURS,
+  type ResolvedTheme,
+} from './theme';
 import { readSource } from '../../test/source';
 
 // Windows checks out CRLF.
@@ -13,23 +20,29 @@ interface Pair {
   needed: 3 | 4.5;
 }
 
-// The audit's contrast table (spec item 6), for one default palette through cssVariables.
+// The pairs the palette editor checks (one table, Ruling 78).
+const NINE = [
+  'Text on background',
+  'Text on chrome',
+  'Link on background',
+  'Text on code background',
+  'Accent on background',
+  'Accent on chrome',
+  'Background colour on accent',
+  'Lint underline on background',
+  'Spelling underline on background',
+];
+
+// The audit's contrast table (spec item 6) for one default palette: the editor's nine pairs,
+// plus the derived colours a user cannot pick directly.
 function auditPairs(resolved: ResolvedTheme): Pair[] {
   const v = cssVariables(DEFAULT_SETTINGS as Settings, resolved);
-  const underline = UNDERLINE_COLOURS[resolved];
   return [
-    { pair: 'Text on background', fore: v['--text'], back: v['--bg'], needed: 4.5 },
-    { pair: 'Text on chrome', fore: v['--text'], back: v['--chrome'], needed: 4.5 },
+    ...contrastPairs(DEFAULT_PALETTES[resolved], resolved),
     { pair: 'Muted text on background', fore: v['--muted'], back: v['--bg'], needed: 4.5 },
     { pair: 'Muted text on chrome', fore: v['--muted'], back: v['--chrome'], needed: 4.5 },
-    { pair: 'Link on background', fore: v['--link'], back: v['--bg'], needed: 4.5 },
-    { pair: 'Text on code background', fore: v['--text'], back: v['--code-bg'], needed: 4.5 },
-    { pair: 'Accent on background', fore: v['--accent'], back: v['--bg'], needed: 3 },
-    { pair: 'Accent on chrome', fore: v['--accent'], back: v['--chrome'], needed: 3 },
     { pair: 'Control border on background', fore: v['--control-border'], back: v['--bg'], needed: 3 },
     { pair: 'Control border on chrome', fore: v['--control-border'], back: v['--chrome'], needed: 3 },
-    { pair: 'Lint underline on background', fore: underline.lint, back: v['--bg'], needed: 3 },
-    { pair: 'Spelling underline on background', fore: underline.spell, back: v['--bg'], needed: 3 },
     // The Outline button's pressed border is --control-border, drawn on the toolbar's chrome.
     { pair: 'Pressed button border on chrome', fore: v['--control-border'], back: v['--chrome'], needed: 3 },
   ];
@@ -70,7 +83,7 @@ describe('default palettes against the audit table (spec item 6)', () => {
   for (const resolved of ['light', 'dark'] as const) {
     it(`meets every threshold in ${resolved}`, () => {
       const pairs = auditPairs(resolved);
-      expect(pairs.length).toBeGreaterThan(0);
+      expect(pairs.map((p) => p.pair).slice(0, NINE.length)).toEqual(NINE);
       const short = pairs
         .map((p) => ({ ...p, ratio: contrastRatio(p.fore, p.back) }))
         .filter((p) => p.ratio < p.needed)

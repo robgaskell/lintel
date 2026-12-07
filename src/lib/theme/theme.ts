@@ -2,6 +2,7 @@ import { readonly, writable } from 'svelte/store';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { setWindowAppearance } from '../ipc';
+import { pairNames } from './strings';
 import {
   DEFAULT_SETTINGS,
   isFontFamily,
@@ -43,6 +44,68 @@ export const UNDERLINE_COLOURS: Readonly<Record<ResolvedTheme, { lint: string; s
   light: Object.freeze({ lint: '#B45309', spell: '#BE123C' }),
   dark: Object.freeze({ lint: '#F0B37E', spell: '#FFB3C1' }),
 });
+
+export interface ContrastProblem {
+  pair: string;
+  /** Rounded down to one decimal, so a failing ratio never shows as the one it needs (Ruling 74). */
+  ratio: number;
+  needed: 3 | 4.5;
+}
+
+export interface ContrastPair {
+  pair: string;
+  fore: string;
+  back: string;
+  needed: 3 | 4.5;
+}
+
+interface CheckedPair {
+  pair: string;
+  fore: string;
+  back: string;
+  needed: 3 | 4.5;
+  inputs: readonly (keyof Palette)[];
+}
+
+// The pairs a custom palette is checked against (spec item 7); fore and back name theme
+// variables. Chrome counts as the background it is shaded from, and the underline colours
+// are fixed, so only the background feeds them (Ruling 73).
+const CHECKED_PAIRS: readonly CheckedPair[] = [
+  { pair: pairNames.textOnBackground, fore: '--text', back: '--bg', needed: 4.5, inputs: ['text', 'background'] },
+  { pair: pairNames.textOnChrome, fore: '--text', back: '--chrome', needed: 4.5, inputs: ['text', 'background'] },
+  { pair: pairNames.linkOnBackground, fore: '--link', back: '--bg', needed: 4.5, inputs: ['link', 'background'] },
+  { pair: pairNames.textOnCodeBackground, fore: '--text', back: '--code-bg', needed: 4.5, inputs: ['text', 'codeBackground'] },
+  { pair: pairNames.accentOnBackground, fore: '--accent', back: '--bg', needed: 3, inputs: ['accent', 'background'] },
+  { pair: pairNames.accentOnChrome, fore: '--accent', back: '--chrome', needed: 3, inputs: ['accent', 'background'] },
+  { pair: pairNames.backgroundOnAccent, fore: '--bg', back: '--accent', needed: 4.5, inputs: ['background', 'accent'] },
+  { pair: pairNames.lintUnderlineOnBackground, fore: '--lint-warning', back: '--bg', needed: 3, inputs: ['background'] },
+  { pair: pairNames.spellingUnderlineOnBackground, fore: '--spell-error', back: '--bg', needed: 3, inputs: ['background'] },
+];
+
+/** The palette fields that feed each checked pair, by pair name. */
+export const PAIR_INPUTS: Readonly<Record<string, readonly (keyof Palette)[]>> = Object.freeze(
+  Object.fromEntries(CHECKED_PAIRS.map(({ pair, inputs }) => [pair, inputs])),
+);
+
+/** The checked pairs' colours for palette `p` in `theme`. The contrast audit uses the same table. */
+export function contrastPairs(p: Palette, theme: ResolvedTheme): ContrastPair[] {
+  const settings = { ...DEFAULT_SETTINGS, palettes: { ...DEFAULT_SETTINGS.palettes, [theme]: p } } as Settings;
+  const underline = UNDERLINE_COLOURS[theme];
+  const colours: Record<string, string> = {
+    ...cssVariables(settings, theme),
+    '--lint-warning': underline.lint,
+    '--spell-error': underline.spell,
+  };
+  return CHECKED_PAIRS.map(({ pair, fore, back, needed }) => ({ pair, fore: colours[fore], back: colours[back], needed }));
+}
+
+/** The checked pairs that fall short in palette `p`. Saving is still allowed (spec item 7). */
+export function paletteProblems(p: Palette, theme: ResolvedTheme): ContrastProblem[] {
+  return contrastPairs(p, theme)
+    .map(({ pair, fore, back, needed }) => ({ pair, ratio: contrastRatio(fore, back), needed }))
+    .filter(({ ratio, needed }) => ratio < needed)
+    .map((problem) => ({ ...problem, ratio: Math.floor(problem.ratio * 10) / 10 }));
+}
 
 /**
  * The theme variables for the palette of `resolved`: the plan's twelve keys plus the
@@ -333,3 +396,4 @@ function luminance(hex: string): number {
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+

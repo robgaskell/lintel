@@ -1,9 +1,8 @@
 <script lang="ts">
   import { settings, type Palette } from '../lib/settings/settings.svelte';
-  import { contrastRatio, cssVariables, DEFAULT_PALETTES, type ResolvedTheme } from '../lib/theme/theme';
+  import { DEFAULT_PALETTES, PAIR_INPUTS, paletteProblems, type ResolvedTheme } from '../lib/theme/theme';
+  import { problemSentence } from '../lib/theme/strings';
   import { save } from './save.svelte';
-
-  const MIN_CONTRAST = 4.5;
 
   const themes: { id: ResolvedTheme; label: string }[] = [
     { id: 'light', label: 'Light' },
@@ -26,25 +25,14 @@
     const { background, text, link, codeBackground } = DEFAULT_PALETTES[theme];
     save({ palettes: { [theme]: { background, text, link, codeBackground } } });
   }
-
-  // Text is checked on the chrome too, since the tab strip and panels sit on it (Ruling 149),
-  // and on the code background, where inline code and code blocks sit (Ruling 158).
-  function lowContrast(theme: ResolvedTheme): Partial<Record<keyof Palette, boolean>> {
-    const p = settings.palettes[theme];
-    const chrome = cssVariables($state.snapshot(settings), theme)['--chrome'];
-    const below = (a: string, b: string) => contrastRatio(a, b) < MIN_CONTRAST;
-    return {
-      text: below(p.text, p.background) || below(p.text, chrome),
-      link: below(p.link, p.background),
-      codeBackground: below(p.text, p.codeBackground),
-    };
-  }
 </script>
 
 <div class="palette-editor" id="palette-editor">
   {#each themes as theme (theme.id)}
-    {@const low = lowContrast(theme.id)}
     {@const p = settings.palettes[theme.id]}
+    {@const problems = paletteProblems(p, theme.id)}
+    {@const weak = new Set(problems.flatMap((problem) => PAIR_INPUTS[problem.pair]))}
+    {@const list = `palette-${theme.id}-problems`}
     <div class="palette" role="group" aria-labelledby="palette-{theme.id}">
       <span class="field-label" id="palette-{theme.id}">{theme.label} palette</span>
       <div class="sample" style:background={p.background} style:color={p.text} style:border-color={p.accent}>
@@ -53,21 +41,28 @@
       </div>
       {#each colours as colour (colour.key)}
         {@const id = `colour-${theme.id}-${colour.key}`}
-        {@const warning = `${id}-warning`}
         <div class="colour">
           <input
             {id}
             type="color"
             value={settings.palettes[theme.id][colour.key].toLowerCase()}
-            aria-describedby={low[colour.key] ? warning : undefined}
+            aria-describedby={weak.has(colour.key) ? list : undefined}
             oninput={(e) => setColour(theme.id, colour.key, e.currentTarget.value)}
           />
           <label for={id}>{colour.label}</label>
-          {#if low[colour.key]}
-            <span class="warning" id={warning}>Low contrast: hard to read</span>
-          {/if}
         </div>
       {/each}
+      <!-- Always in the page, so screen readers hear the list when it changes (spec item 7).
+           No empty list: some screen readers read "list, 0 items". -->
+      <div class="problems" role="status">
+        {#if problems.length > 0}
+          <ul id={list}>
+            {#each problems as problem (problem.pair)}
+              <li>{problemSentence(problem)}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
       <button type="button" class="choice" onclick={() => restoreDefaults(theme.id)}
         >Restore default colours</button
       >
@@ -119,10 +114,9 @@
     background: var(--bg);
   }
 
-  .warning {
-    flex-basis: 100%;
-    padding-left: 46px;
-    color: var(--lint-warning);
+  .problems ul {
+    margin: 0;
+    padding-left: 18px;
     font-size: 12px;
   }
 </style>
