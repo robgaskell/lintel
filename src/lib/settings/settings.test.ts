@@ -858,6 +858,20 @@ describe('UI language (spec item 4)', () => {
     }
   });
 
+  it('keeps keys a newer Lintel stored under ui, also when it repairs the language', async () => {
+    store().data.set('version', 1);
+    store().data.set('ui', { language: 'de', density: 'compact' });
+    const saves = store().saves;
+
+    expect((await loadSettings()).ui).toEqual({ language: 'de', density: 'compact' });
+    expect(store().saves).toBe(saves);
+
+    store().data.set('ui', { language: 42, density: 'compact' });
+
+    expect((await loadSettings()).ui).toEqual({ language: 'auto', density: 'compact' });
+    expect(await store().get('ui')).toEqual({ language: 'auto', density: 'compact' });
+  });
+
   it('saves a chosen language', async () => {
     await updateSettings({ ui: { language: 'de' } });
 

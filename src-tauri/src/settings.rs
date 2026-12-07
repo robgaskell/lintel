@@ -287,6 +287,7 @@ mod tests {
     fn every_shared_merge_case() {
         let cases: Vec<Value> =
             serde_json::from_str(include_str!("../../src/test/settings-merge-cases.json")).unwrap();
+        assert!(!cases.is_empty(), "settings-merge-cases.json holds no cases");
         let app = app();
         for case in cases {
             let name = case["name"].as_str().unwrap();

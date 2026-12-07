@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, settings, updateSettings } from '../lib/settings/sett
 import { cssRule, readSource } from '../test/source';
 import AppearanceSection from './AppearanceSection.svelte';
 import { en } from '../lib/i18n/en';
-import { registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
+import { languages, registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
 import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 // The real updateSettings on in-memory fakes, watched, so nested patches merge as they do live.
@@ -142,9 +142,11 @@ describe('AppearanceSection', () => {
     const { getByRole } = render(AppearanceSection);
     const language = getByRole('combobox', { name: 'Language' }) as HTMLSelectElement;
 
-    expect([...language.options].map((o) => [o.value, o.text])).toEqual([
-      ['auto', 'Match system'],
-      ['en', 'English'],
+    // Other tests here may register languages; English is always listed first.
+    expect([...language.options].map((o) => [o.value, o.text, o.lang])).toEqual([
+      ['auto', 'Match system', ''],
+      ['en', 'English', 'en'],
+      ...languages().slice(1).map((l) => [l.tag, l.nativeName, l.tag]),
     ]);
     expect(language.value).toBe('auto');
 

@@ -46,6 +46,11 @@ import { en } from './lib/i18n/en';
 import { pseudoLocalize } from './lib/i18n/pseudo';
 import { langUnknown } from './lib/spell/langLabels';
 
+// The real settings module drops a change no newer than one it heard, and it is never reset
+// here, so every test's settings-changed event takes the next number, in any test order.
+let settingsRevision = 0;
+const nextSettingsRevision = () => ++settingsRevision;
+
 // App's one live region for notices, apart from the text shown (Ruling 91).
 const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.announcer[role="status"]');
 
@@ -1443,13 +1448,11 @@ describe('App window toolbar (v0.2 items 5, 6)', () => {
     const { container } = render(App);
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
     await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
-    let revision = 1_000_000 + Date.now();
-
-    await eventModule.emit('lintel://settings-changed', { revision: ++revision, changes: { showToolbar: false } });
+    await eventModule.emit('lintel://settings-changed', { revision: nextSettingsRevision(), changes: { showToolbar: false } });
     await vi.waitFor(() => expect(toolbar(container)).toBeNull());
     expect(settings.showToolbar).toBe(false);
 
-    await eventModule.emit('lintel://settings-changed', { revision: ++revision, changes: { showToolbar: true } });
+    await eventModule.emit('lintel://settings-changed', { revision: nextSettingsRevision(), changes: { showToolbar: true } });
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
   });
 });
@@ -1483,7 +1486,6 @@ describe('App theme (Ruling 128)', () => {
 
 describe('App UI language (spec items 4 and 5)', () => {
   const xa = pseudoLocalize(en);
-  let revision = 2_000_000 + Date.now();
 
   beforeEach(() => {
     registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: xa });
@@ -1502,7 +1504,7 @@ describe('App UI language (spec items 4 and 5)', () => {
   }
 
   const chooseLanguage = (language: string) =>
-    eventModule.emit('lintel://settings-changed', { revision: ++revision, changes: { ui: { language } } });
+    eventModule.emit('lintel://settings-changed', { revision: nextSettingsRevision(), changes: { ui: { language } } });
 
   it("relabels an open doc's editor in place when the language changes in any window", async () => {
     await realSettingsEvents();
@@ -1540,6 +1542,23 @@ describe('App UI language (spec items 4 and 5)', () => {
 
     await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
     expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it('hears a language change saved while its settings load', async () => {
+    await realSettingsEvents();
+    let finishLoad = () => {};
+    vi.mocked(loadSettings).mockImplementationOnce(() => new Promise((resolve) => (finishLoad = () => resolve(settings))));
+    render(App);
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(uiLanguage.tag).toBe('en-XA');
+    });
+    finishLoad();
+    // The load's own apply must not undo the change heard while loading.
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBeDefined());
+
+    expect(uiLanguage.tag).toBe('en-XA');
   });
 
   it("follows the system's languages, not just the first, even after a failed load", async () => {

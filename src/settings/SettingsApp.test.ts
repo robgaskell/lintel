@@ -423,6 +423,18 @@ describe('SettingsApp UI language (spec items 4 and 5)', () => {
     await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
   });
 
+  it("follows the system's languages before settings load", () => {
+    Object.defineProperty(navigator, 'languages', { value: ['en-XA', 'en-US'], configurable: true });
+    onTestFinished(() => {
+      delete (navigator as { languages?: unknown }).languages;
+    });
+
+    render(SettingsApp);
+
+    expect(uiLanguage.tag).toBe('en-XA');
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
   it("follows the system's languages after a failed load", async () => {
     Object.defineProperty(navigator, 'languages', { value: ['en-XA', 'en-US'], configurable: true });
     onTestFinished(() => {

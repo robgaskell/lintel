@@ -30,12 +30,12 @@
   import { onMount, tick } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { loadSettings, onSettingsChanged, settings, type Settings } from '../lib/settings/settings.svelte';
+  import { loadSettings, settings, type Settings } from '../lib/settings/settings.svelte';
   import { DEFAULT_PALETTES, followTheme } from '../lib/theme/theme';
   import { saveError } from './save.svelte';
   import { isMac } from '../lib/os/platform';
   import { SECTION_EVENT, SECTION_HEADING_ID } from './settingsWindow';
-  import { applyUiLanguage } from '../lib/settings/uiLanguage';
+  import { applyUiLanguage, followUiLanguage } from '../lib/settings/uiLanguage';
   import { announce } from '../lib/ui/announce';
   import Announcer from '../lib/ui/Announcer.svelte';
 
@@ -59,7 +59,7 @@
     let stopTheme = () => {};
     // This window has its own copy of the settings. Until it is loaded and kept in step
     // with other windows, a change here would save stale values (Ruling 140).
-    const stopSettings = onSettingsChanged(applyUiLanguage);
+    const stopSettings = followUiLanguage();
     loadSettings().then(
       () => {
         if (disposed) return;
@@ -67,11 +67,7 @@
         stopTheme = followTheme(withDefaultPalettes, { remember: false });
         ready = true;
       },
-      (err) => {
-        loadError = `Could not load settings: ${err}`;
-        // The defaults still follow the system's languages.
-        if (!disposed) applyUiLanguage(settings);
-      },
+      (err) => (loadError = `Could not load settings: ${err}`),
     );
     const stopSection = listen<string>(SECTION_EVENT, ({ payload }) => {
       const id = known(payload);

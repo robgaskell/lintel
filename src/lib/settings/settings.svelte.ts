@@ -328,9 +328,9 @@ const READERS: { [K in Exclude<keyof Settings, 'version'>]: Reader<Settings[K]> 
       language: oneOf(['auto', ...SPELL_LANGS] as const)(value.language) ?? language,
     };
   },
-  // Keeps a tag Lintel lacks: a repair is written back, so dropping it would erase the
-  // choice after a downgrade (Ruling 14).
-  ui: (value) => (isRecord(value) ? { language: readLanguageTag(value.language) } : undefined),
+  // Keeps a tag Lintel lacks and any key it does not know: a repair is written back, so
+  // dropping either would erase what a newer Lintel saved (Ruling 14).
+  ui: (value) => (isRecord(value) ? { ...value, language: readLanguageTag(value.language) } : undefined),
 };
 
 // 'auto', or a well-formed BCP 47 tag as stored; anything else reads as 'auto'.
