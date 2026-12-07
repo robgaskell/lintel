@@ -341,6 +341,48 @@ describe('matching a key press to a chord', () => {
     },
   );
 
+  // A linted editor with a fixable issue under the cursor, counting the cards that open.
+  async function showFixesEditor(platform: Platform, text = 'a \n') {
+    const config = () => ({ default: false, MD009: true });
+    const doc = createDoc({ path: '/ae.md', raw: text, hash: 'h', mode: 'edit' });
+    const counts = { opened: 0 };
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          keymap.of(formattingKeymap),
+          search(),
+          lintExtension(config, () => {}),
+          EditorView.updateListener.of((u) => {
+            for (const tr of u.transactions) {
+              counts.opened += tr.effects.filter((e) => e.is(setKeyboardCard) && e.value).length;
+            }
+          }),
+        ],
+      }),
+      parent: document.body,
+    });
+    onTestFinished(() => view.destroy());
+    view.dispatch(setDiagnostics(view.state, await lintSource(config, () => {})(view)));
+    view.dispatch({ selection: { anchor: 1 } });
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    const h = handlers();
+    listen(menuShortcuts(h, platform), platform);
+    const item = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === 'show-fixes')!;
+    const echo = () => item.action!('show-fixes');
+    return { view, counts, echo };
+  }
+
+  const ALT_ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, altKey: true };
+  const pressOn = (target: EventTarget, init: KeyboardEventInit = ALT_ENTER) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
   it.each([
     ['windows', 'key first'],
     ['linux', 'key first'],
@@ -348,43 +390,65 @@ describe('matching a key press to a chord', () => {
   ] as const)(
     'opens the card once for a real Alt+Enter in the editor on %s, with its native echo, %s (Ruling 91)',
     async (platform, order) => {
-      const config = () => ({ default: false, MD009: true });
-      const doc = createDoc({ path: '/ae.md', raw: 'a \n', hash: 'h', mode: 'edit' });
-      let opened = 0;
-      const view = new EditorView({
-        state: EditorState.create({
-          doc: 'a \n',
-          extensions: [
-            keymap.of(formattingKeymap),
-            lintExtension(config, () => {}),
-            EditorView.updateListener.of((u) => {
-              for (const tr of u.transactions) opened += tr.effects.filter((e) => e.is(setKeyboardCard) && e.value).length;
-            }),
-          ],
-        }),
-        parent: document.body,
-      });
-      onTestFinished(() => view.destroy());
-      view.dispatch(setDiagnostics(view.state, await lintSource(config, () => {})(view)));
-      view.dispatch({ selection: { anchor: 1 } });
-      onTestFinished(registerView(doc.id, doc.id, view));
-      setActiveDocSource({ activePanelId: () => doc.id });
-      onTestFinished(() => setActiveDocSource(null));
-      const h = handlers();
-      listen(menuShortcuts(h, platform), platform);
-      const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === 'show-fixes')!;
-      const press = keydown('Enter', 'Enter', { altKey: true });
+      const { view, counts, echo } = await showFixesEditor(platform);
 
-      if (order === 'echo first') echo.action!('show-fixes');
-      view.contentDOM.dispatchEvent(press);
-      if (order === 'key first') echo.action!('show-fixes');
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (order === 'echo first') echo();
+      const press = pressOn(view.contentDOM);
+      if (order === 'key first') echo();
+      await settle();
 
       expect(press.defaultPrevented).toBe(true);
-      expect(opened).toBe(1);
+      expect(counts.opened).toBe(1);
       expect(view.dom.querySelector('.cm-lintCard-keyboard')).not.toBeNull();
     },
   );
+
+  it.each(['windows', 'linux'] as const)(
+    'leaves Alt+Enter in the find field to find the next match, and drops its echo, on %s (Ruling 111)',
+    async (platform) => {
+      const { view, counts, echo } = await showFixesEditor(platform, 'a \nfoo\n');
+      openSearchPanel(view);
+      const field = view.dom.querySelector<HTMLInputElement>('.cm-search input[name=search]')!;
+      field.value = 'foo';
+      field.dispatchEvent(new Event('change'));
+
+      pressOn(field);
+      echo();
+      await settle();
+
+      expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe('foo');
+      expect(counts.opened).toBe(0);
+    },
+  );
+
+  it.each(['windows', 'linux'] as const)(
+    'leaves Alt+Enter in an open card to the card, and drops its echo, on %s (Ruling 111)',
+    async (platform) => {
+      const { view, counts, echo } = await showFixesEditor(platform);
+      pressOn(view.contentDOM);
+      await settle();
+      const fix = view.dom.querySelector<HTMLElement>('.cm-lintCard-fix')!;
+      expect(document.activeElement).toBe(fix);
+
+      pressOn(fix);
+      echo();
+      await settle();
+
+      expect(counts.opened).toBe(1);
+      expect(view.dom.querySelector('.cm-lintCard-fix')).toBe(fix);
+      expect(document.activeElement).toBe(fix);
+      expect(view.state.doc.toString()).toBe('a \n');
+    },
+  );
+
+  it('runs Show Fixes at Cursor for Alt with the keypad Enter too (Ruling 112)', () => {
+    const { shortcuts, spies } = spiedShortcuts('windows');
+    listen(shortcuts, 'windows');
+    const press = keydown('Enter', 'NumpadEnter', { altKey: true });
+    document.body.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(spies.get('show-fixes')).toHaveBeenCalledOnce();
+  });
 
   it.each(['windows', 'linux'] as const)(
     'runs Next Misspelling once on a real F7 press in the editor on %s, with its native echo too',

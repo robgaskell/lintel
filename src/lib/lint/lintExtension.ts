@@ -75,6 +75,7 @@ export function lintSource(
     const config = getConfig();
     const source = getSource();
     if (!config || tooBig(doc)) {
+      skipped.set(doc, config ? 'not-linted' : 'off');
       onIssues(null);
       return [];
     }
@@ -91,11 +92,13 @@ export function lintSource(
         issues = lintText(text, config);
       } catch (err) {
         console.error('Could not lint this document:', err);
+        skipped.set(doc, 'not-linted');
         onIssues(null);
         return [];
       }
       shared.last = { text, key, issues };
     }
+    skipped.delete(doc);
     onIssues(issues);
     return issues.map((issue) => {
       sourceOf.set(issue, source);
@@ -105,6 +108,9 @@ export function lintSource(
     });
   };
 }
+
+// Texts the linter gave no problems for because it did not read them.
+const skipped = new WeakMap<Text, 'off' | 'not-linted'>();
 
 function tooBig(doc: Text): boolean {
   // Each character is one to three bytes, so most documents need no encoding.
@@ -331,6 +337,17 @@ function issuesAtCursor(state: EditorState, pos: number): LintIssue[] {
 /** The issues at `pos` if the last lint read the text as it is now, else none. Never starts a lint (Ruling 68). */
 export function lintIssuesAt(view: EditorView, pos: number): LintIssue[] {
   return lintIsBehind(view) ? [] : issuesAtCursor(view.state, pos);
+}
+
+/**
+ * What the problems shown in `view` say about its text: 'behind' when they are from older
+ * text or there are none yet, 'off' or 'not-linted' when the linter skipped it.
+ */
+export function lintStatus(view: EditorView): 'linted' | 'behind' | 'off' | 'not-linted' {
+  const linted = view.state.field(lintedDoc, false);
+  if (linted === undefined) return 'off';
+  if (!linted?.eq(view.state.doc)) return 'behind';
+  return skipped.get(linted) ?? 'linted';
 }
 
 /** True in a linted editor whose last lint did not read the text as it is now. */

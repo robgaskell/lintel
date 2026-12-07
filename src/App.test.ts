@@ -2456,7 +2456,8 @@ describe('App Next Misspelling (M2.2)', () => {
 });
 
 describe('App Next Lint Problem (M3.2)', () => {
-  it('says there are no more lint problems in the status bar, as a status a screen reader reads', async () => {
+  // lintExtension is mocked out here, so the editor has no lint and the notice is "Lint is off".
+  it('says why it moved nowhere in the status bar, as a status a screen reader reads', async () => {
     const a = createDoc({ path: '/a.md', raw: 'the cat', hash: 'h', mode: 'edit' });
     fake.active = a.id;
     const { container } = render(App);
@@ -2466,8 +2467,8 @@ describe('App Next Lint Problem (M3.2)', () => {
     expect(await nextLintProblem(view)).toBe(false);
     flushSync();
 
-    expect(container.querySelector('footer .notice-text')?.textContent).toBe(lintStrings.noMoreProblems);
-    await vi.waitFor(() => expect(live(container)?.textContent).toBe(lintStrings.noMoreProblems));
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(lintStrings.lintOff);
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(lintStrings.lintOff));
   });
 });
 

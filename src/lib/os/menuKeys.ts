@@ -23,6 +23,11 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
     if (e.getModifierState('AltGraph')) return;
     const hit = table.find((entry) => matches(entry.chord, e));
     if (!hit || (EDITOR_OWNED.has(hit.id) && inEditor(e.target))) return;
+    if (TEXT_ONLY.has(hit.id) && inEditor(e.target) && !inText(e.target)) {
+      // Claimed, so its menu echo is dropped, but left to the find panel or card.
+      runOncePerPress(hit.id, 'key', () => {});
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && NO_REPEAT.has(hit.id)) return;
@@ -49,8 +54,16 @@ const NO_REPEAT = new Set([
 // too, which pairs the key with its menu echo (v0.2 Ruling 62, Ruling 91).
 const EDITOR_OWNED = new Set(['undo', 'redo', 'find']);
 
+// In the editor's find panel and cards, Alt+Enter keeps its meaning there, as on macOS
+// (Ruling 111): find next, replace next, or nothing in a card.
+const TEXT_ONLY = new Set(['show-fixes']);
+
 function inEditor(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('.cm-editor') !== null;
+}
+
+function inText(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.cm-content') !== null;
 }
 
 export type PressSource = 'key' | 'menu';
@@ -131,7 +144,9 @@ export function parseAccelerator(accelerator: string): Chord | null {
 function matches(chord: Chord, e: KeyboardEvent): boolean {
   if (e.ctrlKey !== chord.ctrl || e.shiftKey !== chord.shift) return false;
   if (e.altKey !== chord.alt || e.metaKey !== chord.meta) return false;
-  if (!('char' in chord.key)) return e.code === chord.key.code;
+  if (!('char' in chord.key)) {
+    return e.code === chord.key.code || (chord.key.code === 'Enter' && e.code === 'NumpadEnter');
+  }
   // Letters and punctuation by the character typed, as the native menus read them: AZERTY's
   // Ctrl+A (on QWERTY's Q key) never quits, and the UK backslash key still splits.
   // A layout that types a non-ASCII character there falls back to the key's position.
