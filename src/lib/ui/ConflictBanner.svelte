@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { a11yStrings } from '../a11y/strings';
   import { announceWhile } from './announceWhile.svelte';
+  import { t } from '../i18n/index.svelte';
 
   let { fileName, onKeep, onLoad }: { fileName: string; onKeep: () => void; onLoad: () => void } =
     $props();
 
-  announceWhile(() => a11yStrings.changedOnDisk(fileName), 'assertive');
+  announceWhile(() => t('a11y.changedOnDisk', { fileName }), 'assertive');
 </script>
 
 <div class="banner">

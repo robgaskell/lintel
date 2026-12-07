@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { Heading } from '../render/markdown';
+  import { t } from '../i18n/index.svelte';
 
   const MAX_ROWS = 5000;
 
@@ -22,7 +23,6 @@
 </script>
 
 <script lang="ts">
-  import { a11yStrings } from '../a11y/strings';
 
   let {
     headings,
@@ -146,7 +146,7 @@
           aria-current={row.active ? 'true' : undefined}
           tabindex={row.tabStop ? 0 : -1}
           data-index={i}
-          aria-label={a11yStrings.outlineRow(text, level)}
+          aria-label={t('a11y.outlineRow', { text: text, level: level })}
           style:padding-left="{8 + 12 * (level - 1)}px"
           onpointerenter={(event) => showCutOffText(event.currentTarget, text)}
           onpointerleave={(event) => event.currentTarget.removeAttribute('title')}

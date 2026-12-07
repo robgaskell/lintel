@@ -25,7 +25,6 @@
   import PreviewFind from './PreviewFind.svelte';
   import RemoteImagesBanner from './RemoteImagesBanner.svelte';
   import { openPaths } from '../os/open';
-  import { a11yStrings } from '../a11y/strings';
   import {
     classifyHref,
     classifyImageSrc,
@@ -36,6 +35,7 @@
   } from '../render/links';
   import type { RenderResult } from '../render/markdown';
   import { cleanAnchors, lineToOffset, offsetToLine, type Anchor } from '../render/scrollSync';
+  import { t } from '../i18n/index.svelte';
 
   let {
     result,
@@ -47,7 +47,7 @@
     print = false,
     printTheme = 'light',
     onToggleTask,
-    name = a11yStrings.preview,
+    name = t('a11y.preview'),
   }: {
     result: RenderResult;
     onLineVisible?: (line: number) => void;
@@ -361,7 +361,7 @@
     reason.className = spokenOnly && !print ? 'image-alt-reason sr-only' : 'image-alt-reason';
     reasonIds += 1;
     reason.id = `image-reason-${reasonIds}`;
-    reason.textContent = print ? a11yStrings.imageNotAvailable : why;
+    reason.textContent = print ? t('a11y.imageNotAvailable') : why;
     box.setAttribute('aria-describedby', reason.id);
     box.append(name, reason);
     return box;

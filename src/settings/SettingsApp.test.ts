@@ -4,7 +4,6 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { OS_ACTION, OS_ACTION_RESULT, type OsActionEvent } from '../lib/ipc';
 import { resetFakes, updateState } from '../test/fakes';
 import { readSource } from '../test/source';
-import { spellStrings } from '../lib/spell/strings';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
@@ -19,6 +18,7 @@ import SettingsApp, { sections } from './SettingsApp.svelte';
 import { announced } from '../lib/ui/announce';
 import { followUpdatesInSettings } from '../lib/os/updater';
 import { flushSync } from 'svelte';
+import { t } from '../lib/i18n/index.svelte';
 
 const order = vi.hoisted(() => [] as string[]);
 const load = vi.hoisted(() => ({ finish: (_err?: unknown) => {} }));
@@ -114,9 +114,9 @@ describe('SettingsApp', () => {
     ]);
   });
 
-  it('takes the Spelling label from spellStrings (Ruling 106)', () => {
-    expect(sections.find((s) => s.id === 'spelling')?.label).toBe(spellStrings.settingsSection);
-    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/label: spellStrings\.settingsSection/);
+  it('takes the Spelling label from the catalog (Ruling 106)', () => {
+    expect(sections.find((s) => s.id === 'spelling')?.label).toBe(t('spell.settingsSection'));
+    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/label: t\('spell\.settingsSection'\)/);
   });
 
   // Ruling 359: the section's own warning colour must beat the shared hint grey.

@@ -6,7 +6,7 @@
   import LintSection from './LintSection.svelte';
   import SpellingSection from './SpellingSection.svelte';
   import UpdatesSection from './UpdatesSection.svelte';
-  import { spellStrings } from '../lib/spell/strings';
+  import { t } from '../lib/i18n/index.svelte';
 
   /** The sidebar, in order. */
   export const sections: { id: string; label: string; component: Component }[] = [
@@ -14,7 +14,7 @@
     { id: 'editor', label: 'Editor', component: EditorSection },
     { id: 'files', label: 'Files', component: FilesSection },
     { id: 'lint', label: 'Lint', component: LintSection },
-    { id: 'spelling', label: spellStrings.settingsSection, component: SpellingSection },
+    { id: 'spelling', label: t('spell.settingsSection'), component: SpellingSection },
     { id: 'updates', label: 'Updates', component: UpdatesSection },
   ];
 </script>

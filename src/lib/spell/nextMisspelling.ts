@@ -2,7 +2,7 @@ import { StateEffect, StateField } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { openCardAtCursor } from '../editor/issueCard';
 import { findNextMisspelling, type NextMisspelling } from './spellExtension';
-import { spellStrings } from './strings';
+import { t } from '../i18n/index.svelte';
 
 let showNotice: (text: string) => void = () => {};
 
@@ -57,14 +57,14 @@ const selectionMoves = StateField.define<number>({
 function noticeFor(result: Exclude<NextMisspelling, { kind: 'found' }>): string {
   switch (result.kind) {
     case 'none':
-      return spellStrings.noMoreMisspellings;
+      return t('spell.noMoreMisspellings');
     case 'off':
-      return spellStrings.spellingOff;
+      return t('spell.spellingOff');
     case 'busy':
-      return spellStrings.searchBusy;
+      return t('spell.searchBusy');
     case 'failed':
-      return spellStrings.searchFailed;
+      return t('spell.searchFailed');
     case 'unfinished':
-      return spellStrings.searchUnfinished;
+      return t('spell.searchUnfinished');
   }
 }

@@ -6,10 +6,10 @@ import { EditorView } from '@codemirror/view';
 import type { SpellLang } from '../ipc';
 import { lintExtension, lintSource, openLintCardAtCursor } from '../lint/lintExtension';
 import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
-import { spellStrings } from '../spell/strings';
 import { readSource } from '../../test/source';
 import { openCardAtCursor } from './issueCard';
 import { editorExtensions, lockCompartment, lockExtension } from './setup';
+import { t } from '../i18n/index.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
 vi.mock('../lint/ruleSettings', () => ({ disableRule: vi.fn(async () => {}) }));
@@ -80,9 +80,9 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
     expect(press(v.contentDOM, ALT_ENTER).defaultPrevented).toBe(true);
 
     expect(card()!.getAttribute('role')).toBe('dialog');
-    expect(card()!.getAttribute('aria-label')).toBe(spellStrings.cardLabel);
-    expect(card()!.textContent).toContain(spellStrings.cardMessage('teh'));
-    expect(buttonNames()).toEqual([spellStrings.addToDictionary, spellStrings.ignore]);
+    expect(card()!.getAttribute('aria-label')).toBe(t('spell.cardLabel'));
+    expect(card()!.textContent).toContain(t('spell.cardMessage', { word: 'teh' }));
+    expect(buttonNames()).toEqual([t('spell.addToDictionary'), t('spell.ignore')]);
     expect(config.suggest).toHaveBeenCalledWith('en-GB', 'teh');
     expect(v.state.doc.toString()).toBe('a teh b');
 
@@ -90,10 +90,10 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
     await settle();
 
     expect(buttonNames()).toEqual([
-      spellStrings.replaceWith('the'),
-      spellStrings.replaceWith('ten'),
-      spellStrings.addToDictionary,
-      spellStrings.ignore,
+      t('spell.replaceWith', { suggestion: 'the' }),
+      t('spell.replaceWith', { suggestion: 'ten' }),
+      t('spell.addToDictionary'),
+      t('spell.ignore'),
     ]);
     expect(suggestionButtons().map((b) => b.textContent)).toEqual(['the', 'ten']);
   });
@@ -103,9 +103,9 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
 
     openCardAtCursor(v);
 
-    expect(card()!.querySelector('.cm-spellCard-rule')!.textContent).toBe(spellStrings.cardHeading);
+    expect(card()!.querySelector('.cm-spellCard-rule')!.textContent).toBe(t('spell.cardHeading'));
     const described = card()!.getAttribute('aria-describedby')!.split(' ');
-    expect(described.map((id) => document.getElementById(id)!.textContent)).toContain(spellStrings.cardMessage('teh'));
+    expect(described.map((id) => document.getElementById(id)!.textContent)).toContain(t('spell.cardMessage', { word: 'teh' }));
   });
 
   it('focuses the first suggestion once they arrive, and Enter replaces the word', async () => {
@@ -181,7 +181,7 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
 
     press(v.contentDOM, ALT_ENTER);
 
-    expect(card()!.getAttribute('aria-label')).toBe(spellStrings.cardLabel);
+    expect(card()!.getAttribute('aria-label')).toBe(t('spell.cardLabel'));
     expect(forceLinting).not.toHaveBeenCalled();
   });
 
@@ -193,8 +193,8 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
 
     press(v.contentDOM, ALT_ENTER);
 
-    expect(card()!.getAttribute('aria-label')).toBe(spellStrings.cardLabelWithLint);
-    expect(card()!.querySelector('.cm-spellCard-rule')!.textContent).toBe(spellStrings.cardHeading);
+    expect(card()!.getAttribute('aria-label')).toBe(t('spell.cardLabelWithLint'));
+    expect(card()!.querySelector('.cm-spellCard-rule')!.textContent).toBe(t('spell.cardHeading'));
     expect(card()!.querySelector('.cm-lintCard-rule:not(.cm-spellCard-rule)')!.textContent).toBe(
       'MD036 no-emphasis-as-heading',
     );
@@ -226,7 +226,7 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
     openCardAtCursor(v);
 
     const cards = [...document.querySelectorAll('.cm-lintCard-keyboard')];
-    expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual([spellStrings.cardLabelWithLint]);
+    expect(cards.map((c) => c.getAttribute('aria-label'))).toEqual([t('spell.cardLabelWithLint')]);
   });
 
   it('opens no lint card in a locked document, whose Fix buttons could do nothing', async () => {
@@ -265,7 +265,7 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
     expect(press(v.contentDOM, ALT_ENTER).defaultPrevented).toBe(true);
     await settle();
 
-    expect(card()!.getAttribute('aria-label')).toBe(spellStrings.cardLabel);
+    expect(card()!.getAttribute('aria-label')).toBe(t('spell.cardLabel'));
     expect(suggestionButtons().map((b) => b.disabled)).toEqual([true, true, true]);
     button('cm-spellCard-add').click();
     expect(config.addWord).toHaveBeenCalledWith('teh');
@@ -277,7 +277,7 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
       for (const action of ['cm-spellCard-add', 'cm-spellCard-ignore']) {
         const v = await mount(`a ${word} b`, 4);
         press(v.contentDOM, ALT_ENTER);
-        expect(card()!.textContent).toContain(spellStrings.cardMessage(word));
+        expect(card()!.textContent).toContain(t('spell.cardMessage', { word }));
 
         button(action).click();
         v.destroy();
@@ -300,7 +300,7 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
 
     v.dispatch(setDiagnostics(v.state, await lintSource(() => LINT_CONFIG, () => {})(v)));
 
-    expect(card()!.getAttribute('aria-label')).toBe(spellStrings.cardLabelWithLint);
+    expect(card()!.getAttribute('aria-label')).toBe(t('spell.cardLabelWithLint'));
     expect(card()!.querySelector('.cm-lintCard-rule:not(.cm-spellCard-rule)')!.textContent).toBe(
       'MD036 no-emphasis-as-heading',
     );
@@ -328,8 +328,8 @@ describe('Alt+Enter on a misspelt word (spec item 8, Ruling 67)', () => {
     press(v.contentDOM, ALT_ENTER);
     await settle();
 
-    expect(buttonNames()).toEqual([spellStrings.addToDictionary, spellStrings.ignore]);
-    expect(card()!.textContent).toContain(spellStrings.noSuggestions);
+    expect(buttonNames()).toEqual([t('spell.addToDictionary'), t('spell.ignore')]);
+    expect(card()!.textContent).toContain(t('spell.noSuggestions'));
     expect(config.onError).toHaveBeenCalledOnce();
   });
 

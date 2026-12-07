@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { a11yStrings } from '../a11y/strings';
   import { announceWhile } from './announceWhile.svelte';
+  import { t } from '../i18n/index.svelte';
 
   let {
     onLoad,
@@ -8,11 +8,11 @@
     onDismiss,
   }: { onLoad: () => void; onAlwaysLoad: () => void; onDismiss: () => void } = $props();
 
-  announceWhile(() => a11yStrings.remoteImagesBlocked);
+  announceWhile(() => t('a11y.remoteImagesBlocked'));
 </script>
 
 <div class="notice remote-images">
-  <span class="text">{a11yStrings.remoteImagesBlocked}</span>
+  <span class="text">{t('a11y.remoteImagesBlocked')}</span>
   <button type="button" class="action" onclick={onLoad}>Load images</button>
   <button type="button" class="action" onclick={onAlwaysLoad}>Always load</button>
   <button type="button" class="close" aria-label="Keep images blocked" title="Keep images blocked" onclick={onDismiss}>

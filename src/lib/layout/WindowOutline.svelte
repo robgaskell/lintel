@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { a11yStrings } from '../a11y/strings';
   import Outline from '../ui/Outline.svelte';
   import {
     maxOutlineWidth,
@@ -11,6 +10,7 @@
     setOutlineWidth,
     shownOutlineWidth,
   } from './outline.svelte';
+  import { t } from '../i18n/index.svelte';
 
   // One outline per window, for the active view in whichever group it is (Ruling 181).
   let { panelId }: { panelId: string | null } = $props();
@@ -147,7 +147,7 @@
         aria-valuenow={width}
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={maxOutlineWidth(windowWidth)}
-        aria-valuetext={a11yStrings.outlineWidth(width)}
+        aria-valuetext={t('a11y.outlineWidth', { px: width })}
         onkeydown={resizeByKey}
         {@attach resizable}
       ></div>

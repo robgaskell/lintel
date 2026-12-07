@@ -4,6 +4,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { EditorState, StateEffect, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { Menu } from '@tauri-apps/api/menu';
+import { t } from '../i18n/index.svelte';
 import type { SpellLang } from '../ipc';
 import type { SpellConfig } from '../spell/spellExtension';
 import { lockExtension } from './setup';
@@ -229,7 +230,6 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
   const WRONG = new Set(['teh', 'wrold', 'Lintel', "Lintel's", 'Lintel’s']);
   const SHARED_IDS = ['undo', 'redo', 'bold', 'italic', 'link'];
   let spell: typeof import('../spell/spellExtension');
-  let strings: (typeof import('../spell/strings'))['spellStrings'];
   let suggestions: Promise<string[]>;
   const config = {
     enabled: () => true,
@@ -244,7 +244,6 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
   beforeEach(async () => {
     spell = await import('../spell/spellExtension');
-    ({ spellStrings: strings } = await import('../spell/strings'));
     suggestions = Promise.resolve(['the', 'ten', 'tech']);
     for (const fn of [config.onError, config.suggest, config.addWord, config.ignore]) fn.mockClear();
     config.suggest.mockImplementation(() => suggestions);
@@ -285,12 +284,12 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     await rightClickAt(view, 3);
 
     expect(names()).toEqual([
-      strings.menuHeading('teh'),
+      t('spell.menuHeading', { word: 'teh' }),
       'the',
       'ten',
       'tech',
-      strings.addToDictionary,
-      strings.ignore,
+      t('spell.addToDictionary'),
+      t('spell.ignore'),
       'Separator',
       'Undo',
       'Redo',
@@ -352,9 +351,9 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const view = await spelt('teh and wrold');
 
     await rightClickAt(view, 10);
-    click(itemNamed(strings.addToDictionary).id!);
+    click(itemNamed(t('spell.addToDictionary')).id!);
     await rightClickAt(view, 1);
-    click(itemNamed(strings.ignore).id!);
+    click(itemNamed(t('spell.ignore')).id!);
 
     expect(config.addWord).toHaveBeenCalledWith('wrold');
     expect(config.ignore).toHaveBeenCalledWith('teh');
@@ -410,7 +409,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     expect(['the', 'ten', 'tech'].map((s) => itemNamed(s).enabled)).toEqual([false, false, false]);
     expect(view.state.doc.toString()).toBe('a teh b');
-    expect([strings.addToDictionary, strings.ignore].map((s) => itemNamed(s).enabled !== false)).toEqual([true, true]);
+    expect([t('spell.addToDictionary'), t('spell.ignore')].map((s) => itemNamed(s).enabled !== false)).toEqual([true, true]);
   });
 
   function deferredSuggestions(): (words: string[]) => void {
@@ -474,7 +473,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     expect(tauri.popupMenu).toHaveBeenCalledTimes(2);
     expect(names(0)[0]).toBe('Undo');
-    expect(names()[0]).toBe(strings.menuHeading('wrold'));
+    expect(names()[0]).toBe(t('spell.menuHeading', { word: 'wrold' }));
     expect(tauri.popupMenu).toHaveBeenLastCalledWith(tauri.menus.at(-1)!.rid);
     expect(Menu.new).toHaveBeenCalledTimes(2);
   });
@@ -512,7 +511,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     expect(tauri.popupMenu).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce(), { timeout: 1000 });
 
-    expect(names().slice(0, 4)).toEqual([strings.menuHeading('teh'), strings.addToDictionary, strings.ignore, 'Separator']);
+    expect(names().slice(0, 4)).toEqual([t('spell.menuHeading', { word: 'teh' }), t('spell.addToDictionary'), t('spell.ignore'), 'Separator']);
   });
 
   it('shows no menu when the text or the cursor changes while it waits for suggestions (Ruling 75)', async () => {
@@ -538,10 +537,10 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
       const view = await spelt(`a ${word} b`);
 
       await rightClickAt(view, 4);
-      expect(items()[0].text).toBe(strings.menuHeading(word));
-      click(itemNamed(strings.addToDictionary).id!);
+      expect(items()[0].text).toBe(t('spell.menuHeading', { word }));
+      click(itemNamed(t('spell.addToDictionary')).id!);
       await rightClickAt(view, 4);
-      click(itemNamed(strings.ignore).id!);
+      click(itemNamed(t('spell.ignore')).id!);
 
       expect(config.addWord).toHaveBeenCalledWith('Lintel');
       expect(config.ignore).toHaveBeenCalledWith('Lintel');
@@ -559,8 +558,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     await rightClickAt(view, 10);
     view.dispatch({ changes: { from: 11, insert: 'h' } });
     click(itemNamed('ten').id!);
-    click(itemNamed(strings.addToDictionary).id!);
-    click(itemNamed(strings.ignore).id!);
+    click(itemNamed(t('spell.addToDictionary')).id!);
+    click(itemNamed(t('spell.ignore')).id!);
 
     expect(view.state.doc.toString()).toBe('xx a the wrhold');
     expect(config.addWord).not.toHaveBeenCalled();
@@ -571,8 +570,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const view = await spelt('a teh b');
 
     await rightClickAt(view, 3);
-    click(itemNamed(strings.ignore).id!);
-    click(itemNamed(strings.addToDictionary).id!);
+    click(itemNamed(t('spell.ignore')).id!);
+    click(itemNamed(t('spell.addToDictionary')).id!);
 
     expect(config.ignore).toHaveBeenCalledWith('teh');
     expect(config.addWord).not.toHaveBeenCalled();
@@ -591,7 +590,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const second = items().flatMap((i) => (i.id ? [i.id] : []));
 
     expect(first.filter((id) => second.includes(id))).toEqual([]);
-    click(itemNamed(strings.addToDictionary, 0).id!);
+    click(itemNamed(t('spell.addToDictionary'), 0).id!);
     expect(config.addWord).toHaveBeenCalledWith('teh');
   });
 
@@ -611,7 +610,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
       view.contentDOM.dispatchEvent(event());
       await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(i + 1));
 
-      expect(names()[0]).toBe(strings.menuHeading('teh'));
+      expect(names()[0]).toBe(t('spell.menuHeading', { word: 'teh' }));
     }
   });
 
@@ -633,8 +632,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     await rightClickAt(view, 3);
 
-    expect(names().slice(0, 4)).toEqual([strings.menuHeading('teh'), strings.noSuggestions, strings.addToDictionary, strings.ignore]);
-    expect(itemNamed(strings.noSuggestions).enabled).toBe(false);
+    expect(names().slice(0, 4)).toEqual([t('spell.menuHeading', { word: 'teh' }), t('spell.noSuggestions'), t('spell.addToDictionary'), t('spell.ignore')]);
+    expect(itemNamed(t('spell.noSuggestions')).enabled).toBe(false);
     expect(config.onError).toHaveBeenCalledOnce();
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();

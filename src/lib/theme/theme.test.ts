@@ -10,12 +10,13 @@ import {
   followTheme,
   PAIR_INPUTS,
   paletteProblems,
+  problemSentence,
   resolvedTheme,
   resolveTheme,
   restoreTheme,
   setsWindowAppearance,
+  type PairId,
 } from './theme';
-import { problemSentence } from './strings';
 import { setWindowAppearance } from '../ipc';
 import builtAppCss from '../../app.css?inline';
 
@@ -107,8 +108,8 @@ describe('paletteProblems (spec item 7)', () => {
   it('reports a weak accent on white with its ratio rounded to one decimal and the 3:1 it needs', () => {
     const problems = paletteProblems({ ...DEFAULT_PALETTES.light, accent: '#BBBBBB' }, 'light');
 
-    expect(problems.find((p) => p.pair === 'Accent on background')).toEqual({
-      pair: 'Accent on background',
+    expect(problems.find((p) => p.pair === 'accentOnBackground')).toEqual({
+      pair: 'accentOnBackground',
       ratio: 1.9,
       needed: 3,
     });
@@ -116,55 +117,55 @@ describe('paletteProblems (spec item 7)', () => {
 
   // Each case changes one or two colours; the list is exactly the pairs that fall short.
   it('reports each of the nine pairs when it fails, and not when it passes', () => {
-    expect(names({ text: '#999999' })).toEqual(['Text on background', 'Text on chrome', 'Text on code background']);
+    expect(names({ text: '#999999' })).toEqual(['textOnBackground', 'textOnChrome', 'textOnCodeBackground']);
     // 4.54:1 on white, under 4.5:1 on the chrome.
-    expect(names({ text: '#767676' })).toEqual(['Text on chrome', 'Text on code background']);
-    expect(names({ link: '#BBBBBB' })).toEqual(['Link on background']);
-    expect(names({ codeBackground: '#333333' })).toEqual(['Text on code background']);
-    expect(names({ accent: '#BBBBBB' })).toEqual(['Accent on background', 'Accent on chrome', 'Background colour on accent']);
+    expect(names({ text: '#767676' })).toEqual(['textOnChrome', 'textOnCodeBackground']);
+    expect(names({ link: '#BBBBBB' })).toEqual(['linkOnBackground']);
+    expect(names({ codeBackground: '#333333' })).toEqual(['textOnCodeBackground']);
+    expect(names({ accent: '#BBBBBB' })).toEqual(['accentOnBackground', 'accentOnChrome', 'backgroundOnAccent']);
     // 3.07:1 on white, 2.84:1 on the chrome.
-    expect(names({ accent: '#939393' })).toEqual(['Accent on chrome', 'Background colour on accent']);
-    expect(names({ accent: '#888888' })).toEqual(['Background colour on accent']);
+    expect(names({ accent: '#939393' })).toEqual(['accentOnChrome', 'backgroundOnAccent']);
+    expect(names({ accent: '#888888' })).toEqual(['backgroundOnAccent']);
     const black = { text: '#000000', accent: '#000000', link: '#000000' };
-    expect(names({ ...black, background: '#C0C0C0', codeBackground: '#C0C0C0' })).toEqual(['Lint underline on background']);
+    expect(names({ ...black, background: '#C0C0C0', codeBackground: '#C0C0C0' })).toEqual(['lintUnderlineOnBackground']);
     const white = { text: '#FFFFFF', accent: '#FFFFFF', link: '#FFFFFF' };
-    expect(names({ ...white, background: '#202020', codeBackground: '#202020' })).toEqual(['Spelling underline on background']);
+    expect(names({ ...white, background: '#202020', codeBackground: '#202020' })).toEqual(['spellingUnderlineOnBackground']);
   });
 
   it("checks the underlines against each theme's own underline colours", () => {
     // Light theme underlines are dark, dark theme ones light, so a pale background suits only one.
     const black = { text: '#000000', accent: '#000000', link: '#000000', background: '#D8D8D8', codeBackground: '#D8D8D8' };
     expect(names(black, 'light')).toEqual([]);
-    expect(names(black, 'dark')).toEqual(['Lint underline on background', 'Spelling underline on background']);
+    expect(names(black, 'dark')).toEqual(['lintUnderlineOnBackground', 'spellingUnderlineOnBackground']);
   });
 
   // Ruling 74: rounding to nearest would make a failing ratio equal the one it needs.
   it('rounds the ratio down, so 2.96 shows as 2.9 and 4.46 as 4.4', () => {
     const accent = paletteProblems({ ...DEFAULT_PALETTES.light, accent: '#969696' }, 'light');
     expect(contrastRatio('#969696', '#FFFFFF')).toBeCloseTo(2.96, 2);
-    expect(accent[0]).toEqual({ pair: 'Accent on background', ratio: 2.9, needed: 3 });
+    expect(accent[0]).toEqual({ pair: 'accentOnBackground', ratio: 2.9, needed: 3 });
 
     const text = paletteProblems({ ...DEFAULT_PALETTES.light, text: '#188580' }, 'light');
     expect(contrastRatio('#188580', '#FFFFFF')).toBeCloseTo(4.46, 2);
-    expect(text[0]).toEqual({ pair: 'Text on background', ratio: 4.4, needed: 4.5 });
+    expect(text[0]).toEqual({ pair: 'textOnBackground', ratio: 4.4, needed: 4.5 });
   });
 
   // Ruling 87: plain sentences, no ratios.
   it('writes each of the nine pairs as its own plain sentence', () => {
-    const sentence = (pair: string) => problemSentence({ pair, ratio: 1, needed: 4.5 });
-    expect(sentence('Text on background')).toBe('Text is hard to read on the page.');
-    expect(sentence('Text on chrome')).toBe('Text is hard to read on the toolbar and status bar.');
-    expect(sentence('Link on background')).toBe('Links are hard to read on the page.');
-    expect(sentence('Text on code background')).toBe('Code is hard to read on its background.');
-    expect(sentence('Accent on background')).toBe('The accent colour is too faint on the page.');
-    expect(sentence('Accent on chrome')).toBe('The accent colour is too faint on the toolbar and status bar.');
-    expect(sentence('Background colour on accent')).toBe('Text on accent-coloured buttons is hard to read.');
-    expect(sentence('Lint underline on background')).toBe('Lint underlines are hard to see on the page.');
-    expect(sentence('Spelling underline on background')).toBe('Spelling underlines are hard to see on the page.');
+    const sentence = (pair: PairId) => problemSentence({ pair, ratio: 1, needed: 4.5 });
+    expect(sentence('textOnBackground')).toBe('Text is hard to read on the page.');
+    expect(sentence('textOnChrome')).toBe('Text is hard to read on the toolbar and status bar.');
+    expect(sentence('linkOnBackground')).toBe('Links are hard to read on the page.');
+    expect(sentence('textOnCodeBackground')).toBe('Code is hard to read on its background.');
+    expect(sentence('accentOnBackground')).toBe('The accent colour is too faint on the page.');
+    expect(sentence('accentOnChrome')).toBe('The accent colour is too faint on the toolbar and status bar.');
+    expect(sentence('backgroundOnAccent')).toBe('Text on accent-coloured buttons is hard to read.');
+    expect(sentence('lintUnderlineOnBackground')).toBe('Lint underlines are hard to see on the page.');
+    expect(sentence('spellingUnderlineOnBackground')).toBe('Spelling underlines are hard to see on the page.');
   });
 
   it('gives every checked pair a sentence with no ratio and a full stop', () => {
-    for (const pair of Object.keys(PAIR_INPUTS)) {
+    for (const pair of Object.keys(PAIR_INPUTS) as PairId[]) {
       const text = problemSentence({ pair, ratio: 2.1, needed: 3 });
       expect(text, pair).toMatch(/^[A-Z].*\.$/);
       expect(text, pair).not.toMatch(/to 1|needs|2\.1/);
@@ -174,16 +175,16 @@ describe('paletteProblems (spec item 7)', () => {
   // Ruling 73: chrome counts as the background it is shaded from; underline colours are fixed.
   it('names the palette fields that feed each pair', () => {
     expect(PAIR_INPUTS).toEqual({
-      'Text on background': ['text', 'background'],
-      'Text on chrome': ['text', 'background'],
-      'Link on background': ['link', 'background'],
-      'Text on code background': ['text', 'codeBackground'],
-      'Accent on background': ['accent', 'background'],
+      'textOnBackground': ['text', 'background'],
+      'textOnChrome': ['text', 'background'],
+      'linkOnBackground': ['link', 'background'],
+      'textOnCodeBackground': ['text', 'codeBackground'],
+      'accentOnBackground': ['accent', 'background'],
       // chromeFor mixes text into light and very dark backgrounds (Ruling 86).
-      'Accent on chrome': ['accent', 'background', 'text'],
-      'Background colour on accent': ['background', 'accent'],
-      'Lint underline on background': ['background'],
-      'Spelling underline on background': ['background'],
+      'accentOnChrome': ['accent', 'background', 'text'],
+      'backgroundOnAccent': ['background', 'accent'],
+      'lintUnderlineOnBackground': ['background'],
+      'spellingUnderlineOnBackground': ['background'],
     });
   });
 });

@@ -38,11 +38,11 @@ import { focusArea } from './lib/os/areas';
 import { applyTheme } from './lib/theme/theme';
 import { nextMisspelling } from './lib/spell/nextMisspelling';
 import { nextLintProblem } from './lib/lint/nextLintProblem';
-import { lintStrings } from './lib/lint/strings';
 import { spellExtension } from './lib/spell/spellExtension';
-import { spellStrings } from './lib/spell/strings';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
+import { t } from './lib/i18n/index.svelte';
+import { langUnknown } from './lib/spell/langLabels';
 
 // App's one live region for notices, apart from the text shown (Ruling 91).
 const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.announcer[role="status"]');
@@ -2436,7 +2436,7 @@ describe('App spelling language picker (M2.3, spec item 7)', () => {
   it('follows the system language for Automatic, and says so for a lang it does not know', () => {
     const { picker } = app('---\nlang: de\n---\n');
 
-    expect(picker().textContent).toBe(spellStrings.langUnknown(navigator.language === 'en-US' ? 'en-US' : 'en-GB', 'de'));
+    expect(picker().textContent).toBe(langUnknown(navigator.language === 'en-US' ? 'en-US' : 'en-GB', 'de'));
   });
 
   it('works in Read, where the editor stays behind the preview (Ruling 100)', async () => {
@@ -2480,7 +2480,7 @@ describe('App spelling language picker (M2.3, spec item 7)', () => {
     await fireEvent.click(getByRole('menuitemradio', { name: 'English (US)' }));
 
     expect(a.text).toBe(raw);
-    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings.langNotChanged);
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(t('spell.langNotChanged'));
   });
 });
 
@@ -2510,8 +2510,8 @@ describe('App Next Misspelling (M2.2)', () => {
     expect(await nextMisspelling(view)).toBe(false);
     flushSync();
 
-    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings[key]);
-    await vi.waitFor(() => expect(live(container)?.textContent).toBe(spellStrings[key]));
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(t(`spell.${key}`));
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(t(`spell.${key}`)));
   });
 });
 
@@ -2527,8 +2527,8 @@ describe('App Next Lint Problem (M3.2)', () => {
     expect(await nextLintProblem(view)).toBe(false);
     flushSync();
 
-    expect(container.querySelector('footer .notice-text')?.textContent).toBe(lintStrings.lintOff);
-    await vi.waitFor(() => expect(live(container)?.textContent).toBe(lintStrings.lintOff));
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(t('lint.lintOff'));
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(t('lint.lintOff')));
   });
 });
 

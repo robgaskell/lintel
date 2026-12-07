@@ -7,8 +7,8 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { a11yStrings } from '../a11y/strings';
   import { isMac } from '../os/platform';
+  import { t } from '../i18n/index.svelte';
 
   let {
     recent,
@@ -42,7 +42,7 @@
 </script>
 
 <div class="empty-state">
-  <h1 class="visually-hidden">{a11yStrings.emptyWindowHeading}</h1>
+  <h1 class="visually-hidden">{t('a11y.emptyWindowHeading')}</h1>
   <div class="card">
     <p class="lead">
       <button type="button" class="link open-file" bind:this={openButton} onclick={onOpen}>Open a file</button> ({mod}+O) or

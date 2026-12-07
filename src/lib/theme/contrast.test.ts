@@ -22,15 +22,15 @@ interface Pair {
 
 // The pairs the palette editor checks (one table, Ruling 78).
 const NINE = [
-  'Text on background',
-  'Text on chrome',
-  'Link on background',
-  'Text on code background',
-  'Accent on background',
-  'Accent on chrome',
-  'Background colour on accent',
-  'Lint underline on background',
-  'Spelling underline on background',
+  'textOnBackground',
+  'textOnChrome',
+  'linkOnBackground',
+  'textOnCodeBackground',
+  'accentOnBackground',
+  'accentOnChrome',
+  'backgroundOnAccent',
+  'lintUnderlineOnBackground',
+  'spellingUnderlineOnBackground',
 ];
 
 // The audit's contrast table (spec item 6) for one default palette: the editor's nine pairs,

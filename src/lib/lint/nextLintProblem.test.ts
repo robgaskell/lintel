@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view';
 import { lintCaughtUp, lintExtension, lintSource, MAX_LINT_BYTES, relint } from './lintExtension';
 import { lintText } from './lint';
 import { nextLintProblem, setLintNoticeShower } from './nextLintProblem';
-import { lintStrings } from './strings';
+import { t } from '../i18n/index.svelte';
 
 vi.mock('./ruleSettings', () => ({ disableRule: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
@@ -104,7 +104,7 @@ describe('Next Lint Problem (spec item 8)', () => {
     expect(await nextLintProblem(view)).toBe(false);
 
     expect(show).toHaveBeenCalledExactlyOnceWith('No more lint problems');
-    expect(lintStrings.noMoreProblems).toBe('No more lint problems');
+    expect(t('lint.noMoreProblems')).toBe('No more lint problems');
     expect(cursorLine(view)).toBe(1);
     expect(card()).toBeNull();
   });
@@ -207,7 +207,7 @@ describe('Next Lint Problem (spec item 8)', () => {
 
       expect(await nextLintProblem(view)).toBe(false);
       expect(show).toHaveBeenCalledExactlyOnceWith('Lint is off');
-      expect(lintStrings.lintOff).toBe('Lint is off');
+      expect(t('lint.lintOff')).toBe('Lint is off');
     });
 
     it('lint turned back on: the next lint of the same text counts as linted', async () => {
@@ -228,7 +228,7 @@ describe('Next Lint Problem (spec item 8)', () => {
 
       expect(await nextLintProblem(view)).toBe(false);
       expect(show).toHaveBeenCalledExactlyOnceWith('This document was not linted');
-      expect(lintStrings.notLinted).toBe('This document was not linted');
+      expect(t('lint.notLinted')).toBe('This document was not linted');
     });
 
     it('a lint that failed', async () => {
@@ -257,7 +257,7 @@ describe('Next Lint Problem (spec item 8)', () => {
 
       expect(await result).toBe(false);
       expect(show).toHaveBeenCalledExactlyOnceWith('Lint has not finished');
-      expect(lintStrings.lintUnfinished).toBe('Lint has not finished');
+      expect(t('lint.lintUnfinished')).toBe('Lint has not finished');
     });
   });
 

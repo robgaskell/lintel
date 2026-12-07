@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import type { Mermaid } from 'mermaid';
-import { a11yStrings } from '../a11y/strings';
+import { t } from '../i18n/index.svelte';
 
 export type DiagramTheme = 'light' | 'dark';
 
@@ -91,7 +91,7 @@ function diagramBox(svg: string, source: string): HTMLElement {
   box.className = 'mermaid-diagram';
   const { title, description } = accessibleText(source);
   box.setAttribute('role', 'img');
-  box.setAttribute('aria-label', title || a11yStrings.diagram);
+  box.setAttribute('aria-label', title || t('a11y.diagram'));
   const template = document.createElement('template');
   template.innerHTML = svg; // already sanitised by renderOne
   const drawing = template.content.querySelector('svg');

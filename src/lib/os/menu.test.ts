@@ -28,12 +28,11 @@ import { listenMenuKeys, PAIR_MS } from './menuKeys';
 import { getRecent, knownRecent } from './recent';
 import { focusedSettingsWindow } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
-import { spellStrings } from '../spell/strings';
 import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
 import { nextLintProblem } from '../lint/nextLintProblem';
-import { lintStrings } from '../lint/strings';
 import { lintExtension, lintSource } from '../lint/lintExtension';
 import { setDiagnostics } from '@codemirror/lint';
+import { t } from '../i18n/index.svelte';
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
@@ -657,12 +656,12 @@ describe('menuEntries', () => {
   ] as const)('puts Next Misspelling in Edit > Spelling, last, after Lint, with %s key %s', (platform, key) => {
     const edit = (menuEntries(handlers(), [], platform) as Entry[]).find((e) => e.text === 'Edit')!;
     const texts = edit.items!.map((e) => e.text ?? e.item);
-    expect(texts.slice(-4)).toEqual(['Find and Replace…', 'Separator', lintStrings.lintMenu, spellStrings.spellingMenu]);
+    expect(texts.slice(-4)).toEqual(['Find and Replace…', 'Separator', t('lint.lintMenu'), t('spell.spellingMenu')]);
     const spelling = edit.items!.at(-1)!;
     expect(spelling.items!.map((e) => [e.id, e.text, e.accelerator])).toEqual([
-      ['next-misspelling', spellStrings.nextMisspelling, key],
+      ['next-misspelling', t('spell.nextMisspelling'), key],
     ]);
-    expect([spellStrings.spellingMenu, spellStrings.nextMisspelling]).toEqual(['Spelling', 'Next Misspelling']);
+    expect([t('spell.spellingMenu'), t('spell.nextMisspelling')]).toEqual(['Spelling', 'Next Misspelling']);
   });
 
   it.each([
@@ -677,7 +676,7 @@ describe('menuEntries', () => {
       ['next-lint-problem', 'Next Lint Problem', key],
       ['show-fixes', 'Show Fixes at Cursor', 'Alt+Enter'],
     ]);
-    expect([lintStrings.lintMenu, lintStrings.nextLintProblem, lintStrings.showFixes]).toEqual([
+    expect([t('lint.lintMenu'), t('lint.nextLintProblem'), t('lint.showFixes')]).toEqual([
       'Lint',
       'Next Lint Problem',
       'Show Fixes at Cursor',
@@ -834,7 +833,7 @@ describe('menuEntries', () => {
 
       expect(view.state.selection.main).toMatchObject({ from: 2, to: 5 });
       expect(misspellingAt(view.state, 2)).not.toBeNull();
-      expect(view.dom.querySelector('.cm-lintCard-keyboard')?.textContent).toContain(spellStrings.cardMessage('teh'));
+      expect(view.dom.querySelector('.cm-lintCard-keyboard')?.textContent).toContain(t('spell.cardMessage', { word: 'teh' }));
     });
 
     it('guard: drops the result when another tab becomes active during the search (Ruling 90)', async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createDoc, type DocState } from '../docs/store.svelte';
 import { viewNumberOfPanel, viewPanelId } from '../editor/views';
 import { editorName, previewName, tabName, windowTitle } from './names';
-import { a11yStrings } from './strings';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../ipc', () => ({
   watchPath: vi.fn(async () => {}),
@@ -64,15 +64,17 @@ describe('tabName', () => {
     expect(tabName(doc('a.md', { external: 'conflict', text: 'edited' }))).toBe('a.md, unsaved changes, changed on disk');
   });
 
-  // Ruling 170: a translation may put the parts in another order, with its own separator.
-  it('builds the name from the strings template', () => {
-    const template = a11yStrings.tabName;
-    a11yStrings.tabName = (title, state) =>
-      [state.unsaved ? 'not saved' : null, state.pinned ? 'pinned' : null, title].filter(Boolean).join(' / ');
+  it('builds the name from catalog entries', () => {
+    registerLanguage({
+      tag: 'de',
+      nativeName: 'Deutsch',
+      messages: { 'a11y.tabPinned': 'angeheftet', 'a11y.tabUnsaved': 'nicht gespeichert' },
+    });
+    setUiLanguage('de');
     try {
-      expect(tabName(doc('notes.md', { pinned: true, text: 'edited' }))).toBe('not saved / pinned / notes.md');
+      expect(tabName(doc('notes.md', { pinned: true, text: 'edited' }))).toBe('notes.md, angeheftet, nicht gespeichert');
     } finally {
-      a11yStrings.tabName = template;
+      setUiLanguage('en');
     }
   });
 

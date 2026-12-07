@@ -3,13 +3,13 @@ import { message } from '@tauri-apps/plugin-dialog';
 import type { DocState } from '../docs/store.svelte';
 import { currentPlatform, type Platform } from '../os/platform';
 import { renderMarkdown, type RenderResult } from '../render/markdown';
-import { a11yStrings } from '../a11y/strings';
 import { freshIds, type DiagramTheme } from '../render/mermaid';
 import { unmarkScrollables } from '../render/scrollables';
 import { settings } from '../settings/settings.svelte';
 import { cssVariables } from '../theme/theme';
 import Preview from '../ui/Preview.svelte';
 import './print.css';
+import { t } from '../i18n/index.svelte';
 
 // Each names the PDF option of that OS's print dialog (Ruling 295).
 const PDF_HINTS: Record<Platform, string> = {
@@ -141,7 +141,7 @@ function printCopy(preview: HTMLElement): HTMLElement {
   // The screen's reason can name a local path (Ruling 133). Paper has no banner, so every
   // reason shows (Ruling 187).
   for (const reason of copy.querySelectorAll('.image-alt-reason')) {
-    reason.textContent = a11yStrings.imageNotAvailable;
+    reason.textContent = t('a11y.imageNotAvailable');
     reason.classList.remove('sr-only');
   }
   unmarkScrollables(copy);

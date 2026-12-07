@@ -3,11 +3,13 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import ts from 'typescript';
 import { parse } from 'svelte/compiler';
 import { mathSyntax } from '../editor/mathSyntax';
-import { spellStrings } from './strings';
+import { en } from '../i18n/en';
+import { t } from '../i18n/index.svelte';
 
-// Spec item 15. StatusBar.test.ts checks the status bar's picker words.
+// Spec item 15: spelling text lives only in the catalog, i18n/en.ts, which is not scanned.
+// StatusBar.test.ts checks the status bar's picker words.
 const SCANNED = {
-  ...import.meta.glob<string>(['./*.ts', '!./*.test.ts', '!./strings.ts'], { query: '?raw', import: 'default', eager: true }),
+  ...import.meta.glob<string>(['./*.ts', '!./*.test.ts'], { query: '?raw', import: 'default', eager: true }),
   ...import.meta.glob<string>('../editor/issueCard.ts', { query: '?raw', import: 'default', eager: true }),
 };
 const SCANNED_SVELTE = import.meta.glob<string>('../../settings/SpellingSection.svelte', {
@@ -105,11 +107,11 @@ describe('spelling strings (spec item 15, Rulings 69 and 70)', () => {
     const source = [
       '<script lang="ts">',
       "  const a = 'Saved words';",
-      "  const b = spellStrings.ignore;",
+      "  const b = t('spell.ignore');",
       '</script>',
       '<label class="switch-row field-label"><input type="checkbox" role="switch" /> Check spelling</label>',
       '<button aria-label="Remove this word" title={b}>{a}</button>',
-      '<p class="hint empty">{spellStrings.ignore}</p>',
+      '<p class="hint empty">{t(\'spell.ignore\')}</p>',
       '<button aria-label={`Remove ${word}`} onclick={() => remove(word, 0)}>{failed ? \'Could not load\' : a}</button>',
       '<input type="checkbox" value={\'auto\'} />',
       '<style>.hint::after { content: "Not this"; }</style>',
@@ -136,9 +138,8 @@ describe('spelling strings (spec item 15, Rulings 69 and 70)', () => {
 
   it('scans the spelling modules and the issue card', () => {
     expect(Object.keys(SCANNED)).toEqual(
-      expect.arrayContaining(['./spellExtension.ts', './spellState.svelte.ts', '../editor/issueCard.ts']),
+      expect.arrayContaining(['./spellExtension.ts', './spellState.svelte.ts', './langLabels.ts', '../editor/issueCard.ts']),
     );
-    expect(Object.keys(SCANNED)).not.toContain('./strings.ts');
   });
 
   it('has no inline English string in any scanned file', () => {
@@ -148,19 +149,20 @@ describe('spelling strings (spec item 15, Rulings 69 and 70)', () => {
   });
 
   it('builds whole sentences around the word, never fragments for the caller to join', () => {
-    expect(spellStrings.menuHeading('teh')).toBe('Spelling: “teh” is not in the dictionary');
-    expect(spellStrings.cardMessage('teh')).toBe('“teh” is not in the dictionary.');
-    expect(spellStrings.replaceWith('the')).toBe('Replace with “the”');
-    for (const value of Object.values(spellStrings)) {
-      const text = typeof value === 'function' ? (value as (...args: string[]) => string)('teh') : value;
+    expect(t('spell.menuHeading', { word: 'teh' })).toBe('Spelling: “teh” is not in the dictionary');
+    expect(t('spell.cardMessage', { word: 'teh' })).toBe('“teh” is not in the dictionary.');
+    expect(t('spell.replaceWith', { suggestion: 'the' })).toBe('Replace with “the”');
+    for (const key of Object.keys(en).filter((k) => k.startsWith('spell.')) as (keyof typeof en)[]) {
+      const text = t(key, { word: 'teh', suggestion: 'the', code: 'de' });
       expect(text.trim()).toBe(text);
+      expect(text).not.toMatch(/\{\w+\}/);
       expect(text.length).toBeGreaterThan(0);
     }
   });
 
   it('names the card as spelling, and as spelling and lint when both show', () => {
-    expect(spellStrings.cardLabel).toMatch(/spelling/i);
-    expect(spellStrings.cardLabelWithLint).toMatch(/spelling/i);
-    expect(spellStrings.cardLabelWithLint).toMatch(/lint/i);
+    expect(t('spell.cardLabel')).toMatch(/spelling/i);
+    expect(t('spell.cardLabelWithLint')).toMatch(/spelling/i);
+    expect(t('spell.cardLabelWithLint')).toMatch(/lint/i);
   });
 });

@@ -4,10 +4,11 @@
     DEFAULT_PALETTES,
     PAIR_INPUTS,
     paletteProblems,
+    problemSentence,
     type ContrastProblem,
     type ResolvedTheme,
   } from '../lib/theme/theme';
-  import { paletteProblemsLeadIn, problemSentence } from '../lib/theme/strings';
+  import { t } from '../lib/i18n/index.svelte';
   import { save } from './save.svelte';
 
   const themes: { id: ResolvedTheme; label: string }[] = [
@@ -82,7 +83,7 @@
            No empty list: some screen readers read "list, 0 items". -->
       <div class="problems" role="status" aria-atomic="true">
         {#if problems.length > 0}
-          <p id={leadIn}>{paletteProblemsLeadIn}</p>
+          <p id={leadIn}>{t('theme.paletteProblemsLeadIn')}</p>
           <ul id={list}>
             {#each problems as problem (problem.pair)}
               <li>{problemSentence(problem)}</li>

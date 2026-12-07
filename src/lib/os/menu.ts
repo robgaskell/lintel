@@ -33,12 +33,10 @@ import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { nextLintProblem } from '../lint/nextLintProblem';
-import { lintStrings } from '../lint/strings';
-import { a11yStrings } from '../a11y/strings';
-import { spellStrings } from '../spell/strings';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
 import { getRecent, knownRecent, onRecentChanged } from './recent';
+import { t } from '../i18n/index.svelte';
 
 export interface MenuHandlers {
   quit(): void;
@@ -531,28 +529,28 @@ function menuItems(
       },
       separator,
       {
-        text: lintStrings.lintMenu,
+        text: t('lint.lintMenu'),
         items: [
           {
             id: 'next-lint-problem',
-            text: lintStrings.nextLintProblem,
+            text: t('lint.nextLintProblem'),
             accelerator: mac ? "Cmd+'" : 'F8',
             action: () => void onActive(startNextLintProblem),
           },
           {
             id: 'show-fixes',
-            text: lintStrings.showFixes,
+            text: t('lint.showFixes'),
             accelerator: 'Alt+Enter',
             action: () => void onActive(openCardAtCursor),
           },
         ],
       },
       {
-        text: spellStrings.spellingMenu,
+        text: t('spell.spellingMenu'),
         items: [
           {
             id: 'next-misspelling',
-            text: spellStrings.nextMisspelling,
+            text: t('spell.nextMisspelling'),
             accelerator: mac ? 'Cmd+;' : 'F7',
             action: () => void onActive(startNextMisspelling),
           },
@@ -633,10 +631,10 @@ function menuItems(
   ];
   // The same keys on every OS: F6 is the usual key for this on Windows and Linux.
   const areaItems: MenuItemOptions[] = [
-    { id: 'focus-next-area', text: a11yStrings.focusNextArea, accelerator: 'F6', action: () => h.focusNextArea() },
+    { id: 'focus-next-area', text: t('a11y.focusNextArea'), accelerator: 'F6', action: () => h.focusNextArea() },
     {
       id: 'focus-previous-area',
-      text: a11yStrings.focusPreviousArea,
+      text: t('a11y.focusPreviousArea'),
       accelerator: 'Shift+F6',
       action: () => h.focusPreviousArea(),
     },

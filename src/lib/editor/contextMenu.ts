@@ -12,9 +12,9 @@ import {
   spellingSuggestions,
   type Misspelling,
 } from '../spell/spellExtension';
-import { spellStrings } from '../spell/strings';
 import { insertLink, toggleBold, toggleItalic } from './commands';
 import { runHistoryCommand } from './setup';
+import { t } from '../i18n/index.svelte';
 
 type MenuEntry = MenuItemOptions | PredefinedMenuItemOptions;
 type Command = (view: EditorView) => boolean;
@@ -152,7 +152,7 @@ async function buildSpellingMenu(
   const locked = view.state.readOnly;
   const offered: MenuEntry[] =
     suggestions?.length === 0
-      ? [{ id: `${id}none`, text: spellStrings.noSuggestions, enabled: false }]
+      ? [{ id: `${id}none`, text: t('spell.noSuggestions'), enabled: false }]
       : (suggestions ?? []).map((suggestion, i) => ({
           id: `${id}suggestion-${i}`,
           text: suggestion,
@@ -162,14 +162,14 @@ async function buildSpellingMenu(
   try {
     const menu = await Menu.new({
       items: [
-        { id: `${id}heading`, text: spellStrings.menuHeading(at.word), enabled: false },
+        { id: `${id}heading`, text: t('spell.menuHeading', { word: at.word }), enabled: false },
         ...offered,
         {
           id: `${id}add`,
-          text: spellStrings.addToDictionary,
+          text: t('spell.addToDictionary'),
           action: onWord((word) => void addToDictionary(view.state, word.word)),
         },
-        { id: `${id}ignore`, text: spellStrings.ignore, action: onWord((word) => ignoreWord(view.state, word.word)) },
+        { id: `${id}ignore`, text: t('spell.ignore'), action: onWord((word) => ignoreWord(view.state, word.word)) },
         { item: 'Separator' },
         ...usualItems(id, onView),
       ],

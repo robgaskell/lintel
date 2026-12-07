@@ -2,7 +2,7 @@ import { forEachDiagnostic } from '@codemirror/lint';
 import type { EditorView } from '@codemirror/view';
 import { openCardAtCursor } from '../editor/issueCard';
 import { lintCaughtUp, lintStatus } from './lintExtension';
-import { lintStrings } from './strings';
+import { t } from '../i18n/index.svelte';
 
 let showNotice: (text: string) => void = () => {};
 
@@ -26,7 +26,7 @@ export async function nextLintProblem(view: EditorView, shown: () => boolean = (
   if (before.focused && !view.hasFocus) return false;
   const status = lintStatus(view);
   if (status === 'off' || status === 'not-linted') {
-    showNotice(status === 'off' ? lintStrings.lintOff : lintStrings.notLinted);
+    showNotice(status === 'off' ? t('lint.lintOff') : t('lint.notLinted'));
     return false;
   }
   const head = view.state.selection.main.head;
@@ -38,7 +38,7 @@ export async function nextLintProblem(view: EditorView, shown: () => boolean = (
   const target = Number.isFinite(found.next) ? found.next : found.first;
   if (!Number.isFinite(target)) {
     // Still behind after the wait, so finding none does not mean there are none.
-    showNotice(status === 'behind' ? lintStrings.lintUnfinished : lintStrings.noMoreProblems);
+    showNotice(status === 'behind' ? t('lint.lintUnfinished') : t('lint.noMoreProblems'));
     return false;
   }
   view.dispatch({ selection: { anchor: target }, scrollIntoView: true });
