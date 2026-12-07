@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { a11yStrings } from '../a11y/strings';
   import { readingMinutes } from '../docs/stats';
   import { SPELL_LANGS, type SpellLang } from '../ipc';
   import type { ResolvedSpellLang } from '../spell/language';
@@ -149,7 +150,8 @@
   });
 </script>
 
-<footer class="status-bar">
+<!-- F6 focuses the bar itself when it holds no control (Ruling 2). -->
+<footer class="status-bar" tabindex="-1" aria-label={a11yStrings.statusBar}>
   <!-- The count comes first: the facts change width with the mode, and would move it. -->
   <span class="group left">
     {#if lintCount !== null}
@@ -259,6 +261,12 @@
     color: var(--muted-strong);
     font-size: 12px;
     white-space: nowrap;
+  }
+
+  /* Inside the box: the bar clips what overflows it. */
+  .status-bar:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .group {

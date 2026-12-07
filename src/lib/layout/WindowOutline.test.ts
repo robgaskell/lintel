@@ -4,6 +4,7 @@ import { get } from 'svelte/store';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
+import { cssRule, readSource } from '../../test/source';
 import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
 import { largeFileNotices } from '../os/open';
 import { announced } from '../ui/announce';
@@ -307,6 +308,87 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     document.dispatchEvent(pointer('pointermove', 300));
 
     expect(outline.width).toBe(210);
+  });
+});
+
+describe('WindowOutline edge by keyboard (spec item 8)', () => {
+  const edge = () => screen.getByRole('separator', { name: 'Resize Outline' });
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    edge().dispatchEvent(event);
+    flushSync();
+    return event;
+  };
+  const values = () => ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].map((name) => edge().getAttribute(name));
+
+  beforeEach(() => {
+    outlineSources.set('a', source('Intro'));
+  });
+
+  it('is a tab stop that says its width and its limits', () => {
+    render(WindowOutline, { panelId: 'a' });
+
+    expect(edge().getAttribute('tabindex')).toBe('0');
+    expect(values()).toEqual(['210', '160', '480']);
+  });
+
+  it('widens by 16 px on Right Arrow and narrows by 16 px on Left Arrow', () => {
+    render(WindowOutline, { panelId: 'a' });
+
+    const right = press('ArrowRight');
+    expect(right.defaultPrevented).toBe(true);
+    expect(outline.width).toBe(226);
+    expect(column()!.style.width).toBe('226px');
+    expect(values()[0]).toBe('226');
+
+    press('ArrowLeft');
+    press('ArrowLeft');
+    expect(outline.width).toBe(194);
+    expect(values()[0]).toBe('194');
+  });
+
+  it('stops at 160 px and at 480 px', () => {
+    outline.width = 170;
+    render(WindowOutline, { panelId: 'a' });
+
+    press('ArrowLeft');
+    expect(outline.width).toBe(160);
+    press('ArrowLeft');
+    expect(outline.width).toBe(160);
+
+    outline.width = 470;
+    flushSync();
+    press('ArrowRight');
+    expect(outline.width).toBe(480);
+    press('ArrowRight');
+    expect(outline.width).toBe(480);
+  });
+
+  it('in a narrow window says, and stops at, the widest the window allows (Ruling 101)', () => {
+    resizeWindow(600);
+    outline.width = 270;
+    render(WindowOutline, { panelId: 'a' });
+    expect(values()).toEqual(['270', '160', '280']);
+
+    press('ArrowRight');
+    expect(outline.width).toBe(280);
+    expect(values()).toEqual(['280', '160', '280']);
+  });
+
+  it('leaves other keys, and arrows with a modifier, alone', () => {
+    render(WindowOutline, { panelId: 'a' });
+
+    expect(press('ArrowUp').defaultPrevented).toBe(false);
+    expect(press('ArrowRight', { altKey: true }).defaultPrevented).toBe(false);
+    expect(press('ArrowLeft', { metaKey: true }).defaultPrevented).toBe(false);
+    expect(outline.width).toBe(210);
+  });
+
+  it('shows a focus ring', () => {
+    render(WindowOutline, { panelId: 'a' });
+    const css = readSource('src/lib/layout/WindowOutline.svelte');
+
+    expect(cssRule(css, '.edge:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
   });
 });
 

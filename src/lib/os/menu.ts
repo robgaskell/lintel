@@ -34,6 +34,7 @@ import { focusedSettingsWindow, type SettingsSection } from '../../settings/sett
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { nextLintProblem } from '../lint/nextLintProblem';
 import { lintStrings } from '../lint/strings';
+import { a11yStrings } from '../a11y/strings';
 import { spellStrings } from '../spell/strings';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
@@ -63,6 +64,9 @@ export interface MenuHandlers {
   tabAction(id: TabActionId): void;
   openNotices(): void;
   openGithub(): void;
+  /** F6 and Shift+F6: move focus round the window's areas; nothing from Settings. */
+  focusNextArea(): void;
+  focusPreviousArea(): void;
 }
 
 export const REPO_URL = 'https://github.com/robgaskell/lintel';
@@ -627,7 +631,17 @@ function menuItems(
     tabItem('tab-copy-path', 'Copy Path'),
     tabItem('tab-reveal', REVEAL_LABEL[platform]),
   ];
-  const tabEntries: MenuEntry[] = [...tabSwitching, separator, ...tabActions];
+  // The same keys on every OS: F6 is the usual key for this on Windows and Linux.
+  const areaItems: MenuItemOptions[] = [
+    { id: 'focus-next-area', text: a11yStrings.focusNextArea, accelerator: 'F6', action: () => h.focusNextArea() },
+    {
+      id: 'focus-previous-area',
+      text: a11yStrings.focusPreviousArea,
+      accelerator: 'Shift+F6',
+      action: () => h.focusPreviousArea(),
+    },
+  ];
+  const windowEntries: MenuEntry[] = [...areaItems, separator, ...tabSwitching, separator, ...tabActions];
   // Tauri registers submenus with these ids as the macOS Window and Help menus.
   const window: SubmenuOptions = {
     id: '__tauri_window_menu__',
@@ -635,12 +649,12 @@ function menuItems(
     // GTK supports neither Minimize nor Maximize, so Linux gets the tab items only.
     items:
       platform === 'linux'
-        ? tabEntries
+        ? windowEntries
         : [
             { item: 'Minimize' },
             { item: 'Maximize' },
             separator,
-            ...tabEntries,
+            ...windowEntries,
             ...(mac ? [separator, { item: 'BringAllToFront' } as const] : []),
           ],
   };

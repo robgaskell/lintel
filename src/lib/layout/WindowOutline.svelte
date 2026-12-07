@@ -2,6 +2,8 @@
   import { tick } from 'svelte';
   import Outline from '../ui/Outline.svelte';
   import {
+    maxOutlineWidth,
+    MIN_WIDTH,
     outline,
     outlineSources,
     resetOutlineWidth,
@@ -33,6 +35,16 @@
 
   function keepFocus(event: MouseEvent) {
     event.preventDefault();
+  }
+
+  const KEY_STEP_PX = 16;
+
+  function resizeByKey(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const step = event.key === 'ArrowRight' ? KEY_STEP_PX : event.key === 'ArrowLeft' ? -KEY_STEP_PX : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    setOutlineWidth(Math.min(maxOutlineWidth(windowWidth), width + step));
   }
 
   // As dockview's sashes: listeners on the document, not pointer capture, which jsdom lacks.
@@ -120,12 +132,19 @@
           onCollapse={() => setCollapsed(true)}
         />
       {/key}
+      <!-- A focusable separator is a resize control (WAI-ARIA window splitter). -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="edge"
         class:dragging
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize Outline"
+        tabindex="0"
+        aria-valuenow={width}
+        aria-valuemin={MIN_WIDTH}
+        aria-valuemax={maxOutlineWidth(windowWidth)}
+        onkeydown={resizeByKey}
         {@attach resizable}
       ></div>
     {/if}
@@ -185,6 +204,12 @@
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
+  }
+
+  .edge:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 0;
+    background-color: var(--accent);
   }
 
   .edge:hover,

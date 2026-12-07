@@ -15,6 +15,7 @@ import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { copyNotices } from '../ipc';
 import { settings, updateSettings } from '../settings/settings.svelte';
 import { runTabAction } from '../layout/tabMenu';
+import { focusArea } from './areas';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn() }));
 vi.mock('../docs/store.svelte', () => ({ docs: new Map(), saveDoc: vi.fn(), saveDocAs: vi.fn() }));
@@ -35,6 +36,7 @@ vi.mock('../settings/settings.svelte', async (importOriginal) => {
   return { ...actual, updateSettings: vi.fn(async (patch: object) => void Object.assign(actual.settings, patch)) };
 });
 vi.mock('../layout/tabMenu', () => ({ runTabAction: vi.fn(async () => {}) }));
+vi.mock('./areas', () => ({ focusArea: vi.fn() }));
 vi.mock('../../settings/settingsWindow', () => ({
   focusedSettingsWindow: vi.fn(async () => null),
   openSettingsWindow: vi.fn(async () => {}),
@@ -81,6 +83,40 @@ beforeEach(() => {
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
   docs.clear();
   settings.showToolbar = true;
+});
+
+describe('Focus Next and Previous Area (spec item 8)', () => {
+  function appRoot() {
+    const app = document.body.appendChild(document.createElement('div'));
+    app.className = 'app';
+    onTestFinished(() => app.remove());
+    return app;
+  }
+
+  it.each([
+    ['focusNextArea', 1],
+    ['focusPreviousArea', -1],
+  ] as const)("%s moves round the window's areas from the active tab", async (handler, direction) => {
+    const app = appRoot();
+    const d = deps();
+    vi.mocked(d.workspace.activePanelId).mockReturnValue('doc-1~2');
+
+    makeMenuHandlers(d)[handler]();
+
+    await vi.waitFor(() => expect(focusArea).toHaveBeenCalledWith(direction, app, 'doc-1~2'));
+    expect(focusArea).toHaveBeenCalledOnce();
+  });
+
+  it.each(['focusNextArea', 'focusPreviousArea'] as const)('%s does nothing while the Settings window has focus', async (handler) => {
+    appRoot();
+    vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
+
+    makeMenuHandlers(deps())[handler]();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(focusedSettingsWindow).toHaveBeenCalled();
+    expect(focusArea).not.toHaveBeenCalled();
+  });
 });
 
 describe('Window menu tab actions (spec item 8)', () => {

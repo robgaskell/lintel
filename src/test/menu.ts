@@ -37,6 +37,8 @@ export function handlers(): MenuHandlers {
     tabAction: vi.fn(),
     openNotices: vi.fn(),
     openGithub: vi.fn(),
+    focusNextArea: vi.fn(),
+    focusPreviousArea: vi.fn(),
   };
 }
 

@@ -28,6 +28,7 @@ const KEY_CODES: Record<string, string> = {
   ';': 'Semicolon',
   "'": 'Quote',
   Tab: 'Tab',
+  F6: 'F6',
   F7: 'F7',
   F8: 'F8',
   Enter: 'Enter',
@@ -495,6 +496,30 @@ describe('matching a key press to a chord', () => {
     },
   );
 
+  it.each([
+    ['windows', 'F6', 'focus-next-area', 'focusNextArea'],
+    ['linux', 'F6', 'focus-next-area', 'focusNextArea'],
+    ['windows', 'Shift+F6', 'focus-previous-area', 'focusPreviousArea'],
+    ['linux', 'Shift+F6', 'focus-previous-area', 'focusPreviousArea'],
+  ] as const)(
+    'runs %s %s once from the editor, with its native echo too (spec item 8)',
+    (platform, accelerator, id, handler) => {
+      const h = handlers();
+      listen(menuShortcuts(h, platform), platform);
+      const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === id);
+      expect(echo?.accelerator).toBe(accelerator);
+      const { content, saw } = editorElement();
+
+      const press = chordEvent(accelerator);
+      content.dispatchEvent(press);
+      echo!.action!(id);
+
+      expect(press.defaultPrevented).toBe(true);
+      expect(saw).not.toHaveBeenCalled();
+      expect(h[handler]).toHaveBeenCalledOnce();
+    },
+  );
+
   it('skips an accelerator it cannot read, and says so', () => {
     expect(parseAccelerator('CmdOrCtrl+Home')).toBeNull();
     expect(parseAccelerator('Hyper+S')).toBeNull();
@@ -686,6 +711,8 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     ['next-misspelling', 'F7'],
     ['next-lint-problem', 'F8'],
     ['show-fixes', 'Alt+Enter'],
+    ['focus-next-area', 'F6'],
+    ['focus-previous-area', 'Shift+F6'],
   ] as const)('a held key does not re-run %s, and is still stopped', (id, accelerator) => {
     const h = handlers();
     const table = menuShortcuts(h, 'windows');

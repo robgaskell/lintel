@@ -26,4 +26,8 @@ export const a11yStrings = {
     `${title} is a large file: preview is off. Switch to Split or Read to render it.`,
   renderErrorIn: (title: string, error: string) => `${title} could not be shown. ${error}`,
   installingUpdate: 'Installing update…',
+  // F6 can land on the bar itself when it holds only text (Ruling 2).
+  statusBar: 'Status bar',
+  focusNextArea: 'Focus Next Area',
+  focusPreviousArea: 'Focus Previous Area',
 };

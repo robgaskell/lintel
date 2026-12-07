@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  maxOutlineWidth,
+  MIN_WIDTH,
   outline,
   resetOutlineWidth,
   restoreOutlineWidth,
@@ -65,5 +67,21 @@ describe('shown outline width (Ruling 15 of the v0.2 ledger)', () => {
     [300, 400, 160],
   ])('shows a saved %i px column at %i px of window as %i px', (saved, windowWidth, shown) => {
     expect(shownOutlineWidth(saved, windowWidth)).toBe(shown);
+  });
+});
+
+describe('the widest the outline can be (Ruling 101)', () => {
+  it.each([
+    [1200, 480],
+    [800, 480],
+    [600, 280],
+    [480, 160],
+    [300, 160],
+  ])('is %i px of window less the 320 px the tabs keep, within 160-480: %i px', (windowWidth, widest) => {
+    expect(maxOutlineWidth(windowWidth)).toBe(widest);
+  });
+
+  it('is never below the narrowest, 160 px', () => {
+    expect(MIN_WIDTH).toBe(160);
   });
 });

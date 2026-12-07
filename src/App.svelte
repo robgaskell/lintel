@@ -610,7 +610,7 @@
     />
   {:else if notice || updateReady}
     <!-- With nothing restored there is no status bar, but the notice still shows (Ruling 235). -->
-    <footer class="notice-bar">
+    <footer class="notice-bar" tabindex="-1" aria-label={a11yStrings.statusBar}>
       {#if notice}
         <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
       {/if}
@@ -659,6 +659,12 @@
     color: var(--muted-strong);
     font-size: 12px;
     gap: 12px;
+  }
+
+  /* As the status bar's, for F6 (Ruling 102). */
+  .notice-bar:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   /* Blocks the mouse; close requests are refused. The editor lock (setup.ts) swallows keys

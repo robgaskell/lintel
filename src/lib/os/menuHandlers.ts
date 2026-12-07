@@ -10,6 +10,7 @@ import { copyNotices } from '../ipc';
 import { runTabAction, type TabActionId } from '../layout/tabMenu';
 import type { Workspace } from '../layout/workspace';
 import { settings, updateSettings } from '../settings/settings.svelte';
+import { focusArea } from './areas';
 import { REPO_URL, type MenuHandlers } from './menu';
 import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
@@ -103,6 +104,11 @@ export function makeMenuHandlers({
     if (REFOCUS_AFTER.has(id)) focusActiveView();
   }
 
+  function moveFocus(direction: 1 | -1) {
+    const app = document.querySelector<HTMLElement>('.app');
+    if (app) focusArea(direction, app, workspace.activePanelId());
+  }
+
   async function exportActiveAsDocx() {
     const doc = activeDoc();
     if (doc) await exportDocx(doc);
@@ -184,6 +190,8 @@ export function makeMenuHandlers({
         if (id) workspace.split(id, direction);
       })(),
     tabAction: (id) => forDoc(() => runOnActiveTab(id))(),
+    focusNextArea: forDoc(() => moveFocus(1)),
+    focusPreviousArea: forDoc(() => moveFocus(-1)),
   };
 }
 

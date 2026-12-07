@@ -32,7 +32,7 @@ import { handleCloseRequested } from './lib/os/window';
 import { syncWindowTitle } from './lib/os/windowTitle';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule, updateState } from './test/fakes';
-import { readSource } from './test/source';
+import { cssRule, readSource } from './test/source';
 import { applyTheme } from './lib/theme/theme';
 import { nextMisspelling } from './lib/spell/nextMisspelling';
 import { nextLintProblem } from './lib/lint/nextLintProblem';
@@ -2840,6 +2840,17 @@ describe('App notices in an empty window keep focus in the page (Ruling 54)', ()
     const openFile = () => rendered.getByRole('button', { name: 'Open a file' });
     return { ...rendered, button, openFile };
   }
+
+  it('names the notice bar "Status bar" and lets it take focus, for F6 (spec item 8, Ruling 102)', () => {
+    const { getByRole } = app();
+    const bar = getByRole('contentinfo', { name: 'Status bar' });
+
+    expect(bar.classList.contains('notice-bar')).toBe(true);
+    expect(bar.getAttribute('tabindex')).toBe('-1');
+    const ring = cssRule(readSource('src/App.svelte'), '.notice-bar:focus-visible');
+    expect(ring).toMatch(/outline: 2px solid var\(--accent\)/);
+    expect(ring).toMatch(/outline-offset: -2px/);
+  });
 
   it('puts focus on Open a file when Escape on the notice button clears it', async () => {
     const { button, openFile, container } = app();

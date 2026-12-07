@@ -174,11 +174,14 @@ describe('menuEntries', () => {
     expect(h.quit).toHaveBeenCalledOnce();
   });
 
-  it('gives Linux a Window menu with only the tab items, as GTK cannot minimize or maximize', () => {
+  it('gives Linux a Window menu with only the area and tab items, as GTK cannot minimize or maximize', () => {
     const entries = menuEntries(handlers(), [], 'linux') as Entry[];
 
     expect(entries.map((e) => e.text)).toEqual(['File', 'Edit', 'View', 'Window', 'Help']);
     expect(entries[3].items!.map((e) => e.text ?? e.item)).toEqual([
+      'Focus Next Area',
+      'Focus Previous Area',
+      'Separator',
       'Show Next Tab',
       'Show Previous Tab',
       'Separator',
@@ -215,6 +218,24 @@ describe('menuEntries', () => {
     expect(h.nextTab).toHaveBeenCalledOnce();
     expect(h.previousTab).toHaveBeenCalledOnce();
   });
+
+  it.each(['macos', 'windows', 'linux'] as const)(
+    'puts Focus Next Area (F6) and Focus Previous Area (Shift+F6) in the Window menu on %s (spec item 8)',
+    (platform) => {
+      const h = handlers();
+      const window = (menuEntries(h, [], platform) as Entry[]).find((e) => e.text === 'Window')!;
+
+      expect(window.items!.map((e) => e.id)).toEqual(expect.arrayContaining(['focus-next-area', 'focus-previous-area']));
+      const next = byId(window.items!, 'focus-next-area');
+      const previous = byId(window.items!, 'focus-previous-area');
+      expect([next.text, next.accelerator]).toEqual(['Focus Next Area', 'F6']);
+      expect([previous.text, previous.accelerator]).toEqual(['Focus Previous Area', 'Shift+F6']);
+      next.action!('focus-next-area');
+      expect([vi.mocked(h.focusNextArea).mock.calls.length, vi.mocked(h.focusPreviousArea).mock.calls.length]).toEqual([1, 0]);
+      previous.action!('focus-previous-area');
+      expect(h.focusPreviousArea).toHaveBeenCalledOnce();
+    },
+  );
 
   it.each([
     ['macos', 'Reveal in Finder'],

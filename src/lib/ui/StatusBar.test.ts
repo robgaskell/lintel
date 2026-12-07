@@ -462,3 +462,21 @@ describe('StatusBar: the picker meets WCAG 2.2 AA (spec item 14)', () => {
     expect(rule('.spell-lang')).toMatch(/text-overflow: ellipsis/);
   });
 });
+
+describe('StatusBar: an F6 stop of its own (spec item 8, Ruling 102)', () => {
+  it('can take focus itself, named "Status bar", for when it holds no control', () => {
+    const { getByRole } = bar();
+    const footer = getByRole('contentinfo', { name: 'Status bar' });
+
+    expect(footer.getAttribute('tabindex')).toBe('-1');
+    footer.focus();
+    expect(document.activeElement).toBe(footer);
+  });
+
+  it('draws its focus ring inside the bar, which clips what overflows', () => {
+    const rule = cssRule(readSource('src/lib/ui/StatusBar.svelte'), '.status-bar:focus-visible');
+
+    expect(rule).toMatch(/outline: 2px solid var\(--accent\)/);
+    expect(rule).toMatch(/outline-offset: -2px/);
+  });
+});

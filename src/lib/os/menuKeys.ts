@@ -38,7 +38,8 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
 }
 
 // A held key must not reopen a dialog or card the first press already opened, nor skip past
-// the card Next Misspelling or Next Lint Problem just opened.
+// the card Next Misspelling or Next Lint Problem just opened, nor spin focus round the areas
+// faster than a screen reader can name them.
 const NO_REPEAT = new Set([
   'print',
   'open',
@@ -47,6 +48,8 @@ const NO_REPEAT = new Set([
   'next-misspelling',
   'next-lint-problem',
   'show-fixes',
+  'focus-next-area',
+  'focus-previous-area',
 ]);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
