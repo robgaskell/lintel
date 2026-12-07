@@ -37,6 +37,7 @@ import { setDiagnostics } from '@codemirror/lint';
 import { registerLanguage, setUiLanguage, t } from '../i18n/index.svelte';
 import { en } from '../i18n/en';
 import { pseudoLocalize } from '../i18n/pseudo';
+import type { Translation } from '../i18n/types';
 
 const WRAPPED = /^⟦[^]*⟧$/u;
 
@@ -371,6 +372,61 @@ describe('menuEntries', () => {
     expect(predefinedTexts('linux')).toEqual([...editAndWindow, ['About', '&About']]);
   });
 
+  // Pins each item's key, which the en-XA test cannot: any wrapped key passes there.
+  it('names every item with an id in English as before', () => {
+    const named = (platform: Platform) =>
+      Object.fromEntries(
+        flatten(menuEntries(handlers(), [], platform) as Entry[])
+          .filter((e) => e.id)
+          .map((e) => [e.id, e.text]),
+      );
+    const common = {
+      new: 'New',
+      open: 'Open…',
+      'open-recent': 'Open Recent',
+      'clear-recent': 'Clear Menu',
+      save: 'Save',
+      'save-as': 'Save As…',
+      'close-tab': 'Close Tab',
+      print: 'Print…',
+      'export-pdf': 'Export as PDF…',
+      'export-html': 'Export as HTML…',
+      'export-docx': 'Export as Word…',
+      settings: 'Settings…',
+      undo: 'Undo',
+      redo: 'Redo',
+      find: 'Find…',
+      'find-replace': 'Find and Replace…',
+      'next-lint-problem': 'Next Lint Problem',
+      'show-fixes': 'Show Fixes at Cursor',
+      'next-misspelling': 'Next Misspelling',
+      'mode-edit': 'Edit',
+      'mode-split': 'Split',
+      'mode-read': 'Read',
+      'toggle-outline': 'Show Outline',
+      'show-toolbar': 'Show Toolbar',
+      'split-right': 'Split Right',
+      'split-down': 'Split Down',
+      'focus-next-area': 'Focus Next Area',
+      'focus-previous-area': 'Focus Previous Area',
+      'next-tab': 'Show Next Tab',
+      'previous-tab': 'Show Previous Tab',
+      'tab-pin': 'Pin Tab',
+      'tab-close-others': 'Close Other Tabs',
+      'tab-close-right': 'Close Tabs to the Right',
+      'tab-close-all': 'Close All Tabs',
+      'tab-new-window': 'Open in New Window',
+      'tab-copy-path': 'Copy Path',
+      __tauri_window_menu__: 'Window',
+      __tauri_help_menu__: 'Help',
+      'lintel-github': 'Lintel on GitHub',
+      'third-party-notices': 'Third-Party Notices',
+    };
+    expect(named('macos')).toEqual({ ...common, quit: 'Quit Lintel', 'tab-reveal': 'Reveal in Finder' });
+    expect(named('windows')).toEqual({ ...common, quit: 'Exit', 'tab-reveal': 'Show in Explorer' });
+    expect(named('linux')).toEqual({ ...common, quit: 'Exit', 'tab-reveal': 'Show in Folder' });
+  });
+
   describe('in en-XA', () => {
     usePseudoLanguage();
 
@@ -386,6 +442,22 @@ describe('menuEntries', () => {
         .map((e) => e.text ?? kindOf(e));
       expect(unwrapped).toEqual([]);
     });
+  });
+
+  it('takes no label from the tab menu keys (Ruling 41)', () => {
+    const tabKeys = Object.keys(en).filter((key) => key.startsWith('menu.tab.'));
+    registerLanguage({
+      tag: 'en-XB',
+      nativeName: 'XB',
+      messages: Object.fromEntries(tabKeys.map((key) => [key, `<${key}>`])) as Translation,
+    });
+    setUiLanguage('en-XB');
+    onTestFinished(() => setUiLanguage('en'));
+
+    for (const platform of ['macos', 'windows', 'linux'] as const) {
+      const texts = flatten(menuEntries(handlers(), [], platform) as Entry[]).map((e) => e.text ?? '');
+      expect(texts.filter((text) => text.startsWith('<menu.tab.'))).toEqual([]);
+    }
   });
 
   it('enables Export as Word along with the other items', () => {
@@ -1702,6 +1774,46 @@ describe('syncAppMenu', () => {
 
         expect(Menu.new).toHaveBeenCalledOnce();
         expect(topNames()).toContain('⟦File~~⟧');
+      });
+
+      it('builds nothing once syncAppMenu has been stopped', async () => {
+        const stop = syncAppMenu(handlers(), vi.fn());
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+        await settle();
+        stop();
+
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+        await settle();
+
+        expect(Menu.new).toHaveBeenCalledOnce();
+      });
+
+      it('gives up the forced build when another window takes the menu meanwhile (Ruling 45)', async () => {
+        onTestFinished(syncAppMenu(handlers(), vi.fn()));
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+        await settle();
+        thisWindow.isFocused.mockResolvedValue(false);
+        const build = vi.mocked(Menu.new).getMockImplementation()!;
+        const gate = deferred<void>();
+        vi.mocked(Menu.new).mockImplementationOnce(async (opts) => {
+          await gate.promise;
+          return build(opts);
+        });
+        const owners: unknown[] = [];
+        await eventModule.listen('lintel://menu-owner', ({ payload }: { payload: unknown }) => void owners.push(payload));
+
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
+        await otherWindowTakesTheMenu();
+        gate.resolve();
+        await settle();
+
+        expect(await installedCount()).toBe(1);
+        const unused = (await vi.mocked(Menu.new).mock.results[1].value) as unknown as { close: ReturnType<typeof vi.fn> };
+        expect(unused.close).toHaveBeenCalled();
+        expect(owners).toEqual(['w-2']);
       });
 
       it('builds nothing before syncAppMenu has built a menu', async () => {

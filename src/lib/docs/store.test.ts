@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   claimPath,
   normalizePath,
@@ -859,6 +859,7 @@ describe('adoptDoc (Ruling 186)', () => {
     const state = {
       id: 'moved-1',
       path: '/notes/a.md',
+      name: { kind: 'file' as const, file: 'a.md' },
       title: 'a.md',
       text: 'edited',
       savedText: 'saved',
@@ -1040,6 +1041,22 @@ describe('a watch that fails (Ruling 265)', () => {
 
     await vi.waitFor(() => expect(report).toHaveBeenCalledWith('Could not watch /notes: too many open files'));
     setWatchFailureReporter(() => {});
+  });
+});
+
+describe('an untitled title after a language change (Ruling 45)', () => {
+  it('follows the language, and Save As offers it as the name', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const doc = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    expect(doc.title).toBe('Untitled-1');
+
+    setUiLanguage('en-XA');
+
+    expect(doc.title).toMatch(/^⟦Untitled-1~+⟧$/u);
+    saveDialog.mockResolvedValue(null);
+    await saveDocAs(doc.id);
+    expect(saveDialog.mock.calls[0][0]?.defaultPath).toBe(`${doc.title}.md`);
   });
 });
 

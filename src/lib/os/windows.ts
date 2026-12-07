@@ -402,7 +402,7 @@ function movedBack(moving: MovingDoc): MovingDoc {
   const { doc } = moving;
   return {
     ...moving,
-    doc: { ...doc, path: null, title: t('doc.movedBack', { title: doc.title }), savedText: '' },
+    doc: { ...doc, path: null, name: { kind: 'movedBack', from: doc.name }, savedText: '' },
   };
 }
 
@@ -573,7 +573,8 @@ function listenHere<T>(
 }
 
 // Listens before the step that causes the event, so a quick answer cannot be missed. A null
-// message waits with no time limit.
+// message waits with no time limit. It fails with the bare message, as Rust's errors do, so a
+// dialog shows no English "Error: " before it.
 async function waitFor<T>(
   event: string,
   matches: (payload: T) => boolean,
@@ -581,7 +582,7 @@ async function waitFor<T>(
 ): Promise<{ promise: Promise<void>; stop: () => void }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done: () => void = () => {};
-  let fail: (err: Error) => void = () => {};
+  let fail: (reason: string) => void = () => {};
   const promise = new Promise<void>((resolve, reject) => {
     done = resolve;
     fail = reject;
@@ -593,7 +594,7 @@ async function waitFor<T>(
     clearTimeout(timer);
     unlisten();
   };
-  if (timeoutMessage !== null) timer = setTimeout(() => fail(new Error(timeoutMessage)), STEP_TIMEOUT_MS);
+  if (timeoutMessage !== null) timer = setTimeout(() => fail(timeoutMessage), STEP_TIMEOUT_MS);
   void promise.then(stop, stop);
   return { promise, stop };
 }

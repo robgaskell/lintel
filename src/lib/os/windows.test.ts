@@ -513,38 +513,25 @@ describe('openDocInNewWindow', () => {
     expect(isDirty(back)).toBe(true);
   });
 
-  it('names the unsaved copy it brings back in the language in use', async () => {
-    inPseudoLanguage();
+  it('names the unsaved copy it brings back in the language in use, after a switch too', async () => {
     const doc = fileDoc();
     vi.mocked(emitTo).mockRejectedValueOnce(new Error('gone'));
     vi.mocked(claimPath).mockResolvedValueOnce('w-3');
-
     await expect(openDocInNewWindow(doc.id)).rejects.toThrow('gone');
+    const back = docs.get(doc.id)!;
+    expect(back.title).toBe('a.md (moved back)');
 
-    const title = docs.get(doc.id)!.title;
-    expect(title).toMatch(WRAPPED);
-    expect(title).toContain('a.md');
+    inPseudoLanguage();
+
+    expect(back.title).toMatch(/^⟦a\.md \(moved back\)~+⟧$/u);
   });
 
-  it.each([
-    ['a new window that never starts', () => openDocInNewWindow(fileDoc().id)],
-    ['an open window that never takes the doc', () => openDocInWindow(fileDoc().id, { label: 'w-1' })],
-  ])('fails in the language in use for %s', async (_, move) => {
-    inPseudoLanguage();
-    vi.useFakeTimers();
-    try {
-      fake.acknowledge = false;
-      const failed = move().then(
-        () => '',
-        (err: Error) => err.message,
-      );
+  it("sends an untitled doc's name as its number, so the other window names it in its language", async () => {
+    const doc = createDoc({ path: null, raw: 'x', hash: '', mode: 'split' });
 
-      await vi.advanceTimersByTimeAsync(10_100);
+    await openDocInNewWindow(doc.id);
 
-      expect(await failed).toMatch(WRAPPED);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(adoptEvent().doc.name).toEqual({ kind: 'untitled', n: 1 });
   });
 
   it('leaves the doc in the new window when it took it just as time ran out (Ruling 213)', async () => {
@@ -1028,6 +1015,30 @@ describe('listenForDragOut (M5.2)', () => {
     expect(docs.has(doc.id)).toBe(true);
   });
 
+  const pseudo = (english: string) => `⟦${english}${'~'.repeat(Math.ceil(english.length * 0.4))}⟧`;
+
+  it.each([
+    ['en', null, 'The new window did not start.'],
+    ['en', 'w-1', 'The other window did not take the document.'],
+    ['en-XA', null, pseudo('The new window did not start.')],
+    ['en-XA', 'w-1', pseudo('The other window did not take the document.')],
+  ])('shows just the sentence when the move times out, in %s, to window %s (Ruling 45)', async (tag, label, shown) => {
+    if (tag === 'en-XA') inPseudoLanguage();
+    vi.useFakeTimers();
+    try {
+      fake.acknowledge = false;
+      const doc = fileDoc();
+      found(label);
+
+      dragOut(doc.id, { x: 1500, y: 300 });
+      await vi.advanceTimersByTimeAsync(10_100);
+
+      expect(vi.mocked(message).mock.lastCall).toEqual([shown, { title: 'Lintel', kind: 'error' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says a doc is too large to move in the language in use', async () => {
     inPseudoLanguage();
     const doc = fileDoc();
@@ -1226,6 +1237,7 @@ describe('listenForAdoption', () => {
     doc: {
       id: 'moved-1',
       path: '/notes/a.md',
+      name: { kind: 'file', file: 'a.md' },
       title: 'a.md',
       text: 'edited',
       savedText: 'saved',

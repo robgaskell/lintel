@@ -139,8 +139,8 @@ async function applyTabState(items: Map<TabActionId, MenuItem>, state: TabMenuSt
   await Promise.all(
     [...items].map(async ([id, item]) => {
       await item.setEnabled(tabItemOn(id, state));
-      if (id === 'tab-pin') await item.setText(pinLabel(state.pinned));
-      if (id === 'tab-new-window') await item.setText(newWindowLabel(state.tooLarge));
+      if (id === 'tab-pin') await item.setText(pinLabel(state.pinned, 'windowMenu'));
+      if (id === 'tab-new-window') await item.setText(newWindowLabel(state.tooLarge, 'windowMenu'));
     }),
   );
 }
@@ -313,8 +313,10 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
     if (item) tabs.set(id, item);
   }
   const menu = await Menu.new({ items: entries });
-  // Focus can move while the menu is built; the window that has it then builds its own.
-  if (!force && !(await getCurrentWindow().isFocused())) {
+  // Focus can move while the menu is built; the window that has it then builds its own. A
+  // forced build gives way too, to a window that took the menu meanwhile (Ruling 45).
+  const unfocused = !force && !(await getCurrentWindow().isFocused());
+  if (unfocused || !holdsMenu) {
     holdsMenu = false;
     await Promise.all([menu, check, toolbarCheck, ...splits, ...tabs.values()].map((unused) => unused?.close()));
     return;
@@ -639,15 +641,15 @@ function menuItems(
     action: () => h.tabAction(id),
   });
   const tabActions: MenuEntry[] = [
-    tabItem('tab-pin', pinLabel(tabState.pinned)),
+    tabItem('tab-pin', pinLabel(tabState.pinned, 'windowMenu')),
     separator,
     tabItem('tab-close-others', t('menu.closeOtherTabs')),
     tabItem('tab-close-right', t('menu.closeTabsToRight')),
     tabItem('tab-close-all', t('menu.closeAllTabs')),
     separator,
-    tabItem('tab-new-window', newWindowLabel(tabState.tooLarge)),
+    tabItem('tab-new-window', newWindowLabel(tabState.tooLarge, 'windowMenu')),
     tabItem('tab-copy-path', t('menu.copyPath')),
-    tabItem('tab-reveal', revealLabel(platform)),
+    tabItem('tab-reveal', revealLabel(platform, 'windowMenu')),
   ];
   // The same keys on every OS: F6 is the usual key for this on Windows and Linux.
   const areaItems: MenuItemOptions[] = [

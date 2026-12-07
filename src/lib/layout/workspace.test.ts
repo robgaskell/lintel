@@ -288,7 +288,7 @@ describe('Workspace', () => {
   it('refreshTab updates the stored title after a rename', () => {
     const a = createDoc({ path: null, raw: '', hash: '', mode: 'split' });
     ws.openDoc(a);
-    a.title = 'saved.md';
+    a.name = { kind: 'file', file: 'saved.md' };
 
     ws.refreshTab(a.id);
 
@@ -2047,7 +2047,7 @@ describe('Workspace with two views of one doc (M4.1)', () => {
 
   it("refreshTab stores the doc's title for a later view", () => {
     const { a, panel2 } = twoViews();
-    a.title = 'renamed.md';
+    a.name = { kind: 'file', file: 'renamed.md' };
 
     ws.refreshTab(panel2);
 
@@ -2356,7 +2356,7 @@ describe('tab names (spec item 1)', () => {
     ws.openDoc(a);
     ws.setPinned(a.id, true);
     await tick();
-    a.title = 'saved.md';
+    a.name = { kind: 'file', file: 'saved.md' };
     await tick();
 
     ws.refreshTab(a.id);
@@ -2482,7 +2482,7 @@ describe('tab names (spec item 1)', () => {
     ws.openDoc(a);
     ws.setPinned(a.id, true);
     a.text = 'edited';
-    a.title = 'renamed.md';
+    a.name = { kind: 'file', file: 'renamed.md' };
     await tick();
     ws.refreshTab(a.id);
     await tick();

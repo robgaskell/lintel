@@ -13,6 +13,7 @@ import { Workspace } from './workspace';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { en } from '../i18n/en';
 import { pseudoLocalize } from '../i18n/pseudo';
+import type { Translation } from '../i18n/types';
 
 type FakeItem = {
   id?: string;
@@ -214,6 +215,24 @@ describe('the tab menu in en-XA', () => {
 
     expect(labels).toHaveLength(24);
     expect(labels.filter((label) => !WRAPPED.test(label))).toEqual([]);
+  });
+
+  it.each(['macos', 'windows', 'linux'] as const)('takes every label from its own menu.tab keys on %s (Ruling 41)', (platform) => {
+    const tabKeys = Object.keys(en).filter((key) => key.startsWith('menu.tab.'));
+    registerLanguage({
+      tag: 'en-XB',
+      nativeName: 'XB',
+      messages: Object.fromEntries(tabKeys.map((key) => [key, `<${key}>`])) as Translation,
+    });
+    setUiLanguage('en-XB');
+    const plain = fileDoc('a.md');
+    const pinnedLarge = untitled();
+    pinnedLarge.pinned = true;
+    pinnedLarge.text = 'é'.repeat(5_000_001);
+
+    const labels = [plain, pinnedLarge].flatMap((doc) => tabMenuItems(doc, platform).map((item) => item.label));
+
+    expect(labels.filter((label) => !label.startsWith('<menu.tab.'))).toEqual([]);
   });
 
   it('relabels the shared menu in the language in use each time it opens', async () => {

@@ -189,12 +189,23 @@ export const en = {
   'menu.zoom': 'Zoom',
   'menu.maximize': 'Ma&ximize',
   'menu.bringAllToFront': 'Bring All to Front',
-  // The tab's right-click menu.
+  // The tab's right-click menu: its own keys, as a translation may differ (Ruling 41).
   'menu.tab.close': 'Close',
   'menu.tab.closeOthers': 'Close Others',
   'menu.tab.closeToLeft': 'Close Tabs to the Left',
+  'menu.tab.closeToRight': 'Close Tabs to the Right',
   'menu.tab.closeAll': 'Close All',
   'menu.tab.copyContents': 'Copy Contents',
+  'menu.tab.copyPath': 'Copy Path',
+  'menu.tab.splitRight': 'Split Right',
+  'menu.tab.splitDown': 'Split Down',
+  'menu.tab.openInNewWindow': 'Open in New Window',
+  'menu.tab.openInNewWindowTooLarge': 'Open in New Window (too large)',
+  'menu.tab.pin': 'Pin Tab',
+  'menu.tab.unpin': 'Unpin Tab',
+  'menu.tab.revealMacos': 'Reveal in Finder',
+  'menu.tab.revealWindows': 'Show in Explorer',
+  'menu.tab.revealLinux': 'Show in Folder',
 
   // Dialogs. Each button's label is also what the dialog returns when it is chosen.
   'dialog.cancel': 'Cancel',

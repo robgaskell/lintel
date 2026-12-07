@@ -16,11 +16,22 @@ import { t } from '../i18n/index.svelte';
 
 export type ViewMode = 'edit' | 'split' | 'read';
 
+/**
+ * What a tab is called. Names Lintel makes up are kept as a kind and number, and turned into
+ * words when read, so they follow a language change (Ruling 45).
+ */
+export type DocName =
+  | { kind: 'file'; file: string }
+  | { kind: 'untitled'; n: number }
+  | { kind: 'movedBack'; from: DocName };
+
 /** One open document, keyed by id in `docs`. */
 export interface DocState {
   id: string;
   path: string | null;
-  title: string;
+  name: DocName;
+  /** `name` in the UI language. */
+  readonly title: string;
   text: string;
   savedText: string;
   lineEnding: LineEnding;
@@ -96,7 +107,7 @@ function insertDoc(
   const doc = newDoc({
     id,
     path: init.path,
-    title: init.path === null ? t('doc.untitled', { n: String(++untitledCounter.n) }) : baseName(init.path),
+    name: init.path === null ? { kind: 'untitled', n: ++untitledCounter.n } : { kind: 'file', file: baseName(init.path) },
     text,
     savedText: text,
     lineEnding: detectLineEnding(init.raw),
@@ -139,8 +150,9 @@ class LiveText {
 
 const liveTexts = new WeakMap<object, LiveText>();
 
-function newDoc(fields: DocState): DocState {
+function newDoc(fields: Omit<DocState, 'title'>): DocState {
   const live = new LiveText(fields.text);
+  const naming = new LiveName(fields.name);
   // Svelte's proxy calls an accessor rather than tracking the field itself.
   const doc = $state<DocState>({
     ...fields,
@@ -150,9 +162,38 @@ function newDoc(fields: DocState): DocState {
     set text(text: string) {
       live.source = text;
     },
+    get name() {
+      return naming.name;
+    },
+    set name(name: DocName) {
+      naming.name = name;
+    },
+    get title() {
+      return nameText(naming.name);
+    },
   });
   liveTexts.set(doc, live);
   return doc;
+}
+
+class LiveName {
+  name: DocName;
+
+  constructor(name: DocName) {
+    this.name = $state.raw(name);
+  }
+}
+
+function nameText(name: DocName): string {
+  switch (name.kind) {
+    case 'file':
+      return name.file;
+    // A string, so the number is never grouped (Ruling 34).
+    case 'untitled':
+      return t('doc.untitled', { n: String(name.n) });
+    case 'movedBack':
+      return t('doc.movedBack', { title: nameText(name.from) });
+  }
 }
 
 /** Gives the doc the editor's text after an edit, without copying it. */
@@ -410,7 +451,7 @@ async function runSaveAs(doc: DocState): Promise<boolean> {
   } finally {
     opening.delete(chosen);
   }
-  doc.title = baseName(doc.path);
+  doc.name = { kind: 'file', file: baseName(doc.path) };
   if (doc.path !== chosen) {
     void claimPath(doc.path).catch((err) => console.error('Could not claim the saved file:', err));
     void release(chosen);

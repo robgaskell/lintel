@@ -57,16 +57,40 @@ export interface TabsBeside {
   right: boolean;
 }
 
-export function revealLabel(platform: Platform): string {
-  return t(platform === 'macos' ? 'menu.revealMacos' : platform === 'windows' ? 'menu.revealWindows' : 'menu.revealLinux');
+/** The Window menu's tab items, or the tab's own menu: each has its own keys (Ruling 41). */
+export type TabItemsIn = 'windowMenu' | 'tabMenu';
+
+const LABELS = {
+  windowMenu: {
+    pin: 'menu.pinTab',
+    unpin: 'menu.unpinTab',
+    newWindow: 'menu.openInNewWindow',
+    newWindowTooLarge: 'menu.openInNewWindowTooLarge',
+    macos: 'menu.revealMacos',
+    windows: 'menu.revealWindows',
+    linux: 'menu.revealLinux',
+  },
+  tabMenu: {
+    pin: 'menu.tab.pin',
+    unpin: 'menu.tab.unpin',
+    newWindow: 'menu.tab.openInNewWindow',
+    newWindowTooLarge: 'menu.tab.openInNewWindowTooLarge',
+    macos: 'menu.tab.revealMacos',
+    windows: 'menu.tab.revealWindows',
+    linux: 'menu.tab.revealLinux',
+  },
+} as const;
+
+export function revealLabel(platform: Platform, menu: TabItemsIn): string {
+  return t(LABELS[menu][platform]);
 }
 
-export function pinLabel(pinned: boolean): string {
-  return t(pinned ? 'menu.unpinTab' : 'menu.pinTab');
+export function pinLabel(pinned: boolean, menu: TabItemsIn): string {
+  return t(pinned ? LABELS[menu].unpin : LABELS[menu].pin);
 }
 
-export function newWindowLabel(tooLarge: boolean): string {
-  return t(tooLarge ? 'menu.openInNewWindowTooLarge' : 'menu.openInNewWindow');
+export function newWindowLabel(tooLarge: boolean, menu: TabItemsIn): string {
+  return t(tooLarge ? LABELS[menu].newWindowTooLarge : LABELS[menu].newWindow);
 }
 
 /** Whether a tab item is on. Both menus use this, so they always agree (Ruling 82). */
@@ -108,16 +132,16 @@ export function tabMenuItems(
     item('tab-close', t('menu.tab.close')),
     item('tab-close-others', t('menu.tab.closeOthers')),
     item('tab-close-left', t('menu.tab.closeToLeft')),
-    item('tab-close-right', t('menu.closeTabsToRight')),
+    item('tab-close-right', t('menu.tab.closeToRight')),
     item('tab-close-all', t('menu.tab.closeAll')),
     item('tab-copy-contents', t('menu.tab.copyContents')),
-    item('tab-copy-path', t('menu.copyPath')),
+    item('tab-copy-path', t('menu.tab.copyPath')),
     // On for a lone tab too: Split opens a second view of the doc (spec item 11).
-    item('tab-split-right', t('menu.splitRight')),
-    item('tab-split-down', t('menu.splitDown')),
-    item('tab-new-window', newWindowLabel(facts.tooLarge)),
-    item('tab-pin', pinLabel(doc.pinned)),
-    item('tab-reveal', revealLabel(platform)),
+    item('tab-split-right', t('menu.tab.splitRight')),
+    item('tab-split-down', t('menu.tab.splitDown')),
+    item('tab-new-window', newWindowLabel(facts.tooLarge, 'tabMenu')),
+    item('tab-pin', pinLabel(doc.pinned, 'tabMenu')),
+    item('tab-reveal', revealLabel(platform, 'tabMenu')),
   ];
 }
 

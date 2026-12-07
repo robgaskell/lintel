@@ -397,14 +397,29 @@ describe('App window title (spec item 2)', () => {
     expect(lastTitle()).toBe('todo.md — Lintel');
   });
 
+  it("renames an untitled tab's window title when the language changes (Ruling 45)", async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const a = createDoc({ path: null, raw: 'one', hash: '', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    const n = a.title.replace('Untitled-', '');
+    await vi.waitFor(() => expect(lastTitle()).toBe(`Untitled-${n} — Lintel`));
+
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(lastTitle()).toContain(`⟦Untitled-${n}~`);
+  });
+
   it('follows the tab title after Save As', async () => {
     const a = createDoc({ path: null, raw: 'one', hash: '', mode: 'edit' });
     fake.active = a.id;
     render(App);
     await vi.waitFor(() => expect(lastTitle()).toBe(`${a.title} — Lintel`));
 
-    // runSaveAs ends by setting the title from the new path.
-    a.title = 'saved.md';
+    // runSaveAs ends by naming the doc after the new path.
+    a.name = { kind: 'file', file: 'saved.md' };
     flushSync();
     expect(lastTitle()).toBe('saved.md — Lintel');
   });
