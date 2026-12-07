@@ -35,6 +35,11 @@ export function wrapTables(root: ParentNode): void {
   }
 }
 
+/** Whether `target` is in a block markScrollables marked. */
+export function inMarkedBlock(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(`[${ADDED}]`) !== null;
+}
+
 /** Takes every mark out of a copy that is not on screen, such as the print copy. */
 export function unmarkScrollables(root: ParentNode): void {
   for (const el of root.querySelectorAll(`[${ADDED}]`)) unmark(el);

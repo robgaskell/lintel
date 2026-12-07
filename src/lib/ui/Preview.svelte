@@ -15,7 +15,7 @@
   import { ImageLoader } from '../render/imageLoader';
   import { renderMathIn } from '../render/mathDraw';
   import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
-  import { markScrollables, wrapTables } from '../render/scrollables';
+  import { inMarkedBlock, markScrollables, wrapTables } from '../render/scrollables';
   import { settings, updateSettings } from '../settings/settings.svelte';
   import { resolvedTheme } from '../theme/theme';
   import '../theme/hljs.css';
@@ -275,6 +275,11 @@
     if (!print) markScrollables(content);
   }
 
+  // A block that fit while it had focus kept its tab stop; check again once focus has moved.
+  function onFocusOut(event: FocusEvent) {
+    if (inMarkedBlock(event.target)) queueMicrotask(markWide);
+  }
+
   function measureAnchors(): Anchor[] {
     if (!anchorsStale) return anchors;
     const raw: Anchor[] = [{ line: 1, top: 0 }];
@@ -434,6 +439,7 @@
     onscroll={onScroll}
     onclick={onClick}
     onkeydown={onKeydown}
+    onfocusout={onFocusOut}
     onauxclick={onAuxClick}
   >
     <!-- The card sits outside .content, which every patch replaces (Ruling 102). -->

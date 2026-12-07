@@ -741,6 +741,7 @@ describe('Preview wide content (spec item 9)', () => {
 
   it('checks widths again when fonts finish loading, and stops when it goes (Ruling 156)', () => {
     const fonts = new EventTarget();
+    const added = vi.spyOn(fonts, 'addEventListener');
     const removed = vi.spyOn(fonts, 'removeEventListener');
     Object.defineProperty(document, 'fonts', { value: fonts, configurable: true });
     try {
@@ -752,8 +753,30 @@ describe('Preview wide content (spec item 9)', () => {
       fonts.dispatchEvent(new Event('loadingdone'));
       expect(queryByRole('region', { name: 'Table' })).not.toBeNull();
 
+      const listener = added.mock.calls.find(([type]) => type === 'loadingdone')?.[1];
+      expect(listener).toBeTypeOf('function');
       unmount();
-      expect(removed).toHaveBeenCalledWith('loadingdone', expect.any(Function));
+      expect(removed).toHaveBeenCalledWith('loadingdone', listener);
+    } finally {
+      delete (document as unknown as Record<string, unknown>).fonts;
+    }
+  });
+
+  it('takes the tab stop from a block that fits once focus leaves it (Ruling 160)', async () => {
+    const fonts = new EventTarget();
+    Object.defineProperty(document, 'fonts', { value: fonts, configurable: true });
+    try {
+      const { container, getByRole, queryByRole } = show(TABLE + '\n[after](https://example.com/)\n');
+      const wrapper = getByRole('region', { name: 'Table' });
+      wrapper.focus();
+      wide = false;
+      fonts.dispatchEvent(new Event('loadingdone'));
+      expect(wrapper.getAttribute('tabindex')).toBe('0');
+
+      container.querySelector<HTMLElement>('.content a')!.focus();
+
+      await vi.waitFor(() => expect(queryByRole('region', { name: 'Table' })).toBeNull());
+      expect(wrapper.hasAttribute('tabindex')).toBe(false);
     } finally {
       delete (document as unknown as Record<string, unknown>).fonts;
     }
