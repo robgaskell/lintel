@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setDiagnostics } from '@codemirror/lint';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { lintCaughtUp, lintExtension, lintSource, MAX_LINT_BYTES } from './lintExtension';
+import { lintCaughtUp, lintExtension, lintSource, MAX_LINT_BYTES, relint } from './lintExtension';
 import { lintText } from './lint';
 import { nextLintProblem, setLintNoticeShower } from './nextLintProblem';
 import { lintStrings } from './strings';
@@ -163,6 +163,17 @@ describe('Next Lint Problem (spec item 8)', () => {
       expect(card()).toBeNull();
     });
 
+    it('typing after the cursor, which leaves the selection where it was', async () => {
+      const { view, result } = await waiting();
+      const selection = view.state.selection;
+      view.dispatch({ changes: { from: view.state.doc.length, insert: 'f \n' }, userEvent: 'input.type' });
+      expect(view.state.selection.eq(selection)).toBe(true);
+
+      expect(await result).toBe(false);
+      expect(cursorLine(view)).toBe(3);
+      expect(card()).toBeNull();
+    });
+
     it('focus leaving the editor it was pressed in', async () => {
       const { view, result } = await waiting();
       const elsewhere = document.body.appendChild(document.createElement('button'));
@@ -184,6 +195,18 @@ describe('Next Lint Problem (spec item 8)', () => {
       expect(await nextLintProblem(view)).toBe(false);
       expect(show).toHaveBeenCalledExactlyOnceWith('Lint is off');
       expect(lintStrings.lintOff).toBe('Lint is off');
+    });
+
+    it('lint turned back on: the next lint of the same text counts as linted', async () => {
+      const show = noticeSpy();
+      mode = 'off';
+      const view = await linted(TWO, 3);
+      mode = 'on';
+      relint(view);
+
+      expect(await nextLintProblem(view)).toBe(true);
+      expect(cursorLine(view)).toBe(5);
+      expect(show).not.toHaveBeenCalled();
     });
 
     it('a document too large to lint', async () => {

@@ -422,6 +422,26 @@ describe('matching a key press to a chord', () => {
   );
 
   it.each(['windows', 'linux'] as const)(
+    'drops the echo of Alt+Enter in the find field when the match found has a lint issue, on %s (Ruling 111)',
+    async (platform) => {
+      // The trailing space after foo is an issue, so an echo that ran would open its card.
+      const { view, counts, echo } = await showFixesEditor(platform, 'a \nfoo \n');
+      openSearchPanel(view);
+      const field = view.dom.querySelector<HTMLInputElement>('.cm-search input[name=search]')!;
+      field.value = 'foo';
+      field.dispatchEvent(new Event('change'));
+      vi.setSystemTime(now + 10 * PAIR_MS);
+
+      pressOn(field);
+      echo();
+      await settle();
+
+      expect(view.state.selection.main).toMatchObject({ from: 3, to: 6 });
+      expect(counts.opened).toBe(0);
+    },
+  );
+
+  it.each(['windows', 'linux'] as const)(
     'leaves Alt+Enter in an open card to the card, and drops its echo, on %s (Ruling 111)',
     async (platform) => {
       const { view, counts, echo } = await showFixesEditor(platform);
