@@ -57,6 +57,7 @@
     {@const problems = shown[theme.id]}
     {@const weak = new Set(problems.flatMap((problem) => PAIR_INPUTS[problem.pair]))}
     {@const list = `palette-${theme.id}-problems`}
+    {@const leadIn = `palette-${theme.id}-problems-lead-in`}
     <div class="palette" role="group" aria-labelledby="palette-{theme.id}">
       <span class="field-label" id="palette-{theme.id}">{theme.label} palette</span>
       <div class="sample" style:background={p.background} style:color={p.text} style:border-color={p.accent}>
@@ -70,17 +71,18 @@
             {id}
             type="color"
             value={settings.palettes[theme.id][colour.key].toLowerCase()}
-            aria-describedby={weak.has(colour.key) ? list : undefined}
+            aria-describedby={weak.has(colour.key) ? `${leadIn} ${list}` : undefined}
             oninput={(e) => setColour(theme.id, colour.key, e.currentTarget.value)}
           />
           <label for={id}>{colour.label}</label>
         </div>
       {/each}
       <!-- Always in the page, so screen readers hear the lead-in and list when they change
-           (spec item 7). No empty list: some screen readers read "list, 0 items". -->
-      <div class="problems" role="status">
+           (spec item 7). Atomic, so a change reads the lead-in too, not just the new line.
+           No empty list: some screen readers read "list, 0 items". -->
+      <div class="problems" role="status" aria-atomic="true">
         {#if problems.length > 0}
-          <p>{paletteProblemsLeadIn}</p>
+          <p id={leadIn}>{paletteProblemsLeadIn}</p>
           <ul id={list}>
             {#each problems as problem (problem.pair)}
               <li>{problemSentence(problem)}</li>

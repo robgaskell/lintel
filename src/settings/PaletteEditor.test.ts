@@ -33,10 +33,12 @@ function palette(theme: 'Light' | 'Dark') {
   return within(getByRole('group', { name: `${theme} palette` }));
 }
 
-// The element a colour field's aria-describedby points at, or null.
-function describedBy(group: ReturnType<typeof within>, label: string): HTMLElement | null {
-  const id = group.getByLabelText(label).getAttribute('aria-describedby');
-  return id ? document.getElementById(id) : null;
+const LEAD_IN = 'Some colours are hard to tell apart:';
+
+// The elements a colour field's aria-describedby points at, in order.
+function describedBy(group: ReturnType<typeof within>, label: string): (HTMLElement | null)[] {
+  const ids = group.getByLabelText(label).getAttribute('aria-describedby');
+  return ids ? ids.split(' ').map((id: string) => document.getElementById(id)) : [];
 }
 
 // The sentences listed in a palette's status, in order.
@@ -46,13 +48,22 @@ function problems(group: ReturnType<typeof within>): string[] {
     .map((item) => item.textContent ?? '');
 }
 
-const LEAD_IN = 'Some colours are hard to tell apart:';
+// The lead-in then the list, as a weak field's description reads them (Ruling 100).
+function problemDescription(group: ReturnType<typeof within>): HTMLElement[] {
+  return [group.getByText(LEAD_IN), group.getByRole('list')];
+}
 
-// Which of the five fields point at the palette's problem list.
+// The same elements, not merely equal ones.
+function same(got: (HTMLElement | null)[], want: HTMLElement[]): boolean {
+  return got.length === want.length && got.every((el, i) => el === want[i]);
+}
+
+// Which of the five fields point at the palette's lead-in and problem list.
 function describedFields(group: ReturnType<typeof within>): string[] {
-  const list = group.queryByRole('list');
-  return ['Background', 'Text', 'Accent', 'Link', 'Code background'].filter(
-    (label) => list !== null && describedBy(group, label) === list,
+  if (group.queryByRole('list') === null) return [];
+  const want = problemDescription(group);
+  return ['Background', 'Text', 'Accent', 'Link', 'Code background'].filter((label) =>
+    same(describedBy(group, label), want),
   );
 }
 
@@ -184,6 +195,7 @@ describe('PaletteEditor', () => {
     const list = within(status).getByRole('list');
     expect(leadIn.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(problems(light)[0]).toBe('The accent colour is too faint on the page.');
+    expect(status.textContent).toMatch(/^Some colours.*:/);
     expect(status.textContent).not.toMatch(/to 1|needs/);
   });
 
@@ -217,9 +229,9 @@ describe('PaletteEditor', () => {
     expect(changes).toBe(1);
     expect(updateSettings).toHaveBeenCalledTimes(5);
     expect(shownWhileDragging).toEqual([]);
-    expect(describedWhileDragging).toBeNull();
+    expect(describedWhileDragging).toEqual([]);
     expect(problems(light)[0]).toBe('The accent colour is too faint on the page.');
-    expect(describedBy(light, 'Accent')).toBe(light.getByRole('list'));
+    expect(same(describedBy(light, 'Accent'), problemDescription(light))).toBe(true);
   });
 
   it('puts back the default colours of a theme but keeps its accent (Ruling 162)', async () => {
@@ -233,6 +245,6 @@ describe('PaletteEditor', () => {
     expect(settings.palettes.dark).toEqual({ ...DEFAULT_SETTINGS.palettes.dark, accent: '#5EEAD4' });
     expect(dark.getByRole('status').textContent?.trim()).toBe('');
     expect(dark.queryByRole('list')).toBeNull();
-    expect(describedBy(dark, 'Text')).toBeNull();
+    expect(describedBy(dark, 'Text')).toEqual([]);
   });
 });
