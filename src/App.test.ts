@@ -19,7 +19,15 @@ import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
-import { menuShortcuts, setOutlineChecked, setSplitEnabled, setTabMenuState, takeAppMenu } from './lib/os/menu';
+import {
+  menuShortcuts,
+  relabelAppMenu,
+  setOutlineChecked,
+  setSplitEnabled,
+  setTabMenuState,
+  syncAppMenu,
+  takeAppMenu,
+} from './lib/os/menu';
 import { listenMenuKeys } from './lib/os/menuKeys';
 import { keepUnhandledEscape } from './lib/os/escapeKey';
 import { currentPlatform } from './lib/os/platform';
@@ -129,6 +137,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), s
 vi.mock('./lib/os/menu', () => ({
   menuShortcuts: vi.fn(() => []),
   syncAppMenu: vi.fn(() => () => {}),
+  relabelAppMenu: vi.fn(),
   setOutlineChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
   setTabMenuState: vi.fn(async () => {}),
@@ -1522,6 +1531,20 @@ describe('App UI language (spec items 4 and 5)', () => {
       expect(getByRole('textbox', { name: pseudoName })).toBe(editor);
     });
     expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it('asks the menu bar to relabel in the new language when it changes in any window (Ruling 30)', async () => {
+    await realSettingsEvents();
+    const heardIn: string[] = [];
+    vi.mocked(relabelAppMenu).mockImplementation(() => void heardIn.push(uiLanguage.tag));
+    onTestFinished(() => void vi.mocked(relabelAppMenu).mockReset());
+    render(App);
+    await vi.waitFor(() => expect(syncAppMenu).toHaveBeenCalled());
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(heardIn).toContain('en-XA');
+    });
   });
 
   it('uses the stored language once settings load, not before', async () => {

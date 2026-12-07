@@ -19,6 +19,7 @@ import { handleConfigFileEvent } from '../lint/config';
 import type { Workspace } from '../layout/workspace';
 import { docs, findByPath, hasUnsavedEdits, type DocState } from './store.svelte';
 import { detectLineEnding, toBuffer, type LineEnding } from './text';
+import { t } from '../i18n/index.svelte';
 
 let showNotice: (text: string) => void = () => {};
 let reloadOffShown = false;
@@ -34,7 +35,7 @@ export function reportLiveReloadOff(err: unknown): void {
   console.error('Live reload is off:', err);
   if (reloadOffShown) return;
   reloadOffShown = true;
-  showNotice(`Live reload is off: ${err instanceof Error ? err.message : String(err)}`);
+  showNotice(t('notice.liveReloadOff', { reason: err instanceof Error ? err.message : String(err) }));
 }
 
 // Until a workspace is followed, only the active tab counts as shown.
@@ -89,7 +90,7 @@ async function reloadFromDisk(doc: DocState, path: string): Promise<'done' | 'st
   }
   showDiskVersion(doc, toBuffer(read.text), detectLineEnding(read.text), read.hash);
   doc.external = isShown(doc.id) ? 'none' : 'updated';
-  showNotice(`${doc.title} reloaded from disk`);
+  showNotice(t('notice.reloaded', { title: doc.title }));
   return 'done';
 }
 

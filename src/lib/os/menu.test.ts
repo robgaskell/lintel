@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CheckMenuItem, Menu, MenuItem } from '@tauri-apps/api/menu';
 import { history } from '@codemirror/commands';
 import { openSearchPanel, search } from '@codemirror/search';
@@ -16,6 +16,7 @@ import {
   buildAppMenu,
   menuEntries,
   menuShortcuts,
+  relabelAppMenu,
   runHistory,
   setOutlineChecked,
   setSplitEnabled,
@@ -25,6 +26,7 @@ import {
   takeAppMenu,
 } from './menu';
 import { listenMenuKeys, PAIR_MS } from './menuKeys';
+import type { Platform } from './platform';
 import { getRecent, knownRecent } from './recent';
 import { focusedSettingsWindow } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
@@ -32,7 +34,16 @@ import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellE
 import { nextLintProblem } from '../lint/nextLintProblem';
 import { lintExtension, lintSource } from '../lint/lintExtension';
 import { setDiagnostics } from '@codemirror/lint';
-import { t } from '../i18n/index.svelte';
+import { registerLanguage, setUiLanguage, t } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
+
+const WRAPPED = /^⟦[^]*⟧$/u;
+
+function usePseudoLanguage(): void {
+  beforeEach(() => registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) }));
+  afterEach(() => setUiLanguage('en'));
+}
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
@@ -321,6 +332,60 @@ describe('menuEntries', () => {
         expect(predefined).not.toContain(kind);
       }
     }
+  });
+
+  const kindOf = (e: Entry) => (typeof e.item === 'string' ? e.item : Object.keys(e.item as object)[0]);
+  const predefinedTexts = (platform: Platform) =>
+    flatten(menuEntries(handlers(), [], platform) as Entry[])
+      .filter((e) => e.item !== undefined && e.item !== 'Separator')
+      .map((e) => [kindOf(e), e.text]);
+
+  // muda's own English labels, which it never translates; & marks the Windows and Linux access key.
+  it('names each predefined item as muda would, in words Lintel can translate (Ruling 31)', () => {
+    expect(predefinedTexts('macos')).toEqual([
+      ['About', 'About Lintel'],
+      ['Services', 'Services'],
+      ['Hide', 'Hide Lintel'],
+      ['HideOthers', 'Hide Others'],
+      ['ShowAll', 'Show All'],
+      ['Cut', 'Cu&t'],
+      ['Copy', '&Copy'],
+      ['Paste', '&Paste'],
+      ['SelectAll', 'Select &All'],
+      ['Minimize', '&Minimize'],
+      ['Maximize', 'Zoom'],
+      ['BringAllToFront', 'Bring All to Front'],
+    ]);
+    const editAndWindow = [
+      ['Cut', 'Cu&t'],
+      ['Copy', '&Copy'],
+      ['Paste', '&Paste'],
+      ['SelectAll', 'Select &All'],
+    ];
+    expect(predefinedTexts('windows')).toEqual([
+      ...editAndWindow,
+      ['Minimize', '&Minimize'],
+      ['Maximize', 'Ma&ximize'],
+      ['About', '&About'],
+    ]);
+    expect(predefinedTexts('linux')).toEqual([...editAndWindow, ['About', '&About']]);
+  });
+
+  describe('in en-XA', () => {
+    usePseudoLanguage();
+
+    it.each(['macos', 'windows', 'linux'] as const)('takes every item and menu name from the catalog on %s', (platform) => {
+      setUiLanguage('en-XA');
+      const entries = menuEntries(handlers(), ['/notes/a.md'], platform, '1.0') as Entry[];
+
+      const unwrapped = flatten(entries)
+        // The app menu is named for the product, and macOS shows the app's own name there.
+        .filter((e) => !(entries[0] === e && platform === 'macos'))
+        .filter((e) => e.text !== '/notes/a.md' && e.item !== 'Separator')
+        .filter((e) => !WRAPPED.test(e.text ?? ''))
+        .map((e) => e.text ?? kindOf(e));
+      expect(unwrapped).toEqual([]);
+    });
   });
 
   it('enables Export as Word along with the other items', () => {
@@ -1587,6 +1652,103 @@ describe('syncAppMenu', () => {
 
       expect(Menu.new).toHaveBeenCalledOnce();
       stop();
+    });
+
+    describe('on a language change (Ruling 30)', () => {
+      usePseudoLanguage();
+
+      const topNames = () => lastBuild().map((e) => e.text);
+
+      it('rebuilds the menu once in the new language, though this window is not focused', async () => {
+        onTestFinished(syncAppMenu(handlers(), vi.fn()));
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+        await settle();
+        thisWindow.isFocused.mockResolvedValue(false);
+
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+
+        await vi.waitFor(async () => expect(await installedCount()).toBe(2));
+        await settle();
+        expect(Menu.new).toHaveBeenCalledTimes(2);
+        expect(topNames()).toContain('⟦File~~⟧');
+      });
+
+      it('builds nothing for a second change to the same language', async () => {
+        onTestFinished(syncAppMenu(handlers(), vi.fn()));
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+        await settle();
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
+        await settle();
+
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+        await settle();
+
+        expect(Menu.new).toHaveBeenCalledTimes(2);
+      });
+
+      it('builds nothing when the language is the one the first build used, as at the first settings load', async () => {
+        setUiLanguage('en-XA');
+        onTestFinished(syncAppMenu(handlers(), vi.fn()));
+        relabelAppMenu();
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+        await settle();
+
+        relabelAppMenu();
+        await settle();
+
+        expect(Menu.new).toHaveBeenCalledOnce();
+        expect(topNames()).toContain('⟦File~~⟧');
+      });
+
+      it('builds nothing before syncAppMenu has built a menu', async () => {
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+        await settle();
+
+        expect(Menu.new).not.toHaveBeenCalled();
+      });
+
+      it('leaves the menu to the window that has it, then builds in the new language on taking it', async () => {
+        onTestFinished(syncAppMenu(handlers(), vi.fn()));
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+        await settle();
+        await otherWindowTakesTheMenu();
+
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+        await settle();
+        expect(Menu.new).toHaveBeenCalledOnce();
+
+        takeAppMenu();
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
+        expect(topNames()).toContain('⟦File~~⟧');
+      });
+
+      it('keeps each shortcut to one run per press after the rebuild', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(Date.now() + 100 * PAIR_MS);
+        onTestFinished(() => void vi.useRealTimers());
+        const h = handlers();
+        onTestFinished(syncAppMenu(h, vi.fn()));
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());
+        await settle();
+        setUiLanguage('en-XA');
+        relabelAppMenu();
+        await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
+        await settle();
+        onTestFinished(listenMenuKeys(menuShortcuts(h, 'windows'), 'windows'));
+
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true }));
+        const saves = [...tauri.channels].filter(([id]) => id.split('#')[0] === 'save');
+        expect(saves).toHaveLength(1);
+        saves[0][1](saves[0][0]);
+
+        expect(h.save).toHaveBeenCalledOnce();
+      });
     });
   });
 

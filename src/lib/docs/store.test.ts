@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   claimPath,
   normalizePath,
@@ -11,6 +11,9 @@ import {
 } from '../ipc';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { recordRecent } from '../os/recent';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 import {
   adoptDoc,
   CHANGED_ON_DISK,
@@ -1037,5 +1040,90 @@ describe('a watch that fails (Ruling 265)', () => {
 
     await vi.waitFor(() => expect(report).toHaveBeenCalledWith('Could not watch /notes: too many open files'));
     setWatchFailureReporter(() => {});
+  });
+});
+
+describe('store dialogs and titles in en-XA', () => {
+  const WRAPPED = /^⟦[^]*⟧$/u;
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+  });
+  afterEach(() => setUiLanguage('en'));
+
+  type Options = { title: string; buttons?: Record<string, string> };
+  const lastDialog = () => messageDialog.mock.lastCall as [string, Options];
+  // Answers with the button under `key`, whatever the language calls it.
+  const choose = (key: string) =>
+    messageDialog.mockImplementation(async (_text, options) => (options as Options).buttons![key] as never);
+
+  it('names an untitled doc in the language in use, with its number ungrouped', () => {
+    untitledCounter.n = 1233;
+    const doc = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+
+    expect(doc.title).toMatch(WRAPPED);
+    expect(doc.title).toContain('1234');
+  });
+
+  it('asks before replacing a newer file, and writes on the translated Replace', async () => {
+    const doc = createDoc({ path: '/notes/plan.md', raw: 'base\n', hash: 'h', mode: 'split' });
+    doc.text = 'mine\n';
+    doc.external = 'conflict';
+    write.mockResolvedValue('h2');
+    choose('ok');
+
+    expect(await saveDoc(doc.id)).toBe(true);
+
+    const [text, options] = lastDialog();
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('plan.md');
+    expect(options.title).toBe('Lintel');
+    expect(Object.values(options.buttons!).filter((b) => !WRAPPED.test(b))).toEqual([]);
+  });
+
+  it.each([
+    ['unsaved edits', (doc: DocState) => void (doc.text = 'b\n')],
+    ['a deleted file', (doc: DocState) => void (doc.external = 'deleted')],
+  ])('asks about closing a doc with %s, and acts on the translated buttons', async (_, dirty) => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h', mode: 'split' });
+    dirty(doc);
+    choose('no');
+
+    expect(await closeDocWithPrompt(doc.id)).toBe(true);
+
+    const [text, options] = lastDialog();
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('a.md');
+    expect(Object.values(options.buttons!).filter((b) => !WRAPPED.test(b))).toEqual([]);
+    expect(docs.has(doc.id)).toBe(false);
+  });
+
+  it('saves from the close prompt on the translated Save', async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h', mode: 'split' });
+    doc.text = 'b\n';
+    write.mockResolvedValue('h2');
+    choose('yes');
+
+    expect(await closeDocWithPrompt(doc.id)).toBe(true);
+
+    expect(write).toHaveBeenCalledWith('/notes/a.md', 'b\n', 'h');
+  });
+
+  it('names the Save As filter and refuses a taken name in the language in use', async () => {
+    createDoc({ path: '/notes/a.md', raw: 'a', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/notes/b.md', raw: 'b', hash: 'h', mode: 'edit' });
+    saveDialog.mockResolvedValueOnce('/notes/a.md').mockResolvedValueOnce('/notes/c.md');
+    vi.mocked(claimPath).mockResolvedValueOnce('w-1');
+
+    expect(await saveDocAs(b.id)).toBe(false);
+    const inTab = lastDialog()[0];
+    expect(await saveDocAs(b.id)).toBe(false);
+    const inWindow = lastDialog()[0];
+
+    const filters = saveDialog.mock.calls[0][0]!.filters!;
+    expect(filters.map((f) => f.name).filter((name) => !WRAPPED.test(name))).toEqual([]);
+    expect([inTab, inWindow].filter((text) => !WRAPPED.test(text))).toEqual([]);
+    expect(inTab).toContain('a.md');
+    expect(inWindow).toContain('c.md');
   });
 });

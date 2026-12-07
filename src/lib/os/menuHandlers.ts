@@ -14,6 +14,7 @@ import { focusArea } from './areas';
 import { REPO_URL, type MenuHandlers } from './menu';
 import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
+import { t } from '../i18n/index.svelte';
 import { quitApp } from './quit';
 import { clearRecent, recentMayHaveChanged } from './recent';
 import { closeTabOrWindow } from './window';
@@ -238,9 +239,9 @@ async function openRecent(path: string) {
 }
 
 async function chooseFiles() {
-  const markdown = { name: 'Markdown', extensions: ['md', 'markdown'] };
+  const markdown = { name: t('dialog.filterMarkdown'), extensions: ['md', 'markdown'] };
   // macOS merges all filters into one list with no picker, so "All files" would undo the first (Ruling 38).
-  const filters = isMac() ? [markdown] : [markdown, { name: 'All files', extensions: ['*'] }];
+  const filters = isMac() ? [markdown] : [markdown, { name: t('dialog.filterAllFiles'), extensions: ['*'] }];
   const paths = await open({ multiple: true, directory: false, filters });
   if (paths) await openPaths(paths);
 }

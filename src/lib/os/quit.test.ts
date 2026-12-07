@@ -6,10 +6,7 @@ import { saveWindowState } from '@tauri-apps/plugin-window-state';
 import { createDoc, docs, isDirty, saveDoc, trackHandoff, untitledCounter } from '../docs/store.svelte';
 import { writeTextFile } from '../ipc';
 import {
-  HANDOFF_STUCK,
   listenForQuitRequests,
-  NOT_RESPONDING,
-  NOT_RESPONDING_UPDATE,
   QUIT_PROGRESS,
   QUIT_REPLY,
   QUIT_REQUEST,
@@ -20,6 +17,9 @@ import {
 } from './quit';
 import { forgetWindowSession, saveWindowSession } from './session';
 import { docWindowLabels } from './windows';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 // Events reach a listener when either side names no window, or both name the same one.
 const bus = vi.hoisted(() => {
@@ -101,6 +101,10 @@ const messageDialog = vi.mocked(message);
 const exitApp = vi.mocked(exit);
 const writeFile = vi.mocked(writeTextFile);
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const NOT_RESPONDING = 'A Lintel window is not responding. Quit anyway? Unsaved changes in it may be lost.';
+const NOT_RESPONDING_UPDATE =
+  'A Lintel window is not responding. Install the update anyway? Unsaved changes in it may be lost.';
+const HANDOFF_STUCK = 'Lintel could not finish moving a document between windows, so it did not quit.';
 
 function dirtyDoc(path: string) {
   const doc = createDoc({ path, raw: '', hash: '', mode: 'split' });
@@ -860,5 +864,56 @@ describe('runQuitRounds for an update (Ruling 343)', () => {
 
     expect(exitApp).toHaveBeenCalledOnce();
     expect(exitApp).toHaveBeenCalledWith(0);
+  });
+});
+
+describe('quit dialogs in en-XA', () => {
+  const WRAPPED = /^⟦[^]*⟧$/u;
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+  });
+  afterEach(() => setUiLanguage('en'));
+
+  type Buttons = { ok: string; cancel: string };
+  // Answers with the second button, whatever the language calls it.
+  const chooseAnyway = () =>
+    messageDialog.mockImplementation(async (_text, options) => {
+      const { buttons } = options as { buttons: Buttons };
+      return buttons.cancel as never;
+    });
+
+  const install = vi.fn(async () => {});
+
+  it.each([
+    ['quit', () => quitApp(), () => exitApp],
+    ['update', () => runQuitRounds(undefined, install, 'update'), () => install],
+  ] as const)('asks about a silent window, and acts on its anyway button, in the language in use (%s)', async (_, run, step) => {
+    vi.useFakeTimers();
+    vi.mocked(docWindowLabels).mockResolvedValue(['main', 'w-1']);
+    install.mockClear();
+    chooseAnyway();
+
+    const round = run();
+    await vi.advanceTimersByTimeAsync(5000);
+    await round;
+
+    const [text, options] = messageDialog.mock.calls[0] as [string, { title: string; buttons: Buttons }];
+    expect(text).toMatch(WRAPPED);
+    expect(options.title).toBe('Lintel');
+    expect(options.buttons.ok).toMatch(WRAPPED);
+    expect(options.buttons.cancel).toMatch(WRAPPED);
+    expect(step()).toHaveBeenCalledOnce();
+  });
+
+  it('says a stuck hand-over stopped the quit in the language in use', async () => {
+    vi.useFakeTimers();
+    status.current = { pending: 1, completed: 0, adopters: [] };
+
+    const quitting = quitApp();
+    await vi.advanceTimersByTimeAsync(70_000);
+    await quitting;
+
+    expect(String(messageDialog.mock.calls[0][0])).toMatch(WRAPPED);
   });
 });

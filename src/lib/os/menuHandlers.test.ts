@@ -16,6 +16,9 @@ import { copyNotices } from '../ipc';
 import { settings, updateSettings } from '../settings/settings.svelte';
 import { runTabAction } from '../layout/tabMenu';
 import { focusArea } from './areas';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn() }));
 vi.mock('../docs/store.svelte', () => ({ docs: new Map(), saveDoc: vi.fn(), saveDocAs: vi.fn() }));
@@ -336,6 +339,19 @@ describe('makeMenuHandlers', () => {
       name: 'All files',
       extensions: ['*'],
     });
+  });
+
+  it('names the Open filters in the language in use', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(isMac).mockReturnValueOnce(false);
+    vi.mocked(open).mockResolvedValue(null);
+    makeMenuHandlers(deps()).open();
+
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    const names = vi.mocked(open).mock.calls[0][0]!.filters!.map((filter) => filter.name);
+    expect(names).toEqual([expect.stringMatching(/^⟦Markdown~+⟧$/u), expect.stringMatching(/^⟦All files~+⟧$/u)]);
   });
 
   it('sets the mode of the active doc only', async () => {

@@ -9,6 +9,7 @@ import { docIdOfPanel } from '../editor/views';
 import { untilButtonsReleased } from '../os/buttonRelease';
 import { currentPlatform, type Platform } from '../os/platform';
 import { openDocInNewWindow, tooLargeToMove } from '../os/windows';
+import { t } from '../i18n/index.svelte';
 import type { Workspace } from './workspace';
 
 export interface TabMenuItem {
@@ -56,19 +57,16 @@ export interface TabsBeside {
   right: boolean;
 }
 
-export const REVEAL_LABEL: Record<Platform, string> = {
-  macos: 'Reveal in Finder',
-  windows: 'Show in Explorer',
-  linux: 'Show in Folder',
-};
-
-export function pinLabel(pinned: boolean): string {
-  return pinned ? 'Unpin Tab' : 'Pin Tab';
+export function revealLabel(platform: Platform): string {
+  return t(platform === 'macos' ? 'menu.revealMacos' : platform === 'windows' ? 'menu.revealWindows' : 'menu.revealLinux');
 }
 
-// Native menus show no tooltips, so the label gives the reason (Ruling 196).
+export function pinLabel(pinned: boolean): string {
+  return t(pinned ? 'menu.unpinTab' : 'menu.pinTab');
+}
+
 export function newWindowLabel(tooLarge: boolean): string {
-  return tooLarge ? 'Open in New Window (too large)' : 'Open in New Window';
+  return t(tooLarge ? 'menu.openInNewWindowTooLarge' : 'menu.openInNewWindow');
 }
 
 /** Whether a tab item is on. Both menus use this, so they always agree (Ruling 82). */
@@ -107,19 +105,19 @@ export function tabMenuItems(
   };
   const item = (id: TabMenuId, label: string): TabMenuItem => ({ id, label, enabled: tabItemEnabled(id, facts) });
   return [
-    item('tab-close', 'Close'),
-    item('tab-close-others', 'Close Others'),
-    item('tab-close-left', 'Close Tabs to the Left'),
-    item('tab-close-right', 'Close Tabs to the Right'),
-    item('tab-close-all', 'Close All'),
-    item('tab-copy-contents', 'Copy Contents'),
-    item('tab-copy-path', 'Copy Path'),
+    item('tab-close', t('menu.tab.close')),
+    item('tab-close-others', t('menu.tab.closeOthers')),
+    item('tab-close-left', t('menu.tab.closeToLeft')),
+    item('tab-close-right', t('menu.closeTabsToRight')),
+    item('tab-close-all', t('menu.tab.closeAll')),
+    item('tab-copy-contents', t('menu.tab.copyContents')),
+    item('tab-copy-path', t('menu.copyPath')),
     // On for a lone tab too: Split opens a second view of the doc (spec item 11).
-    item('tab-split-right', 'Split Right'),
-    item('tab-split-down', 'Split Down'),
+    item('tab-split-right', t('menu.splitRight')),
+    item('tab-split-down', t('menu.splitDown')),
     item('tab-new-window', newWindowLabel(facts.tooLarge)),
     item('tab-pin', pinLabel(doc.pinned)),
-    item('tab-reveal', REVEAL_LABEL[platform]),
+    item('tab-reveal', revealLabel(platform)),
   ];
 }
 
@@ -176,7 +174,7 @@ export function attachTabMenu(el: HTMLElement, workspace: TabActions): () => voi
     if (!id) return;
     event.preventDefault();
     showTabMenu(id, untilButtonsReleased(event)).catch((err) =>
-      message(`The tab menu could not open: ${err}`, { title: 'Lintel', kind: 'error' }),
+      message(t('dialog.tabMenuFailed', { error: String(err) }), { title: 'Lintel', kind: 'error' }),
     );
   };
   el.addEventListener('contextmenu', onContextMenu);

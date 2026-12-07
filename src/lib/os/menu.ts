@@ -24,7 +24,7 @@ import { outline } from '../layout/outline.svelte';
 import {
   newWindowLabel,
   pinLabel,
-  REVEAL_LABEL,
+  revealLabel,
   tabItemEnabled,
   type TabActionId,
   type TabMenuState,
@@ -36,7 +36,7 @@ import { nextLintProblem } from '../lint/nextLintProblem';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
 import { getRecent, knownRecent, onRecentChanged } from './recent';
-import { t } from '../i18n/index.svelte';
+import { t, uiLanguage } from '../i18n/index.svelte';
 
 export interface MenuHandlers {
   quit(): void;
@@ -162,12 +162,21 @@ const MENU_OWNER = 'lintel://menu-owner';
 const MENU_CLAIM = 'lintel://menu-claim';
 let holdsMenu = true;
 let rebuildOwned: (() => void) | null = null;
+let relabelOwned: (() => void) | null = null;
 
 /** Makes this window's menu the app menu, if another window's is shown. Call on focus. */
 export function takeAppMenu(): void {
   if (holdsMenu) return;
   holdsMenu = true;
   rebuildOwned?.();
+}
+
+/**
+ * Rebuilds the menu bar in the UI language, if it was built in another one. Only the window
+ * that shows the menu builds, focused or not; another window builds on taking it (Ruling 30).
+ */
+export function relabelAppMenu(): void {
+  relabelOwned?.();
 }
 
 /**
@@ -218,6 +227,13 @@ export function syncAppMenu(h: MenuHandlers, onError: (err: unknown) => void): (
     .then(keep)
     .catch(onError);
   rebuildOwned = () => rebuildNow();
+  let language = uiLanguage.tag;
+  relabelOwned = () => {
+    if (uiLanguage.tag === language) return;
+    language = uiLanguage.tag;
+    // Settings may have focus, as the language is chosen there.
+    rebuildNow(true);
+  };
   // The main window is still hidden, so unfocused, when it builds its first menu at launch.
   rebuildNow(label === 'main');
   return () => {
@@ -227,6 +243,7 @@ export function syncAppMenu(h: MenuHandlers, onError: (err: unknown) => void): (
     stopSettings();
     for (const unlisten of unlisteners) unlisten();
     rebuildOwned = null;
+    relabelOwned = null;
   };
 }
 
@@ -442,18 +459,21 @@ function menuItems(
   version?: string,
 ): MenuEntry[] {
   const mac = platform === 'macos';
-  const about: PredefinedMenuItemOptions = { item: { About: aboutMetadata(mac, version) } };
+  const about: PredefinedMenuItemOptions = {
+    item: { About: aboutMetadata(mac, version) },
+    text: t(mac ? 'menu.aboutLintel' : 'menu.about'),
+  };
   const separator: PredefinedMenuItemOptions = { item: 'Separator' };
   const settingsItem: MenuItemOptions = {
     id: 'settings',
-    text: 'Settings…',
+    text: t('menu.settings'),
     accelerator: 'CmdOrCtrl+,',
     action: () => h.openSettings(),
   };
   // A custom item, not the predefined Quit, so unsaved docs are asked about (Ruling 32).
   const quit: MenuItemOptions = {
     id: 'quit',
-    text: mac ? 'Quit Lintel' : 'Exit',
+    text: t(mac ? 'menu.quitLintel' : 'menu.exit'),
     accelerator: 'CmdOrCtrl+Q',
     action: () => h.quit(),
   };
@@ -465,65 +485,65 @@ function menuItems(
       separator,
       settingsItem,
       separator,
-      { item: 'Services' },
+      { item: 'Services', text: t('menu.services') },
       separator,
-      { item: 'Hide' },
-      { item: 'HideOthers' },
-      { item: 'ShowAll' },
+      { item: 'Hide', text: t('menu.hideLintel') },
+      { item: 'HideOthers', text: t('menu.hideOthers') },
+      { item: 'ShowAll', text: t('menu.showAll') },
       separator,
       quit,
     ],
   };
 
   const file: SubmenuOptions = {
-    text: 'File',
+    text: t('menu.file'),
     items: [
-      { id: 'new', text: 'New', accelerator: 'CmdOrCtrl+N', action: () => h.newDoc() },
-      { id: 'open', text: 'Open…', accelerator: 'CmdOrCtrl+O', action: () => h.open() },
+      { id: 'new', text: t('menu.new'), accelerator: 'CmdOrCtrl+N', action: () => h.newDoc() },
+      { id: 'open', text: t('menu.open'), accelerator: 'CmdOrCtrl+O', action: () => h.open() },
       ...(recent === null ? [] : [openRecentMenu(h, recent, separator)]),
-      { id: 'save', text: 'Save', accelerator: 'CmdOrCtrl+S', action: () => h.save() },
+      { id: 'save', text: t('menu.save'), accelerator: 'CmdOrCtrl+S', action: () => h.save() },
       {
         id: 'save-as',
-        text: 'Save As…',
+        text: t('menu.saveAs'),
         accelerator: 'CmdOrCtrl+Shift+S',
         action: () => h.saveAs(),
       },
-      { id: 'close-tab', text: 'Close Tab', accelerator: 'CmdOrCtrl+W', action: () => h.closeTab() },
+      { id: 'close-tab', text: t('menu.closeTab'), accelerator: 'CmdOrCtrl+W', action: () => h.closeTab() },
       separator,
       {
         id: 'print',
-        text: 'Print…',
+        text: t('menu.print'),
         accelerator: 'CmdOrCtrl+P',
         action: () => h.print(),
       },
-      { id: 'export-pdf', text: 'Export as PDF…', action: () => h.exportPdf() },
-      { id: 'export-html', text: 'Export as HTML…', action: () => h.exportHtml() },
-      { id: 'export-docx', text: 'Export as Word…', action: () => h.exportDocx() },
+      { id: 'export-pdf', text: t('menu.exportPdf'), action: () => h.exportPdf() },
+      { id: 'export-html', text: t('menu.exportHtml'), action: () => h.exportHtml() },
+      { id: 'export-docx', text: t('menu.exportWord'), action: () => h.exportDocx() },
       ...(mac ? [] : [separator, settingsItem, separator, quit]),
     ],
   };
 
   const edit: SubmenuOptions = {
-    text: 'Edit',
+    text: t('menu.edit'),
     items: [
       // Custom, because the predefined pair drives WKWebView's undo stack, not the editor's (Ruling 39).
-      { id: 'undo', text: 'Undo', accelerator: 'CmdOrCtrl+Z', action: () => void runHistory('undo') },
+      { id: 'undo', text: t('menu.undo'), accelerator: 'CmdOrCtrl+Z', action: () => void runHistory('undo') },
       {
         id: 'redo',
-        text: 'Redo',
+        text: t('menu.redo'),
         accelerator: 'Shift+CmdOrCtrl+Z',
         action: () => void runHistory('redo'),
       },
       separator,
-      { item: 'Cut' },
-      { item: 'Copy' },
-      { item: 'Paste' },
-      { item: 'SelectAll' },
+      { item: 'Cut', text: t('menu.cut') },
+      { item: 'Copy', text: t('menu.copy') },
+      { item: 'Paste', text: t('menu.paste') },
+      { item: 'SelectAll', text: t('menu.selectAll') },
       separator,
-      { id: 'find', text: 'Find…', accelerator: 'CmdOrCtrl+F', action: () => void find() },
+      { id: 'find', text: t('menu.find'), accelerator: 'CmdOrCtrl+F', action: () => void find() },
       {
         id: 'find-replace',
-        text: 'Find and Replace…',
+        text: t('menu.findReplace'),
         accelerator: 'CmdOrCtrl+Alt+F',
         action: () => void onActive(openFindReplace),
       },
@@ -566,33 +586,33 @@ function menuItems(
     action: () => h.setMode(id),
   });
   const view: SubmenuOptions = {
-    text: 'View',
+    text: t('menu.view'),
     items: [
-      mode('edit', 'Edit', '1'),
-      mode('split', 'Split', '2'),
-      mode('read', 'Read', '3'),
+      mode('edit', t('menu.modeEdit'), '1'),
+      mode('split', t('menu.modeSplit'), '2'),
+      mode('read', t('menu.modeRead'), '3'),
       separator,
       {
         id: 'toggle-outline',
-        text: 'Show Outline',
+        text: t('menu.showOutline'),
         checked: outline.visible,
         action: () => h.toggleOutline(),
       },
       {
         id: 'show-toolbar',
-        text: 'Show Toolbar',
+        text: t('menu.showToolbar'),
         checked: settings.showToolbar,
         action: () => h.toggleToolbar(),
       },
       separator,
       {
         id: 'split-right',
-        text: 'Split Right',
+        text: t('menu.splitRight'),
         accelerator: 'CmdOrCtrl+\\',
         enabled: splitEnabled,
         action: () => h.split('right'),
       },
-      { id: 'split-down', text: 'Split Down', enabled: splitEnabled, action: () => h.split('below') },
+      { id: 'split-down', text: t('menu.splitDown'), enabled: splitEnabled, action: () => h.split('below') },
     ],
   };
 
@@ -600,13 +620,13 @@ function menuItems(
   const tabSwitching: MenuItemOptions[] = [
     {
       id: 'next-tab',
-      text: 'Show Next Tab',
+      text: t('menu.nextTab'),
       accelerator: mac ? 'CmdOrCtrl+Shift+]' : 'Ctrl+Tab',
       action: () => h.nextTab(),
     },
     {
       id: 'previous-tab',
-      text: 'Show Previous Tab',
+      text: t('menu.previousTab'),
       accelerator: mac ? 'CmdOrCtrl+Shift+[' : 'Ctrl+Shift+Tab',
       action: () => h.previousTab(),
     },
@@ -621,13 +641,13 @@ function menuItems(
   const tabActions: MenuEntry[] = [
     tabItem('tab-pin', pinLabel(tabState.pinned)),
     separator,
-    tabItem('tab-close-others', 'Close Other Tabs'),
-    tabItem('tab-close-right', 'Close Tabs to the Right'),
-    tabItem('tab-close-all', 'Close All Tabs'),
+    tabItem('tab-close-others', t('menu.closeOtherTabs')),
+    tabItem('tab-close-right', t('menu.closeTabsToRight')),
+    tabItem('tab-close-all', t('menu.closeAllTabs')),
     separator,
     tabItem('tab-new-window', newWindowLabel(tabState.tooLarge)),
-    tabItem('tab-copy-path', 'Copy Path'),
-    tabItem('tab-reveal', REVEAL_LABEL[platform]),
+    tabItem('tab-copy-path', t('menu.copyPath')),
+    tabItem('tab-reveal', revealLabel(platform)),
   ];
   // The same keys on every OS: F6 is the usual key for this on Windows and Linux.
   const areaItems: MenuItemOptions[] = [
@@ -643,32 +663,32 @@ function menuItems(
   // Tauri registers submenus with these ids as the macOS Window and Help menus.
   const window: SubmenuOptions = {
     id: '__tauri_window_menu__',
-    text: 'Window',
+    text: t('menu.window'),
     // GTK supports neither Minimize nor Maximize, so Linux gets the tab items only.
     items:
       platform === 'linux'
         ? windowEntries
         : [
-            { item: 'Minimize' },
-            { item: 'Maximize' },
+            { item: 'Minimize', text: t('menu.minimize') },
+            { item: 'Maximize', text: t(mac ? 'menu.zoom' : 'menu.maximize') },
             separator,
             ...windowEntries,
-            ...(mac ? [separator, { item: 'BringAllToFront' } as const] : []),
+            ...(mac ? [separator, { item: 'BringAllToFront', text: t('menu.bringAllToFront') } as const] : []),
           ],
   };
   const notices: MenuItemOptions = {
     id: 'third-party-notices',
-    text: 'Third-Party Notices',
+    text: t('menu.notices'),
     action: () => h.openNotices(),
   };
   const github: MenuItemOptions = {
     id: 'lintel-github',
-    text: 'Lintel on GitHub',
+    text: t('menu.github'),
     action: () => h.openGithub(),
   };
   const help: SubmenuOptions = {
     id: '__tauri_help_menu__',
-    text: 'Help',
+    text: t('menu.help'),
     // macOS adds a search field to its Help menu; elsewhere About lives here.
     items: mac ? [github, notices] : [about, separator, github, notices],
   };
@@ -706,7 +726,7 @@ function openRecentMenu(
 ): SubmenuOptions {
   return {
     id: 'open-recent',
-    text: 'Open Recent',
+    text: t('menu.openRecent'),
     enabled: recent.length > 0,
     items: [
       // Menus read a single & as a mnemonic marker and hide it.
@@ -715,7 +735,7 @@ function openRecentMenu(
         action: () => h.openRecent(path),
       })),
       ...(recent.length > 0 ? [separator] : []),
-      { id: 'clear-recent', text: 'Clear Menu', action: () => h.clearRecent() },
+      { id: 'clear-recent', text: t('menu.clearRecent'), action: () => h.clearRecent() },
     ],
   };
 }

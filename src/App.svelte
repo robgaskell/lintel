@@ -37,6 +37,7 @@
   import { Workspace } from './lib/layout/workspace';
   import {
     menuShortcuts,
+    relabelAppMenu,
     setOutlineChecked,
     setSplitEnabled,
     setTabMenuState,
@@ -86,7 +87,7 @@
   import StatusBar from './lib/ui/StatusBar.svelte';
   import UpdateBanner from './lib/ui/UpdateBanner.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
-  import { t } from './lib/i18n/index.svelte';
+  import { t, uiLanguage } from './lib/i18n/index.svelte';
 
   const RECENT_SHOWN = 5;
   const NOTICE_MS = 10_000;
@@ -374,6 +375,12 @@
   }
   $effect(() => {
     if (docs.size === 0) loadRecent();
+  });
+  // The menu bar is native, so it is rebuilt to follow the language; menu.ts skips a build
+  // before settings load and for the language it already shows (Ruling 30).
+  $effect(() => {
+    void uiLanguage.tag;
+    untrack(relabelAppMenu);
   });
 
   onMount(() => {

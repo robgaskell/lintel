@@ -21,6 +21,9 @@ import {
 } from './reload';
 import { createDoc, docs, isDirty, saveDoc, type DocState } from './store.svelte';
 import { handleConfigFileEvent } from '../lint/config';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
@@ -523,5 +526,31 @@ describe('listenForFileEvents', () => {
       ['/repo/.markdownlint.json'],
       ['/repo/.markdownlint.yaml'],
     ]);
+  });
+});
+
+describe('reload notices in en-XA', () => {
+  const WRAPPED = /^⟦[^]*⟧$/u;
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+  });
+  afterEach(() => setUiLanguage('en'));
+
+  it('says a doc reloaded, and that live reload is off, in the language in use', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const doc = openDoc('# Plan\n');
+    editorFor(doc);
+    active = doc.id;
+    diskHas('# New\n', 'h-new');
+
+    await handleFileChanged({ path: '/notes/plan.md', hash: 'h-new' });
+    reportLiveReloadOff('too many open files');
+
+    expect(notices.filter((text) => !WRAPPED.test(text))).toEqual([]);
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toContain('plan.md');
+    expect(notices[1]).toContain('too many open files');
+    quiet.mockRestore();
   });
 });

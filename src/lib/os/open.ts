@@ -19,6 +19,7 @@ import { activePanelId, docIdOfPanel, viewForPanel } from '../editor/views';
 import type { Workspace } from '../layout/workspace';
 import { settings } from '../settings/settings.svelte';
 import { currentPlatform, type Platform } from './platform';
+import { plural, t } from '../i18n/index.svelte';
 import { recordRecent } from './recent';
 
 type DocOpener = Pick<Workspace, 'openDoc' | 'activateDoc' | 'closeDoc'>;
@@ -43,9 +44,6 @@ export interface OpenNotice {
   text: string;
   details: string;
 }
-
-// Rust's read_text_file says the same (files.rs); images never reach it (Ruling 44 b).
-const NOT_UTF8 = 'Lintel opens UTF-8 text files only.';
 
 /** Drops of more files open only this many (Ruling 242). */
 export const MAX_DROPPED_FILES = 100;
@@ -128,7 +126,7 @@ function noticeFor(failures: Failure[]): OpenNotice {
   const n = failures.length;
   const names = failures.map(({ given }) => given.split(/[\\/]/).pop() || given);
   return {
-    text: `Could not open ${n} ${n === 1 ? 'file' : 'files'}: ${names.join(', ')}`,
+    text: plural('notice.couldNotOpenFiles', n, { names: names.join(', ') }),
     details: failures.map(({ text }) => text).join('\n'),
   };
 }
@@ -242,7 +240,7 @@ async function takeDrop(paths: string[], position: Point): Promise<void> {
     failures.push(...opened.map(({ text }) => text));
     const lines = failures.slice();
     if (files.length > MAX_DROPPED_FILES) {
-      lines.push(`Lintel used the first ${MAX_DROPPED_FILES} of the ${files.length} files dropped.`);
+      lines.push(plural('dialog.droppedTooMany', files.length, { max: MAX_DROPPED_FILES }));
     }
     if (lines.length === 0) return;
     await message(lines.join('\n\n'), { title: 'Lintel', kind: failures.length > 0 ? 'error' : 'info' });
@@ -262,7 +260,8 @@ async function insertImages(images: string[], target: DropTarget | null): Promis
   const view = target && viewForPanel(target.panelId);
   const doc = target && docs.get(docIdOfPanel(target.panelId));
   if (!target || !view || !doc || editorsLocked()) {
-    return images.map((path) => `Could not open ${path}: ${NOT_UTF8}`);
+    // As Rust says for any file that is not text; images never reach it (Ruling 44 b).
+    return images.map((path) => t('dialog.couldNotOpen', { path, reason: t('dialog.notUtf8') }));
   }
   const platform = currentPlatform();
   const refs = normalised.map((path) => imageReference(doc.path, path, platform));
@@ -383,5 +382,5 @@ async function releaseQuietly(path: string): Promise<void> {
 function openErrorText(given: string, normalised: string, err: unknown): string {
   const text = String(err);
   if (text.includes(given) || text.includes(normalised)) return text;
-  return `Could not open ${given}: ${text}`;
+  return t('dialog.couldNotOpen', { path: given, reason: text });
 }
