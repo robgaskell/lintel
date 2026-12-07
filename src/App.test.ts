@@ -2300,6 +2300,22 @@ describe('App notice live region (Ruling 91)', () => {
     expect(container.querySelector('footer .notice-text')?.textContent).toBe('Markdown · UTF-8');
   });
 
+  it('takes back only its own text when it clears, so a banner that came in the same moment is read (Ruling 67)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { container } = render(App);
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
+    vi.advanceTimersByTime(0);
+    flushSync();
+
+    updates.send(updateState({ status: 'ready', version: '0.3.0', lastChecked: 1, revision: 3 }));
+    flushSync();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    vi.advanceTimersByTime(0);
+    flushSync();
+
+    expect(live(container)?.textContent).toBe('Lintel 0.3.0 is ready to install.');
+  });
+
   it('never fills with a notice already gone', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { container } = render(App);

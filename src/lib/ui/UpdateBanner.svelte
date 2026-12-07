@@ -1,6 +1,6 @@
 <script lang="ts">
   import { a11yStrings } from '../a11y/strings';
-  import { announce } from './announce';
+  import { announceWhile } from './announceWhile.svelte';
 
   let {
     version,
@@ -9,7 +9,7 @@
     restarting = false,
   }: { version: string; onRestart: () => void; onLater: () => void; restarting?: boolean } = $props();
 
-  $effect(() => announce(a11yStrings.updateReady(version)));
+  announceWhile(() => a11yStrings.updateReady(version));
 </script>
 
 <!-- Shared .banner rules, in the .notice colours: an update is no warning. -->

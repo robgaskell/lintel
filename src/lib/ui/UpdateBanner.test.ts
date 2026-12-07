@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
 import { get } from 'svelte/store';
 import { readSource } from '../../test/source';
 import { announced } from './announce';
@@ -24,6 +25,25 @@ describe('UpdateBanner (spec item 4a)', () => {
 
     await vi.waitFor(() => expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.'));
     expect(container.querySelector('[role], [aria-live]')).toBeNull();
+  });
+
+  it('is not read again when Restart now turns busy (Ruling 70)', async () => {
+    const { rerender } = banner();
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.'));
+
+    await rerender({ restarting: true });
+    flushSync();
+
+    expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.');
+  });
+
+  it('takes its text back from the announcer when it goes, as after Later (Ruling 67)', async () => {
+    const { unmount } = banner();
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.'));
+
+    unmount();
+
+    expect(get(announced).polite).toBe('');
   });
 
   it('calls one handler per button', async () => {

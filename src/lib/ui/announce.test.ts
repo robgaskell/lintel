@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { get } from 'svelte/store';
 import { render } from '@testing-library/svelte';
-import { announce, announced } from './announce';
+import { announce, announced, withdraw } from './announce';
 import Announcer from './Announcer.svelte';
 
 afterEach(() => vi.useRealTimers());
@@ -70,6 +70,82 @@ describe('Announcer (spec item 5)', () => {
     announce('a.md reloaded from disk');
     next();
     expect(status()?.textContent).toBe('Lintel 0.3.0 is ready to install. a.md reloaded from disk');
+  });
+
+  // A conflict banner and a notice can land in one task (Ruling 66).
+  it('keeps both an alert and a status sent in one task', () => {
+    const { status, alert, next } = announcer();
+
+    announce('a.md changed on disk while you have unsaved edits.', 'assertive');
+    announce('b.md reloaded from disk');
+    next();
+    expect(alert()?.textContent).toBe('a.md changed on disk while you have unsaved edits.');
+    expect(status()?.textContent).toBe('b.md reloaded from disk');
+  });
+
+  it('leaves a waiting or a present alert alone for a status or an empty status (Ruling 66)', () => {
+    const { alert, next } = announcer();
+
+    announce('Could not save: disk full', 'assertive');
+    announce('');
+    announce('a.md reloaded from disk');
+    next();
+    expect(alert()?.textContent).toBe('Could not save: disk full');
+
+    announce('b.md reloaded from disk');
+    flushSync();
+    expect(alert()?.textContent).toBe('Could not save: disk full');
+    announce('');
+    flushSync();
+    expect(alert()?.textContent).toBe('Could not save: disk full');
+  });
+
+  it('withdraws only its own waiting text (Ruling 67)', () => {
+    const { status, next } = announcer();
+
+    announce('Lintel 0.3.0 is ready to install.');
+    announce('a.md reloaded from disk');
+    withdraw('a.md reloaded from disk');
+    next();
+    expect(status()?.textContent).toBe('Lintel 0.3.0 is ready to install.');
+  });
+
+  it('reads nothing when every waiting text is taken back', () => {
+    const { status, next } = announcer();
+    announce('First.');
+    next();
+
+    announce('a.md reloaded from disk');
+    withdraw('a.md reloaded from disk');
+    next();
+    expect(status()?.textContent).toBe('');
+  });
+
+  it('empties the region when the text it shows is withdrawn, and leaves another text there (Ruling 67)', () => {
+    const { status, next } = announcer();
+    announce('Lintel 0.3.0 is ready to install.');
+    next();
+
+    withdraw('a.md reloaded from disk');
+    flushSync();
+    expect(status()?.textContent).toBe('Lintel 0.3.0 is ready to install.');
+    withdraw('Lintel 0.3.0 is ready to install.');
+    flushSync();
+    expect(status()?.textContent).toBe('');
+  });
+
+  // Two panes on one doc: one going away must not take back the other's text.
+  it('keeps a text two callers sent until both withdraw it', () => {
+    const { status, next } = announcer();
+    announce('a.md changed on disk while you have unsaved edits.');
+    announce('a.md changed on disk while you have unsaved edits.');
+    withdraw('a.md changed on disk while you have unsaved edits.');
+    next();
+    expect(status()?.textContent).toBe('a.md changed on disk while you have unsaved edits.');
+
+    withdraw('a.md changed on disk while you have unsaved edits.');
+    flushSync();
+    expect(status()?.textContent).toBe('');
   });
 
   it('withdraws waiting text and empties the region for empty text', () => {

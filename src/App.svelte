@@ -76,7 +76,7 @@
   import { spellStrings } from './lib/spell/strings';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import Announcer from './lib/ui/Announcer.svelte';
-  import { announce } from './lib/ui/announce';
+  import { announce, withdraw } from './lib/ui/announce';
   import EmptyState, { openFileButton } from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
   import NoticeDetails, { NOTICE_DETAILS_ID, detailsContain } from './lib/ui/NoticeDetails.svelte';
@@ -230,7 +230,8 @@
     notice = text;
     noticeDetails = details;
     noticeBase = active ? { id: active.id, text: active.text } : null;
-    announce(details === null ? text : a11yStrings.noticeWithDetails(text, details));
+    const spoken = details === null ? text : a11yStrings.noticeWithDetails(text, details);
+    announce(spoken);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const count = () => {
       clearTimeout(timer);
@@ -253,7 +254,7 @@
       const refocus = noticeHasFocus();
       notice = null;
       noticeDetails = null;
-      announce('');
+      withdraw(spoken);
       clearTimeout(timer);
       window.removeEventListener('keydown', onKeydown, true);
       window.removeEventListener('focusout', onFocusOut, true);

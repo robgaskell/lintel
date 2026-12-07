@@ -21,5 +21,9 @@ export const a11yStrings = {
   changedOnDisk: (fileName: string) => `${fileName} changed on disk while you have unsaved edits.`,
   remoteImagesBlocked: 'This document has remote images. They were blocked to protect your privacy.',
   largeFilePreviewOff: 'Large file: preview is off. Switch to Split or Read to render it.',
+  // Spoken versions name the doc, since a pane may show beside others.
+  largeFilePreviewOffIn: (title: string) =>
+    `${title} is a large file: preview is off. Switch to Split or Read to render it.`,
+  renderErrorIn: (title: string, error: string) => `${title} could not be shown. ${error}`,
   installingUpdate: 'Installing update…',
 };

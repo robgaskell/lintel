@@ -35,8 +35,9 @@
   let ready = $state(false);
   let loadError = $state('');
   const problem = $derived(loadError || saveError.message);
+  // A failed save announces itself in track().
   $effect(() => {
-    if (problem) announce(problem, 'assertive');
+    if (loadError) announce(loadError, 'assertive');
   });
   const Section = $derived(sections.find((s) => s.id === current)!.component);
   let heading = $state<HTMLHeadingElement>();

@@ -484,13 +484,18 @@ describe('WindowOutline beside a pane (Rulings 107, 108, 119, 122)', () => {
   }
 
   it('keeps the large-file notice to the document column, apart from the outline (Ruling 122)', async () => {
+    const observers = fakeResizeObservers();
     const doc = createDoc({ path: '/big.md', raw: '# x', hash: 'h', mode: 'edit' });
     largeFileNotices.add(doc.id);
     render(DocPane, { doc, panelId: doc.id });
     render(WindowOutline, { panelId: doc.id });
+    observers.resize(500);
+    observers.restore();
 
     const notice = screen.getByText(/^Large file: preview is off\./);
-    await vi.waitFor(() => expect(get(announced).polite).toBe(notice.textContent));
+    await vi.waitFor(() =>
+      expect(get(announced).polite).toBe('big.md is a large file: preview is off. Switch to Split or Read to render it.'),
+    );
     expect(notice.closest('.doc-column')?.querySelector('nav')).toBeNull();
     expect(nav()).not.toBeNull();
     expect(nav()!.contains(notice)).toBe(false);

@@ -16,6 +16,7 @@ import {
 import { DEFAULT_PALETTES, followTheme } from '../lib/theme/theme';
 import { isMac } from '../lib/os/platform';
 import SettingsApp, { sections } from './SettingsApp.svelte';
+import { announced } from '../lib/ui/announce';
 import { followUpdatesInSettings } from '../lib/os/updater';
 import { flushSync } from 'svelte';
 
@@ -204,6 +205,22 @@ describe('SettingsApp', () => {
     await vi.waitFor(() => expect(container.querySelector('p.error')?.textContent).toContain('Settings could not be loaded'));
     await vi.waitFor(() => expect(getByRole('alert').textContent).toContain('Settings could not be loaded'));
     expect(container.querySelector('p.error')?.getAttribute('role')).toBeNull();
+  });
+
+  it('reads each failed save, even when the reason is the same (Ruling 69)', async () => {
+    const { getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(getByRole('button', { name: 'Dark' })).toHaveProperty('disabled', false));
+    const reads: string[] = [];
+    onTestFinished(announced.subscribe((r) => reads.push(r.assertive)));
+    const filled = () => reads.filter((text) => text === 'Could not save: disk full').length;
+    vi.mocked(updateSettings).mockRejectedValueOnce(new Error('disk full')).mockRejectedValueOnce(new Error('disk full'));
+
+    await fireEvent.click(getByRole('button', { name: 'Dark' }));
+    await vi.waitFor(() => expect(filled()).toBe(1));
+    await fireEvent.click(getByRole('button', { name: 'Light' }));
+
+    await vi.waitFor(() => expect(filled()).toBe(2));
   });
 
   it('keeps controls disabled and says why when settings cannot be loaded', async () => {

@@ -39,7 +39,8 @@
   import { goTo, registerFind, registerPane, registerView, takePendingGoTo, viewPlace } from '../editor/views';
   import { editorName, previewName } from '../a11y/names';
   import { a11yStrings } from '../a11y/strings';
-  import { announce } from '../ui/announce';
+  import { announce, setPaneShown, withdraw } from '../ui/announce';
+  import { announceWhile } from '../ui/announceWhile.svelte';
   import { attachLint } from '../lint/lintState.svelte';
   import { attachSpelling } from '../spell/spellState.svelte';
   import { settings } from '../settings/settings.svelte';
@@ -59,14 +60,7 @@
   let result = $state.raw<RenderResult | null>(null);
   let renderedLines = $state(1);
   let renderError = $state<string | null>(null);
-  // Derived, so a change to another doc's notice does not read this one again.
   const largeFile = $derived(largeFileNotices.has(doc.id));
-  $effect(() => {
-    if (largeFile) announce(a11yStrings.largeFilePreviewOff);
-  });
-  $effect(() => {
-    if (renderError) announce(renderError, 'assertive');
-  });
 
   // Restored from the session: scrolled to the top once the pane shows (Ruling 208).
   const startLine = untrack(() => takeStartTopLine(panelId));
@@ -84,6 +78,23 @@
   // Marks the editor scroll that following the preview causes, so it is not sent back.
   const editorLock = createScrollLock(300);
   let paneHidden = $state(false);
+  // Known only once the observer reports a size: a background tab's pane mounts out of the page.
+  let paneShown = $state(false);
+  setPaneShown(() => paneShown);
+  announceWhile(() => (largeFile ? a11yStrings.largeFilePreviewOffIn(doc.title) : null));
+  // Not when the error has focus, as entering Read gives it: focus reads it already (Ruling 68).
+  let errorEl = $state<HTMLParagraphElement>();
+  let spokenError: string | null = null;
+  function unsayError() {
+    if (spokenError !== null) withdraw(spokenError, 'assertive');
+    spokenError = null;
+  }
+  $effect(() => {
+    if (!renderError || !paneShown || !errorEl || document.activeElement === errorEl) return;
+    spokenError = a11yStrings.renderErrorIn(doc.title, renderError);
+    announce(spokenError, 'assertive');
+    return unsayError;
+  });
   const cleanups: (() => void)[] = [];
   const place = $derived(viewPlace(panelId));
   onMount(() => registerPane(panelId));
@@ -363,6 +374,7 @@
         putEditorBack(topLine);
       }
       paneHidden = hidden;
+      paneShown = !hidden;
     });
     observer.observe(pane);
     pane.addEventListener(PANE_MOVED, restoreScroll);
@@ -415,7 +427,7 @@
         </div>
         <div class="preview-host">
           {#if renderError}
-            <p class="render-error" tabindex="-1">{renderError}</p>
+            <p class="render-error" tabindex="-1" bind:this={errorEl} onfocus={unsayError}>{renderError}</p>
           {:else if result}
             <Preview
               bind:this={preview}

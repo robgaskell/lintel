@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { a11yStrings } from '../a11y/strings';
-  import { announce } from './announce';
+  import { announceWhile } from './announceWhile.svelte';
 
   let {
     onLoad,
@@ -9,7 +8,7 @@
     onDismiss,
   }: { onLoad: () => void; onAlwaysLoad: () => void; onDismiss: () => void } = $props();
 
-  onMount(() => announce(a11yStrings.remoteImagesBlocked));
+  announceWhile(() => a11yStrings.remoteImagesBlocked);
 </script>
 
 <div class="notice remote-images">

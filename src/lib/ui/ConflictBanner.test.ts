@@ -30,6 +30,15 @@ describe('ConflictBanner', () => {
     expect(container.querySelector('[role], [aria-live]')).toBeNull();
   });
 
+  it('takes its text back from the announcer when it goes (Ruling 67)', async () => {
+    const { unmount } = banner();
+    await vi.waitFor(() => expect(get(announced).assertive).toBe('plan.md changed on disk while you have unsaved edits.'));
+
+    unmount();
+
+    expect(get(announced).assertive).toBe('');
+  });
+
   it('puts both buttons in one row, with room for a third (Ruling 261)', () => {
     const { getByRole } = banner();
 
