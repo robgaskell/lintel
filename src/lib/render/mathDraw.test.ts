@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import katex from 'katex';
 import { readSource } from '../../test/source';
+import { visibleText } from '../../test/visibleText';
 import { renderMarkdown } from './markdown';
 import { renderMathIn } from './mathDraw';
 
@@ -99,9 +100,21 @@ describe('renderMathIn: errors', () => {
     expect(renderMathIn(box)).toBe(2);
 
     const errors = [...box.querySelectorAll<HTMLElement>('span.math-inline-error')];
-    expect(errors.map((e) => e.textContent)).toEqual(['$\\frac{1}{$', '$$\\frac{2}{$$']);
+    expect(errors.map((e) => visibleText(e))).toEqual(['$\\frac{1}{$', '$$\\frac{2}{$$']);
     expect(errors[0].title).toMatch(/^KaTeX parse error: /);
     expect(box.querySelector('.math-inline, .katex')).toBeNull();
+  });
+
+  it('puts an inline error\'s message in visually hidden text inside it, not only in its title (spec item 9)', () => {
+    const box = preview('Half $\\frac{1}{$ done.\n');
+
+    renderMathIn(box);
+
+    const error = box.querySelector<HTMLElement>('span.math-inline-error')!;
+    const hidden = error.querySelectorAll(':scope > .sr-only');
+    expect(hidden).toHaveLength(1);
+    expect(hidden[0].textContent).toMatch(/^KaTeX parse error: /);
+    expect(hidden[0].textContent).toBe(error.title);
   });
 
   it('stops a formula whose built-in macros expand too often (maxExpand)', () => {
@@ -544,5 +557,24 @@ describe('math.css', () => {
     const own = rules(math).filter((r) => !r.selectors.every((s) => /\.math(-inline)?-error\b/.test(s)));
     expect(own.length).toBeGreaterThan(0);
     for (const rule of own) expect(rule.body, rule.selectors.join(', ')).not.toMatch(/(^|[^-])color\s*:/);
+  });
+
+  // In article.css, which the preview, print and export all load (Ruling 132).
+  it('hides .sr-only text from sight only, so screen readers still read it', () => {
+    const hidden = declarations(article, '.article .sr-only');
+    expect(Object.fromEntries(hidden)).toEqual({
+      position: 'absolute',
+      width: '1px',
+      height: '1px',
+      padding: '0',
+      margin: '-1px',
+      overflow: 'hidden',
+      'clip-path': 'inset(50%)',
+      'white-space': 'nowrap',
+      border: '0',
+      // Ruling 134: a copied selection never carries hidden text.
+      '-webkit-user-select': 'none',
+      'user-select': 'none',
+    });
   });
 });

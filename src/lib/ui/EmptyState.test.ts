@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
+import { cssRule, readSource } from '../../test/source';
 import EmptyState from './EmptyState.svelte';
 
 vi.mock('../os/platform', () => ({ isMac: () => true }));
@@ -36,5 +37,70 @@ describe('EmptyState (Ruling 106)', () => {
 
   it('shows no recent section when there are none', () => {
     expect(empty([]).queryByText('Recent')).toBeNull();
+  });
+});
+
+describe('EmptyState focus (spec item 4, Ruling 31)', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  it('focuses Open a file when nothing in the window has focus', async () => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    const { getByRole } = empty();
+
+    await settle();
+
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' }));
+  });
+
+  it('focuses Open a file when the focused element leaves the page just after it mounts', async () => {
+    const leaving = document.body.appendChild(document.createElement('button'));
+    leaving.focus();
+    const { getByRole } = empty();
+
+    leaving.remove();
+    await settle();
+
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' }));
+  });
+
+  it('guard: leaves focus on a control that is still in the page', async () => {
+    const other = document.body.appendChild(document.createElement('button'));
+    other.focus();
+    empty();
+
+    await settle();
+
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+});
+
+describe('EmptyState heading (spec item 9)', () => {
+  it('has a level 1 heading "Lintel"', () => {
+    const { queryByRole } = empty();
+
+    expect(queryByRole('heading', { level: 1, name: 'Lintel' })).not.toBeNull();
+  });
+
+  // An unseen focus stop would fail WCAG 2.4.7.
+  it('keeps the hidden heading out of the tab order', () => {
+    const { queryByRole } = empty();
+
+    expect(queryByRole('heading', { level: 1 })?.hasAttribute('tabindex')).toBe(false);
+  });
+
+  // Out of flow, so the centred card does not move (Ruling 164).
+  it('hides the heading from sight but not from screen readers', () => {
+    const { queryByRole } = empty();
+    const heading = queryByRole('heading', { level: 1 });
+    const rule = cssRule(readSource('src/lib/ui/EmptyState.svelte'), '.visually-hidden');
+
+    expect(heading?.classList.contains('visually-hidden')).toBe(true);
+    expect(rule).toMatch(/(?:^|\s)position: absolute;/);
+    expect(rule).toMatch(/(?:^|\s)width: 1px;/);
+    expect(rule).toMatch(/(?:^|\s)height: 1px;/);
+    expect(rule).toMatch(/(?:^|\s)overflow: hidden;/);
+    expect(rule).toMatch(/(?:^|\s)clip-path: inset\(50%\);/);
+    expect(rule).not.toMatch(/display: none|visibility: hidden/);
   });
 });

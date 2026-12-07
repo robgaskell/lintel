@@ -16,7 +16,7 @@
     onFix: (issue: LintIssue) => void;
     onFixAll: () => void;
     onGoTo: (issue: LintIssue) => void;
-    onClose: () => void;
+    onClose: (from?: 'outside') => void;
     locked?: boolean; // editors are read-only while an update installs
   } = $props();
 
@@ -96,9 +96,10 @@
     });
   });
 
-  // Escape here closes at once; App's window listener then finds the list shut and does nothing.
+  // Escape here closes at once, marked handled so App's Escape keeps the notice (Ruling 55).
   function onKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
+      event.preventDefault();
       onClose();
       return;
     }
@@ -123,7 +124,7 @@
     const onPress = (event: PointerEvent) => {
       const target = event.target as Element;
       if (panel.contains(target) || target.closest?.('[aria-controls="lint-list"]')) return;
-      onClose();
+      onClose('outside');
     };
     window.addEventListener('pointerdown', onPress, true);
     const root = document.documentElement;
@@ -159,7 +160,7 @@
         <button type="button" class="fix" aria-disabled={waiting} onclick={fixAll}>Fix all</button>
       {/if}
     {/if}
-    <button type="button" class="close" aria-label="Close" title="Close" onclick={onClose}>×</button>
+    <button type="button" class="close" aria-label="Close" title="Close" onclick={() => onClose()}>×</button>
   </div>
   {#if rows.length > 0}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -171,7 +172,7 @@
             onclick={() => goTo(issue)}>
             <span class="line">Ln {issue.line}</span>
             <span class="rule">{issue.rule} {issue.alias}</span>
-            <span class="message" title={issue.message}>{issue.message}</span>
+            <span class="message">{issue.message}</span>
           </button>
           {#if issue.fixable}
             <button
@@ -317,11 +318,10 @@
     font-weight: 700;
   }
 
+  /* Wraps, so the whole message shows; anywhere breaks a long URL in it. */
   .message {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .fix {

@@ -3,7 +3,9 @@ import { message } from '@tauri-apps/plugin-dialog';
 import type { DocState } from '../docs/store.svelte';
 import { currentPlatform, type Platform } from '../os/platform';
 import { renderMarkdown, type RenderResult } from '../render/markdown';
+import { a11yStrings } from '../a11y/strings';
 import { freshIds, type DiagramTheme } from '../render/mermaid';
+import { unmarkScrollables } from '../render/scrollables';
 import { settings } from '../settings/settings.svelte';
 import { cssVariables } from '../theme/theme';
 import Preview from '../ui/Preview.svelte';
@@ -124,7 +126,8 @@ function dropFallback() {
 }
 
 // A static copy of a shown preview, laid out as the print preview is, with nothing the
-// screen adds: find marks, live task boxes. Its banner and find bar sit outside it.
+// screen adds: find marks, live task boxes, tab stops on wide blocks. Its banner and find
+// bar sit outside it.
 function printCopy(preview: HTMLElement): HTMLElement {
   const copy = preview.cloneNode(true) as HTMLElement;
   copy.classList.add('reading', 'print');
@@ -133,7 +136,15 @@ function printCopy(preview: HTMLElement): HTMLElement {
     box.removeAttribute('data-task-offset');
     box.disabled = true;
   }
-  for (const diagram of copy.querySelectorAll('.mermaid-diagram')) freshIds(diagram);
+  // Each points at its hidden description by id, which the copy must not repeat (Ruling 130).
+  for (const box of copy.querySelectorAll('.mermaid-diagram, .image-alt')) freshIds(box);
+  // The screen's reason can name a local path (Ruling 133). Paper has no banner, so every
+  // reason shows (Ruling 187).
+  for (const reason of copy.querySelectorAll('.image-alt-reason')) {
+    reason.textContent = a11yStrings.imageNotAvailable;
+    reason.classList.remove('sr-only');
+  }
+  unmarkScrollables(copy);
   return copy;
 }
 

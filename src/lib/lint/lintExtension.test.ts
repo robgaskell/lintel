@@ -625,6 +625,7 @@ describe('keyboard card edge cases (Ruling 24)', () => {
   const ONE = '# T\n\n- a\n\n* b\n';
   const ALT_ENTER = { key: 'Enter', keyCode: 13, altKey: true };
   const ENTER = { key: 'Enter', keyCode: 13 };
+  const SPACE = { key: ' ', code: 'Space', keyCode: 32 };
 
   async function keyboardEditor(doc: string, cursor: number, base: Extension = []): Promise<EditorView> {
     const v = editor(doc, [base, keymap.of(formattingKeymap), lintExtension(() => CONFIG, () => {})]);
@@ -708,7 +709,17 @@ describe('keyboard card edge cases (Ruling 24)', () => {
     expect(card()).toBeNull();
   });
 
-  it('inside the card, Enter with a modifier, held or repeated, and Space, are taken and apply nothing', async () => {
+  it('inside the card, Space presses the focused button, as Enter does, and takes the key (Ruling 92)', async () => {
+    const v = await keyboardEditor(ONE, 10);
+    press(v.contentDOM, ALT_ENTER);
+
+    expect(press(fixButton(), SPACE).defaultPrevented).toBe(true);
+
+    expect(v.state.doc.toString()).toBe('# T\n\n- a\n\n- b\n');
+    expect(card()).toBeNull();
+  });
+
+  it('inside the card, Enter or Space with a modifier, held or repeated, are taken and apply nothing', async () => {
     const v = await keyboardEditor(ONE, 10);
     press(v.contentDOM, ALT_ENTER);
     const keys: [string, KeyboardEventInit][] = [
@@ -718,7 +729,11 @@ describe('keyboard card edge cases (Ruling 24)', () => {
       ['Shift+Enter', { ...ENTER, shiftKey: true }],
       ['Ctrl+Enter', { ...ENTER, ctrlKey: true }],
       ['Cmd+Enter', { ...ENTER, metaKey: true }],
-      ['Space', { key: ' ', keyCode: 32 }],
+      ['held Space', { ...SPACE, repeat: true }],
+      ['Shift+Space', { ...SPACE, shiftKey: true }],
+      ['Ctrl+Space', { ...SPACE, ctrlKey: true }],
+      ['Option+Space', { ...SPACE, altKey: true }],
+      ['Cmd+Space', { ...SPACE, metaKey: true }],
     ];
     for (const [name, init] of keys) {
       expect(press(fixButton(), init).defaultPrevented, name).toBe(true);

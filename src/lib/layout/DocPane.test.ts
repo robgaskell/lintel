@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
+import { get } from 'svelte/store';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { StateField, Text } from '@codemirror/state';
 import { EditorView, runScopeHandlers, type BlockInfo } from '@codemirror/view';
 import { fakePreviewLayout } from '../../test/layout';
 import { cursorOf, cursors, setStartCursor, setStartTopLine, topLineOf } from '../docs/cursor.svelte';
-import { createDoc, docs, hasUnsavedEdits, type ViewMode } from '../docs/store.svelte';
+import { createDoc, docs, hasUnsavedEdits, saveDocAs, untitledCounter, type ViewMode } from '../docs/store.svelte';
+import { save } from '@tauri-apps/plugin-dialog';
 import { dispatchToDoc } from '../editor/docState';
 import { writeTextFile } from '../ipc';
 import {
@@ -19,13 +21,16 @@ import {
 import { menuEntries, menuShortcuts, runHistory } from '../os/menu';
 import { byId, handlers } from '../../test/menu';
 import { renderMarkdown } from '../render/markdown';
+import { announced } from '../ui/announce';
 import { listenMenuKeys, PAIR_MS } from '../os/menuKeys';
 import { largeFileNotices } from '../os/open';
 import type { LintIssue } from '../lint/lint';
 import { lintExtension } from '../lint/lintExtension';
 import { lintIssues } from '../lint/lintState.svelte';
-import { settings } from '../settings/settings.svelte';
-import DocPane, { PANE_MOVED, shownPreview } from './DocPane.svelte';
+import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
+import { readSource } from '../../test/source';
+import { contrastRatio, cssVariables } from '../theme/theme';
+import DocPane, { PANE_MOVED, readFocusTarget, shownPreview } from './DocPane.svelte';
 import { outline, outlineSources } from './outline.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
@@ -35,10 +40,15 @@ vi.mock('../render/markdown', async (importOriginal) => {
   const real = await importOriginal<typeof import('../render/markdown')>();
   return { ...real, renderMarkdown: vi.fn(real.renderMarkdown) };
 });
+vi.mock('../os/recent', () => ({ recordRecent: vi.fn() }));
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
 // Load disk version reads the file again (Ruling 263).
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
+  // Save As claims and releases paths through these, as in store.test.ts.
+  normalizePath: vi.fn(async (path: string) => path),
+  claimPath: vi.fn(async () => null),
+  releasePath: vi.fn(async () => {}),
   readTextFile: vi.fn(async () => ({ text: 'theirs\n', hash: 'h-theirs' })),
   writeTextFile: vi.fn(async () => 'h-saved'),
   watchPath: vi.fn(async () => {}),
@@ -53,6 +63,7 @@ vi.mock('../lint/lintExtension', async (importOriginal) => ({
 }));
 
 const NOTICE = 'Large file: preview is off. Switch to Split or Read to render it.';
+const SPOKEN_NOTICE = 'big.md is a large file: preview is off. Switch to Split or Read to render it.';
 
 beforeEach(() => {
   docs.clear();
@@ -271,9 +282,9 @@ describe('DocPane large-file notice', () => {
   it('shows the notice until Split or Read is chosen, and not again after', () => {
     const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
     largeFileNotices.add(doc.id);
-    const { getByRole, queryByText } = render(DocPane, { doc, panelId: doc.id });
+    const { container, queryByText } = render(DocPane, { doc, panelId: doc.id });
 
-    expect(getByRole('status').textContent).toBe(NOTICE);
+    expect(container.querySelector('.doc-column > .notice')?.textContent).toBe(NOTICE);
 
     doc.mode = 'split';
     flushSync();
@@ -288,11 +299,85 @@ describe('DocPane large-file notice', () => {
     const { queryByText } = pane('edit');
     expect(queryByText(NOTICE)).toBeNull();
   });
+
+  it('is read through the announcer, naming the doc, when its pane shows, with no live role of its own (spec item 5, Ruling 65)', async () => {
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
+    largeFileNotices.add(doc.id);
+    const { getByText } = render(DocPane, { doc, panelId: doc.id });
+    observers.resize(500);
+
+    await vi.waitFor(() => expect(get(announced).polite).toBe(SPOKEN_NOTICE));
+    expect(getByText(NOTICE).closest('[role], [aria-live]')).toBeNull();
+  });
+
+  // Dockview keeps a background tab's pane mounted but out of the page (Ruling 65).
+  // Dockview 8.10.0 detaches a background tab's pane, so its observer never reports at all.
+  it('says nothing from a pane whose size was never reported (Ruling 65)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
+    largeFileNotices.add(doc.id);
+    const { getByText } = render(DocPane, { doc, panelId: doc.id });
+    flushSync();
+    vi.advanceTimersByTime(0);
+
+    expect(getByText(NOTICE)).toBeTruthy();
+    expect(get(announced).polite).toBe('');
+  });
+
+  it('says nothing from a hidden pane, and is read once the pane shows', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    const doc = createDoc({ path: '/big.md', raw: 'x', hash: 'h', mode: 'edit' });
+    largeFileNotices.add(doc.id);
+    render(DocPane, { doc, panelId: doc.id });
+
+    observers.resize(0);
+    flushSync();
+    vi.advanceTimersByTime(0);
+    expect(get(announced).polite).toBe('');
+
+    observers.resize(500);
+    flushSync();
+    vi.advanceTimersByTime(0);
+    expect(get(announced).polite).toBe(SPOKEN_NOTICE);
+  });
+});
+
+describe('DocPane remote images banner (Ruling 65)', () => {
+  it('says nothing from a hidden pane, and is read once the pane shows', async () => {
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    const doc = createDoc({ path: '/notes/pics.md', raw: '![A chart](https://example.com/c.png)\n', hash: 'h', mode: 'read' });
+    const { container } = render(DocPane, { doc, panelId: doc.id });
+    observers.resize(0);
+    flushSync();
+    expect(container.querySelector('.remote-images')).not.toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(get(announced).polite).toBe('');
+
+    observers.resize(500);
+    flushSync();
+
+    await vi.waitFor(() =>
+      expect(get(announced).polite).toBe('This document has remote images. They were blocked to protect your privacy.'),
+    );
+  });
 });
 
 describe('DocPane conflict banner', () => {
-  function conflicted() {
+  const SPOKEN = 'a.md changed on disk while you have unsaved edits.';
+  let observers: ReturnType<typeof fakeResizeObservers>;
+  beforeEach(() => (observers = fakeResizeObservers()));
+  afterEach(() => observers.restore());
+
+  function conflicted(height = 500) {
     const view = pane('edit', 'old\n');
+    observers.resize(height);
     const editor = EditorView.findFromDOM(view.container.querySelector('.cm-editor') as HTMLElement)!;
     editor.dispatch({ changes: { from: 3, insert: ' mine' } });
     view.doc.external = 'conflict';
@@ -302,24 +387,39 @@ describe('DocPane conflict banner', () => {
   }
 
   it('shows the banner for a conflict only, and Load disk version puts the disk text in the editor', async () => {
-    const { doc, editor, getByRole, queryByRole } = conflicted();
-    expect(getByRole('alert').textContent).toContain('a.md changed on disk');
+    const { doc, editor, getByRole, container } = conflicted();
+    expect(container.querySelector('.banner')?.textContent).toContain('a.md changed on disk');
+    await vi.waitFor(() => expect(get(announced).assertive).toBe(SPOKEN));
 
     await fireEvent.click(getByRole('button', { name: 'Load disk version' }));
 
     await vi.waitFor(() => expect(editor.state.doc.toString()).toBe('theirs\n'));
     expect(doc.text).toBe('theirs\n');
-    expect(queryByRole('alert')).toBeNull();
+    expect(container.querySelector('.banner')).toBeNull();
   });
 
-  it('Keep my edits hides the banner and leaves the editor alone', async () => {
-    const { doc, editor, getByRole, queryByRole } = conflicted();
+  it('Keep my edits hides the banner, takes its text back from the announcer and leaves the editor alone', async () => {
+    const { doc, editor, getByRole, container } = conflicted();
+    await vi.waitFor(() => expect(get(announced).assertive).toBe(SPOKEN));
 
     await fireEvent.click(getByRole('button', { name: 'Keep my edits' }));
 
     expect(editor.state.doc.toString()).toBe('old mine\n');
     expect(doc.external).toBe('none');
-    expect(queryByRole('alert')).toBeNull();
+    expect(container.querySelector('.banner')).toBeNull();
+    expect(get(announced).assertive).toBe('');
+  });
+
+  it('says nothing from a hidden pane, and is read once the pane shows (Ruling 65)', async () => {
+    conflicted(0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    expect(get(announced).assertive).toBe('');
+
+    observers.resize(500);
+    flushSync();
+
+    await vi.waitFor(() => expect(get(announced).assertive).toBe(SPOKEN));
   });
 });
 
@@ -1197,5 +1297,254 @@ describe('shownPreview', () => {
 
     expect(view.container.querySelector('.render-error')).not.toBeNull();
     expect(shownPreview(doc.id)).toBeNull();
+  });
+
+  // In Split focus stays in the editor, so only the announcer reads it (Ruling 68).
+  it('reads a render error at once in Split, naming the doc, with no live role of its own (spec item 5)', async () => {
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const doc = createDoc({ path: '/notes/broken.md', raw: '# Broken\n', hash: 'h', mode: 'split' });
+    const view = render(DocPane, { doc, panelId: doc.id });
+    observers.resize(500);
+
+    const error = view.container.querySelector('.render-error')!;
+    await vi.waitFor(() => expect(get(announced).assertive).toBe('broken.md could not be shown. Error: render failed'));
+    expect(error.textContent).toBe('Error: render failed');
+    expect(error.getAttribute('role')).toBeNull();
+  });
+
+  // Entering Read focuses the error, and focus reads it already (Ruling 68).
+  it('does not announce a render error that has focus when it would be read', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const { view } = readPane('/notes/broken.md', '# Broken\n');
+    observers.resize(500);
+    flushSync();
+
+    readFocusTarget(view.container)!.focus();
+    vi.advanceTimersByTime(0);
+    flushSync();
+
+    expect(document.activeElement?.classList.contains('render-error')).toBe(true);
+    expect(get(announced).assertive).toBe('');
+  });
+
+  it('does not announce a render error that already has focus when its pane shows (Ruling 68)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const { view } = readPane('/notes/broken.md', '# Broken\n');
+    observers.resize(0);
+    flushSync();
+    readFocusTarget(view.container)!.focus();
+
+    observers.resize(500);
+    flushSync();
+    vi.advanceTimersByTime(0);
+
+    expect(document.activeElement?.classList.contains('render-error')).toBe(true);
+    expect(get(announced).assertive).toBe('');
+  });
+
+  it('says nothing of a render error in a hidden pane (Ruling 65)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const observers = fakeResizeObservers();
+    onTestFinished(() => void observers.restore());
+    vi.mocked(renderMarkdown).mockImplementationOnce(() => {
+      throw new Error('render failed');
+    });
+    const doc = createDoc({ path: '/notes/broken.md', raw: '# Broken\n', hash: 'h', mode: 'split' });
+    const { container } = render(DocPane, { doc, panelId: doc.id });
+    observers.resize(0);
+    flushSync();
+    vi.advanceTimersByTime(0);
+
+    expect(container.querySelector('.render-error')).not.toBeNull();
+    expect(get(announced).assertive).toBe('');
+  });
+});
+
+describe('accessible names (spec item 1)', () => {
+  // The pane() helper fixes the path at /notes/a.md.
+  const notes = (mode: ViewMode = 'split') =>
+    createDoc({ path: '/notes/notes.md', raw: '# Notes\n', hash: 'h', mode });
+
+  it('names the editor and the preview after the file', async () => {
+    const doc = notes();
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });
+
+    expect(getByRole('textbox', { name: 'notes.md, Markdown source' })).toBeTruthy();
+    expect(await findByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+  });
+
+  it('numbers the editors of a second and third view', () => {
+    const doc = notes('edit');
+    const views = [1, 2, 3].map((n) => render(DocPane, { doc, panelId: viewPanelId(doc.id, n) }));
+    const named = (n: number) => within(views[n - 1].container).getByRole('textbox').getAttribute('aria-label');
+
+    expect([named(1), named(2), named(3)]).toEqual([
+      'notes.md, Markdown source',
+      'notes.md, Markdown source, view 2',
+      'notes.md, Markdown source, view 3',
+    ]);
+  });
+
+  it('numbers each view by its place among the open views, so a restored lone ~2 has no number', async () => {
+    const doc = notes();
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: viewPanelId(doc.id, 2) });
+
+    expect(getByRole('textbox', { name: 'notes.md, Markdown source' })).toBeTruthy();
+    expect(await findByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+  });
+
+  it('renumbers the third view as view 2 when the middle one closes', () => {
+    const doc = notes('edit');
+    const views = [1, 2, 3].map((n) => render(DocPane, { doc, panelId: viewPanelId(doc.id, n) }));
+
+    views[1].unmount();
+    flushSync();
+
+    expect(within(views[2].container).getByRole('textbox').getAttribute('aria-label')).toBe(
+      'notes.md, Markdown source, view 2',
+    );
+  });
+
+  it("counts only this doc's views, not another doc's", () => {
+    const other = createDoc({ path: '/notes/other.md', raw: '# Other\n', hash: 'h', mode: 'edit' });
+    render(DocPane, { doc: other, panelId: other.id });
+    const doc = notes('edit');
+    const { getByRole } = render(DocPane, { doc, panelId: viewPanelId(doc.id, 2) });
+
+    expect(getByRole('textbox', { name: 'notes.md, Markdown source' })).toBeTruthy();
+  });
+
+  it('orders views by their number, not by when they opened', () => {
+    const doc = notes('edit');
+    const third = render(DocPane, { doc, panelId: viewPanelId(doc.id, 3) });
+    const first = render(DocPane, { doc, panelId: viewPanelId(doc.id, 1) });
+    const named = (view: typeof first) => within(view.container).getByRole('textbox').getAttribute('aria-label');
+
+    expect([named(first), named(third)]).toEqual(['notes.md, Markdown source', 'notes.md, Markdown source, view 2']);
+  });
+
+  it('numbers the preview of a second view the same way', async () => {
+    const doc = notes();
+    const views = [1, 2].map((n) => render(DocPane, { doc, panelId: viewPanelId(doc.id, n) }));
+
+    expect(await within(views[0].container).findByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+    expect(await within(views[1].container).findByRole('region', { name: 'notes.md, preview, view 2' })).toBeTruthy();
+  });
+
+  it('renames both after Save As, keeping the same editor', async () => {
+    const doc = notes();
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });
+    const editor = getByRole('textbox', { name: 'notes.md, Markdown source' });
+    await findByRole('region', { name: 'notes.md, preview' });
+    vi.mocked(save).mockResolvedValueOnce('/notes/other.md');
+
+    expect(await saveDocAs(doc.id)).toBe(true);
+    flushSync();
+
+    expect(getByRole('textbox', { name: 'other.md, Markdown source' })).toBe(editor);
+    expect(await findByRole('region', { name: 'other.md, preview' })).toBeTruthy();
+  });
+
+  it('names an untitled doc by its tab title', async () => {
+    untitledCounter.n = 0;
+    const doc = createDoc({ path: null, raw: '# New\n', hash: '', mode: 'split' });
+    const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });
+
+    expect(getByRole('textbox', { name: 'Untitled-1, Markdown source' })).toBeTruthy();
+    expect(await findByRole('region', { name: 'Untitled-1, preview' })).toBeTruthy();
+  });
+});
+
+describe('focus line (spec item 3)', () => {
+  const css = readSource('src/lib/layout/DocPane.svelte').split('<style>')[1];
+
+  /** The body of the rule whose selector list is exactly `selectors`, at the start of a line. */
+  function ruleFor(...selectors: string[]): string {
+    const list = selectors.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(',\\s*');
+    return css.match(new RegExp(`(?:^|\\n)\\s*${list} \\{([^}]*)\\}`))?.[1] ?? '';
+  }
+
+  it('draws a 2px accent line along the top of the focused editor or preview', () => {
+    expect(ruleFor('.editor-host', '.preview-host')).toContain('position: relative;');
+    // Keeps the preview's line inside it, under the lint list and status bar popups.
+    // Its own rule, not the one shared with the editor host (Ruling 201).
+    expect(css).toMatch(/\*\/\s*\.preview-host \{\s*isolation: isolate;\s*\}/);
+
+    const line = ruleFor('.editor-host:focus-within::before', '.preview-host:focus-within::before');
+    for (const declaration of [
+      "content: '';",
+      'position: absolute;',
+      'top: 0;',
+      'right: 0;',
+      'left: 0;',
+      'border-top: 2px solid var(--accent);',
+      'pointer-events: none;',
+    ]) {
+      expect(line).toContain(declaration);
+    }
+    // The Read find bar sits at the top of the preview.
+    expect(Number(css.match(/\*\/\s*\.preview-host:focus-within::before \{\s*z-index: (\d+);/)?.[1])).toBeGreaterThan(300);
+  });
+
+  it("never makes the editor host a stacking context, so a card's own z-index beats every other group (Ruling 201)", () => {
+    // A context there capped the card: the next group's editor covered it, hovered or focused.
+    // Every rule whose selector list names the host, over as many lines as it takes. A rule that
+    // only styles the host's ::before is fine: that makes no context on the host.
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selectors]) =>
+      selectors.split(',').some((s) => s.includes('.editor-host') && !s.includes('::')),
+    );
+    expect(rules.length).toBeGreaterThan(1);
+    for (const [, selectors, body] of rules) {
+      expect(`${selectors.trim()} { ${body.trim()} }`).not.toMatch(/(z-index|isolation|transform|filter|contain|will-change):/);
+    }
+  });
+
+  it("draws the editor's focus line above CodeMirror's find panel, under the outline edge, lint list and popups (Ruling 201)", () => {
+    const z = (body: string) => Number(body.match(/z-index: (\d+);/)?.[1]);
+    const line = z(ruleFor('.editor-host:focus-within::before'));
+    // CodeMirror's own .cm-panels is 300; Lintel's theme brings it down.
+    const panels = Number(readSource('src/lib/theme/editorTheme.ts').match(/'\.cm-panels': \{[^}]*zIndex: '(\d+)'/)?.[1]);
+    expect(line).toBeGreaterThan(panels);
+    const outlineEdge = z(readSource('src/lib/layout/WindowOutline.svelte').match(/\.edge \{([^}]*)\}/)![1]);
+    expect(line).toBeLessThan(outlineEdge);
+  });
+
+  // With no stacking context on the host, CodeMirror's own 500 would draw over the lint list (200).
+  it("draws CodeMirror's cards above the focus line and dockview's tab marks, under the outline edge (Ruling 201)", () => {
+    const z = (body: string) => Number(body.match(/z-index: (\d+);/)?.[1]);
+    const card = Number(readSource('src/lib/theme/editorTheme.ts').match(/'\.cm-tooltip': \{[^}]*zIndex: '(\d+)'/)?.[1]);
+    expect(card).toBeGreaterThan(z(ruleFor('.editor-host:focus-within::before')));
+    expect(card).toBeGreaterThan(10);
+    const outlineEdge = z(readSource('src/lib/layout/WindowOutline.svelte').match(/\.edge \{([^}]*)\}/)![1]);
+    expect(card).toBeLessThan(outlineEdge);
+  });
+
+  it('guard: the editor and the preview sit inside the hosts the line is drawn on', async () => {
+    const { getByRole, findByRole } = pane('split');
+
+    expect(getByRole('textbox').closest('.editor-host')).not.toBeNull();
+    expect((await findByRole('region')).closest('.preview-host')).not.toBeNull();
+  });
+
+  it('guard: the accent is 3:1 or more on the background and on the chrome in both default palettes', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      const vars = cssVariables(DEFAULT_SETTINGS, theme);
+      expect(contrastRatio(vars['--accent'], vars['--bg']), `${theme} background`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(vars['--accent'], vars['--chrome']), `${theme} chrome`).toBeGreaterThanOrEqual(3);
+    }
   });
 });

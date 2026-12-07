@@ -22,6 +22,8 @@
 </script>
 
 <script lang="ts">
+  import { a11yStrings } from '../a11y/strings';
+
   let {
     headings,
     activeLine,
@@ -83,6 +85,12 @@
     stop = row;
   }
 
+  // A title on every row made screen readers read the heading twice (Ruling 169). It lasts one
+  // hover only: an edited heading keeps its row, and a set title would go stale (Ruling 173).
+  function showCutOffText(link: HTMLElement, text: string) {
+    if (link.scrollWidth > link.clientWidth) link.title = text;
+  }
+
   function onClick(event: MouseEvent, row: Row) {
     event.preventDefault();
     // Like the preview's links, a modified click does nothing (Ruling 122).
@@ -138,8 +146,10 @@
           aria-current={row.active ? 'true' : undefined}
           tabindex={row.tabStop ? 0 : -1}
           data-index={i}
-          title={text}
+          aria-label={a11yStrings.outlineRow(text, level)}
           style:padding-left="{8 + 12 * (level - 1)}px"
+          onpointerenter={(event) => showCutOffText(event.currentTarget, text)}
+          onpointerleave={(event) => event.currentTarget.removeAttribute('title')}
           onclick={(event) => onClick(event, row)}
           onauxclick={(event) => event.preventDefault()}>{text}</a
         >

@@ -15,6 +15,7 @@
   --chrome: #F6F6F6;
   --border: #E0E0E0;
   --muted: #70706F;
+  --control-border: #8D8D8C;
   --font-read: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --font-edit: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --size-read: 16px;
@@ -205,7 +206,7 @@
   font-size: 1.07em;
 }
 
-.article .content :is(p, ul, ol, pre, table, blockquote, details, figure) {
+.article .content :is(p, ul, ol, pre, table, .table-scroll, blockquote, details, figure) {
   margin: 0 0 16px;
 }
 
@@ -225,11 +226,11 @@
 
 .article .content a {
   color: var(--preview-link);
-  text-decoration: none;
   cursor: pointer;
 }
 
-.article .content a:hover {
+/* A jump target such as <a id> has no href and is not a link (Ruling 192). */
+.article .content a[href] {
   text-decoration: underline;
 }
 
@@ -267,8 +268,15 @@
 .article .content table {
   border-collapse: collapse;
   font-size: 0.93em;
-  display: block;
+}
+
+/* The wrapper scrolls, not the table: display: block would stop screen readers reading it as a table. */
+.article .content .table-scroll {
   overflow-x: auto;
+}
+
+.article .content .table-scroll > table {
+  margin: 0;
 }
 
 .article .content :is(th, td) {
@@ -300,6 +308,12 @@
   font-size: 13px;
 }
 
+.article .content .image-alt-reason {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .article .content :is(.mermaid-diagram, .mermaid-error) {
   margin: 0 0 24px;
   padding: 20px;
@@ -310,12 +324,18 @@
 
 .article .content .mermaid-diagram {
   display: flex;
-  justify-content: center;
   overflow-x: auto;
 }
 
 .article .content .mermaid-diagram svg {
   height: auto;
+}
+
+/* Auto margins centre a narrow diagram; justify-content would put a wide one's left edge out of reach.
+   flex: none keeps it at full width, so a wide one scrolls instead of shrinking. */
+.article .content .mermaid-diagram > svg {
+  flex: none;
+  margin: 0 auto;
 }
 
 .article .content .mermaid-error {
@@ -330,6 +350,17 @@
   background: none;
   border: 0;
   padding: 0;
+}
+
+/* Keeps .sr-only text, which is absolute, inside the scroll box (Ruling 188). */
+.article .content :is(.table-scroll, pre, .mermaid-diagram) {
+  position: relative;
+}
+
+/* A wide block is a tab stop (scrollables.ts). Its ring sits inside, where the scroll box cannot clip it. */
+.article .content :is(.table-scroll, pre, .mermaid-diagram):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* The front matter card (FrontMatterCard.svelte). */
@@ -396,6 +427,21 @@
   color: var(--card-label);
 }
 
+/* Read by screen readers, never shown or copied: what a diagram shows, a formula's error. */
+.article .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* The exported page: the article (article.css) scrolls as an ordinary web page. */
 html {
   background: var(--editor-bg);
@@ -405,6 +451,11 @@ body {
   margin: 0;
 }
 
+/* A diagram fits the page, as on paper; the preview scrolls a wide one instead. */
+.article .content .mermaid-diagram > svg {
+  max-width: 100%;
+}
+
 </style>
 </head>
 <body>
@@ -412,7 +463,8 @@ body {
 <p data-source-line="6">Ten pounds with <code>code</code>, <strong>bold</strong>, a <a href="#h-costs">link</a> and <a href="https://example.com/">the web</a>.</p>
 <pre data-source-line="8"><code class="hljs language-js"><span class="hljs-keyword">const</span> total = <span class="hljs-number">10</span>;
 </code></pre>
-<table data-source-line="12">
+<div class="table-scroll" data-source-line="12">
+<table>
 <thead>
 <tr>
 <th>Item</th>
@@ -426,6 +478,7 @@ body {
 </tr>
 </tbody>
 </table>
+</div>
 <ul class="contains-task-list" data-source-line="16">
 <li class="task-list-item"><input class="task-list-item-checkbox" disabled="" type="checkbox"> Book the hall</li>
 <li class="task-list-item"><input class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> Print posters</li>

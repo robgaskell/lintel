@@ -17,10 +17,38 @@ export interface TabMenuItem {
   enabled: boolean;
 }
 
-type TabActions = Pick<
+export type TabActions = Pick<
   Workspace,
   'closeView' | 'closeOthers' | 'closeToSide' | 'panelIdsToSide' | 'closeAll' | 'setPinned' | 'split'
 >;
+
+/** The tab menu items the Window menu repeats for the active tab (spec item 8). */
+export type TabActionId =
+  | 'tab-pin'
+  | 'tab-close-others'
+  | 'tab-close-right'
+  | 'tab-close-all'
+  | 'tab-new-window'
+  | 'tab-copy-path'
+  | 'tab-reveal';
+
+type TabMenuId = TabActionId | 'tab-close' | 'tab-close-left' | 'tab-copy-contents' | 'tab-split-right' | 'tab-split-down';
+
+/** What decides whether a tab item is on, in the tab menu and the Window menu alike. */
+export interface TabFacts {
+  hasPath: boolean;
+  hasLeft: boolean;
+  hasRight: boolean;
+  tooLarge: boolean;
+}
+
+export interface TabMenuState {
+  hasTab: boolean;
+  hasPath: boolean;
+  pinned: boolean;
+  hasRight: boolean;
+  tooLarge: boolean;
+}
 
 /** Whether the tab has any tab to its left and to its right in its group. */
 export interface TabsBeside {
@@ -28,11 +56,42 @@ export interface TabsBeside {
   right: boolean;
 }
 
-const REVEAL_LABEL: Record<Platform, string> = {
+export const REVEAL_LABEL: Record<Platform, string> = {
   macos: 'Reveal in Finder',
   windows: 'Show in Explorer',
   linux: 'Show in Folder',
 };
+
+export function pinLabel(pinned: boolean): string {
+  return pinned ? 'Unpin Tab' : 'Pin Tab';
+}
+
+// Native menus show no tooltips, so the label gives the reason (Ruling 196).
+export function newWindowLabel(tooLarge: boolean): string {
+  return tooLarge ? 'Open in New Window (too large)' : 'Open in New Window';
+}
+
+/** Whether a tab item is on. Both menus use this, so they always agree (Ruling 82). */
+export function tabItemEnabled(id: TabMenuId, tab: TabFacts): boolean {
+  switch (id) {
+    case 'tab-close-left':
+      return tab.hasLeft;
+    case 'tab-close-right':
+      return tab.hasRight;
+    case 'tab-copy-path':
+    case 'tab-reveal':
+      return tab.hasPath;
+    case 'tab-new-window':
+      return !tab.tooLarge;
+    default:
+      return true;
+  }
+}
+
+export function activeTabState(doc: DocState | undefined, hasRight: boolean, tooLarge: boolean): TabMenuState {
+  if (!doc) return { hasTab: false, hasPath: false, pinned: false, hasRight: false, tooLarge: false };
+  return { hasTab: true, hasPath: doc.path !== null, pinned: doc.pinned, hasRight, tooLarge };
+}
 
 /** The tab menu's items for `doc`, in order. Separators exist only in the native menu. */
 export function tabMenuItems(
@@ -40,32 +99,37 @@ export function tabMenuItems(
   platform: Platform,
   beside: TabsBeside = { left: true, right: true },
 ): TabMenuItem[] {
-  const onDisk = doc.path !== null;
-  const tooLarge = tooLargeToMove(doc);
+  const facts: TabFacts = {
+    hasPath: doc.path !== null,
+    hasLeft: beside.left,
+    hasRight: beside.right,
+    tooLarge: tooLargeToMove(doc),
+  };
+  const item = (id: TabMenuId, label: string): TabMenuItem => ({ id, label, enabled: tabItemEnabled(id, facts) });
   return [
-    { id: 'tab-close', label: 'Close', enabled: true },
-    { id: 'tab-close-others', label: 'Close Others', enabled: true },
-    { id: 'tab-close-left', label: 'Close Tabs to the Left', enabled: beside.left },
-    { id: 'tab-close-right', label: 'Close Tabs to the Right', enabled: beside.right },
-    { id: 'tab-close-all', label: 'Close All', enabled: true },
-    { id: 'tab-copy-contents', label: 'Copy Contents', enabled: true },
-    { id: 'tab-copy-path', label: 'Copy Path', enabled: onDisk },
+    item('tab-close', 'Close'),
+    item('tab-close-others', 'Close Others'),
+    item('tab-close-left', 'Close Tabs to the Left'),
+    item('tab-close-right', 'Close Tabs to the Right'),
+    item('tab-close-all', 'Close All'),
+    item('tab-copy-contents', 'Copy Contents'),
+    item('tab-copy-path', 'Copy Path'),
     // On for a lone tab too: Split opens a second view of the doc (spec item 11).
-    { id: 'tab-split-right', label: 'Split Right', enabled: true },
-    { id: 'tab-split-down', label: 'Split Down', enabled: true },
-    // Native menus show no tooltips, so the label gives the reason (Ruling 196).
-    {
-      id: 'tab-new-window',
-      label: tooLarge ? 'Open in New Window (too large)' : 'Open in New Window',
-      enabled: !tooLarge,
-    },
-    { id: 'tab-pin', label: doc.pinned ? 'Unpin Tab' : 'Pin Tab', enabled: true },
-    { id: 'tab-reveal', label: REVEAL_LABEL[platform], enabled: onDisk },
+    item('tab-split-right', 'Split Right'),
+    item('tab-split-down', 'Split Down'),
+    item('tab-new-window', newWindowLabel(facts.tooLarge)),
+    item('tab-pin', pinLabel(doc.pinned)),
+    item('tab-reveal', REVEAL_LABEL[platform]),
   ];
 }
 
+/** The tab menu and the Window menu both run their items through here. */
+export function runTabAction(id: TabMenuId, tabs: TabActions, doc: DocState, panelId: string): unknown {
+  return ACTIONS[id](tabs, doc, panelId);
+}
+
 // `panelId` is the clicked tab; doc-level items use `doc` instead.
-const ACTIONS: Record<string, (tabs: TabActions, doc: DocState, panelId: string) => unknown> = {
+const ACTIONS: Record<TabMenuId, (tabs: TabActions, doc: DocState, panelId: string) => unknown> = {
   'tab-close': (tabs, _, panelId) => tabs.closeView(panelId),
   'tab-close-others': (tabs, _, panelId) => tabs.closeOthers(panelId),
   'tab-close-left': (tabs, _, panelId) => tabs.closeToSide(panelId, 'left'),
@@ -195,10 +259,13 @@ async function buildMenu(first: TabMenuItem[]): Promise<SharedMenu> {
 function runAction(id: string): void {
   const panelId = targetId;
   const doc = panelId === null ? undefined : docs.get(docIdOfPanel(panelId));
-  const action = ACTIONS[id];
-  if (panelId === null || !doc || !tabs || !action) return;
+  if (panelId === null || !doc || !tabs || !isTabMenuId(id)) return;
   const target = tabs;
   Promise.resolve()
-    .then(() => action(target, doc, panelId))
+    .then(() => runTabAction(id, target, doc, panelId))
     .catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
+}
+
+function isTabMenuId(id: string): id is TabMenuId {
+  return Object.hasOwn(ACTIONS, id);
 }

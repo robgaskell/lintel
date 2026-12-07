@@ -149,10 +149,15 @@ export async function createAppWindow(label: string, at?: DropPoint): Promise<We
 }
 
 export function tooLargeToMove(doc: DocState): boolean {
-  // Cheap bounds first: UTF-8 takes one to three bytes per UTF-16 unit.
-  if (doc.text.length > MOVE_LIMIT_BYTES) return true;
-  if (doc.text.length * 3 <= MOVE_LIMIT_BYTES) return false;
-  return new TextEncoder().encode(doc.text).length > MOVE_LIMIT_BYTES;
+  return tooLargeByLength(doc.text.length) ?? new TextEncoder().encode(doc.text).length > MOVE_LIMIT_BYTES;
+}
+
+/** tooLargeToMove from the length alone, or null when only encoding the text can tell. */
+export function tooLargeByLength(length: number): boolean | null {
+  // UTF-8 takes one to three bytes per UTF-16 unit.
+  if (length > MOVE_LIMIT_BYTES) return true;
+  if (length * 3 <= MOVE_LIMIT_BYTES) return false;
+  return null;
 }
 
 /**

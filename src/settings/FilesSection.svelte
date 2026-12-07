@@ -41,7 +41,9 @@
     }
   }
 
+  // aria-disabled, not disabled, keeps focus on a busy button, so clicks are ignored here.
   async function install() {
+    if (installing) return;
     installing = true;
     installed = null;
     installed = await outcome(installCli);
@@ -49,6 +51,7 @@
   }
 
   async function makeDefault() {
+    if (defaulting) return;
     defaulting = true;
     defaulted = null;
     defaulted = await outcome(async () => {
@@ -83,14 +86,14 @@
 <div class="field">
   <div class="action-row">
     <span>Open Markdown files in Lintel from a terminal</span>
-    <button type="button" class="choice" disabled={installing} aria-describedby="install-outcome" onclick={install}>
+    <button type="button" class="choice" aria-disabled={installing} aria-describedby="install-outcome" onclick={install}>
       Install command-line tool
     </button>
   </div>
   <p id="install-outcome" class="hint outcome" class:failed={installed?.ok === false} role="status">{installed?.text ?? ''}</p>
   <div class="action-row">
     <span>Open .md and .markdown files in Lintel by default</span>
-    <button type="button" class="choice" disabled={defaulting} aria-describedby="default-outcome" onclick={makeDefault}>
+    <button type="button" class="choice" aria-disabled={defaulting} aria-describedby="default-outcome" onclick={makeDefault}>
       Make Lintel the default
     </button>
   </div>

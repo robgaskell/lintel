@@ -1,4 +1,5 @@
 import { updateSettings, type SettingsPatch } from '../lib/settings/settings.svelte';
+import { announce } from '../lib/ui/announce';
 
 /** The last change this window could not save; SettingsApp shows it. */
 export const saveError = $state({ message: '' });
@@ -12,6 +13,10 @@ export function save(patch: SettingsPatch): void {
 export function track(saving: Promise<void>): void {
   saving.then(
     () => (saveError.message = ''),
-    (err) => (saveError.message = `Could not save: ${err instanceof Error ? err.message : err}`),
+    // Read on each failure, as the same message again changes nothing on screen (Ruling 69).
+    (err) => {
+      saveError.message = `Could not save: ${err instanceof Error ? err.message : err}`;
+      announce(saveError.message, 'assertive');
+    },
   );
 }

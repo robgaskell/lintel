@@ -6,3 +6,8 @@ html {
 body {
   margin: 0;
 }
+
+/* A diagram fits the page, as on paper; the preview scrolls a wide one instead. */
+.article .content .mermaid-diagram > svg {
+  max-width: 100%;
+}

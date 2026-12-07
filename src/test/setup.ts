@@ -1,3 +1,6 @@
+import { afterEach } from 'vitest';
+import { announce } from '../lib/ui/announce';
+
 // jsdom has no ResizeObserver, and dockview creates one per component.
 class ResizeObserverStub {
   observe(): void {}
@@ -25,3 +28,9 @@ Range.prototype.getClientRects ??= function () {
 Range.prototype.getBoundingClientRect ??= function () {
   return { ...emptyRect, toJSON: () => emptyRect } as DOMRect;
 };
+
+// The announcer's regions live in a module, so one test's text would reach the next.
+afterEach(() => {
+  announce('', 'polite');
+  announce('', 'assertive');
+});

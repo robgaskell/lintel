@@ -23,6 +23,11 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
     if (e.getModifierState('AltGraph')) return;
     const hit = table.find((entry) => matches(entry.chord, e));
     if (!hit || (EDITOR_OWNED.has(hit.id) && inEditor(e.target))) return;
+    if (TEXT_ONLY.has(hit.id) && inEditor(e.target) && !inText(e.target)) {
+      // Claimed, so its menu echo is dropped, but left to the find panel or card.
+      runOncePerPress(hit.id, 'key', () => {});
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && NO_REPEAT.has(hit.id)) return;
@@ -32,16 +37,36 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   return () => window.removeEventListener('keydown', onKeydown, true);
 }
 
-// A held key must not reopen a dialog the first press already opened, nor skip past the
-// card Next Misspelling just opened.
-const NO_REPEAT = new Set(['print', 'open', 'save-as', 'settings', 'next-misspelling']);
+// A held key must not reopen a dialog or card the first press already opened, nor skip past
+// the card Next Misspelling or Next Lint Problem just opened, nor spin focus round the areas
+// faster than a screen reader can name them.
+const NO_REPEAT = new Set([
+  'print',
+  'open',
+  'save-as',
+  'settings',
+  'next-misspelling',
+  'next-lint-problem',
+  'show-fixes',
+  'focus-next-area',
+  'focus-previous-area',
+]);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.
-// Find and Replace is not here: opening it twice is harmless (v0.2 Ruling 62).
+// Find and Replace and Show Fixes at Cursor are not here: the page runs them in the editor
+// too, which pairs the key with its menu echo (v0.2 Ruling 62, Ruling 91).
 const EDITOR_OWNED = new Set(['undo', 'redo', 'find']);
+
+// In the editor's find panel and cards, Alt+Enter keeps its meaning there, as on macOS
+// (Ruling 111): find next, replace next, or nothing in a card.
+const TEXT_ONLY = new Set(['show-fixes']);
 
 function inEditor(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('.cm-editor') !== null;
+}
+
+function inText(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.cm-content') !== null;
 }
 
 export type PressSource = 'key' | 'menu';
@@ -112,6 +137,7 @@ export function parseAccelerator(accelerator: string): Chord | null {
   // Digits by position, so AZERTY's Ctrl+& is still Ctrl+1.
   if (/^[0-9]$/.test(keyToken)) return { ...chord, key: { code: `Digit${keyToken}` } };
   if (keyToken.toLowerCase() === 'tab') return { ...chord, key: { code: 'Tab' } };
+  if (keyToken.toLowerCase() === 'enter') return { ...chord, key: { code: 'Enter' } };
   const fn = /^F([1-9]|1[0-9]|2[0-4])$/i.exec(keyToken);
   if (fn) return { ...chord, key: { code: `F${fn[1]}` } };
   const code = PUNCTUATION_CODES[keyToken];
@@ -121,7 +147,9 @@ export function parseAccelerator(accelerator: string): Chord | null {
 function matches(chord: Chord, e: KeyboardEvent): boolean {
   if (e.ctrlKey !== chord.ctrl || e.shiftKey !== chord.shift) return false;
   if (e.altKey !== chord.alt || e.metaKey !== chord.meta) return false;
-  if (!('char' in chord.key)) return e.code === chord.key.code;
+  if (!('char' in chord.key)) {
+    return e.code === chord.key.code || (chord.key.code === 'Enter' && e.code === 'NumpadEnter');
+  }
   // Letters and punctuation by the character typed, as the native menus read them: AZERTY's
   // Ctrl+A (on QWERTY's Q key) never quits, and the UK backslash key still splits.
   // A layout that types a non-ASCII character there falls back to the key's position.

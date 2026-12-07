@@ -32,6 +32,7 @@ const TOKENS: Record<string, string> = {
   '--lint-active': '#0f0f0f',
   '--lint-card-shadow': '0px 1px 2px #111111',
   '--spell-error': '#121212',
+  '--control-border': '#131313',
   '--editor-bg': 'var(--bg)',
   '--editor-text': 'var(--text)',
 };
@@ -100,7 +101,8 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(getComputedStyle(panels).backgroundColor).toBe(rgb(TOKENS['--chrome']));
     expect(getComputedStyle(panels).borderBottomColor).toBe(rgb(TOKENS['--border']));
     expect(getComputedStyle(field).backgroundColor).toBe(rgb(TOKENS['--bg']));
-    expect(getComputedStyle(field).borderTopColor).toBe(rgb(TOKENS['--border']));
+    expect(getComputedStyle(field).borderTopColor).toBe(rgb(TOKENS['--control-border']));
+    expect(getComputedStyle(button).borderTopColor).toBe(rgb(TOKENS['--control-border']));
     expect(getComputedStyle(button).backgroundImage).toBe('none');
     expect(getComputedStyle(button).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(close).color).toBe(rgb(TOKENS['--muted']));
@@ -167,6 +169,25 @@ describe('editorTheme (Rulings 92, 130)', () => {
     }
   });
 
+  // Ruling 88: the × was very small. At the right edge it sits inside the panel's 24px padding.
+  it('gives the search close button a 24 by 24 px target at the right edge, whatever the sheet order', () => {
+    const v = mount('text');
+    openSearchPanel(v);
+    const close = v.dom.querySelector<HTMLElement>('.cm-panel.cm-search [name=close]')!;
+    const size = () => {
+      const style = getComputedStyle(close);
+      return [style.minWidth, style.minHeight, style.right];
+    };
+    expect(size()).toEqual(['24px', '24px', '0px']);
+
+    const undo = baseRuleLast('.cm-panel.cm-search [name=close]', (style) => style.right === '4px');
+    try {
+      expect(size()).toEqual(['24px', '24px', '0px']);
+    } finally {
+      undo();
+    }
+  });
+
   it('calls the "by word" option "whole word"', () => {
     const v = mount('text');
     openSearchPanel(v);
@@ -174,7 +195,7 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(labels).toEqual(['match case', 'regexp', 'whole word']);
   });
 
-  it('styles selection, matches, cursor, tooltips and the active line from tokens', () => {
+  it('styles selection, matches, cursor and tooltips from tokens', () => {
     const v = mount('text');
     const unfocused = inside(v, 'div', 'cm-selectionBackground');
     const match = inside(v, 'span', 'cm-searchMatch', v.contentDOM);
@@ -185,10 +206,25 @@ describe('editorTheme (Rulings 92, 130)', () => {
     expect(getComputedStyle(unfocused).backgroundColor).toBe(rgb(TOKENS['--selection-unfocused']));
     expect(getComputedStyle(match).backgroundColor).toBe(rgb(TOKENS['--search-match']));
     expect(getComputedStyle(current).backgroundColor).toBe(rgb(TOKENS['--search-match-current']));
+    // Spec item 6: a second cue besides the fill.
+    expect(getComputedStyle(current).outlineWidth).toBe('2px');
+    expect(getComputedStyle(current).outlineStyle).toBe('solid');
+    expect(getComputedStyle(match).outlineStyle).not.toBe('solid');
     expect(getComputedStyle(cursor).borderLeftColor).toBe(rgb(TOKENS['--accent']));
     expect(getComputedStyle(tooltip).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(tooltip).borderTopColor).toBe(rgb(TOKENS['--border']));
-    expect(getComputedStyle(v.contentDOM.querySelector('.cm-activeLine')!).backgroundColor).toBe(rgb(TOKENS['--active-line']));
+  });
+
+  // Spec item 3: an unfocused pane shows no active line. The gutter stays clear in both.
+  it('shows the active line only while the editor has focus', () => {
+    const v = mount('text');
+    const line = v.contentDOM.querySelector('.cm-activeLine')!;
+    const gutter = v.dom.querySelector('.cm-activeLineGutter')!;
+    const background = (el: Element) => getComputedStyle(el).backgroundColor;
+
+    expect([background(line), background(gutter)]).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+    v.dom.classList.add('cm-focused');
+    expect([background(line), background(gutter)]).toEqual([rgb(TOKENS['--active-line']), 'rgba(0, 0, 0, 0)']);
   });
 
   it('uses the focused selection colour while the editor has focus', () => {
@@ -258,7 +294,7 @@ describe('lint surfaces (Rulings 152, 272)', () => {
     expect(getComputedStyle(fix).color).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(off).backgroundColor).toBe(rgb(TOKENS['--bg']));
     expect(getComputedStyle(off).color).toBe(rgb(TOKENS['--text']));
-    expect(getComputedStyle(off).borderTopColor).toBe(rgb(TOKENS['--border']));
+    expect(getComputedStyle(off).borderTopColor).toBe(rgb(TOKENS['--control-border']));
   });
 
   it('gives the Option+Enter card the hover card corners and shadow (Ruling 21)', async () => {

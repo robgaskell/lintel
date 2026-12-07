@@ -1,13 +1,18 @@
 <script lang="ts">
+  import { a11yStrings } from '../a11y/strings';
+  import { announceWhile } from './announceWhile.svelte';
+
   let {
     onLoad,
     onAlwaysLoad,
     onDismiss,
   }: { onLoad: () => void; onAlwaysLoad: () => void; onDismiss: () => void } = $props();
+
+  announceWhile(() => a11yStrings.remoteImagesBlocked);
 </script>
 
-<div class="notice remote-images" role="status">
-  <span class="text">This document has remote images. They were blocked to protect your privacy.</span>
+<div class="notice remote-images">
+  <span class="text">{a11yStrings.remoteImagesBlocked}</span>
   <button type="button" class="action" onclick={onLoad}>Load images</button>
   <button type="button" class="action" onclick={onAlwaysLoad}>Always load</button>
   <button type="button" class="close" aria-label="Keep images blocked" title="Keep images blocked" onclick={onDismiss}>
@@ -25,9 +30,6 @@
   .text {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   button {
@@ -40,10 +42,16 @@
   }
 
   .action {
+    min-height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
     color: var(--accent);
   }
 
   .close {
+    min-width: 24px;
+    min-height: 24px;
     color: var(--muted-strong);
     font-size: 14px;
     line-height: 1;

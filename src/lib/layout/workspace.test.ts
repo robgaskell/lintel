@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { flushSync } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
+import { flushSync, tick } from 'svelte';
+import { within } from '@testing-library/svelte';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
 import { setTopLine, topLineOf } from '../docs/cursor.svelte';
 import { followWorkspace } from '../docs/reload';
 import { createDoc, docs, untitledCounter, type DocState } from '../docs/store.svelte';
+import { renderMarkdown } from '../render/markdown';
 import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.svelte';
 import { fakePreviewLayout } from '../../test/layout';
 import { fakeHitTest, mouse } from '../../test/pointerDrag';
@@ -17,6 +19,8 @@ import {
   PanelTransfer,
   type DockviewApi,
   type DockviewGroupPanel,
+  type ITabRenderer,
+  type TabPartInitParameters,
 } from 'dockview-core';
 import { viewPanelId } from '../editor/views';
 import { PANE_MOVED } from './DocPane.svelte';
@@ -43,6 +47,11 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTheme: 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({ setBackgroundColor: async () => {} }),
 }));
+// The real renderer, so a test can make one doc fail to render.
+vi.mock('../render/markdown', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../render/markdown')>();
+  return { ...real, renderMarkdown: vi.fn(real.renderMarkdown) };
+});
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   message: vi.fn(),
   save: vi.fn(),
@@ -651,6 +660,224 @@ describe('Workspace tab switching (Ruling 167)', () => {
   });
 });
 
+describe('Workspace focus on tab activation (spec item 4, Ruling 26)', () => {
+  const MODES = [
+    ['guard: Edit', 'edit', '.cm-content'],
+    ['Read', 'read', '.preview'],
+  ] as const;
+  type Mode = (typeof MODES)[number][1];
+  // New in both modes, so neither row is a guard.
+  const BOTH = [
+    ['Edit', 'edit', '.cm-content'],
+    ['Read', 'read', '.preview'],
+  ] as const;
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const shown = (docId: string, selector: string) => host.querySelector(`[data-doc-pane="${docId}"] ${selector}`);
+
+  // a and b in one group, b active, and nothing focused.
+  async function twoTabs(mode: Mode) {
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode });
+    ws.openDoc(a);
+    ws.openDoc(b);
+    flushSync();
+    await settle();
+    (document.activeElement as HTMLElement | null)?.blur();
+    return { a, b };
+  }
+
+  it.each(MODES.flatMap(([title, mode, selector]) => ['Enter', ' '].map((key) => [title, mode, selector, key] as const)))(
+    '%s: an arrow, then Enter or Space (%#), on a tab focuses its shown view',
+    async (_title, mode, selector, key) => {
+      const { a, b } = await twoTabs(mode);
+      tabFor(b.id).closest<HTMLElement>('.dv-tab')!.focus();
+
+      // dockview's arrows only move focus; Enter or Space activates.
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+      expect(document.activeElement).toBe(tabFor(a.id).closest('.dv-tab'));
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+      expect(ws.activeDocId()).toBe(a.id);
+      await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+    },
+  );
+
+  it.each(MODES)('%s: Next Tab and Previous Tab focus the shown view', async (_title, mode, selector) => {
+    const { a, b } = await twoTabs(mode);
+
+    ws.nextTab();
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+
+    (document.activeElement as HTMLElement).blur();
+    ws.previousTab();
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(b.id, selector)));
+  });
+
+  it.each(MODES)('%s: clicking a tab focuses its shown view', async (_title, mode, selector) => {
+    const { a } = await twoTabs(mode);
+
+    press(tabFor(a.id));
+
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+  });
+
+  it.each(MODES)("%s: closing the active tab focuses the newly shown tab's view", async (_title, mode, selector) => {
+    const { a, b } = await twoTabs(mode);
+    (shown(b.id, selector) as HTMLElement).focus();
+
+    await ws.closeDoc(b.id);
+
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, selector)));
+  });
+
+  it.each(BOTH)(
+    '%s: Delete or Backspace on a focused inactive tab moves focus to the tab that takes its place (Ruling 38)',
+    async (_title, mode) => {
+      const [a, b, c] = ['a', 'b', 'c'].map((n) => createDoc({ path: `/notes/${n}.md`, raw: `# ${n}\n`, hash: 'h', mode }));
+      for (const doc of [a, b, c]) ws.openDoc(doc);
+      flushSync();
+      await settle();
+      const dvTab = (id: string) => tabFor(id).closest<HTMLElement>('.dv-tab')!;
+      const key = (k: string) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+
+      // The next tab takes its place.
+      dvTab(a.id).focus();
+      key('Delete');
+      await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id, c.id]));
+      await settle();
+      expect(document.activeElement).toBe(dvTab(b.id));
+
+      // With no next tab, the one before it.
+      ws.activate(b.id);
+      await settle();
+      dvTab(c.id).focus();
+      key('Backspace');
+      await vi.waitFor(() => expect(ws.docIdsInOrder()).toEqual([b.id]));
+      await settle();
+      expect(document.activeElement).toBe(dvTab(b.id));
+    },
+  );
+
+  it.each(BOTH)('%s: closing a focused middle tab moves focus to the next tab, not the one before (Ruling 38)', async (_title, mode) => {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((n) => createDoc({ path: `/notes/${n}.md`, raw: `# ${n}\n`, hash: 'h', mode }));
+    for (const doc of [a, b, c, d]) ws.openDoc(doc);
+    flushSync();
+    await settle();
+    const dvTab = (id: string) => tabFor(id).closest<HTMLElement>('.dv-tab')!;
+    dvTab(b.id).focus();
+
+    await ws.closeView(b.id);
+    await settle();
+
+    expect(ws.docIdsInOrder()).toEqual([a.id, c.id, d.id]);
+    expect(document.activeElement).toBe(dvTab(c.id));
+  });
+
+  it.each(BOTH)('%s: cancelling the save prompt for a focused inactive tab keeps the tab and its focus', async (_title, mode) => {
+    const [a, b] = ['a', 'b'].map((n) => createDoc({ path: `/notes/${n}.md`, raw: `# ${n}\n`, hash: 'h', mode }));
+    for (const doc of [a, b]) ws.openDoc(doc);
+    flushSync();
+    await settle();
+    a.text = 'changed';
+    messageDialog.mockResolvedValue('Cancel');
+    const dvTab = (id: string) => tabFor(id).closest<HTMLElement>('.dv-tab')!;
+    dvTab(a.id).focus();
+
+    expect(await ws.closeView(a.id)).toBe(false);
+    await settle();
+
+    expect(ws.docIdsInOrder()).toEqual([a.id, b.id]);
+    expect(document.activeElement).toBe(dvTab(a.id));
+  });
+
+  it.each(BOTH)(
+    "%s: the tab menu's Close on a focused tab alone in an inactive group focuses the active shown view (Ruling 38)",
+    async (_title, mode, selector) => {
+      const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode });
+      const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode });
+      ws.openDoc(a);
+      ws.openDoc(b, { referenceId: a.id, direction: 'right' });
+      await vi.waitFor(() => expect(host.querySelectorAll('[data-doc-pane]')).toHaveLength(2));
+      await settle();
+      tabFor(a.id).closest<HTMLElement>('.dv-tab')!.focus();
+
+      // The tab menu's Close calls closeView.
+      await ws.closeView(a.id);
+
+      expect(ws.activeDocId()).toBe(b.id);
+      await vi.waitFor(() => expect(document.activeElement).toBe(shown(b.id, selector)));
+    },
+  );
+
+  it.each(BOTH)(
+    "%s: the tab menu's Close on an inactive tab that does not hold focus leaves focus in the shown view (Ruling 42)",
+    async (_title, mode, selector) => {
+      const { a, b } = await twoTabs(mode);
+      (shown(b.id, selector) as HTMLElement).focus();
+
+      await ws.closeView(a.id);
+      await settle();
+
+      expect(ws.docIdsInOrder()).toEqual([b.id]);
+      expect(document.activeElement).toBe(shown(b.id, selector));
+    },
+  );
+
+  // Line 167's own case: the panel is active already, so no activation event fires.
+  it('focuses the preview when the already-active Read doc is opened again', async () => {
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'read' });
+    ws.openDoc(a);
+    flushSync();
+    await settle();
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    ws.openDoc(a);
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, '.preview')));
+  });
+
+  it('focuses the error message of a Read tab that could not render (Ruling 41)', async () => {
+    const real = (await vi.importActual<typeof import('../render/markdown')>('../render/markdown')).renderMarkdown;
+    vi.mocked(renderMarkdown).mockImplementation((text, opts) => {
+      if (text.includes('BROKEN')) throw new Error('could not render');
+      return real(text, opts);
+    });
+    onTestFinished(() => void vi.mocked(renderMarkdown).mockImplementation(real));
+    const a = createDoc({ path: '/notes/a.md', raw: '# BROKEN\n', hash: 'h', mode: 'read' });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode: 'read' });
+    ws.openDoc(a);
+    ws.openDoc(b);
+    flushSync();
+    await settle();
+
+    ws.nextTab();
+
+    expect(ws.activeDocId()).toBe(a.id);
+    await vi.waitFor(() => expect(document.activeElement).toBe(shown(a.id, '.render-error')));
+  });
+
+  it('guard: a press inside a Read pane activates its group and leaves focus where it was', async () => {
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'read' });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode: 'read' });
+    ws.openDoc(a);
+    ws.openDoc(b, { referenceId: a.id, direction: 'right' });
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-doc-pane] .preview')).toHaveLength(2));
+    await settle();
+    const before = document.activeElement;
+
+    shown(a.id, '.preview')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+    await settle();
+
+    expect(ws.activeDocId()).toBe(a.id);
+    expect(document.activeElement).toBe(before);
+  });
+});
+
 describe('Workspace split (spec item 11)', () => {
   type Node = { type: 'leaf'; data: { views: string[] } } | { type: 'branch'; data: Node[] };
   type Shape = string[] | Shape[];
@@ -744,6 +971,25 @@ describe('Workspace split (spec item 11)', () => {
     await ws.closeView(second);
     expect(ws.split(third, 'right')).toBe(viewPanelId(a.id, 2));
     expect(ws.panelIdsInOrder()).not.toContain(a.id);
+  });
+
+  it('names the view left after the first closes without a number, then numbers the next split', async () => {
+    const nameOf = (id: string) => host.querySelector(`[data-doc-pane="${id}"] .cm-content`)?.getAttribute('aria-label');
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    flushSync();
+    const second = ws.split(a.id, 'right')!;
+    flushSync();
+    // Both panes mounted, so the first has registered before it closes.
+    expect([nameOf(a.id), nameOf(second)]).toEqual(['a.md, Markdown source', 'a.md, Markdown source, view 2']);
+    await ws.closeView(a.id);
+    flushSync();
+
+    expect(nameOf(second)).toBe('a.md, Markdown source');
+
+    const third = ws.split(second, 'right')!;
+    flushSync();
+    expect([nameOf(second), nameOf(third)]).toEqual(['a.md, Markdown source', 'a.md, Markdown source, view 2']);
   });
 
   it('removes a group when its last tab closes', async () => {
@@ -2070,5 +2316,229 @@ describe('Workspace views of one buffer (M4.2)', () => {
     expect(ws.panelIdsInOrder()).toEqual([]);
     expect(docs.has(a.id)).toBe(false);
     expect(messageDialog).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('tab names (spec item 1)', () => {
+  const tabNamed = (name: string) => within(host).getByRole('tab', { name });
+  const dockview = () => (ws as unknown as { api: DockviewApi }).api;
+
+  it('names a pinned tab with unsaved edits by its state, and updates the name on save', async () => {
+    const a = fileDoc('notes.md');
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    a.text = 'edited';
+    await tick();
+
+    expect(tabNamed('notes.md, pinned, unsaved changes')).toBe(host.querySelector('.dv-tab'));
+
+    a.savedText = a.text;
+    await tick();
+    expect(tabNamed('notes.md, pinned')).toBeTruthy();
+  });
+
+  it('adds the badge each tab shows', async () => {
+    const [u, d, c] = ['u.md', 'd.md', 'c.md'].map(fileDoc);
+    for (const doc of [u, d, c]) ws.openDoc(doc);
+    u.external = 'updated';
+    d.external = 'deleted';
+    c.external = 'conflict';
+    await tick();
+
+    expect(tabNamed('u.md, updated')).toBeTruthy();
+    expect(tabNamed('d.md, unsaved changes, deleted on disk')).toBeTruthy();
+    expect(tabNamed('c.md, changed on disk')).toBeTruthy();
+  });
+
+  // Save As sets the title, awaits, then calls refreshTab; dockview then writes the bare title.
+  it('keeps the full name after a rename through refreshTab', async () => {
+    const a = createDoc({ path: null, raw: '', hash: '', mode: 'split' });
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    await tick();
+    a.title = 'saved.md';
+    await tick();
+
+    ws.refreshTab(a.id);
+    await tick();
+
+    expect(tabNamed('saved.md, pinned')).toBeTruthy();
+  });
+
+  it('keeps the full name when the tab moves to another group', async () => {
+    const [a, b] = ['a.md', 'b.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(b);
+    ws.setPinned(b.id, true);
+    await tick();
+
+    const panel = dockview().getPanel(b.id)!;
+    panel.api.moveTo({ group: panel.group, position: 'right' });
+    await tick();
+
+    expect(tabNamed('b.md, pinned')).toBeTruthy();
+  });
+
+  it('keeps the full name when the tab moves into a group that is already open (Ruling 198)', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(b);
+    ws.openDoc(c, { referenceId: a.id, direction: 'right' });
+    ws.setPinned(b.id, true);
+    await tick();
+    const panel = dockview().getPanel(b.id)!;
+    const other = dockview().getPanel(c.id)!.group;
+    expect(other).not.toBe(panel.group);
+
+    panel.api.moveTo({ group: other });
+    await tick();
+
+    expect(dockview().getPanel(b.id)!.group).toBe(other);
+    expect(tabNamed('b.md, pinned')).toBeTruthy();
+  });
+
+  it('keeps the full name when pinning moves the tab to the front', async () => {
+    const [a, b] = ['a.md', 'b.md'].map(fileDoc);
+    ws.openDoc(a);
+    ws.openDoc(b);
+    await tick();
+
+    ws.setPinned(b.id, true);
+    await tick();
+
+    expect(ws.docIdsInOrder()).toEqual([b.id, a.id]);
+    expect(tabNamed('b.md, pinned')).toBeTruthy();
+  });
+
+  // Ruling 168: a move within a group builds a new tab with the bare title, and the doc does not change.
+  it('keeps the full name when a tab moves within its group', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    for (const doc of [a, b, c]) ws.openDoc(doc);
+    c.text = 'edited';
+    await tick();
+
+    dockview().getPanel(c.id)!.api.moveTo({ index: 0 });
+    await tick();
+
+    expect(ws.docIdsInOrder()).toEqual([c.id, a.id, b.id]);
+    expect(tabNamed('c.md, unsaved changes')).toBeTruthy();
+  });
+
+  it('names again only the tab that moved', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    for (const doc of [a, b, c]) ws.openDoc(doc);
+    a.text = 'edited';
+    await tick();
+    // The group's own label changes on a move too; count only tab writes.
+    const written: (string | undefined)[] = [];
+    const note = (records: MutationRecord[]) => {
+      for (const { target } of records) {
+        if ((target as HTMLElement).matches('.dv-tab')) written.push((target as HTMLElement).dataset.tabPanelId);
+      }
+    };
+    const observer = new MutationObserver(note);
+    observer.observe(host, { subtree: true, attributeFilter: ['aria-label'] });
+    onTestFinished(() => observer.disconnect());
+
+    dockview().getPanel(c.id)!.api.moveTo({ index: 0 });
+    await tick();
+    note(observer.takeRecords());
+
+    expect(written).toEqual([c.id]);
+    expect(tabNamed('a.md, unsaved changes')).toBeTruthy();
+  });
+
+  it('keeps the full name of a pinned tab that unpinning another moves', async () => {
+    const [p1, p2] = ['p1.md', 'p2.md'].map(fileDoc);
+    ws.openDoc(p1);
+    ws.openDoc(p2);
+    ws.setPinned(p1.id, true);
+    ws.setPinned(p2.id, true);
+    p2.text = 'edited';
+    await tick();
+
+    ws.setPinned(p1.id, false);
+    await tick();
+
+    expect(ws.docIdsInOrder()).toEqual([p2.id, p1.id]);
+    expect(tabNamed('p2.md, pinned, unsaved changes')).toBeTruthy();
+  });
+
+  it('names the tabs of a restored layout', async () => {
+    const a = fileDoc('a.md');
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    const layout = ws.toJSON();
+
+    ws.fromJSON(layout);
+    await tick();
+
+    expect(tabNamed('a.md, pinned')).toBeTruthy();
+  });
+
+  // Earlier sessions must still load, so dockview keeps storing the bare title.
+  it('stores the bare title in the saved layout', async () => {
+    const a = fileDoc('notes.md');
+    ws.openDoc(a);
+    ws.setPinned(a.id, true);
+    a.text = 'edited';
+    a.title = 'renamed.md';
+    await tick();
+    ws.refreshTab(a.id);
+    await tick();
+
+    const panels = (ws.toJSON() as { panels: Record<string, { title?: string }> }).panels;
+    expect(panels[a.id].title).toBe('renamed.md');
+  });
+
+  // Ruling 150: the overflow list builds a second renderer per row, in a wrapper with no role.
+  describe('a tab renderer built by createTab', () => {
+    function fakeApi(id: string) {
+      const live = new Set<unknown>();
+      const event = (listener: unknown) => {
+        live.add(listener);
+        return { dispose: () => live.delete(listener) };
+      };
+      return {
+        api: { id, onDidTitleChange: event },
+        containerApi: { onDidMovePanel: event },
+        live,
+      };
+    }
+
+    function build(docId: string, tabLocation: TabPartInitParameters['tabLocation'], wrapper: HTMLElement) {
+      const renderer = (ws as unknown as { createTab(): ITabRenderer }).createTab();
+      const { api, containerApi, live } = fakeApi(docId);
+      renderer.init({ params: { docId }, api, containerApi, tabLocation } as unknown as TabPartInitParameters);
+      wrapper.append(renderer.element);
+      document.body.append(wrapper);
+      onTestFinished(() => wrapper.remove());
+      return { renderer, live };
+    }
+
+    it('drops its listeners on dispose', async () => {
+      const a = fileDoc('a.md');
+      const wrapper = Object.assign(document.createElement('div'), { className: 'dv-tab' });
+      wrapper.setAttribute('role', 'tab');
+      const { renderer, live } = build(a.id, 'header', wrapper);
+      await tick();
+      expect(live.size).toBeGreaterThan(0);
+
+      renderer.dispose!();
+
+      expect(live.size).toBe(0);
+    });
+
+    it('in the overflow list adds no label and no listeners', async () => {
+      const a = fileDoc('a.md');
+      a.pinned = true;
+      const wrapper = Object.assign(document.createElement('div'), { className: 'dv-tab' });
+      const { renderer, live } = build(a.id, 'headerOverflow', wrapper);
+      await tick();
+
+      expect(wrapper.hasAttribute('aria-label')).toBe(false);
+      expect(live.size).toBe(0);
+      renderer.dispose!();
+    });
   });
 });

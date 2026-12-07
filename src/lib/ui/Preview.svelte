@@ -3,6 +3,8 @@
 
   // Keyed by doc id, so the choice outlives a rebuilt preview but not the doc (Ruling 93).
   const remoteChoices = new SvelteMap<string, 'load' | 'keep-blocked'>();
+  // Shared by every preview, so two panes never repeat an id.
+  let reasonIds = 0;
 </script>
 
 <script lang="ts">
@@ -13,6 +15,7 @@
   import { ImageLoader } from '../render/imageLoader';
   import { renderMathIn } from '../render/mathDraw';
   import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
+  import { inMarkedBlock, markScrollables, wrapTables } from '../render/scrollables';
   import { settings, updateSettings } from '../settings/settings.svelte';
   import { resolvedTheme } from '../theme/theme';
   import '../theme/hljs.css';
@@ -22,6 +25,7 @@
   import PreviewFind from './PreviewFind.svelte';
   import RemoteImagesBanner from './RemoteImagesBanner.svelte';
   import { openPaths } from '../os/open';
+  import { a11yStrings } from '../a11y/strings';
   import {
     classifyHref,
     classifyImageSrc,
@@ -43,6 +47,7 @@
     print = false,
     printTheme = 'light',
     onToggleTask,
+    name = a11yStrings.preview,
   }: {
     result: RenderResult;
     onLineVisible?: (line: number) => void;
@@ -53,6 +58,7 @@
     print?: boolean; // the print root: no banner or scroll sync (Ruling 293)
     printTheme?: DiagramTheme; // diagrams in print mode: light, but dark for a dark HTML export
     onToggleTask?: (offset: number) => boolean; // true when the doc took the edit
+    name?: string; // the region's accessible name
   } = $props();
 
   // State only because the find bar takes them as props; each is bound once.
@@ -208,11 +214,17 @@
     // Images, diagrams, the front matter card, a resize or the reading width move blocks.
     const observer = new ResizeObserver(() => {
       if (diagramsWaiting) drawDiagrams();
+      markWide();
       anchorsStale = true;
       scrollToLine(topLine);
     });
     observer.observe(page);
-    return () => observer.disconnect();
+    // A late font can widen a block without resizing the page.
+    document.fonts?.addEventListener('loadingdone', markWide);
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener('loadingdone', markWide);
+    };
   });
 
   // Parsed into an inert template first, so no relative src ever requests the app origin.
@@ -225,6 +237,7 @@
     remoteWasAllowed = remote;
     imagesLoading = [];
     remoteHeldBack = prepareImages(template.content, path, remote);
+    wrapTables(template.content);
     const focusedTask = taskBox(document.activeElement)?.dataset.taskOffset;
     content.replaceChildren(template.content);
     // A toggle re-renders its box; focus stays on it, so Space works again.
@@ -235,6 +248,7 @@
     renderMathIn(content);
     // Known diagrams go in now; new ones arrive later and the ResizeObserver re-syncs.
     drawDiagrams();
+    markWide();
     anchorsStale = true;
     scrollToLine(topLine);
     find?.refresh();
@@ -249,8 +263,21 @@
     diagramsDrawn = drawing;
     // A drawn diagram or error box replaces its source after the search ran. A newer draw searches for itself.
     void drawing.then((placed) => {
-      if (placed > 0 && diagramsDrawn === drawing) find?.refresh();
+      if (placed === 0 || diagramsDrawn !== drawing) return;
+      markWide();
+      find?.refresh();
     });
+  }
+
+  // Each patch and each drawn diagram brings new elements. The print root, which export uses
+  // too, is never marked: print and export must not carry the screen's tab stops.
+  function markWide() {
+    if (!print) markScrollables(content);
+  }
+
+  // A block that fit while it had focus kept its tab stop; check again once focus has moved.
+  function onFocusOut(event: FocusEvent) {
+    if (inMarkedBlock(event.target)) queueMicrotask(markWide);
   }
 
   function measureAnchors(): Anchor[] {
@@ -289,7 +316,7 @@
           fill(img, url, remoteImages);
         } else {
           heldBack += 1;
-          img.replaceWith(altBox(img, 'Remote images are blocked to protect your privacy.'));
+          img.replaceWith(altBox(img, 'Remote images are blocked to protect your privacy.', { spokenOnly: true }));
         }
         continue;
       }
@@ -320,12 +347,23 @@
     if (print) imagesLoading.push(loading);
   }
 
-  function altBox(img: HTMLImageElement, why: string): HTMLElement {
+  // The reason shows under the alt text and is the description: a title would reach neither
+  // keyboard users nor every screen reader (spec item 5). Text inside a role="img" box does
+  // not name it; aria-label does. Print and export never show a reason, which can name a path.
+  // `spokenOnly`: the remote-images banner already says it once on screen (Ruling 187).
+  function altBox(img: HTMLImageElement, why: string, { spokenOnly = false } = {}): HTMLElement {
     const box = document.createElement('span');
     box.className = 'image-alt';
     box.setAttribute('role', 'img');
-    box.textContent = img.alt || 'Image';
-    box.title = why;
+    const name = img.alt || 'Image';
+    box.setAttribute('aria-label', name);
+    const reason = document.createElement('span');
+    reason.className = spokenOnly && !print ? 'image-alt-reason sr-only' : 'image-alt-reason';
+    reasonIds += 1;
+    reason.id = `image-reason-${reasonIds}`;
+    reason.textContent = print ? a11yStrings.imageNotAvailable : why;
+    box.setAttribute('aria-describedby', reason.id);
+    box.append(name, reason);
     return box;
   }
 
@@ -389,18 +427,20 @@
     />
   {/if}
   <!-- Links inside handle the keyboard: Enter on a focused link fires click. -->
+  <!-- aria-label before class: html.test.ts's byte-equal export fixture pins the attribute order. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <div
+    aria-label={name}
     class="preview article"
     class:reading
     class:print
     bind:this={scroller}
     tabindex="0"
     role="region"
-    aria-label="Preview"
     onscroll={onScroll}
     onclick={onClick}
     onkeydown={onKeydown}
+    onfocusout={onFocusOut}
     onauxclick={onAuxClick}
   >
     <!-- The card sits outside .content, which every patch replaces (Ruling 102). -->
@@ -457,7 +497,7 @@
     padding: 0;
   }
 
-  .print .content :global(:is(pre, table, .mermaid-diagram, .math-display)) {
+  .print .content :global(:is(pre, table, .table-scroll, .mermaid-diagram, .math-display)) {
     overflow: visible;
   }
 
@@ -469,7 +509,8 @@
     white-space: pre-wrap;
   }
 
-  .print .content :global(table) {
-    display: table;
+  /* The screen draws a diagram at full width and scrolls it; paper has no scroll. */
+  .print .content :global(.mermaid-diagram > svg) {
+    max-width: 100%;
   }
 </style>

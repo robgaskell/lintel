@@ -2,6 +2,7 @@ import { readonly, writable } from 'svelte/store';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { setWindowAppearance } from '../ipc';
+import { pairNames } from './strings';
 import {
   DEFAULT_SETTINGS,
   isFontFamily,
@@ -19,6 +20,7 @@ export const DEFAULT_PALETTES: Readonly<{ light: Palette; dark: Palette }> = DEF
 const SYSTEM_READ_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
 const SYSTEM_EDIT_FONT = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace";
 const MIN_CONTRAST = 4.5;
+const MIN_BOUNDARY_CONTRAST = 3;
 const SEARCH_AMBER = '#FBBF24';
 const STORAGE_KEY = 'lintel:theme';
 
@@ -37,6 +39,74 @@ export function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** The lint and spelling underline colours, as tokens.css sets them for each theme. */
+export const UNDERLINE_COLOURS: Readonly<Record<ResolvedTheme, { lint: string; spell: string }>> = Object.freeze({
+  light: Object.freeze({ lint: '#B45309', spell: '#BE123C' }),
+  dark: Object.freeze({ lint: '#F0B37E', spell: '#FFB3C1' }),
+});
+
+export interface ContrastProblem {
+  pair: string;
+  /** Rounded down to one decimal, so a failing ratio never equals the one it needs (Ruling 74). */
+  ratio: number;
+  needed: 3 | 4.5;
+}
+
+export interface ContrastPair {
+  pair: string;
+  fore: string;
+  back: string;
+  needed: 3 | 4.5;
+}
+
+interface CheckedPair {
+  pair: string;
+  fore: string;
+  back: string;
+  needed: 3 | 4.5;
+  inputs: readonly (keyof Palette)[];
+}
+
+// The pairs a custom palette is checked against (spec item 7); fore and back name theme
+// variables. Chrome counts as the background and text it is mixed from, and the underline
+// colours are fixed, so only the background feeds them (Rulings 73, 86).
+const CHECKED_PAIRS: readonly CheckedPair[] = [
+  { pair: pairNames.textOnBackground, fore: '--text', back: '--bg', needed: 4.5, inputs: ['text', 'background'] },
+  { pair: pairNames.textOnChrome, fore: '--text', back: '--chrome', needed: 4.5, inputs: ['text', 'background'] },
+  { pair: pairNames.linkOnBackground, fore: '--link', back: '--bg', needed: 4.5, inputs: ['link', 'background'] },
+  { pair: pairNames.textOnCodeBackground, fore: '--text', back: '--code-bg', needed: 4.5, inputs: ['text', 'codeBackground'] },
+  { pair: pairNames.accentOnBackground, fore: '--accent', back: '--bg', needed: 3, inputs: ['accent', 'background'] },
+  { pair: pairNames.accentOnChrome, fore: '--accent', back: '--chrome', needed: 3, inputs: ['accent', 'background', 'text'] },
+  { pair: pairNames.backgroundOnAccent, fore: '--bg', back: '--accent', needed: 4.5, inputs: ['background', 'accent'] },
+  { pair: pairNames.lintUnderlineOnBackground, fore: '--lint-warning', back: '--bg', needed: 3, inputs: ['background'] },
+  { pair: pairNames.spellingUnderlineOnBackground, fore: '--spell-error', back: '--bg', needed: 3, inputs: ['background'] },
+];
+
+/** The palette fields that feed each checked pair, by pair name. */
+export const PAIR_INPUTS: Readonly<Record<string, readonly (keyof Palette)[]>> = Object.freeze(
+  Object.fromEntries(CHECKED_PAIRS.map(({ pair, inputs }) => [pair, inputs])),
+);
+
+/** The checked pairs' colours for palette `p` in `theme`. The contrast audit uses the same table. */
+export function contrastPairs(p: Palette, theme: ResolvedTheme): ContrastPair[] {
+  const settings = { ...DEFAULT_SETTINGS, palettes: { ...DEFAULT_SETTINGS.palettes, [theme]: p } } as Settings;
+  const underline = UNDERLINE_COLOURS[theme];
+  const colours: Record<string, string> = {
+    ...cssVariables(settings, theme),
+    '--lint-warning': underline.lint,
+    '--spell-error': underline.spell,
+  };
+  return CHECKED_PAIRS.map(({ pair, fore, back, needed }) => ({ pair, fore: colours[fore], back: colours[back], needed }));
+}
+
+/** The checked pairs that fall short in palette `p`. Saving is still allowed (spec item 7). */
+export function paletteProblems(p: Palette, theme: ResolvedTheme): ContrastProblem[] {
+  return contrastPairs(p, theme)
+    .map(({ pair, fore, back, needed }) => ({ pair, ratio: contrastRatio(fore, back), needed }))
+    .filter(({ ratio, needed }) => ratio < needed)
+    .map((problem) => ({ ...problem, ratio: Math.floor(problem.ratio * 10) / 10 }));
+}
+
 /**
  * The theme variables for the palette of `resolved`: the plan's twelve keys plus the
  * surfaces derived from them (Rulings 129, 148, 149). Every colour is #RRGGBB except `--hover`;
@@ -48,6 +118,7 @@ export function cssVariables(s: Settings, resolved: ResolvedTheme): Record<strin
   const chrome = chromeFor(p, dark);
   const activeLine = mix(p.background, p.accent, dark ? 0.08 : 0.05);
   const muted = mutedFor(p.background, p.text, [chrome, p.background, activeLine]);
+  const controlBorder = controlBorderFor(p.background, p.text, [p.background, chrome]);
   return {
     '--bg': p.background,
     '--text': p.text,
@@ -57,6 +128,7 @@ export function cssVariables(s: Settings, resolved: ResolvedTheme): Record<strin
     '--chrome': chrome,
     '--border': mix(p.background, p.text, 0.14),
     '--muted': muted,
+    '--control-border': controlBorder,
     '--font-read': fontStack(s.readingFont, SYSTEM_READ_FONT),
     '--font-edit': editorFont(s).family,
     '--size-read': `${s.fontSize}px`,
@@ -112,7 +184,7 @@ export function restoreTheme({ defaultPalettes = false } = {}): void {
   if (!isSavedTheme(saved)) return;
   const vars = defaultPalettes
     ? cssVariables({ ...DEFAULT_SETTINGS, theme: saved.theme } as Settings, saved.theme)
-    : saved.vars;
+    : withControlBorder(saved.vars);
   paint(saved.theme, vars);
   setWindowTheme(saved.choice);
   setWindowBackground(vars['--bg']);
@@ -192,6 +264,8 @@ interface SavedTheme {
 // tampered record can never put anything else on <html> (Ruling 155).
 const HOVER = /^rgba\((\d{1,3}), (\d{1,3}), (\d{1,3}), (0|1|0?\.\d+)\)$/;
 const PX = /^(\d{1,2})px$/;
+// 0.2.4 saved every variable but this one (Ruling 60).
+const CONTROL_BORDER = '--control-border';
 
 function isSavedValue(name: string, value: unknown): boolean {
   if (typeof value !== 'string') return false;
@@ -234,12 +308,20 @@ function isSavedTheme(value: unknown): value is SavedTheme {
   if (theme !== 'light' && theme !== 'dark') return false;
   if (choice !== 'light' && choice !== 'dark' && choice !== 'system') return false;
   if (typeof vars !== 'object' || vars === null) return false;
-  const known = Object.keys(cssVariables(DEFAULT_SETTINGS as Settings, theme));
   const saved = vars as Record<string, unknown>;
+  const known = Object.keys(cssVariables(DEFAULT_SETTINGS as Settings, theme)).filter(
+    (name) => name !== CONTROL_BORDER || CONTROL_BORDER in saved,
+  );
   return (
     Object.keys(saved).length === known.length &&
     known.every((name) => isSavedValue(name, saved[name]))
   );
+}
+
+// The colours it is made from are in every saved record, 0.2.4's too.
+function withControlBorder(vars: Record<string, string>): Record<string, string> {
+  if (CONTROL_BORDER in vars) return vars;
+  return { ...vars, [CONTROL_BORDER]: controlBorderFor(vars['--bg'], vars['--text'], [vars['--bg'], vars['--chrome']]) };
 }
 
 // Light chrome is a shade toward the text; dark chrome a shade toward black, unless the
@@ -252,11 +334,24 @@ function chromeFor(p: Palette, dark: boolean): string {
 
 // The faintest text-into-background mix from 50% up that reads at 4.5:1 on every surface
 // muted text sits on. When even the text colour cannot, muted is the text colour: the
-// most contrast the palette has, still below 4.5:1 (the palette editor warns, Ruling 149).
+// most contrast the palette has, still below 4.5:1. The palette editor warns about text on
+// the background and chrome, but not on the active line.
 function mutedFor(background: string, text: string, surfaces: string[]): string {
   for (let percent = 50; percent < 100; percent++) {
     const candidate = mix(background, text, percent / 100);
     if (surfaces.every((surface) => contrastRatio(candidate, surface) >= MIN_CONTRAST)) return candidate;
+  }
+  return text;
+}
+
+/**
+ * The faintest text-into-background mix that reaches 3:1 on every surface, for control edges
+ * (WCAG 1.4.11). When none does, the text colour: the most the palette has (Ruling 59).
+ */
+export function controlBorderFor(background: string, text: string, surfaces: string[]): string {
+  for (let percent = 1; percent < 100; percent++) {
+    const candidate = mix(background, text, percent / 100);
+    if (surfaces.every((surface) => contrastRatio(candidate, surface) >= MIN_BOUNDARY_CONTRAST)) return candidate;
   }
   return text;
 }
@@ -302,3 +397,4 @@ function luminance(hex: string): number {
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+

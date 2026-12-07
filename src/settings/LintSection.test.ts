@@ -91,3 +91,24 @@ describe('LintSection', () => {
     await vi.waitFor(() => expect(saveError.message).toBe('Could not save: disk full'));
   });
 });
+
+describe('LintSection heading and description (spec item 9)', () => {
+  it('names the rule list with a level 3 heading', () => {
+    const { getByRole, queryByRole } = render(LintSection);
+
+    expect(queryByRole('heading', { level: 3, name: 'Rules' })?.classList.contains('field-label')).toBe(true);
+    expect(getByRole('list', { name: 'Rules' })).toBeTruthy();
+  });
+
+  // The hint sits under Rules, but the spec has it describe the master switch (Ruling 165).
+  it('describes the master switch with the .markdownlint hint', () => {
+    const { queryByRole } = render(LintSection);
+
+    expect(
+      queryByRole('switch', {
+        name: 'Lint documents with markdownlint',
+        description: "Documents in a folder with a .markdownlint file use that file's rules instead.",
+      }),
+    ).not.toBeNull();
+  });
+});

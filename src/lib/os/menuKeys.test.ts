@@ -8,9 +8,16 @@ import { flatten, handlers, type Entry } from '../../test/menu';
 import { createDoc } from '../docs/store.svelte';
 import { registerView, setActiveDocSource } from '../editor/views';
 import { nextMisspelling } from '../spell/nextMisspelling';
+import { nextLintProblem } from '../lint/nextLintProblem';
+import { lintExtension, lintSource, setKeyboardCard } from '../lint/lintExtension';
+import { formattingKeymap } from '../editor/commands';
+import { setDiagnostics } from '@codemirror/lint';
+import { EditorState } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
 
 vi.mock('../../settings/settingsWindow', () => ({ focusedSettingsWindow: vi.fn(async () => null) }));
 vi.mock('../spell/nextMisspelling', () => ({ nextMisspelling: vi.fn(async () => true) }));
+vi.mock('../lint/nextLintProblem', () => ({ nextLintProblem: vi.fn(async () => true) }));
 
 // Built apart from the parser, so a key it cannot read fails here.
 const KEY_CODES: Record<string, string> = {
@@ -19,8 +26,12 @@ const KEY_CODES: Record<string, string> = {
   '[': 'BracketLeft',
   ']': 'BracketRight',
   ';': 'Semicolon',
+  "'": 'Quote',
   Tab: 'Tab',
+  F6: 'F6',
   F7: 'F7',
+  F8: 'F8',
+  Enter: 'Enter',
 };
 
 /** The keydown a US keyboard sends for a menu accelerator off macOS. */
@@ -301,6 +312,165 @@ describe('matching a key press to a chord', () => {
     expect(parseAccelerator('F07')).toBeNull();
   });
 
+  it('reads Enter by position, for Show Fixes at Cursor (Ruling 91)', () => {
+    const none = { ctrl: false, shift: false, alt: false, meta: false };
+    expect(parseAccelerator('Alt+Enter')).toEqual({ ...none, alt: true, key: { code: 'Enter' } });
+    expect(parseAccelerator('Option+enter')).toEqual({ ...none, alt: true, key: { code: 'Enter' } });
+  });
+
+  it.each(['windows', 'linux'] as const)(
+    'runs Next Lint Problem once on a real F8 press in the editor on %s, with its native echo too',
+    async (platform) => {
+      const doc = createDoc({ path: '/f8.md', raw: 'a ', hash: 'h', mode: 'edit' });
+      const view = new EditorView({ parent: document.body, doc: 'a ' });
+      onTestFinished(() => view.destroy());
+      onTestFinished(registerView(doc.id, doc.id, view));
+      setActiveDocSource({ activePanelId: () => doc.id });
+      onTestFinished(() => setActiveDocSource(null));
+      vi.mocked(nextLintProblem).mockClear();
+      const h = handlers();
+      listen(menuShortcuts(h, platform), platform);
+      const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === 'next-lint-problem')!;
+
+      const press = keydown('F8', 'F8');
+      view.contentDOM.dispatchEvent(press);
+      echo.action!('next-lint-problem');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(press.defaultPrevented).toBe(true);
+      expect(nextLintProblem).toHaveBeenCalledExactlyOnceWith(view, expect.any(Function));
+    },
+  );
+
+  // A linted editor with a fixable issue under the cursor, counting the cards that open.
+  async function showFixesEditor(platform: Platform, text = 'a \n') {
+    const config = () => ({ default: false, MD009: true });
+    const doc = createDoc({ path: '/ae.md', raw: text, hash: 'h', mode: 'edit' });
+    const counts = { opened: 0 };
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          keymap.of(formattingKeymap),
+          search(),
+          lintExtension(config, () => {}),
+          EditorView.updateListener.of((u) => {
+            for (const tr of u.transactions) {
+              counts.opened += tr.effects.filter((e) => e.is(setKeyboardCard) && e.value).length;
+            }
+          }),
+        ],
+      }),
+      parent: document.body,
+    });
+    onTestFinished(() => view.destroy());
+    view.dispatch(setDiagnostics(view.state, await lintSource(config, () => {})(view)));
+    view.dispatch({ selection: { anchor: 1 } });
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    const h = handlers();
+    listen(menuShortcuts(h, platform), platform);
+    const item = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === 'show-fixes')!;
+    const echo = () => item.action!('show-fixes');
+    return { view, counts, echo };
+  }
+
+  const ALT_ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, altKey: true };
+  const pressOn = (target: EventTarget, init: KeyboardEventInit = ALT_ENTER) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it.each([
+    ['windows', 'key first'],
+    ['linux', 'key first'],
+    ['windows', 'echo first'],
+  ] as const)(
+    'opens the card once for a real Alt+Enter in the editor on %s, with its native echo, %s (Ruling 91)',
+    async (platform, order) => {
+      const { view, counts, echo } = await showFixesEditor(platform);
+
+      if (order === 'echo first') echo();
+      const press = pressOn(view.contentDOM);
+      if (order === 'key first') echo();
+      await settle();
+
+      expect(press.defaultPrevented).toBe(true);
+      expect(counts.opened).toBe(1);
+      expect(view.dom.querySelector('.cm-lintCard-keyboard')).not.toBeNull();
+    },
+  );
+
+  it.each(['windows', 'linux'] as const)(
+    'leaves Alt+Enter in the find field to find the next match, and drops its echo, on %s (Ruling 111)',
+    async (platform) => {
+      const { view, counts, echo } = await showFixesEditor(platform, 'a \nfoo\n');
+      openSearchPanel(view);
+      const field = view.dom.querySelector<HTMLInputElement>('.cm-search input[name=search]')!;
+      field.value = 'foo';
+      field.dispatchEvent(new Event('change'));
+
+      pressOn(field);
+      echo();
+      await settle();
+
+      expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe('foo');
+      expect(counts.opened).toBe(0);
+    },
+  );
+
+  it.each(['windows', 'linux'] as const)(
+    'drops the echo of Alt+Enter in the find field when the match found has a lint issue, on %s (Ruling 111)',
+    async (platform) => {
+      // The trailing space after foo is an issue, so an echo that ran would open its card.
+      const { view, counts, echo } = await showFixesEditor(platform, 'a \nfoo \n');
+      openSearchPanel(view);
+      const field = view.dom.querySelector<HTMLInputElement>('.cm-search input[name=search]')!;
+      field.value = 'foo';
+      field.dispatchEvent(new Event('change'));
+      vi.setSystemTime(now + 10 * PAIR_MS);
+
+      pressOn(field);
+      echo();
+      await settle();
+
+      expect(view.state.selection.main).toMatchObject({ from: 3, to: 6 });
+      expect(counts.opened).toBe(0);
+    },
+  );
+
+  it.each(['windows', 'linux'] as const)(
+    'leaves Alt+Enter in an open card to the card, and drops its echo, on %s (Ruling 111)',
+    async (platform) => {
+      const { view, counts, echo } = await showFixesEditor(platform);
+      pressOn(view.contentDOM);
+      await settle();
+      const fix = view.dom.querySelector<HTMLElement>('.cm-lintCard-fix')!;
+      expect(document.activeElement).toBe(fix);
+
+      pressOn(fix);
+      echo();
+      await settle();
+
+      expect(counts.opened).toBe(1);
+      expect(view.dom.querySelector('.cm-lintCard-fix')).toBe(fix);
+      expect(document.activeElement).toBe(fix);
+      expect(view.state.doc.toString()).toBe('a \n');
+    },
+  );
+
+  it('runs Show Fixes at Cursor for Alt with the keypad Enter too (Ruling 112)', () => {
+    const { shortcuts, spies } = spiedShortcuts('windows');
+    listen(shortcuts, 'windows');
+    const press = keydown('Enter', 'NumpadEnter', { altKey: true });
+    document.body.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(spies.get('show-fixes')).toHaveBeenCalledOnce();
+  });
+
   it.each(['windows', 'linux'] as const)(
     'runs Next Misspelling once on a real F7 press in the editor on %s, with its native echo too',
     async (platform) => {
@@ -323,6 +493,30 @@ describe('matching a key press to a chord', () => {
       expect(press.defaultPrevented).toBe(true);
       expect(nextMisspelling).toHaveBeenCalledOnce();
       expect(nextMisspelling).toHaveBeenCalledWith(view, expect.any(Function));
+    },
+  );
+
+  it.each([
+    ['windows', 'F6', 'focus-next-area', 'focusNextArea'],
+    ['linux', 'F6', 'focus-next-area', 'focusNextArea'],
+    ['windows', 'Shift+F6', 'focus-previous-area', 'focusPreviousArea'],
+    ['linux', 'Shift+F6', 'focus-previous-area', 'focusPreviousArea'],
+  ] as const)(
+    'runs %s %s once from the editor, with its native echo too (spec item 8)',
+    (platform, accelerator, id, handler) => {
+      const h = handlers();
+      listen(menuShortcuts(h, platform), platform);
+      const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === id);
+      expect(echo?.accelerator).toBe(accelerator);
+      const { content, saw } = editorElement();
+
+      const press = chordEvent(accelerator);
+      content.dispatchEvent(press);
+      echo!.action!(id);
+
+      expect(press.defaultPrevented).toBe(true);
+      expect(saw).not.toHaveBeenCalled();
+      expect(h[handler]).toHaveBeenCalledOnce();
     },
   );
 
@@ -515,6 +709,10 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     ['save-as', 'CmdOrCtrl+Shift+S'],
     ['settings', 'CmdOrCtrl+,'],
     ['next-misspelling', 'F7'],
+    ['next-lint-problem', 'F8'],
+    ['show-fixes', 'Alt+Enter'],
+    ['focus-next-area', 'F6'],
+    ['focus-previous-area', 'Shift+F6'],
   ] as const)('a held key does not re-run %s, and is still stopped', (id, accelerator) => {
     const h = handlers();
     const table = menuShortcuts(h, 'windows');

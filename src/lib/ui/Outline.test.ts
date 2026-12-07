@@ -25,6 +25,61 @@ describe('Outline', () => {
     expect(links[1].getAttribute('href')).toBe('#h-before-you-start');
   });
 
+  it('names each row by its text and heading level', () => {
+    const goals: Heading[] = [{ level: 2, text: 'Goals', id: 'h-goals', line: 3 }];
+    const view = render(Outline, { headings: goals, activeLine: 3, onPick: vi.fn() });
+
+    expect(within(view.container).getByRole('link', { name: 'Goals, heading level 2' }).textContent).toBe('Goals');
+  });
+
+  // Ruling 169: a title on every row made a screen reader read the heading twice.
+  describe('a row title', () => {
+    function hover(scrollWidth: number) {
+      const goals: Heading[] = [{ level: 2, text: 'Goals', id: 'h-goals', line: 3 }];
+      const view = render(Outline, { headings: goals, activeLine: 3, onPick: vi.fn() });
+      const row = within(view.container).getByRole('link');
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: 100 });
+      Object.defineProperty(row, 'scrollWidth', { configurable: true, value: scrollWidth });
+      expect(row.hasAttribute('title')).toBe(false);
+      return { ...view, row, enter: () => fireEvent.pointerEnter(row), leave: () => fireEvent.pointerLeave(row) };
+    }
+
+    it('shows the full text when the row is cut off', async () => {
+      const { row, enter } = hover(180);
+      await enter();
+      expect(row.getAttribute('title')).toBe('Goals');
+    });
+
+    it('is left off when the text fits', async () => {
+      const { row, enter } = hover(100);
+      await enter();
+      expect(row.hasAttribute('title')).toBe(false);
+    });
+
+    it('goes when the pointer leaves', async () => {
+      const { row, enter, leave } = hover(180);
+      await enter();
+
+      await leave();
+
+      expect(row.hasAttribute('title')).toBe(false);
+    });
+
+    // Rows are keyed by slug, so an edited heading keeps its link element.
+    it('shows the new text after the heading is edited under the same slug', async () => {
+      const { row, enter, leave, rerender } = hover(180);
+      await enter();
+      await leave();
+
+      await rerender({ headings: [{ level: 2, text: 'Goals!', id: 'h-goals', line: 3 }] });
+
+      expect(within(document.body).getByRole('link', { name: 'Goals!, heading level 2' })).toBe(row);
+      expect(row.hasAttribute('title')).toBe(false);
+      await enter();
+      expect(row.getAttribute('title')).toBe('Goals!');
+    });
+  });
+
   it('marks the heading at activeLine as current', () => {
     const { links } = outline(5);
 

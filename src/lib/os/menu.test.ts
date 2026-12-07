@@ -19,6 +19,7 @@ import {
   runHistory,
   setOutlineChecked,
   setSplitEnabled,
+  setTabMenuState,
   setToolbarChecked,
   syncAppMenu,
   takeAppMenu,
@@ -29,6 +30,10 @@ import { focusedSettingsWindow } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { spellStrings } from '../spell/strings';
 import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
+import { nextLintProblem } from '../lint/nextLintProblem';
+import { lintStrings } from '../lint/strings';
+import { lintExtension, lintSource } from '../lint/lintExtension';
+import { setDiagnostics } from '@codemirror/lint';
 
 // Models Tauri: one app-wide id -> handler map; a later item with the same id replaces
 // the handler, and closing a menu removes its ids whoever owns them now.
@@ -82,13 +87,17 @@ vi.mock('@tauri-apps/api/menu', () => ({
     }),
   },
   MenuItem: {
-    new: vi.fn(async (opts: { id: string; action: (id: string) => void; enabled?: boolean }) => {
+    new: vi.fn(async (opts: { id: string; text: string; action: (id: string) => void; enabled?: boolean }) => {
       tauri.channels.set(opts.id, opts.action);
       return {
         id: opts.id,
+        text: opts.text,
         enabled: opts.enabled ?? true,
         setEnabled: vi.fn(async function (this: { enabled: boolean }, enabled: boolean) {
           this.enabled = enabled;
+        }),
+        setText: vi.fn(async function (this: { text: string }, text: string) {
+          this.text = text;
         }),
         close: vi.fn(async () => {}),
       };
@@ -104,6 +113,7 @@ vi.mock('@tauri-apps/api/event', () => import('../../test/fakes').then((f) => f.
 vi.mock('@tauri-apps/api/core', () => import('../../test/fakes').then((f) => f.coreModule));
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '9.8.7') }));
 vi.mock('../spell/nextMisspelling', () => ({ nextMisspelling: vi.fn(async () => true) }));
+vi.mock('../lint/nextLintProblem', () => ({ nextLintProblem: vi.fn(async () => true) }));
 const recentList = vi.hoisted(() => ({ changed: new Set<() => void>() }));
 vi.mock('./recent', () => ({
   getRecent: vi.fn(),
@@ -125,6 +135,7 @@ beforeEach(async () => {
   vi.mocked(Menu.new).mockClear();
   vi.mocked(CheckMenuItem.new).mockClear();
   await setSplitEnabled(true);
+  await setTabMenuState(NO_TAB);
   vi.mocked(MenuItem.new).mockClear();
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
   outline.visible = true;
@@ -134,6 +145,8 @@ beforeEach(async () => {
   // A test may leave the menu with another window.
   takeAppMenu();
 });
+
+const NO_TAB = { hasTab: false, hasPath: false, pinned: false, hasRight: false, tooLarge: false };
 
 // Edit commands first ask which window is focused (Ruling 142).
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -161,11 +174,27 @@ describe('menuEntries', () => {
     expect(h.quit).toHaveBeenCalledOnce();
   });
 
-  it('gives Linux a Window menu with only the tab switching items, as GTK cannot minimize or maximize', () => {
+  it('gives Linux a Window menu with only the area and tab items, as GTK cannot minimize or maximize', () => {
     const entries = menuEntries(handlers(), [], 'linux') as Entry[];
 
     expect(entries.map((e) => e.text)).toEqual(['File', 'Edit', 'View', 'Window', 'Help']);
-    expect(entries[3].items!.map((e) => e.text)).toEqual(['Show Next Tab', 'Show Previous Tab']);
+    expect(entries[3].items!.map((e) => e.text ?? e.item)).toEqual([
+      'Focus Next Area',
+      'Focus Previous Area',
+      'Separator',
+      'Show Next Tab',
+      'Show Previous Tab',
+      'Separator',
+      'Pin Tab',
+      'Separator',
+      'Close Other Tabs',
+      'Close Tabs to the Right',
+      'Close All Tabs',
+      'Separator',
+      'Open in New Window',
+      'Copy Path',
+      'Show in Folder',
+    ]);
     const predefined = flatten(entries).map((e) => e.item);
     expect(predefined).not.toContain('Minimize');
     expect(predefined).not.toContain('Maximize');
@@ -188,6 +217,60 @@ describe('menuEntries', () => {
     previousItem.action!();
     expect(h.nextTab).toHaveBeenCalledOnce();
     expect(h.previousTab).toHaveBeenCalledOnce();
+  });
+
+  it.each(['macos', 'windows', 'linux'] as const)(
+    'puts Focus Next Area (F6) and Focus Previous Area (Shift+F6) in the Window menu on %s (spec item 8)',
+    (platform) => {
+      const h = handlers();
+      const window = (menuEntries(h, [], platform) as Entry[]).find((e) => e.text === 'Window')!;
+
+      expect(window.items!.map((e) => e.id)).toEqual(expect.arrayContaining(['focus-next-area', 'focus-previous-area']));
+      const next = byId(window.items!, 'focus-next-area');
+      const previous = byId(window.items!, 'focus-previous-area');
+      expect([next.text, next.accelerator]).toEqual(['Focus Next Area', 'F6']);
+      expect([previous.text, previous.accelerator]).toEqual(['Focus Previous Area', 'Shift+F6']);
+      next.action!('focus-next-area');
+      expect([vi.mocked(h.focusNextArea).mock.calls.length, vi.mocked(h.focusPreviousArea).mock.calls.length]).toEqual([1, 0]);
+      previous.action!('focus-previous-area');
+      expect(h.focusPreviousArea).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    ['macos', 'Reveal in Finder'],
+    ['windows', 'Show in Explorer'],
+    ['linux', 'Show in Folder'],
+  ] as const)('puts the tab actions in the Window menu on %s, each for the active tab (spec item 8)', (platform, reveal) => {
+    const h = handlers();
+    const window = (menuEntries(h, [], platform) as Entry[]).find((e) => e.text === 'Window')!;
+    const ids = [
+      'tab-pin',
+      'tab-close-others',
+      'tab-close-right',
+      'tab-close-all',
+      'tab-new-window',
+      'tab-copy-path',
+      'tab-reveal',
+    ] as const;
+
+    expect(ids.map((id) => byId(window.items!, id).text)).toEqual([
+      'Pin Tab',
+      'Close Other Tabs',
+      'Close Tabs to the Right',
+      'Close All Tabs',
+      'Open in New Window',
+      'Copy Path',
+      reveal,
+    ]);
+    for (const id of ids) {
+      const item = byId(window.items!, id);
+      // No key of their own, so nothing for runOncePerPress to pair.
+      expect(item.accelerator).toBeUndefined();
+      item.action!();
+      expect(h.tabAction).toHaveBeenLastCalledWith(id);
+    }
+    expect(h.tabAction).toHaveBeenCalledTimes(ids.length);
   });
 
   it.each([
@@ -571,15 +654,97 @@ describe('menuEntries', () => {
     ['macos', 'Cmd+;'],
     ['windows', 'F7'],
     ['linux', 'F7'],
-  ] as const)('puts Next Misspelling in Edit > Spelling, after Find and Replace, with %s key %s', (platform, key) => {
+  ] as const)('puts Next Misspelling in Edit > Spelling, last, after Lint, with %s key %s', (platform, key) => {
     const edit = (menuEntries(handlers(), [], platform) as Entry[]).find((e) => e.text === 'Edit')!;
     const texts = edit.items!.map((e) => e.text ?? e.item);
-    expect(texts.slice(-3)).toEqual(['Find and Replace…', 'Separator', spellStrings.spellingMenu]);
+    expect(texts.slice(-4)).toEqual(['Find and Replace…', 'Separator', lintStrings.lintMenu, spellStrings.spellingMenu]);
     const spelling = edit.items!.at(-1)!;
     expect(spelling.items!.map((e) => [e.id, e.text, e.accelerator])).toEqual([
       ['next-misspelling', spellStrings.nextMisspelling, key],
     ]);
     expect([spellStrings.spellingMenu, spellStrings.nextMisspelling]).toEqual(['Spelling', 'Next Misspelling']);
+  });
+
+  it.each([
+    ['macos', "Cmd+'"],
+    ['windows', 'F8'],
+    ['linux', 'F8'],
+  ] as const)('puts Next Lint Problem and Show Fixes at Cursor in Edit > Lint, before Spelling, on %s (Ruling 89)', (platform, key) => {
+    const edit = (menuEntries(handlers(), [], platform) as Entry[]).find((e) => e.text === 'Edit')!;
+    const lint = edit.items!.at(-2)!;
+    expect(lint.text).toBe('Lint');
+    expect(lint.items!.map((e) => [e.id, e.text, e.accelerator])).toEqual([
+      ['next-lint-problem', 'Next Lint Problem', key],
+      ['show-fixes', 'Show Fixes at Cursor', 'Alt+Enter'],
+    ]);
+    expect([lintStrings.lintMenu, lintStrings.nextLintProblem, lintStrings.showFixes]).toEqual([
+      'Lint',
+      'Next Lint Problem',
+      'Show Fixes at Cursor',
+    ]);
+  });
+
+  it('runs Next Lint Problem on the active editor, but not in Read, with no document or while Settings is focused', async () => {
+    const doc = createDoc({ path: '/l.md', raw: 'a ', hash: 'h', mode: 'edit' });
+    const view = new EditorView({ parent: document.body, doc: 'a ' });
+    onTestFinished(() => view.destroy());
+    const forget = registerView(doc.id, doc.id, view);
+    onTestFinished(forget);
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    const next = vi.mocked(nextLintProblem);
+    next.mockClear();
+    // Never answers: the menu action must not wait for the lint.
+    next.mockReturnValue(new Promise(() => {}));
+    onTestFinished(() => void next.mockImplementation(async () => true));
+    const item = byId(menuEntries(handlers(), [], 'windows') as Entry[], 'next-lint-problem');
+
+    item.action!();
+    await settle();
+    expect(next).toHaveBeenCalledExactlyOnceWith(view, expect.any(Function));
+    const shown = next.mock.calls[0][1]!;
+    expect(shown()).toBe(true);
+
+    doc.mode = 'read';
+    expect(shown()).toBe(false);
+    item.action!();
+    await settle();
+    doc.mode = 'split';
+    expect(shown()).toBe(true);
+    vi.mocked(focusedSettingsWindow).mockResolvedValue({} as never);
+    item.action!();
+    await settle();
+    vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
+    forget();
+    item.action!();
+    await settle();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('runs Show Fixes at Cursor on the active editor, opening the card there, but not in Read', async () => {
+    const config = () => ({ default: false, MD009: true });
+    const doc = createDoc({ path: '/f.md', raw: 'a \n', hash: 'h', mode: 'read' });
+    const view = new EditorView({
+      state: EditorState.create({ doc: 'a \n', extensions: lintExtension(config, () => {}) }),
+      parent: document.body,
+    });
+    onTestFinished(() => view.destroy());
+    view.dispatch(setDiagnostics(view.state, await lintSource(config, () => {})(view)));
+    view.dispatch({ selection: { anchor: 1 } });
+    onTestFinished(registerView(doc.id, doc.id, view));
+    setActiveDocSource({ activePanelId: () => doc.id });
+    onTestFinished(() => setActiveDocSource(null));
+    const item = byId(menuEntries(handlers(), [], 'macos') as Entry[], 'show-fixes');
+    const card = () => view.dom.querySelector('.cm-lintCard-keyboard');
+
+    item.action!();
+    await settle();
+    expect(card()).toBeNull();
+
+    doc.mode = 'edit';
+    item.action!();
+    await settle();
+    expect(card()?.textContent).toContain('MD009');
   });
 
   it('runs Next Misspelling on the active editor, but not in Read, with no document or while Settings is focused', async () => {
@@ -839,7 +1004,11 @@ describe('buildAppMenu', () => {
   it('builds the splits greyed when the active tab is already alone, and keeps a change made mid-build', async () => {
     await setSplitEnabled(false);
     await buildAppMenu(handlers(), []);
-    const first = await Promise.all(vi.mocked(MenuItem.new).mock.results.map((r) => r.value));
+    const splitsBuilt = async () =>
+      (await Promise.all(vi.mocked(MenuItem.new).mock.results.map((r) => r.value))).filter((item) =>
+        /^split-(right|down)#/.test(item.id),
+      );
+    const first = await splitsBuilt();
     expect(first.map((item) => item.enabled)).toEqual([false, false]);
 
     vi.mocked(MenuItem.new).mockClear();
@@ -850,9 +1019,147 @@ describe('buildAppMenu', () => {
       return item;
     });
     await buildAppMenu(handlers(), []);
-    const second = await Promise.all(vi.mocked(MenuItem.new).mock.results.map((r) => r.value));
+    const second = await splitsBuilt();
     expect(second.map((item) => item.enabled)).toEqual([true, true]);
     for (const item of first) expect(item.close).toHaveBeenCalled();
+  });
+
+  describe('the Window menu tab items (spec item 8)', () => {
+    const fileTab = { hasTab: true, hasPath: true, pinned: false, hasRight: true, tooLarge: false };
+    type LiveItem = { id: string; text: string; enabled: boolean; close: ReturnType<typeof vi.fn> };
+    async function tabItems(): Promise<Record<string, LiveItem>> {
+      const live: LiveItem[] = await Promise.all(vi.mocked(MenuItem.new).mock.results.map((r) => r.value));
+      return Object.fromEntries(live.filter((item) => /^tab-/.test(item.id)).map((item) => [item.id.split('#')[0], item]));
+    }
+    const enabled = (items: Record<string, LiveItem>) =>
+      Object.fromEntries(Object.entries(items).map(([id, item]) => [id, item.enabled]));
+    const allOn = {
+      'tab-pin': true,
+      'tab-close-others': true,
+      'tab-close-right': true,
+      'tab-close-all': true,
+      'tab-new-window': true,
+      'tab-copy-path': true,
+      'tab-reveal': true,
+    };
+
+    it('builds them live in the Window menu, greyed out with no tab', async () => {
+      await buildAppMenu(handlers(), []);
+      const items = await tabItems();
+      const window = (vi.mocked(Menu.new).mock.lastCall![0]!.items as Built[]).find(
+        (entry) => (entry as { text?: string }).text === 'Window',
+      );
+
+      expect(Object.keys(items)).toHaveLength(7);
+      for (const item of Object.values(items)) {
+        expect(window?.items).toContain(item);
+        expect(item.enabled).toBe(false);
+      }
+    });
+
+    it('greys out Copy Path and Reveal for an untitled doc, and Close Tabs to the Right with none there, without a rebuild', async () => {
+      await setTabMenuState(fileTab);
+      await buildAppMenu(handlers(), []);
+      const items = await tabItems();
+      expect(enabled(items)).toEqual(allOn);
+
+      await setTabMenuState({ ...fileTab, hasPath: false });
+      expect(enabled(items)).toEqual({ ...allOn, 'tab-copy-path': false, 'tab-reveal': false });
+      await setTabMenuState({ ...fileTab, hasRight: false });
+      expect(enabled(items)).toEqual({ ...allOn, 'tab-close-right': false });
+      await setTabMenuState(NO_TAB);
+      for (const on of Object.values(enabled(items))) expect(on).toBe(false);
+      expect(Menu.new).toHaveBeenCalledOnce();
+    });
+
+    it('reads Unpin Tab while the active tab is pinned, and follows the pin', async () => {
+      await setTabMenuState(fileTab);
+      await buildAppMenu(handlers(), []);
+      const pin = (await tabItems())['tab-pin'];
+      expect(pin.text).toBe('Pin Tab');
+
+      await setTabMenuState({ ...fileTab, pinned: true });
+      expect(pin.text).toBe('Unpin Tab');
+      await setTabMenuState({ ...fileTab, pinned: false });
+      expect(pin.text).toBe('Pin Tab');
+    });
+
+    it('greys out Open in New Window above the move limit and says why, as the tab menu does (Ruling 82)', async () => {
+      await setTabMenuState(fileTab);
+      await buildAppMenu(handlers(), []);
+      const item = (await tabItems())['tab-new-window'];
+
+      await setTabMenuState({ ...fileTab, tooLarge: true });
+
+      expect([item.text, item.enabled]).toEqual(['Open in New Window (too large)', false]);
+    });
+
+    it('keeps the state across a rebuild, and a change made mid-build', async () => {
+      const h = handlers();
+      await setTabMenuState({ ...fileTab, pinned: true, hasPath: false });
+      await buildAppMenu(h, []);
+      const first = await tabItems();
+      expect(first['tab-pin'].text).toBe('Unpin Tab');
+      expect(enabled(first)).toEqual({ ...allOn, 'tab-copy-path': false, 'tab-reveal': false });
+
+      vi.mocked(MenuItem.new).mockClear();
+      const real = vi.mocked(MenuItem.new).getMockImplementation()!;
+      vi.mocked(MenuItem.new).mockImplementationOnce(async (opts) => {
+        const item = await real(opts);
+        void setTabMenuState({ ...fileTab, hasRight: false }); // the active tab changes mid-build
+        return item;
+      });
+      await buildAppMenu(h, ['/notes/a.md']);
+      const second = await tabItems();
+
+      expect(second['tab-pin'].text).toBe('Pin Tab');
+      expect(enabled(second)).toEqual({ ...allOn, 'tab-close-right': false });
+      for (const item of Object.values(first)) expect(item.close).toHaveBeenCalled();
+      click('tab-close-all');
+      expect(h.tabAction).toHaveBeenCalledWith('tab-close-all');
+    });
+
+    it('keeps a change made while the first build waits for the app version (Ruling 97)', async () => {
+      vi.resetModules();
+      const fresh = await import('./menu');
+      const { getVersion } = await import('@tauri-apps/api/app');
+      const menuApi = await import('@tauri-apps/api/menu');
+      let giveVersion = (_: string) => {};
+      vi.mocked(getVersion).mockReturnValueOnce(new Promise((resolve) => (giveVersion = resolve)));
+      const real = vi.mocked(menuApi.MenuItem.new).getMockImplementation()!;
+      let builtFirst = false;
+      vi.mocked(menuApi.MenuItem.new).mockImplementation(async (opts) => {
+        const item = await real(opts);
+        if (!builtFirst) {
+          builtFirst = true;
+          // Back to how it was when the build started, once the entries are made.
+          void fresh.setTabMenuState(NO_TAB);
+          void fresh.setSplitEnabled(true);
+        }
+        return item;
+      });
+      onTestFinished(() => void vi.mocked(menuApi.MenuItem.new).mockImplementation(real));
+      vi.mocked(menuApi.MenuItem.new).mockClear();
+
+      const building = fresh.buildAppMenu(handlers(), []);
+      await settle();
+      await fresh.setTabMenuState(fileTab);
+      await fresh.setSplitEnabled(false);
+      giveVersion('9.8.7');
+      await building;
+
+      const live: LiveItem[] = await Promise.all(vi.mocked(menuApi.MenuItem.new).mock.results.map((r) => r.value));
+      for (const item of live) expect([item.id, item.enabled]).toEqual([item.id, /^split-/.test(item.id)]);
+    });
+
+    it('starts greyed out before App has said which tab is active', async () => {
+      vi.resetModules();
+      const fresh = await import('./menu');
+      const window = (fresh.menuEntries(handlers(), [], 'macos') as Entry[]).find((e) => e.text === 'Window')!;
+
+      expect(byId(window.items!, 'tab-pin').enabled).toBe(false);
+      expect(byId(window.items!, 'tab-close-all').enabled).toBe(false);
+    });
   });
 
   it('re-ticks the item when the outline is toggled while the menu is being built', async () => {

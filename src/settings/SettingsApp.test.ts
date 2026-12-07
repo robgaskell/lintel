@@ -16,6 +16,7 @@ import {
 import { DEFAULT_PALETTES, followTheme } from '../lib/theme/theme';
 import { isMac } from '../lib/os/platform';
 import SettingsApp, { sections } from './SettingsApp.svelte';
+import { announced } from '../lib/ui/announce';
 import { followUpdatesInSettings } from '../lib/os/updater';
 import { flushSync } from 'svelte';
 
@@ -194,22 +195,42 @@ describe('SettingsApp', () => {
   });
 
   it('shows a change that could not be saved in the window, since it has no dialogs (Ruling 160)', async () => {
-    const { getByRole, findByRole } = render(SettingsApp);
+    const { container, getByRole } = render(SettingsApp);
     load.finish();
     await vi.waitFor(() => expect(getByRole('button', { name: 'Dark' })).toHaveProperty('disabled', false));
     vi.mocked(updateSettings).mockRejectedValueOnce(new Error('Settings could not be loaded'));
 
     await fireEvent.click(getByRole('button', { name: 'Dark' }));
 
-    expect((await findByRole('alert')).textContent).toContain('Settings could not be loaded');
+    await vi.waitFor(() => expect(container.querySelector('p.error')?.textContent).toContain('Settings could not be loaded'));
+    await vi.waitFor(() => expect(getByRole('alert').textContent).toContain('Settings could not be loaded'));
+    expect(container.querySelector('p.error')?.getAttribute('role')).toBeNull();
+  });
+
+  it('reads each failed save, even when the reason is the same (Ruling 69)', async () => {
+    const { getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(getByRole('button', { name: 'Dark' })).toHaveProperty('disabled', false));
+    const reads: string[] = [];
+    onTestFinished(announced.subscribe((r) => reads.push(r.assertive)));
+    const filled = () => reads.filter((text) => text === 'Could not save: disk full').length;
+    vi.mocked(updateSettings).mockRejectedValueOnce(new Error('disk full')).mockRejectedValueOnce(new Error('disk full'));
+
+    await fireEvent.click(getByRole('button', { name: 'Dark' }));
+    await vi.waitFor(() => expect(filled()).toBe(1));
+    await fireEvent.click(getByRole('button', { name: 'Light' }));
+
+    await vi.waitFor(() => expect(filled()).toBe(2));
   });
 
   it('keeps controls disabled and says why when settings cannot be loaded', async () => {
-    const { container, findByRole } = render(SettingsApp);
+    const { container, getByRole } = render(SettingsApp);
 
     load.finish('disk full');
 
-    expect((await findByRole('alert')).textContent).toContain('disk full');
+    await vi.waitFor(() => expect(container.querySelector('p.error')?.textContent).toContain('disk full'));
+    await vi.waitFor(() => expect(getByRole('alert').textContent).toContain('disk full'));
+    expect(container.querySelector('p.error')?.getAttribute('role')).toBeNull();
     expect(controls(container)).toBe(true);
     expect(followTheme).not.toHaveBeenCalled();
   });
@@ -225,6 +246,73 @@ describe('SettingsApp', () => {
     expect(getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBeNull();
     expect(queryByLabelText('Recent files to show')).toBeTruthy();
     expect(queryByLabelText('Reading font')).toBeNull();
+  });
+
+  it('moves focus to the chosen section heading, also when that section is already shown (spec item 4)', async () => {
+    const { getByRole } = render(SettingsApp);
+    const heading = () => getByRole('heading', { level: 2, name: 'Files' });
+
+    await fireEvent.click(getByRole('button', { name: 'Files' }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading()));
+
+    getByRole('button', { name: 'Files' }).focus();
+    await fireEvent.click(getByRole('button', { name: 'Files' }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it('names the section fieldset by its heading, with no hidden legend (Ruling 33)', () => {
+    const { container, getByRole } = render(SettingsApp);
+    const heading = getByRole('heading', { level: 2, name: 'Appearance' });
+    const group = getByRole('group', { name: 'Appearance' });
+
+    expect(group.tagName).toBe('FIELDSET');
+    expect(group.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(group.firstElementChild).toBe(heading);
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(container.querySelector('legend')).toBeNull();
+  });
+
+  it('guard: leaves focus where it is when the window first opens (Ruling 34)', async () => {
+    history.replaceState(null, '', '/?view=settings&section=files');
+    const { container } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('keeps focus on Check now while a check runs, and marks it busy (spec item 4)', async () => {
+    history.replaceState(null, '', '/?view=settings&section=updates');
+    const { container, getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+    const check = getByRole('button', { name: 'Check now' }) as HTMLButtonElement;
+
+    check.focus();
+    await fireEvent.click(check);
+    vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0](updateState({ status: 'checking' }));
+    flushSync();
+
+    expect(check.getAttribute('aria-disabled')).toBe('true');
+    expect(check.disabled).toBe(false);
+    expect(document.activeElement).toBe(check);
+  });
+
+  it('greys a busy Check now as it did a disabled one (Ruling 36)', async () => {
+    history.replaceState(null, '', '/?view=settings&section=updates');
+    const { container, getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+    vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0](updateState({ status: 'checking' }));
+    flushSync();
+
+    const tokens = document.createElement('style');
+    tokens.textContent = ':root { --muted: rgb(1, 2, 3); --text: rgb(4, 5, 6); }';
+    document.head.append(tokens);
+    const check = getByRole('button', { name: 'Check now' });
+    expect(getComputedStyle(check).color).toBe('rgb(1, 2, 3)');
+    expect(getComputedStyle(check).cursor).toBe('default');
+    tokens.remove();
   });
 
   it('opens on the section named in the query (Ruling 144)', () => {
@@ -251,6 +339,30 @@ describe('SettingsApp', () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[aria-current="page"]')?.textContent).toBe('Editor'),
     );
+  });
+
+  it('moves focus to the heading of the section another window asks for (Ruling 34)', async () => {
+    const { getByRole } = render(SettingsApp);
+    await Promise.resolve();
+
+    await emit('lintel://settings-section', 'editor');
+
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(getByRole('heading', { level: 2, name: 'Editor' })),
+    );
+  });
+
+  it('guard: ignores a section it does not have from another window, and leaves focus alone (Ruling 48)', async () => {
+    const { getByRole } = render(SettingsApp);
+    await Promise.resolve();
+    const files = getByRole('button', { name: 'Files' });
+    files.focus();
+
+    await emit('lintel://settings-section', 'nonsense');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBe('page');
+    expect(document.activeElement).toBe(files);
   });
 
   it('closes on Ctrl+W on Windows and Linux, where it has no menu bar (Ruling 142)', async () => {

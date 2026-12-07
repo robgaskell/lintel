@@ -75,6 +75,7 @@ export function lintSource(
     const config = getConfig();
     const source = getSource();
     if (!config || tooBig(doc)) {
+      skipped.set(doc, config ? 'not-linted' : 'off');
       onIssues(null);
       return [];
     }
@@ -91,11 +92,13 @@ export function lintSource(
         issues = lintText(text, config);
       } catch (err) {
         console.error('Could not lint this document:', err);
+        skipped.set(doc, 'not-linted');
         onIssues(null);
         return [];
       }
       shared.last = { text, key, issues };
     }
+    skipped.delete(doc);
     onIssues(issues);
     return issues.map((issue) => {
       sourceOf.set(issue, source);
@@ -105,6 +108,9 @@ export function lintSource(
     });
   };
 }
+
+// Texts the linter gave no problems for because it did not read them.
+const skipped = new WeakMap<Text, 'off' | 'not-linted'>();
 
 function tooBig(doc: Text): boolean {
   // Each character is one to three bytes, so most documents need no encoding.
@@ -143,6 +149,7 @@ export function lintExtension(
     lintedDoc,
     awaitingLint,
     openWhenLinted,
+    wakeLintWaiters,
     cancelWaitOnLeave,
     // The card goes once the text or the problems change. In the lint delay after an edit it can
     // still show the old problems, whose Fix then does nothing (lint.ts refuses them).
@@ -332,11 +339,52 @@ export function lintIssuesAt(view: EditorView, pos: number): LintIssue[] {
   return lintIsBehind(view) ? [] : issuesAtCursor(view.state, pos);
 }
 
+/**
+ * What the problems shown in `view` say about its text: 'behind' when they are from older
+ * text or there are none yet, 'off' or 'not-linted' when the linter skipped it.
+ */
+export function lintStatus(view: EditorView): 'linted' | 'behind' | 'off' | 'not-linted' {
+  const linted = view.state.field(lintedDoc, false);
+  if (linted === undefined) return 'off';
+  if (!linted?.eq(view.state.doc)) return 'behind';
+  return skipped.get(linted) ?? 'linted';
+}
+
 /** True in a linted editor whose last lint did not read the text as it is now. */
 export function lintIsBehind(view: EditorView): boolean {
   const linted = view.state.field(lintedDoc, false);
   return linted !== undefined && !linted?.eq(view.state.doc);
 }
+
+/** Most time lintCaughtUp waits for a lint that may never come, as when markdownlint fails to load. */
+const LINT_WAIT_MS = 2000;
+
+/**
+ * Resolves once the problems shown in `view` are from its current text, linting now if they
+ * are not, or after LINT_WAIT_MS whatever has happened (Ruling 90).
+ */
+export function lintCaughtUp(view: EditorView): Promise<void> {
+  if (!lintIsBehind(view)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const waiting = lintWaiters.get(view) ?? new Set();
+    lintWaiters.set(view, waiting);
+    const done = () => {
+      clearTimeout(timer);
+      waiting.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, LINT_WAIT_MS);
+    waiting.add(done);
+    forceLinting(view);
+  });
+}
+
+const lintWaiters = new WeakMap<EditorView, Set<() => void>>();
+
+const wakeLintWaiters = EditorView.updateListener.of((update) => {
+  const waiting = lintWaiters.get(update.view);
+  if (waiting?.size && !lintIsBehind(update.view)) for (const done of [...waiting]) done();
+});
 
 /** The lint card for `issues`, whose buttons act in `view` and then call `done`. */
 export function lintCardFor(view: EditorView, issues: LintIssue[], done: () => void): HTMLElement {
@@ -414,9 +462,10 @@ export function keyboardCardView(
       view.contentDOM.removeEventListener('focusout', onFocusOut);
       // Closed by an edit, cursor move or lint result while focused: focus goes back to the text.
       // When the editor itself is destroyed the card is still set, so nothing happens.
+      // A new card that took focus first keeps it (Ruling 184).
       if (hasFocus && !isOpen()) {
         queueMicrotask(() => {
-          if (view.dom.isConnected && !view.hasFocus) view.focus();
+          if (view.dom.isConnected && !view.dom.contains(document.activeElement)) view.focus();
         });
       }
     },
@@ -426,8 +475,9 @@ export function keyboardCardView(
 function onCardKey(event: KeyboardEvent, card: HTMLElement, closeToEditor: () => void): void {
   const modified = event.ctrlKey || event.metaKey || event.altKey;
   if (event.key === 'Enter' || event.key === ' ') {
-    // Only a plain Enter acts, so a held or repeated Option+Enter cannot apply a fix.
-    const plain = event.key === 'Enter' && !modified && !event.shiftKey && !event.repeat;
+    // Only a plain press acts, so a held or repeated Option+Enter cannot apply a fix. Taking
+    // Space on keydown also stops the button's own click on keyup (Ruling 92).
+    const plain = !modified && !event.shiftKey && !event.repeat;
     if (plain && event.target instanceof HTMLButtonElement) event.target.click();
   } else if (modified) return;
   else if (event.key === 'Escape') closeToEditor();

@@ -9,9 +9,55 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Added
+
+- Screen readers now name each editor and preview after its file, such as "notes.md, Markdown source" and "notes.md, preview". A second view of the same file adds "view 2", and the names follow Save As.
+- A document window's title now names the active tab, such as "notes.md — Lintel", so screen readers, the taskbar and window switchers can tell windows apart. It is "Lintel" when no tab is open.
+- The editor or preview that has focus now shows a thin accent line along its top, so you can see where your keys will go. The current-line highlight shows only in the editor that has focus.
+- Each Settings section now shows its name as a heading at the top. Choosing a section in the sidebar moves focus to that heading, so a screen reader says where you are.
+- A status bar notice with more to say, such as why a file did not open, is now a button. Press it to see the details in a panel above the status bar; Escape closes the panel. A broken lint config's error opens the same way; if that button goes while it has focus, such as when you fix the file, focus moves to the status bar. Before, these details showed only when you hovered.
+- The Window menu now has the tab items from the tab's right-click menu, for the active tab: Pin Tab (Unpin Tab on a pinned tab), Close Other Tabs, Close Tabs to the Right, Close All Tabs, Open in New Window, Copy Path, and Reveal in Finder (Show in Explorer on Windows, Show in Folder on Linux), so you can reach them from the keyboard. An item that does not apply is greyed out, as in the right-click menu. After you close tabs from it, focus goes to the document shown, or to Open a file when no tab is left.
+- Edit > Lint > Next Lint Problem (Cmd+' on macOS, F8 on Windows and Linux) moves the cursor to the next lint problem and opens its card, going back to the first problem after the last. With no problems, the status bar says "No more lint problems". If the document was not linted, it says why instead: "Lint is off", "This document was not linted" (too large, or lint failed) or "Lint has not finished". If you type, move the cursor or leave the editor while it waits for lint, it does nothing. Edit > Lint > Show Fixes at Cursor opens the card for the problem at the cursor, as Option+Enter (Alt+Enter on Windows and Linux) already did.
+- Window > Focus Next Area (F6) and Focus Previous Area (Shift+F6) move focus between the window toolbar, the outline's current heading, the document (Open a file in a window with no tabs) and the status bar, skipping any that are hidden. When the status bar has no button, it takes focus itself and screen readers call it "Status bar"; a notice there stays while it has focus.
+- The outline's resize edge can now take focus with Tab: Right Arrow widens the outline by 16 px and Left Arrow narrows it, and screen readers say its width in pixels.
+- Screen readers now read a Mermaid diagram in the preview, print and exported HTML as one image. Its name is the diagram's `accTitle:` line and its description the `accDescr:` line (or an `accDescr { … }` block). A diagram without `accTitle` is called "Diagram".
+- Screen readers now read the error message of a formula that cannot be drawn inline, not only the formula's source. The message still shows when you hover.
+- A table, code block, diagram or display formula in the preview that is wider than its box can now take focus with Tab, so you can scroll it sideways with the arrow keys. A focus ring shows inside its edge. Screen readers call a wide table "Table" and a wide code block "Code"; a diagram or formula keeps its own name.
+- Screen readers now name each tab by what it shows: the file name, then "pinned", "unsaved changes", and "updated", "deleted on disk" or "changed on disk" when they apply, such as "notes.md, pinned, unsaved changes". The name follows saving and Save As. Outline rows now say their level, such as "Goals, heading level 2", and show their whole heading on hover only when it is cut off.
+- Each titled group in Settings, such as Theme, Accent colour and Rules, is now a heading under its section's heading, so a screen reader's list of headings shows them. They look the same as before. Screen readers call the colour sample under Appearance the "Preview" group.
+- In Settings, screen readers now read a note after the switch's name: on the lint switch, that a folder's .markdownlint file overrides these rules; on Check for updates automatically, how often Lintel checks.
+- A window with no tabs now has a heading "Lintel" that screen readers find and that does not show on screen.
+- The formatting toolbar's buttons now show their shortcut in the tooltip, such as "Bold (⌘B)" ("Bold (Ctrl+B)" on Windows and Linux), as the window toolbar does. Screen readers read it after the button's name.
+- The known issues page now has an Accessibility section: what this release does not fix yet, and what comes later.
+
 ### Changed
 
 - Typing in a large file does less work on each key press: it no longer copies or encodes the whole document.
+- Text fields, menus, buttons, colour pickers and the find bar's controls now have a darker edge, at least 3 to 1 against the page and the window's frame, so you can see where each one is. Custom colours get a 3 to 1 edge too, worked out from your text and background colours, when the text colour itself reaches 3 to 1 against the background.
+- Links in the preview, in print and in exported HTML are now underlined, not only coloured.
+- An image the preview cannot show now says why under its alt text, such as "Save the document to show relative images.", instead of only when you hover. A remote image blocked for privacy does not repeat the banner's sentence under each image; screen readers still read it. Screen readers read the alt text as its name and the reason as its description. In print and exported HTML the reason is always "Image not available", so no file path is printed or shared.
+- The current search match now has a second sign as well as its brighter colour: a 2 px outline in the editor, and a 2 px outline or underline in Read.
+- The Outline button shows a thin border while the outline is open, as well as its colour.
+- A wide table now scrolls inside a box of its own, so screen readers read it as a table again, with its rows and columns. In print it shows in full.
+- A diagram wider than the preview now shows at full size and scrolls sideways from its left edge, instead of shrinking to fit. Print and exported HTML still fit it to the page.
+- The custom colours editor in Settings now says in plain words which colours are hard to tell apart, such as "The accent colour is too faint on the page." It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
+- The close buttons of Find in the editor and in Read, and of the remote-images banner, are now at least 24 by 24 px, so they are easier to hit. The status bar's lint warnings count, Fix all and update buttons are at least 24 px tall.
+- Long messages in the lint list, and the remote-images banner's text, now wrap onto more lines instead of being cut off. A lint message shows in full, so you no longer need to hover to see it.
+
+### Fixed
+
+- Switching tabs by keyboard, by the Window menu or by clicking a tab, or closing the active tab, now puts focus in the document shown: its preview in Read (or its error message if it could not be shown), its editor otherwise.
+- Closing a tab that is not active with Delete, Backspace or the tab menu's Close moves focus to the tab that takes its place, instead of losing it.
+- Pressing Escape in the lint list, or its Close button, puts focus back on the lint warnings count in the status bar. Escape pressed elsewhere, such as in the editor or preview, still closes the list and puts focus in the document, as before.
+- A window that opens with no tabs, or whose last tab closes, now puts focus on Open a file.
+- In Settings, Check now, Install command-line tool and Make Lintel the default keep focus while they work, instead of losing it, and a second press does nothing until they finish. Restart now does the same while a document window asks about unsaved changes. When the update starts installing, focus moves from Restart now to the Updates heading, and back to Restart now if the install fails.
+- While an update installs, Tab no longer reaches the controls under "Installing update…". If the install fails, focus goes back to where it was.
+- Status bar notices no longer vanish at the first key or click. Shift, Ctrl, Alt, Cmd, mouse moves and clicks leave them alone. A click on the status bar's plain text gives the bar focus, and a notice then stays until focus leaves the bar. A notice now goes 10 seconds after your last key press, when you edit the document, when you press Escape (unless that Escape closes something else, such as Find or a list), or when the next notice comes. Screen readers read a notice's details after its text, one sentence per line.
+- Screen readers now read the update, conflict and remote-image banners, the large-file notice, a preview that could not be shown, "Installing update…" and problems in Settings when they appear. A conflict or a problem is read at once, and each failed save in Settings is read, even with the same reason. The large-file notice and a preview that could not be shown name the file. A tab in the background stays quiet until you show it. A notice that comes twice is read twice, and a notice is still read while an update installs.
+- Pinning or unpinning a tab, from its right-click menu or the Window menu, no longer loses keyboard focus when the tab moves. Focus stays in the document shown.
+- In the lint and spelling cards, Space now presses the button that has focus, as Enter does. Before, it did nothing.
+- Pressing Next Misspelling again while a spelling card has focus now leaves focus in the new card. Before, focus went back to the text, so Enter typed a new line instead of choosing a suggestion.
+- On macOS, a lint or spelling card near the edge of a split group is no longer cut off at that edge. It happened after the document had been in a background tab or in Read. A card opened with the mouse also shows over a group whose editor has focus.
 
 ## [0.2.4] - 2026-12-06
 

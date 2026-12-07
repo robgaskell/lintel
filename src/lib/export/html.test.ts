@@ -5,7 +5,9 @@ import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeText
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
+import { fakeScrollWidths } from '../../test/layout';
 import { readSource } from '../../test/source';
+import { shownParts } from '../../test/visibleText';
 import { buildStandaloneHtml, exportHtml, inlineFonts, mathCss } from './html';
 
 vi.mock('../ipc', () => ({
@@ -129,7 +131,8 @@ describe('buildStandaloneHtml', () => {
   it('leaves out the app chrome, so the page scrolls (Ruling 306)', async () => {
     const css = parse(await light()).head.querySelector('style')!.textContent!;
 
-    expect(css).not.toContain('overflow: hidden');
+    // .sr-only clips only its own 1 px box, which never stops the page scrolling (Ruling 132).
+    expect(css.replace(/\.article \.sr-only \{[^}]*\}/, '')).not.toContain('overflow: hidden');
     expect(css).not.toContain('prefers-color-scheme');
     expect(css).not.toContain('.notice');
     expect(css).not.toContain('.preview-frame');
@@ -151,6 +154,15 @@ describe('buildStandaloneHtml', () => {
     // The same diagram twice: its ids, and the style rules keyed on them, stay apart.
     expect(new Set(svgs.map((svg) => svg.id)).size).toBe(2);
     expect(svgs[1].querySelector('style')!.textContent).toContain(`#${svgs[1].id} .edge`);
+  });
+
+  it('keeps a diagram\'s name and description, which are the document\'s own text (Ruling 129)', async () => {
+    const text = '```mermaid\ngraph TD\n  accTitle: Sales\n  accDescr: By month\n  A-->B\n```\n';
+    const page = parse(await buildStandaloneHtml(doc(text), { theme: 'light' }));
+
+    const wrapper = page.querySelector('.mermaid-diagram')!;
+    expect([wrapper.getAttribute('role'), wrapper.getAttribute('aria-label')]).toEqual(['img', 'Sales']);
+    expect(page.getElementById(wrapper.getAttribute('aria-describedby') ?? '')?.textContent).toBe('By month');
   });
 
   it('uses the dark palette, tokens and diagrams for the dark theme', async () => {
@@ -179,7 +191,7 @@ describe('buildStandaloneHtml', () => {
   it('leaves an untitled doc\'s relative images as alt boxes, but embeds absolute ones', async () => {
     const page = parse(await buildStandaloneHtml(doc('![Rel](img/a.png) ![Abs](/abs/d.png)\n', null, 'Untitled-1'), { theme: 'light' }));
 
-    expect(page.querySelector('.image-alt')!.textContent).toBe('Rel');
+    expect(shownParts(page.querySelector('.image-alt'))).toEqual(['Rel', 'Image not available']);
     expect(page.querySelectorAll('img')).toHaveLength(1);
     expect(readImageAsDataUri).toHaveBeenCalledTimes(1);
     expect(readImageAsDataUri).toHaveBeenCalledWith('/abs/d.png');
@@ -244,6 +256,22 @@ describe('buildStandaloneHtml without maths', () => {
     const html = await buildStandaloneHtml(doc(NO_MATHS), { theme: 'light' });
 
     expect(lf(html)).toBe(lf(readSource('src/lib/export/fixtures/no-maths.html')));
+  });
+});
+
+describe('buildStandaloneHtml with wide content (spec item 9)', () => {
+  it('keeps the table wrapper, which scrolls a wide table, with no tab stops (Ruling 144)', async () => {
+    const restoreWidths = fakeScrollWidths((el) => el.matches('.table-scroll, pre, .mermaid-diagram'));
+    try {
+      const html = await buildStandaloneHtml(doc('| a |\n| - |\n\n```js\nx\n```\n'), { theme: 'light' });
+      const content = parse(html).querySelector('.content')!;
+
+      expect(content.querySelector(':scope > .table-scroll > table')).not.toBeNull();
+      expect(content.querySelectorAll('[tabindex], [role="region"]')).toHaveLength(0);
+      expect(html).not.toMatch(/data-scroll/);
+    } finally {
+      restoreWidths();
+    }
   });
 });
 
@@ -589,9 +617,20 @@ describe('buildStandaloneHtml privacy (Ruling 307)', () => {
 
     expect(html).not.toContain('/Users/alice');
     expect(html).not.toContain('Could not read');
-    const boxes = [...parse(html).querySelectorAll('.image-alt')];
-    expect(boxes.map((box) => box.textContent)).toEqual(['Chart', 'Image', 'Drive', 'Far']);
-    for (const box of boxes) expect(box.getAttribute('title')).toBe('Image not available');
+    const page = parse(html);
+    const boxes = [...page.querySelectorAll('.image-alt')];
+    // Ruling 133: the reason shows, and in the file it is always this.
+    expect(boxes.map((box) => shownParts(box))).toEqual(
+      ['Chart', 'Image', 'Drive', 'Far'].map((alt) => [alt, 'Image not available']),
+    );
+    for (const box of boxes) expect(box.hasAttribute('title')).toBe(false);
+    // A parsed page has no window for getByRole, so the description is found by id.
+    expect(boxes.map((box) => box.getAttribute('aria-label'))).toEqual(['Chart', 'Image', 'Drive', 'Far']);
+    for (const box of boxes) {
+      const reason = page.getElementById(box.getAttribute('aria-describedby') ?? '');
+      expect(reason?.textContent).toBe('Image not available');
+      expect(reason?.matches('.image-alt > .image-alt-reason:not(.sr-only)')).toBe(true);
+    }
   });
 
   it('keeps data: images as they are', async () => {

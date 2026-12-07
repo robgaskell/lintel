@@ -3,6 +3,7 @@ import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { fixOne, lintText, type LintIssue } from '../lint/lint';
+import { cssRule, readSource } from '../../test/source';
 import LintList from './LintList.svelte';
 
 // markdownlint reports by rule, then line: lines 5, 9, 3, 8, 9. Only MD001 has no fix.
@@ -168,11 +169,14 @@ describe('LintList (spec item 9a)', () => {
     await fireEvent.pointerDown(toggle);
     expect(props.onClose).not.toHaveBeenCalled();
 
+    // App sends a press outside down its old focus path, and Escape back to the status text (Ruling 29).
     await fireEvent.pointerDown(outside);
     expect(props.onClose).toHaveBeenCalledOnce();
+    expect(props.onClose).toHaveBeenLastCalledWith('outside');
 
     await fireEvent.keyDown(go(0), { key: 'Escape' });
     expect(props.onClose).toHaveBeenCalledTimes(2);
+    expect(props.onClose).toHaveBeenLastCalledWith();
     outside.remove();
     toggle.remove();
   });
@@ -192,6 +196,7 @@ describe('LintList (spec item 9a)', () => {
       await fireEvent.pointerDown(close);
       await fireEvent.click(close);
       expect(props.onClose).toHaveBeenCalledOnce();
+      expect(props.onClose).toHaveBeenCalledWith();
       unmount();
     }
   });
@@ -337,5 +342,19 @@ describe('LintList (spec item 9a)', () => {
     expect(rows()).toHaveLength(500);
     expect(getByText(`and ${issues.length - 500} more`)).toBeTruthy();
     expect(getByText(`${issues.length} warnings, ${issues.length} fixable`)).toBeTruthy();
+  });
+});
+
+describe('LintList: long messages (M4.5)', () => {
+  const css = readSource('src/lib/ui/LintList.svelte');
+
+  it('wraps a message instead of cutting it short, so it needs no tooltip', () => {
+    const { rows } = list(lintText(TEXT, CONFIG));
+
+    const message = cssRule(css, '.message');
+    expect(message).toMatch(/min-width: 0;/);
+    expect(message).toMatch(/overflow-wrap: anywhere;/);
+    expect(message).not.toMatch(/white-space: nowrap|text-overflow: ellipsis/);
+    expect(rows()[0]!.querySelector('.message')!.hasAttribute('title')).toBe(false);
   });
 });

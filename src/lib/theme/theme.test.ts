@@ -4,14 +4,18 @@ import { DEFAULT_SETTINGS, type Palette, type Settings } from '../settings/setti
 import {
   applyTheme,
   contrastRatio,
+  controlBorderFor,
   cssVariables,
   DEFAULT_PALETTES,
   followTheme,
+  PAIR_INPUTS,
+  paletteProblems,
   resolvedTheme,
   resolveTheme,
   restoreTheme,
   setsWindowAppearance,
 } from './theme';
+import { problemSentence } from './strings';
 import { setWindowAppearance } from '../ipc';
 import builtAppCss from '../../app.css?inline';
 
@@ -88,6 +92,99 @@ describe('contrastRatio', () => {
       expect(contrastRatio(palette.text, palette.background)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(palette.link, palette.background)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe('paletteProblems (spec item 7)', () => {
+  const names = (p: Partial<Palette>, theme: 'light' | 'dark' = 'light') =>
+    paletteProblems({ ...DEFAULT_PALETTES[theme], ...p }, theme).map((problem) => problem.pair);
+
+  it('guard: finds no problem in either default palette', () => {
+    expect(paletteProblems(DEFAULT_PALETTES.light, 'light')).toEqual([]);
+    expect(paletteProblems(DEFAULT_PALETTES.dark, 'dark')).toEqual([]);
+  });
+
+  it('reports a weak accent on white with its ratio rounded to one decimal and the 3:1 it needs', () => {
+    const problems = paletteProblems({ ...DEFAULT_PALETTES.light, accent: '#BBBBBB' }, 'light');
+
+    expect(problems.find((p) => p.pair === 'Accent on background')).toEqual({
+      pair: 'Accent on background',
+      ratio: 1.9,
+      needed: 3,
+    });
+  });
+
+  // Each case changes one or two colours; the list is exactly the pairs that fall short.
+  it('reports each of the nine pairs when it fails, and not when it passes', () => {
+    expect(names({ text: '#999999' })).toEqual(['Text on background', 'Text on chrome', 'Text on code background']);
+    // 4.54:1 on white, under 4.5:1 on the chrome.
+    expect(names({ text: '#767676' })).toEqual(['Text on chrome', 'Text on code background']);
+    expect(names({ link: '#BBBBBB' })).toEqual(['Link on background']);
+    expect(names({ codeBackground: '#333333' })).toEqual(['Text on code background']);
+    expect(names({ accent: '#BBBBBB' })).toEqual(['Accent on background', 'Accent on chrome', 'Background colour on accent']);
+    // 3.07:1 on white, 2.84:1 on the chrome.
+    expect(names({ accent: '#939393' })).toEqual(['Accent on chrome', 'Background colour on accent']);
+    expect(names({ accent: '#888888' })).toEqual(['Background colour on accent']);
+    const black = { text: '#000000', accent: '#000000', link: '#000000' };
+    expect(names({ ...black, background: '#C0C0C0', codeBackground: '#C0C0C0' })).toEqual(['Lint underline on background']);
+    const white = { text: '#FFFFFF', accent: '#FFFFFF', link: '#FFFFFF' };
+    expect(names({ ...white, background: '#202020', codeBackground: '#202020' })).toEqual(['Spelling underline on background']);
+  });
+
+  it("checks the underlines against each theme's own underline colours", () => {
+    // Light theme underlines are dark, dark theme ones light, so a pale background suits only one.
+    const black = { text: '#000000', accent: '#000000', link: '#000000', background: '#D8D8D8', codeBackground: '#D8D8D8' };
+    expect(names(black, 'light')).toEqual([]);
+    expect(names(black, 'dark')).toEqual(['Lint underline on background', 'Spelling underline on background']);
+  });
+
+  // Ruling 74: rounding to nearest would make a failing ratio equal the one it needs.
+  it('rounds the ratio down, so 2.96 shows as 2.9 and 4.46 as 4.4', () => {
+    const accent = paletteProblems({ ...DEFAULT_PALETTES.light, accent: '#969696' }, 'light');
+    expect(contrastRatio('#969696', '#FFFFFF')).toBeCloseTo(2.96, 2);
+    expect(accent[0]).toEqual({ pair: 'Accent on background', ratio: 2.9, needed: 3 });
+
+    const text = paletteProblems({ ...DEFAULT_PALETTES.light, text: '#188580' }, 'light');
+    expect(contrastRatio('#188580', '#FFFFFF')).toBeCloseTo(4.46, 2);
+    expect(text[0]).toEqual({ pair: 'Text on background', ratio: 4.4, needed: 4.5 });
+  });
+
+  // Ruling 87: plain sentences, no ratios.
+  it('writes each of the nine pairs as its own plain sentence', () => {
+    const sentence = (pair: string) => problemSentence({ pair, ratio: 1, needed: 4.5 });
+    expect(sentence('Text on background')).toBe('Text is hard to read on the page.');
+    expect(sentence('Text on chrome')).toBe('Text is hard to read on the toolbar and status bar.');
+    expect(sentence('Link on background')).toBe('Links are hard to read on the page.');
+    expect(sentence('Text on code background')).toBe('Code is hard to read on its background.');
+    expect(sentence('Accent on background')).toBe('The accent colour is too faint on the page.');
+    expect(sentence('Accent on chrome')).toBe('The accent colour is too faint on the toolbar and status bar.');
+    expect(sentence('Background colour on accent')).toBe('Text on accent-coloured buttons is hard to read.');
+    expect(sentence('Lint underline on background')).toBe('Lint underlines are hard to see on the page.');
+    expect(sentence('Spelling underline on background')).toBe('Spelling underlines are hard to see on the page.');
+  });
+
+  it('gives every checked pair a sentence with no ratio and a full stop', () => {
+    for (const pair of Object.keys(PAIR_INPUTS)) {
+      const text = problemSentence({ pair, ratio: 2.1, needed: 3 });
+      expect(text, pair).toMatch(/^[A-Z].*\.$/);
+      expect(text, pair).not.toMatch(/to 1|needs|2\.1/);
+    }
+  });
+
+  // Ruling 73: chrome counts as the background it is shaded from; underline colours are fixed.
+  it('names the palette fields that feed each pair', () => {
+    expect(PAIR_INPUTS).toEqual({
+      'Text on background': ['text', 'background'],
+      'Text on chrome': ['text', 'background'],
+      'Link on background': ['link', 'background'],
+      'Text on code background': ['text', 'codeBackground'],
+      'Accent on background': ['accent', 'background'],
+      // chromeFor mixes text into light and very dark backgrounds (Ruling 86).
+      'Accent on chrome': ['accent', 'background', 'text'],
+      'Background colour on accent': ['background', 'accent'],
+      'Lint underline on background': ['background'],
+      'Spelling underline on background': ['background'],
+    });
   });
 });
 
@@ -207,6 +304,31 @@ describe('cssVariables', () => {
   it('uses the system stack for a font value that is not a font-family list (Ruling 152)', () => {
     const vars = cssVariables(settingsWith({ editorFont: 'Menlo; color: red' }), 'light');
     expect(vars['--font-edit']).toBe("ui-monospace, 'SF Mono', Menlo, Consolas, monospace");
+  });
+
+  // Spec item 6 and Ruling 59: the faintest mix at 3:1 on background and chrome.
+  it('derives the control border from the palette, at 3:1 on background and chrome', () => {
+    expect(cssVariables(settingsWith({}), 'light')['--control-border']).toBe('#8D8D8C'); // 51%
+    expect(cssVariables(settingsWith({}), 'dark')['--control-border']).toBe('#666665'); // 37%, below 50
+    for (const [palette, resolved] of [[SEPIA, 'light'], [NAVY, 'dark'], [BLACK, 'dark']] as const) {
+      const vars = cssVariables(withPalette(resolved, palette), resolved);
+      for (const surface of ['--bg', '--chrome']) {
+        expect(contrastRatio(vars['--control-border'], vars[surface]), `${palette.background} ${surface}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it('finds the faintest control border that reaches 3:1 on every surface given', () => {
+    // 41% of black on white is #969696, 2.96:1; 42% is #949494, 3.03:1.
+    expect(controlBorderFor('#FFFFFF', '#000000', ['#FFFFFF'])).toBe('#949494');
+    // A darker second surface needs a stronger mix.
+    expect(contrastRatio(controlBorderFor('#FFFFFF', '#000000', ['#FFFFFF', '#E0E0E0']), '#E0E0E0')).toBeGreaterThanOrEqual(3);
+    expect(controlBorderFor('#FFFFFF', '#000000', ['#FFFFFF', '#E0E0E0'])).not.toBe('#949494');
+  });
+
+  it('uses the text colour for the control border when no mix reaches 3:1 (Ruling 59)', () => {
+    // #999999 on white is 2.85:1.
+    expect(controlBorderFor('#FFFFFF', '#999999', ['#FFFFFF'])).toBe('#999999');
   });
 
   it('includes the twelve keys of the plan', () => {
@@ -503,12 +625,48 @@ describe('restoreTheme (Ruling 150)', () => {
     expect(root.dataset.theme).toBe('dark');
   });
 
+  // Ruling 60: 0.2.4 saved every key but --control-border.
+  it('restores a 0.2.4 record, which has no control border, and derives one', () => {
+    const vars: Record<string, string> = { ...cssVariables(withPalette('dark', NAVY), 'dark') };
+    const border = vars['--control-border'];
+    delete vars['--control-border'];
+    localStorage.setItem('lintel:theme', JSON.stringify({ theme: 'dark', choice: 'dark', vars }));
+
+    restoreTheme();
+
+    expect(root.dataset.theme).toBe('dark');
+    expect(root.style.getPropertyValue('--bg')).toBe('#0B1B33');
+    expect(border).toMatch(/^#[0-9A-F]{6}$/);
+    expect(root.style.getPropertyValue('--control-border')).toBe(border);
+  });
+
+  it('refuses a 0.2.4 record with a key it never had, or missing a second key (Ruling 60)', () => {
+    const old = (change: Record<string, string | undefined>) => {
+      const vars: Record<string, string | undefined> = { ...cssVariables(settingsWith({}), 'dark'), ...change };
+      delete vars['--control-border'];
+      return JSON.stringify({ theme: 'dark', choice: 'dark', vars });
+    };
+    for (const [why, record] of [
+      ['junk key', old({ '--junk': '#FFFFFF' })],
+      ['missing --bg', old({ '--bg': undefined })],
+      ['missing --hover', old({ '--hover': undefined })],
+      // Same key count as a good record, so only the per-key check refuses it (Ruling 79).
+      ['junk key in place of --bg', old({ '--junk': '#FFFFFF', '--bg': undefined })],
+    ]) {
+      localStorage.setItem('lintel:theme', record);
+      restoreTheme();
+      expect(root.dataset.theme, why).toBeUndefined();
+      expect(root.getAttribute('style'), why).toBeNull();
+    }
+  });
+
   it('refuses a record with any value of the wrong kind', () => {
     const bad: [string, Parameters<typeof saved>[0]][] = [
       ['theme', { theme: 'blue' }],
       ['choice', { choice: 'blue' }],
       ['unknown key', { vars: { color: '#FFFFFF' } }],
       ['missing key', { vars: { '--bg': undefined } }],
+      ['control border not a colour', { vars: { '--control-border': 'red' } }],
       ['colour name', { vars: { '--bg': 'red' } }],
       ['url in a colour', { vars: { '--bg': 'url(https://example.com/x)' } }],
       ['brace {', { vars: { '--chrome': '#FFF{' } }],

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
+import { get } from 'svelte/store';
 import { readSource } from '../../test/source';
+import { announced } from './announce';
 import UpdateBanner from './UpdateBanner.svelte';
 
 function banner() {
@@ -10,11 +13,37 @@ function banner() {
 
 describe('UpdateBanner (spec item 4a)', () => {
   it('names the version and offers Restart now and Later', () => {
-    const { getByRole } = banner();
+    const { container } = banner();
 
-    expect(getByRole('status').textContent?.replace(/\s+/g, ' ').trim()).toBe(
+    expect(container.querySelector('.update-banner')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
       'Lintel 0.2.1 is ready to install. Later Restart now',
     );
+  });
+
+  it('is read through the announcer when it appears, with no live role of its own (spec item 5)', async () => {
+    const { container } = banner();
+
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.'));
+    expect(container.querySelector('[role], [aria-live]')).toBeNull();
+  });
+
+  it('is not read again when Restart now turns busy (Ruling 70)', async () => {
+    const { rerender } = banner();
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.'));
+
+    await rerender({ restarting: true });
+    flushSync();
+
+    expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.');
+  });
+
+  it('takes its text back from the announcer when it goes, as after Later (Ruling 67)', async () => {
+    const { unmount } = banner();
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Lintel 0.2.1 is ready to install.'));
+
+    unmount();
+
+    expect(get(announced).polite).toBe('');
   });
 
   it('calls one handler per button', async () => {
@@ -44,8 +73,8 @@ describe('UpdateBanner layout', () => {
   const css = readSource('src/app.css');
 
   it('wears the shared banner rules and carries only its own colours', () => {
-    const { getByRole } = banner();
-    const bar = getByRole('status');
+    const { container, getByRole } = banner();
+    const bar = container.querySelector('.update-banner')!;
     expect(bar.classList.contains('banner')).toBe(true);
     expect(getByRole('button', { name: 'Restart now' }).classList.contains('banner-primary')).toBe(true);
     expect(getByRole('button', { name: 'Later' }).classList.contains('banner-primary')).toBe(false);
@@ -53,11 +82,12 @@ describe('UpdateBanner layout', () => {
     const rule = component.match(/\.update-banner \{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/--banner-bg: var\(--chrome\)/);
     expect(rule).toMatch(/--banner-line: var\(--toolbar-border\)/);
-    expect(rule).toMatch(/--banner-button-line: var\(--border\)/);
+    // Ruling 63: every banner button takes --control-border from app.css.
+    expect(rule).not.toMatch(/--banner-button-line/);
   });
 
   it('has one primary button, Restart now, in the accent colour', () => {
     expect(css).toMatch(/\.banner-primary \{[^}]*background: var\(--accent\)/);
-    expect(css).toMatch(/\.banner-primary:disabled \{[^}]*opacity: 0\.6/);
+    expect(css).toMatch(/\.banner-primary:disabled,\s*\.banner-primary\[aria-disabled='true'\] \{[^}]*opacity: 0\.6/);
   });
 });

@@ -23,16 +23,24 @@ const view = EditorView.theme({
   '.cm-gutters': { backgroundColor: 'var(--editor-bg)', color: 'var(--muted)', border: 'none' },
   '.cm-lineNumbers .cm-gutterElement': { minWidth: '30px', padding: '0 14px 0 8px' },
   '.cm-activeLine': { backgroundColor: 'var(--active-line)' },
+  // Only the focused editor shows its active line (spec item 3).
+  '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--editor-text)' },
   '.cm-searchMatch': { backgroundColor: 'var(--search-match)' },
-  '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--search-match-current)' },
-  '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)' },
+  // The outline is a second cue besides the fill (WCAG 1.4.1).
+  '.cm-searchMatch.cm-searchMatch-selected': {
+    backgroundColor: 'var(--search-match-current)',
+    outline: '2px solid var(--text)',
+  },
+  // Not CodeMirror's 300: the editor host is no stacking context (Ruling 201), so this would draw
+  // over the lint list and popups. It only needs to clear the scroller (0).
+  '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)', zIndex: '2' },
   '.cm-panels-top': { borderBottom: '1px solid var(--border)' },
   '.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
   '.cm-textfield': {
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',
-    border: '1px solid var(--border)',
+    border: '1px solid var(--control-border)',
     borderRadius: '4px',
   },
   '.cm-textfield:focus': { outline: '2px solid var(--accent)', outlineOffset: '-1px' },
@@ -40,7 +48,7 @@ const view = EditorView.theme({
     backgroundColor: 'var(--bg)',
     backgroundImage: 'none',
     color: 'var(--text)',
-    border: '1px solid var(--border)',
+    border: '1px solid var(--control-border)',
     borderRadius: '4px',
   },
   '.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--toolbar-hover)' },
@@ -48,6 +56,8 @@ const view = EditorView.theme({
   // more than the base theme's selector, as for the labels below.
   '.cm-panels .cm-panel.cm-search': { paddingRight: '24px' },
   '.cm-panel.cm-search [name=close]': { color: 'var(--muted)' },
+  // A 24 px target (Ruling 88), moved to the edge so it fills the padding and no more.
+  '.cm-panels .cm-panel.cm-search [name=close]': { minWidth: '24px', minHeight: '24px', right: '0' },
   // Size C, as the toolbar and menus. CodeMirror's 70% and 80% follow the editor font.
   '.cm-panel.cm-search .cm-textfield, .cm-panel.cm-search .cm-button': {
     boxSizing: 'border-box',
@@ -56,7 +66,10 @@ const view = EditorView.theme({
   },
   // One class more than the base theme's `.cm-panel.cm-search label`, so sheet order cannot decide.
   '.cm-panels .cm-panel.cm-search label': { fontSize: '13px' },
+  // Not CodeMirror's 500, which would draw over the lint list and popups (Ruling 201). 20 clears
+  // the next group's focus line (3) and dockview's tab marks (10), under the outline edge (99).
   '.cm-tooltip': {
+    zIndex: '20',
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',
     border: '1px solid var(--border)',
@@ -112,7 +125,7 @@ const view = EditorView.theme({
     // Spec item 14 (WCAG 2.5.8): a one-letter suggestion stays 24 px wide.
     minWidth: '24px',
     padding: '0 10px',
-    border: '1px solid var(--border)',
+    border: '1px solid var(--control-border)',
     borderRadius: '5px',
     backgroundColor: 'var(--bg)',
     color: 'var(--text)',

@@ -22,7 +22,7 @@ import {
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docIdOfPanel, nextViewPanelId, viewPanelId } from '../editor/views';
 import { resolvedTheme, type ResolvedTheme } from '../theme/theme';
-import DocPane, { PANE_MOVED } from './DocPane.svelte';
+import DocPane, { PANE_MOVED, readFocusTarget } from './DocPane.svelte';
 import Tab from './Tab.svelte';
 import { attachTabMenu, tabPanelId } from './tabMenu';
 import './vendor/dockview.css';
@@ -107,7 +107,7 @@ export class Workspace {
     this.focusListener = this.api.onDidActivePanelChange((e) => {
       if (!e.panel) return;
       this.lastActivePanel.set(docIdOfPanel(e.panel.id), e.panel.id);
-      if (!this.pointerActivating) this.focusEditor(e.panel.id);
+      if (!this.pointerActivating) this.focusShownView(e.panel.id);
     });
     // Dockview's own overlay colours (drag targets, scrollbars) follow the app theme.
     this.stopTheme = resolvedTheme.subscribe((theme) => this.api.updateOptions({ theme: dockTheme(theme) }));
@@ -163,8 +163,8 @@ export class Workspace {
 
   activate(panelId: string): void {
     this.api.getPanel(panelId)?.api.setActive();
-    // Re-activating the active panel fires no event, but the editor should still get focus.
-    this.focusEditor(panelId);
+    // Re-activating the active panel fires no event, but its shown view should still get focus.
+    this.focusShownView(panelId);
   }
 
   /** Activates the doc's most recently active view, for callers that hold a doc id. */
@@ -181,9 +181,42 @@ export class Workspace {
    */
   closeView(panelId: string): Promise<boolean> {
     const docId = docIdOfPanel(panelId);
-    if (!this.panelIdsOf(docId).some((other) => other !== panelId)) return this.closeDoc(docId);
-    this.removePanels([panelId]);
-    return Promise.resolve(true);
+    const keepFocus = this.keepTabFocus(panelId);
+    let closing: Promise<boolean>;
+    if (!this.panelIdsOf(docId).some((other) => other !== panelId)) closing = this.closeDoc(docId);
+    else {
+      this.removePanels([panelId]);
+      closing = Promise.resolve(true);
+    }
+    return closing.then((closed) => {
+      if (closed) keepFocus();
+      return closed;
+    });
+  }
+
+  // Closing the active tab moves focus through the activation event. Closing another tab that has
+  // keyboard focus would drop it to body, so the tab taking its place gets it (Ruling 38).
+  private keepTabFocus(panelId: string): () => void {
+    const panel = this.api.getPanel(panelId);
+    if (!panel || panelId === this.activePanelId() || !this.tabElement(panelId)?.contains(document.activeElement)) {
+      return () => {};
+    }
+    const siblings = panel.group.panels;
+    const index = siblings.indexOf(panel);
+    const neighbour = (siblings[index + 1] ?? siblings[index - 1])?.id;
+    return () => {
+      const tab = neighbour ? this.tabElement(neighbour) : null;
+      const active = this.activePanelId();
+      if (tab) tab.focus();
+      else if (active) this.focusShownView(active);
+    };
+  }
+
+  private tabElement(panelId: string): HTMLElement | null {
+    for (const tab of this.el.querySelectorAll<HTMLElement>('.lintel-tab')) {
+      if (tab.dataset.panelId === panelId) return tab.closest<HTMLElement>('.dv-tab');
+    }
+    return null;
   }
 
   /** Closes every view of the doc. False when the user cancels the prompt or the save fails; the tabs stay. */
@@ -495,6 +528,7 @@ export class Workspace {
     const order = [...panels.filter((p) => isPinned(p.id)), ...panels.filter((p) => !isPinned(p.id))];
     if (order.every((panel, i) => panel === panels[i])) return;
     const active = this.api.activePanel;
+    const hadFocus = order.some((panel) => this.panes.get(panel.id)?.contains(document.activeElement));
     this.sorting = true;
     try {
       order.forEach((panel, i) => {
@@ -508,6 +542,9 @@ export class Workspace {
     }
     // Moving a group's shown tab also makes that group the active one.
     if (active && this.api.activePanel !== active) active.api.setActive();
+    // A moved pane leaves the page for a moment, which drops its focus to body (Ruling 94).
+    const shown = this.api.activePanel;
+    if (shown && (hadFocus || document.activeElement === document.body)) this.focusShownView(shown.id);
   }
 
   // dockview closes a focused tab on Delete or Backspace by removing its panel, which would
@@ -615,13 +652,28 @@ export class Workspace {
     let component: ReturnType<typeof mount> | null = null;
     return {
       element,
-      init: ({ params, api }) => {
+      init: ({ params, api, containerApi, tabLocation }) => {
         const docId = (params as unknown as PanelParams).docId;
         const doc = docs.get(docId);
         if (!doc) return;
         component = mount(Tab, {
           target: element,
-          props: { doc, panelId: api.id, onClose: () => void this.closeView(api.id) },
+          props: {
+            doc,
+            panelId: api.id,
+            onClose: () => void this.closeView(api.id),
+            // The overflow list's copy of a tab adds no name and no listener (Ruling 150).
+            api:
+              tabLocation === 'header' ?
+                {
+                  onDidTitleChange: (listener) => api.onDidTitleChange(listener),
+                  onDidMove: (listener) =>
+                    containerApi.onDidMovePanel((e) => {
+                      if (e.panel.id === api.id) listener();
+                    }),
+                }
+              : null,
+          },
         });
       },
       dispose: () => {
@@ -635,7 +687,7 @@ export class Workspace {
     if (docs.get(docIdOfPanel(panelId))?.mode !== 'read') return this.focusEditor(panelId);
     setTimeout(() => {
       if (this.activePanelId() !== panelId) return;
-      this.panes.get(panelId)?.querySelector<HTMLElement>('.preview')?.focus({ preventScroll: true });
+      readFocusTarget(this.panes.get(panelId))?.focus({ preventScroll: true });
     }, 0);
   }
 

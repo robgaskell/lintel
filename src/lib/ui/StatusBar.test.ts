@@ -24,6 +24,7 @@ type Props = {
   lintListOpen?: boolean;
   lintConfigStatus?: { text: string; details: string | null } | null;
   notice: string | null;
+  noticeDetails?: string | null;
   update: 'none' | 'ready';
   onUpdate?: () => void;
   reading?: boolean;
@@ -49,17 +50,77 @@ function bar(overrides: Partial<Props> = {}) {
 }
 
 describe('StatusBar', () => {
-  it('shows a broken lint config in the lint area, with the error on hover (Ruling 287)', () => {
-    const { getByText } = bar({
+  it('shows a broken lint config in the lint area, with the error behind its button (Ruling 287, spec item 5)', async () => {
+    const { getByText, getByRole } = bar({
       lintCount: 2,
       lintConfigStatus: { text: 'Lint config error: .markdownlint.json', details: 'Comma expected on line 3.' },
       notice: 'a.md reloaded from disk',
     });
 
-    const status = getByText('Lint config error: .markdownlint.json');
-    expect(status.title).toBe('Comma expected on line 3.');
+    const status = getByRole('button', { name: 'Lint config error: .markdownlint.json' });
+    expect(status.classList).toContain('lint-config');
+    expect(status.hasAttribute('title')).toBe(false);
     expect(status.closest('.group')!.classList.contains('right')).toBe(false);
     expect(getByText('a.md reloaded from disk')).toBeTruthy();
+
+    await fireEvent.click(status);
+    expect(document.getElementById(status.getAttribute('aria-controls')!)?.textContent).toBe('Comma expected on line 3.');
+  });
+
+  it('guard: shows a lint config note with no details as plain text', () => {
+    const { container, queryByRole } = bar({ lintConfigStatus: { text: 'Lint config: .markdownlint.json', details: null } });
+
+    expect(container.querySelector('span.lint-config')?.textContent).toBe('Lint config: .markdownlint.json');
+    expect(queryByRole('button', { name: 'Lint config: .markdownlint.json' })).toBeNull();
+  });
+
+  describe('moves focus to the bar when the focused lint config button goes (Ruling 196, spec item 4)', () => {
+    const ERROR = { text: 'Lint config error: .markdownlint.json', details: 'Comma expected on line 3.' };
+
+    for (const [why, next] of [
+      ['the config is fixed', null],
+      ['the error becomes a note', { text: 'Lint config: .markdownlint.json', details: null }],
+    ] as const) {
+      it(`when ${why}`, async () => {
+        const { getByRole, rerender } = bar({ lintConfigStatus: ERROR });
+        getByRole('button', { name: ERROR.text }).focus();
+
+        await rerender({ lintConfigStatus: next });
+
+        expect(document.activeElement).toBe(getByRole('contentinfo', { name: 'Status bar' }));
+      });
+    }
+
+    it('from its open panel too', async () => {
+      const { getByRole, rerender } = bar({ lintConfigStatus: ERROR });
+      await fireEvent.click(getByRole('button', { name: ERROR.text }));
+      document.getElementById('lint-config-details')!.focus();
+
+      await rerender({ lintConfigStatus: null });
+
+      expect(document.activeElement).toBe(getByRole('contentinfo', { name: 'Status bar' }));
+    });
+
+    it('guard: leaves focus alone when it is elsewhere', async () => {
+      const outside = document.body.appendChild(document.createElement('button'));
+      onTestFinished(() => outside.remove());
+      const { rerender } = bar({ lintConfigStatus: ERROR });
+      outside.focus();
+
+      await rerender({ lintConfigStatus: null });
+
+      expect(document.activeElement).toBe(outside);
+    });
+  });
+
+  it('makes a notice with details a button that opens them (spec item 5)', async () => {
+    const { getByRole } = bar({ notice: 'Could not open 1 file: b.bin', noticeDetails: 'Could not open /b.bin: not UTF-8' });
+
+    const button = getByRole('button', { name: 'Could not open 1 file: b.bin' });
+    expect(button.classList).toContain('notice-text');
+    expect(button.hasAttribute('title')).toBe(false);
+    await fireEvent.click(button);
+    expect(document.getElementById(button.getAttribute('aria-controls')!)?.textContent).toBe('Could not open /b.bin: not UTF-8');
   });
 
   it('shows no lint config status when there is none', () => {
@@ -431,12 +492,53 @@ describe('StatusBar: the picker meets WCAG 2.2 AA (spec item 14)', () => {
 
   it('shows focus on the button and the items, inside the bar so it is not cut off', () => {
     expect(rule('.spell-lang:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
-    expect(rule('.spell-lang:focus-visible')).toMatch(/outline-offset: 0/);
+    expect(rule('.spell-lang:focus-visible')).toMatch(/outline-offset: -2px;/);
     expect(rule('.lang-choice:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
   });
 
   it('keeps the language name whole and cuts a long message short', () => {
     expect(rule('.spell-lang')).toMatch(/overflow: hidden/);
     expect(rule('.spell-lang')).toMatch(/text-overflow: ellipsis/);
+  });
+});
+
+describe('StatusBar: an F6 stop of its own (spec item 8, Ruling 102)', () => {
+  it('can take focus itself, named "Status bar", for when it holds no control', () => {
+    const { getByRole } = bar();
+    const footer = getByRole('contentinfo', { name: 'Status bar' });
+
+    expect(footer.getAttribute('tabindex')).toBe('-1');
+    footer.focus();
+    expect(document.activeElement).toBe(footer);
+  });
+
+  it('draws its focus ring inside the bar, which clips what overflows', () => {
+    const rule = cssRule(readSource('src/lib/ui/StatusBar.svelte'), '.status-bar:focus-visible');
+
+    expect(rule).toMatch(/outline: 2px solid var\(--accent\)/);
+    expect(rule).toMatch(/outline-offset: -2px/);
+  });
+});
+
+describe('StatusBar: its links are 24 px tall targets (M4.5)', () => {
+  const css = readSource('src/lib/ui/StatusBar.svelte');
+
+  // One rule covers the lint count, Fix all and the update button (Ruling 166).
+  it('makes every link at least 24 px tall', () => {
+    expect(cssRule(css, '.link')).toMatch(/min-height: 24px;/);
+    const { container } = bar({ lintCount: 3, lintFixable: true, onLintList: vi.fn(), onFixAll: vi.fn(), update: 'ready' });
+    const links = [...container.querySelectorAll('button.link')].map((b) => b.textContent);
+    expect(links).toEqual(['3 lint warnings', 'Fix all', 'Update ready: restart']);
+  });
+
+  // The bar clips to 27 px, too little for a ring outside a 24 px button.
+  it('draws the focus ring inside the link, so the bar does not cut it off', () => {
+    expect(cssRule(css, '.link:focus-visible')).toMatch(/outline-offset: -2px;/);
+  });
+
+  // An inset ring on an unpadded link would touch its text (Ruling 201).
+  it('pads each link so its inside focus ring clears the text', () => {
+    expect(cssRule(css, '.link')).toMatch(/padding: 0 3px;/);
+    expect(cssRule(css, '.spell-lang')).toMatch(/padding: 0 4px;/);
   });
 });

@@ -12,35 +12,40 @@ import { undo } from '@codemirror/commands';
 import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-import { findLintConfig } from './lib/ipc';
+import { findLintConfig, readTextFile } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
+import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
-import { menuShortcuts, setOutlineChecked, setSplitEnabled, takeAppMenu } from './lib/os/menu';
+import { menuShortcuts, setOutlineChecked, setSplitEnabled, setTabMenuState, takeAppMenu } from './lib/os/menu';
 import { listenMenuKeys } from './lib/os/menuKeys';
 import { keepUnhandledEscape } from './lib/os/escapeKey';
 import { currentPlatform } from './lib/os/platform';
-import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
+import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeToMove } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
 import { knownRecent, recentMayHaveChanged } from './lib/os/recent';
 import { restoreAllWindows, restoreWindow, scheduleWindowSave } from './lib/os/session';
 import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
+import { syncWindowTitle } from './lib/os/windowTitle';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
 import { eventModule, updateState } from './test/fakes';
-import { readSource } from './test/source';
+import { cssRule, readSource } from './test/source';
+import { focusArea } from './lib/os/areas';
 import { applyTheme } from './lib/theme/theme';
 import { nextMisspelling } from './lib/spell/nextMisspelling';
+import { nextLintProblem } from './lib/lint/nextLintProblem';
+import { lintStrings } from './lib/lint/strings';
 import { spellExtension } from './lib/spell/spellExtension';
 import { spellStrings } from './lib/spell/strings';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
 
 // App's one live region for notices, apart from the text shown (Ruling 91).
-const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.notice-live[role="status"]');
+const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.announcer[role="status"]');
 
 // App's own wiring is under test; everything it calls out to is faked.
 const fake = vi.hoisted(() => ({
@@ -60,6 +65,7 @@ const fake = vi.hoisted(() => ({
   stopFileEvents: (() => {}) as () => void,
   realWorkspace: false,
   workspace: null as unknown,
+  setTitle: vi.fn(async (_title: string) => {}),
 }));
 
 vi.mock('./lib/layout/workspace', async (importOriginal) => {
@@ -77,6 +83,7 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
       return () => fake.layoutListeners.delete(cb);
     }
     isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
+    panelIdsToSide = () => [];
     dispose() {}
   }
   return {
@@ -103,6 +110,7 @@ vi.mock('@tauri-apps/api/window', () => ({
     },
     setTheme: async () => {},
     isFocused: async () => fake.focused,
+    setTitle: fake.setTitle,
   }),
 }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
@@ -116,6 +124,7 @@ vi.mock('./lib/os/menu', () => ({
   syncAppMenu: vi.fn(() => () => {}),
   setOutlineChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
+  setTabMenuState: vi.fn(async () => {}),
   setToolbarChecked: vi.fn(async () => {}),
   takeAppMenu: vi.fn(),
   runHistory: vi.fn(async () => {}),
@@ -127,11 +136,16 @@ vi.mock('./lib/os/escapeKey', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/os/escapeKey')>()),
   keepUnhandledEscape: vi.fn(() => fake.stopEscape),
 }));
-vi.mock('./lib/os/windows', () => ({
-  listenForAdoption: vi.fn(() => () => {}),
-  listenForDragOut: vi.fn(() => fake.stopDragOut),
-  listenForReveal: vi.fn(() => () => {}),
-}));
+vi.mock('./lib/os/windows', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./lib/os/windows')>();
+  return {
+    listenForAdoption: vi.fn(() => () => {}),
+    listenForDragOut: vi.fn(() => fake.stopDragOut),
+    listenForReveal: vi.fn(() => () => {}),
+    tooLargeByLength: actual.tooLargeByLength,
+    tooLargeToMove: vi.fn(actual.tooLargeToMove),
+  };
+});
 vi.mock('./lib/os/open', () => ({
   setWorkspace: vi.fn(),
   listenForOpenFiles: vi.fn(),
@@ -189,11 +203,17 @@ vi.mock('./lib/os/recent', () => ({
 vi.mock('./lib/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/ipc')>()),
   findLintConfig: vi.fn(async () => null),
+  readTextFile: vi.fn(),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
 }));
 // Fix and Fix all reach markdownlint only through this module; the lint source is stubbed (Rulings 23, 275).
 vi.mock('./lib/lint/lint', () => ({ fixAll: vi.fn(), fixOne: vi.fn() }));
+// The real renderer, so a test can make a doc fail to render.
+vi.mock('./lib/render/markdown', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./lib/render/markdown')>();
+  return { ...real, renderMarkdown: vi.fn(real.renderMarkdown) };
+});
 vi.mock('./lib/export/print', () => ({
   printDoc: vi.fn(),
   dropStalePrintRoot: vi.fn(),
@@ -245,6 +265,8 @@ beforeEach(() => {
   localStorage.clear();
   document.documentElement.removeAttribute('style');
   delete document.documentElement.dataset.theme;
+  // Each window starts titled Lintel; put back the title the last test left behind.
+  syncWindowTitle('Lintel');
   vi.clearAllMocks();
 });
 
@@ -330,6 +352,76 @@ describe('App status bar (Ruling 120)', () => {
   });
 });
 
+describe('App window title (spec item 2)', () => {
+  const lastTitle = () => fake.setTitle.mock.lastCall?.[0];
+
+  it('says a restored tab title once at mount, with no Lintel first', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+    expect(fake.setTitle.mock.calls).toEqual([['notes.md — Lintel']]);
+  });
+
+  it('leaves an empty window titled Lintel without setting it', async () => {
+    render(App);
+    flushSync();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.setTitle).not.toHaveBeenCalled();
+  });
+
+  it('titles the window after the active tab and follows tab switches', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/todo.md', raw: 'two', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+
+    setActive(b.id);
+    expect(lastTitle()).toBe('todo.md — Lintel');
+  });
+
+  it('follows the tab title after Save As', async () => {
+    const a = createDoc({ path: null, raw: 'one', hash: '', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe(`${a.title} — Lintel`));
+
+    // runSaveAs ends by setting the title from the new path.
+    a.title = 'saved.md';
+    flushSync();
+    expect(lastTitle()).toBe('saved.md — Lintel');
+  });
+
+  it('is just Lintel when the last tab closes', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+
+    docs.delete(a.id);
+    setActive(null);
+    expect(lastTitle()).toBe('Lintel');
+  });
+
+  it('does not set the title again when it has not changed', async () => {
+    const a = createDoc({ path: '/notes.md', raw: 'one', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/other/notes.md', raw: 'two', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    await vi.waitFor(() => expect(lastTitle()).toBe('notes.md — Lintel'));
+
+    flushSync();
+    setCursor(a.id, { line: 1, col: 2 });
+    a.text = 'one two';
+    flushSync();
+    // A second view of the same doc, or another doc of the same name, has the same title.
+    setActive(viewPanelId(a.id, 2));
+    setActive(b.id);
+    expect(fake.setTitle).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('App lint count (M6.1)', () => {
   const issue = (fixable: boolean) => ({ rule: 'MD004', fixable }) as LintIssue;
   const setIssues = (id: string, issues: LintIssue[] | null) => {
@@ -391,14 +483,16 @@ describe('App lint count (M6.1)', () => {
     stop();
   });
 
-  it('shows a broken config file in the status bar, with the error on hover (Ruling 287)', async () => {
+  it('shows a broken config file in the status bar, with the error behind its button (Ruling 287, spec item 5)', async () => {
     vi.mocked(findLintConfig).mockResolvedValue(repoConfig('{ "MD004": }'));
     const a = createDoc({ path: '/repo/a.md', raw: 'x', hash: 'h', mode: 'edit' });
     fake.active = a.id;
-    const { findByText } = render(App);
+    const { findByRole } = render(App);
 
-    const status = await findByText('Lint config error: .markdownlint.json');
-    expect(status.title).toBe('Value expected on line 1.');
+    const status = await findByRole('button', { name: 'Lint config error: .markdownlint.json' });
+    expect(status.hasAttribute('title')).toBe(false);
+    await fireEvent.click(status);
+    expect(document.getElementById('lint-config-details')?.textContent).toBe('Value expected on line 1.');
   });
 
   it('looks for config files again when the window gains focus (Ruling 284)', async () => {
@@ -444,6 +538,21 @@ describe('App empty state (Ruling 120)', () => {
     flushSync();
     expect(queryByText('Recent')).toBeNull();
   });
+
+  // The doc leaves the store before its pane leaves the page, so focus is still in the pane at mount.
+  it('focuses Open a file once the last tab closes (spec item 4, Ruling 31)', async () => {
+    fake.realWorkspace = true;
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('[role="toolbar"][aria-label="Window"]')).not.toBeNull());
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'edit' });
+    ws.openDoc(a);
+    await vi.waitFor(() => expect(document.activeElement?.closest(`[data-doc-pane="${a.id}"]`)).not.toBeNull());
+
+    await ws.closeDoc(a.id);
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' })));
+  });
 });
 
 describe('App update ready (Ruling 343)', () => {
@@ -484,6 +593,86 @@ describe('App update ready (Ruling 343)', () => {
     expect(setEditorsLocked).toHaveBeenLastCalledWith(false);
   });
 
+  // jsdom does not reflect inert to the attribute, so this reads the property Svelte sets (Ruling 30).
+  it('makes everything under the install overlay inert, with the overlay outside it (spec item 4)', () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container, getByText } = render(App);
+    const root = container.querySelector<HTMLElement>('.app')!;
+    updates.send(ready);
+    flushSync();
+    expect(root.inert).toBeFalsy();
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+    expect(root.inert).toBe(true);
+    expect(getByText('Installing update…').closest('.app')).toBeNull();
+
+    updates.send({ ...ready, revision: 5 });
+    flushSync();
+    expect(root.inert).toBeFalsy();
+  });
+
+  it('reads Installing update… through the announcer, which stays outside the inert content (spec item 5)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    updates.send(ready);
+    flushSync();
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('Lintel 0.1.1 is ready to install.'));
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('Installing update…'));
+    expect(container.querySelector<HTMLElement>('.app')!.inert).toBe(true);
+    expect(live(container)!.closest('.app')).toBeNull();
+    expect(container.querySelector('.installing')?.getAttribute('role')).toBeNull();
+  });
+
+  // A browser blurs whatever had focus when .app turns inert; jsdom does not, so the test does.
+  it('gives focus back to the control that had it when an install fails (Ruling 39)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { findByRole } = render(App);
+    const split = await findByRole('button', { name: 'Split Down' });
+    updates.send(ready);
+    flushSync();
+    split.focus();
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+    split.blur();
+    updates.send({ ...ready, revision: 5 });
+    flushSync();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(split));
+  });
+
+  it('focuses the shown view when an install fails and the control that had focus has gone (Ruling 39)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    const view = {
+      dispatch: vi.fn(),
+      focus: vi.fn(),
+      scrollDOM: document.createElement('div'),
+      state: { doc: { length: 3 }, facet: () => [] },
+    } as unknown as EditorView;
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const { getByRole } = render(App);
+    updates.send(ready);
+    flushSync();
+    // Shown only while the update is ready, so it is gone once the install starts.
+    getByRole('button', { name: 'Update ready: restart' }).focus();
+
+    updates.send({ ...ready, status: 'installing', revision: 4 });
+    flushSync();
+    updates.send({ ...ready, revision: 5 });
+    flushSync();
+
+    await vi.waitFor(() => expect(view.focus).toHaveBeenCalledOnce());
+  });
+
   it('refuses to close the window while the update installs, and closes again if it fails (Ruling 353)', async () => {
     render(App);
     updates.send({ ...ready, status: 'installing', revision: 4 });
@@ -505,6 +694,14 @@ describe('App update ready (Ruling 343)', () => {
     const css = readSource('src/App.svelte');
     expect(css).toMatch(/\.update \{[^}]*flex: none/);
     expect(css).toMatch(/\.notice-text \{[^}]*min-width: 0[^}]*overflow: hidden[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/);
+  });
+
+  it("makes the empty window's Update ready: restart at least 24 px tall, as in the status bar (Ruling 195)", () => {
+    expect(cssRule(readSource('src/App.svelte'), '.update')).toMatch(/min-height: 24px;/);
+  });
+
+  it("keeps a 24 px target when the empty window's notice is a button (Ruling 57)", () => {
+    expect(readSource('src/App.svelte')).toMatch(/button\.notice-text \{[^}]*min-width: 24px/);
   });
 
   it('shows it in the empty window too, which has no status bar', async () => {
@@ -988,6 +1185,210 @@ describe('App View > Split (spec item 11)', () => {
   });
 });
 
+describe('App Window menu tab items (spec item 8)', () => {
+  const fileTab = { hasTab: true, hasPath: true, pinned: false, hasRight: false, tooLarge: false };
+
+  it('follows the active tab, the tabs to its right and its pin (Ruling 81)', async () => {
+    fake.realWorkspace = true;
+    render(App);
+    await vi.waitFor(() => expect(fake.workspace).not.toBeNull());
+    expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: false }));
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+
+    ws.openDoc(a);
+    ws.openDoc(b);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, hasPath: false }));
+    ws.activate(a.id);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, hasRight: true }));
+    ws.setPinned(a.id, true);
+    await vi.waitFor(() =>
+      expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, hasRight: true, pinned: true }),
+    );
+    // The active tab stays; only the layout changes.
+    await ws.closeDoc(b.id);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith({ ...fileTab, pinned: true }));
+    await ws.closeDoc(a.id);
+    await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: false })));
+  });
+
+  it('keeps focus in the editor of a tab that Pin Tab moves (Ruling 94)', async () => {
+    fake.realWorkspace = true;
+    render(App);
+    await vi.waitFor(() => expect(fake.workspace).not.toBeNull());
+    const ws = fake.workspace as Workspace;
+    const [a, b, c] = ['a', 'b', 'c'].map((name) =>
+      createDoc({ path: `/notes/${name}.md`, raw: `# ${name}\n`, hash: 'h', mode: 'edit' }),
+    );
+    ws.openDoc(a);
+    ws.openDoc(b);
+    ws.openDoc(c);
+    const inC = () => document.activeElement?.closest(`[data-doc-pane="${c.id}"] .cm-editor`) ?? null;
+    await vi.waitFor(() => expect(inC()).not.toBeNull());
+
+    vi.mocked(menuShortcuts).mock.lastCall![0].tabAction('tab-pin');
+
+    await vi.waitFor(() => expect(c.pinned).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inC()).not.toBeNull();
+  });
+
+  describe('Pin Tab and focus (Ruling 99)', () => {
+    async function threeTabs(mode: ViewMode) {
+      fake.realWorkspace = true;
+      const view = render(App);
+      await vi.waitFor(() => expect(fake.workspace).not.toBeNull());
+      const ws = fake.workspace as Workspace;
+      const [a, b, c] = ['a', 'b', 'c'].map((name) =>
+        createDoc({ path: `/notes/${name}.md`, raw: `# ${name}\n`, hash: 'h', mode }),
+      );
+      for (const doc of [a, b, c]) ws.openDoc(doc);
+      const inC = (inside: string) => document.activeElement?.closest(`[data-doc-pane="${c.id}"] ${inside}`) ?? null;
+      return { ...view, ws, c, inC };
+    }
+    const afterMoves = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('puts focus in the shown view when the right-click menu pins the focused tab, which moves', async () => {
+      const { ws, c, inC } = await threeTabs('edit');
+      await vi.waitFor(() => expect(inC('.cm-editor')).not.toBeNull());
+      const tab = document.querySelector<HTMLElement>(`.lintel-tab[data-doc-id="${c.id}"]`)!.closest<HTMLElement>('.dv-tab')!;
+      tab.focus();
+      expect(document.activeElement).toBe(tab);
+
+      ws.setPinned(c.id, true); // as the right-click menu's Pin Tab does
+      await afterMoves();
+
+      expect(inC('.cm-editor')).not.toBeNull();
+    });
+
+    it('leaves focus on a status bar button when the active tab is pinned', async () => {
+      const { ws, c, inC, getByRole } = await threeTabs('edit');
+      await vi.waitFor(() => expect(inC('.cm-editor')).not.toBeNull());
+      (lintIssues as Map<string, LintIssue[] | null>).set(c.id, []);
+      const lint = await vi.waitFor(() => getByRole('button', { name: '0 lint warnings' }));
+      lint.focus();
+
+      ws.setPinned(c.id, true);
+      await afterMoves();
+
+      expect(document.activeElement).toBe(lint);
+    });
+
+    it('keeps focus in the preview of a tab in Read that Pin Tab moves', async () => {
+      const { c, inC } = await threeTabs('read');
+      await vi.waitFor(() => expect(inC('')).not.toBeNull());
+      expect(inC('.cm-editor')).toBeNull();
+      const before = document.activeElement;
+
+      vi.mocked(menuShortcuts).mock.lastCall![0].tabAction('tab-pin');
+      await vi.waitFor(() => expect(c.pinned).toBe(true));
+      await afterMoves();
+
+      expect(document.activeElement).toBe(before);
+    });
+  });
+
+  describe('Open in New Window above the move limit (Ruling 95)', () => {
+    const LIMIT = 10_000_000;
+    function activeDoc() {
+      const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+      fake.active = a.id;
+      render(App);
+      return a;
+    }
+
+    it('works out a small doc from its length, without encoding it, as you type', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'one';
+      a.text = 'one two';
+      flushSync();
+
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+      expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ hasTab: true, tooLarge: false }));
+    });
+
+    it('never encodes a small doc, even after the pause in typing', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'one two';
+      flushSync();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+    });
+
+    it('greys it out at once, without encoding, once the text is longer than the limit', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'x'.repeat(LIMIT + 1);
+      flushSync();
+
+      expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ tooLarge: true }));
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+    });
+
+    it('encodes a doc near the limit once, 250 ms after the last change, and greys the item out', async () => {
+      const a = activeDoc();
+      vi.mocked(tooLargeToMove).mockClear();
+      vi.mocked(tooLargeToMove).mockReturnValue(true);
+      onTestFinished(() => void vi.mocked(tooLargeToMove).mockReset());
+
+      a.text = 'x'.repeat(4_000_000);
+      flushSync();
+      a.text = 'x'.repeat(4_000_001);
+      flushSync();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+      expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ tooLarge: false }));
+
+      await vi.waitFor(() => expect(setTabMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ tooLarge: true })));
+      expect(tooLargeToMove).toHaveBeenCalledOnce();
+    });
+
+    it('stops its check when the window closes', async () => {
+      const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
+      fake.active = a.id;
+      const { unmount } = render(App);
+      vi.mocked(tooLargeToMove).mockClear();
+
+      a.text = 'x'.repeat(4_000_000);
+      flushSync();
+      unmount();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(tooLargeToMove).not.toHaveBeenCalled();
+    });
+  });
+
+  it('focuses the active editor after Close Other Tabs, and Open a file after Close All Tabs (Ruling 84)', async () => {
+    fake.realWorkspace = true;
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('[role="toolbar"][aria-label="Window"]')).not.toBeNull());
+    const ws = fake.workspace as Workspace;
+    const a = createDoc({ path: '/notes/a.md', raw: '# a\n', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/notes/b.md', raw: '# b\n', hash: 'h', mode: 'edit' });
+    ws.openDoc(a);
+    ws.openDoc(b);
+    await vi.waitFor(() => expect(document.activeElement?.closest(`[data-doc-pane="${b.id}"]`)).not.toBeNull());
+    const h = vi.mocked(menuShortcuts).mock.lastCall![0];
+    const elsewhere = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Window"] button')!;
+
+    elsewhere.focus();
+    h.tabAction('tab-close-others');
+    await vi.waitFor(() => expect(docs.has(a.id)).toBe(false));
+    await vi.waitFor(() => expect(document.activeElement?.closest(`[data-doc-pane="${b.id}"]`)).not.toBeNull());
+
+    elsewhere.focus();
+    h.tabAction('tab-close-all');
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('button', { name: 'Open a file' })));
+  });
+});
+
 describe('App window toolbar (v0.2 items 5, 6)', () => {
   const toolbar = (container: HTMLElement) => container.querySelector('[role="toolbar"][aria-label="Window"]');
   const button = (container: HTMLElement, name: string) =>
@@ -1127,7 +1528,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     expect(listenForOpenFiles).toHaveBeenCalledOnce();
   });
 
-  it('shows files from outside that did not open in the status bar, with the reasons on hover (Ruling 238)', () => {
+  it('shows files from outside that did not open in the status bar, with the reasons behind its button (Ruling 238, spec item 5)', async () => {
     const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
     fake.active = a.id;
     const { container } = render(App);
@@ -1136,17 +1537,24 @@ describe('App session (Rulings 205, 209, 212)', () => {
     show({ text: 'Could not open 1 file: b.bin', details: 'Could not open /b.bin: not UTF-8' });
     flushSync();
 
-    const status = container.querySelector('footer .notice-text');
+    const status = container.querySelector<HTMLElement>('footer .notice-text');
     expect(status?.textContent).toBe('Could not open 1 file: b.bin');
-    expect(status?.getAttribute('title')).toBe('Could not open /b.bin: not UTF-8');
+    expect(status?.tagName).toBe('BUTTON');
+    expect(status?.hasAttribute('title')).toBe(false);
+    await fireEvent.click(status!);
+    expect(document.getElementById('notice-details')?.textContent).toBe('Could not open /b.bin: not UTF-8');
   });
 
-  it('shows them with no tab open too', () => {
+  it('shows them with no tab open too', async () => {
     const { container } = render(App);
     vi.mocked(setOpenNoticeShower).mock.calls[0][0]({ text: 'Could not open 1 file: b.bin', details: 'why' });
     flushSync();
 
-    expect(container.querySelector('.notice-bar .notice-text')?.getAttribute('title')).toBe('why');
+    const status = container.querySelector<HTMLElement>('.notice-bar .notice-text');
+    expect(status?.tagName).toBe('BUTTON');
+    expect(status?.hasAttribute('title')).toBe(false);
+    await fireEvent.click(status!);
+    expect(document.getElementById('notice-details')?.textContent).toBe('why');
   });
 
   it('opens dropped files, and stops listening when the window goes', () => {
@@ -1166,7 +1574,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     expect(restoreAllWindows).not.toHaveBeenCalled();
   });
 
-  it('shows how many files were not found until the next key, in the status bar', async () => {
+  it('shows how many files were not found until Escape, in the status bar', async () => {
     vi.mocked(restoreWindow).mockResolvedValueOnce({ restored: 1, missing: ['/gone.md'] });
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
     fake.active = a.id;
@@ -1174,6 +1582,8 @@ describe('App session (Rulings 205, 209, 212)', () => {
 
     await vi.waitFor(() => expect(statusText(container)).toContain('1 file from last session was not found'));
     await fireEvent.keyDown(window, { key: 'a' });
+    expect(statusText(container)).toContain('not found');
+    await fireEvent.keyDown(window, { key: 'Escape' });
     expect(statusText(container)).not.toContain('not found');
   });
 
@@ -1233,10 +1643,11 @@ describe('App after a restore (Ruling 235)', () => {
     const { container } = render(App);
 
     await vi.waitFor(() =>
-      expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      expect(container.querySelector('.notice-bar .notice-text')?.textContent).toBe(
         '1 file from last session was not found',
       ),
     );
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('1 file from last session was not found'));
   });
 
   it('ticks View > Show Outline with the outline the restore brought back', async () => {
@@ -1388,20 +1799,21 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(view.focus).toHaveBeenCalledOnce();
     });
 
-    it('closes on Escape or a press outside, and focuses the editor again', async () => {
+    it('closes on Escape back to the status text that opened it, and on a press outside to the editor (Ruling 29)', async () => {
       const { toggle, view, container } = await app();
       await fireEvent.click(toggle);
       await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       expect(panel()).toBeNull();
-      expect(view.focus).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(toggle);
+      expect(view.focus).not.toHaveBeenCalled();
 
       await fireEvent.click(toggle);
       await fireEvent.pointerDown(container.querySelector('main.dock')!);
       expect(panel()).toBeNull();
-      expect(view.focus).toHaveBeenCalledTimes(2);
+      expect(view.focus).toHaveBeenCalledOnce();
     });
 
-    it('closes from its Close button and focuses the editor again (v0.2.2 M1.1)', async () => {
+    it('closes from its Close button back to the status text that opened it (v0.2.2 M1.1, Ruling 29)', async () => {
       const { toggle, view } = await app();
       await fireEvent.click(toggle);
       const close = within(panel()!).getByRole('button', { name: 'Close' });
@@ -1410,7 +1822,8 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       await fireEvent.click(close);
       expect(panel()).toBeNull();
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(view.focus).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(toggle);
+      expect(view.focus).not.toHaveBeenCalled();
     });
 
     it("applies Fix all through App's fixAllActive, in markdownlint's order", async () => {
@@ -1537,8 +1950,8 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(one.focus).not.toHaveBeenCalled();
     });
 
-    it("focuses the active panel's preview when closed in Read", async () => {
-      const { a, panel2, container } = await app('read');
+    it("focuses the active panel's preview when closed from the status text in Read", async () => {
+      const { a, panel2, container, getByRole } = await app('read');
       const dock = container.querySelector('main.dock')!;
       const previewOf = (panelId: string) => {
         const pane = document.createElement('div');
@@ -1553,7 +1966,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       previewOf(a.id);
       const shown = previewOf(panel2);
 
-      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
 
       expect(panel()).toBeNull();
       expect(document.activeElement).toBe(shown);
@@ -1855,22 +2268,90 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
       expect(relint).toHaveBeenCalledWith(view);
     });
 
-    it('focuses the preview when closed in Read, where the editor is inert', async () => {
-      const { a } = await app('read');
+    it('focuses the preview when closed from the status text in Read, where the editor is inert', async () => {
+      const { a, getByRole } = await app('read');
 
-      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
 
       expect(panel()).toBeNull();
       expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] .preview`));
     });
 
-    it('focuses the editor again when closed', async () => {
-      const { view } = await app('edit');
+    it('focuses the editor again when closed from the status text', async () => {
+      const { view, getByRole } = await app('edit');
       expect(panel()!.contains(document.activeElement)).toBe(true);
+
+      await fireEvent.click(getByRole('button', { name: '5 lint warnings' }));
+
+      expect(document.activeElement).toBe(view.contentDOM);
+    });
+
+    it.each(['edit', 'read'] as const)(
+      'returns focus to the status text that opened it on Escape in %s (Ruling 29)',
+      async (mode) => {
+        const { getByRole } = await app(mode);
+        expect(panel()!.contains(document.activeElement)).toBe(true);
+
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+        expect(panel()).toBeNull();
+        expect(document.activeElement).toBe(getByRole('button', { name: '5 lint warnings' }));
+      },
+    );
+
+    it.each([
+      ['edit', '.cm-content'],
+      ['read', '.preview'],
+    ] as const)('guard: returns focus to the shown view on Escape in %s when the status text has gone', async (mode, shown) => {
+      const { a, getByRole } = await app(mode);
+      getByRole('button', { name: '5 lint warnings' }).remove();
 
       await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
 
-      expect(document.activeElement).toBe(view.contentDOM);
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] ${shown}`));
+    });
+
+    // Escape outside the list is App's window listener; the user stays where they are (Ruling 40).
+    it.each([
+      ['edit', '.cm-content'],
+      ['read', '.preview'],
+    ] as const)('closes on an Escape with nothing focused in %s and focuses the shown view', async (mode, shown) => {
+      const { a } = await app(mode);
+      (document.activeElement as HTMLElement).blur();
+
+      await fireEvent.keyDown(document.body, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(document.querySelector(`[data-doc-pane="${a.id}"] ${shown}`));
+    });
+
+    it('focuses the error message on an Escape outside the list in a Read doc that could not render (Ruling 42)', async () => {
+      const real = (await vi.importActual<typeof import('./lib/render/markdown')>('./lib/render/markdown')).renderMarkdown;
+      vi.mocked(renderMarkdown).mockImplementation(() => {
+        throw new Error('could not render');
+      });
+      onTestFinished(() => void vi.mocked(renderMarkdown).mockImplementation(real));
+      const { a } = await app('read');
+      const error = document.querySelector(`[data-doc-pane="${a.id}"] .render-error`);
+      expect(error).not.toBeNull();
+      (document.activeElement as HTMLElement).blur();
+
+      await fireEvent.keyDown(document.body, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(error);
+    });
+
+    it('closes on an Escape in the Read preview and keeps focus in the preview', async () => {
+      const { a } = await app('read');
+      const preview = document.querySelector<HTMLElement>(`[data-doc-pane="${a.id}"] .preview`)!;
+      preview.focus();
+
+      await fireEvent.keyDown(preview, { key: 'Escape' });
+
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(preview);
     });
   });
 });
@@ -2034,6 +2515,23 @@ describe('App Next Misspelling (M2.2)', () => {
   });
 });
 
+describe('App Next Lint Problem (M3.2)', () => {
+  // lintExtension is mocked out here, so the editor has no lint and the notice is "Lint is off".
+  it('says why it moved nowhere in the status bar, as a status a screen reader reads', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'the cat', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container } = render(App);
+    const view = new EditorView({ doc: 'the cat', extensions: [editorExtensions(() => {})], parent: document.body });
+    onTestFinished(() => view.destroy());
+
+    expect(await nextLintProblem(view)).toBe(false);
+    flushSync();
+
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(lintStrings.lintOff);
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(lintStrings.lintOff));
+  });
+});
+
 describe('App notice live region (Ruling 91)', () => {
   it('stays in the page, empty while there is no notice, with or without a document', () => {
     const empty = render(App);
@@ -2063,7 +2561,7 @@ describe('App notice live region (Ruling 91)', () => {
     }
   });
 
-  it('empties, then fills a moment later, so the same notice twice is read again; a key empties it', () => {
+  it('empties, then fills a moment later, so the same notice twice is read again; Escape empties it', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const a = createDoc({ path: '/a.md', raw: '', hash: 'h', mode: 'edit' });
     fake.active = a.id;
@@ -2086,10 +2584,26 @@ describe('App notice live region (Ruling 91)', () => {
     expect(region.textContent).toBe('a.md reloaded from disk');
     expect(live(container)).toBe(region);
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     flushSync();
     expect(region.textContent).toBe('');
     expect(container.querySelector('footer .notice-text')?.textContent).toBe('Markdown · UTF-8');
+  });
+
+  it('takes back only its own text when it clears, so a banner that came in the same moment is read (Ruling 67)', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { container } = render(App);
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
+    vi.advanceTimersByTime(0);
+    flushSync();
+
+    updates.send(updateState({ status: 'ready', version: '0.3.0', lastChecked: 1, revision: 3 }));
+    flushSync();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    vi.advanceTimersByTime(0);
+    flushSync();
+
+    expect(live(container)?.textContent).toBe('Lintel 0.3.0 is ready to install.');
   });
 
   it('never fills with a notice already gone', () => {
@@ -2097,9 +2611,367 @@ describe('App notice live region (Ruling 91)', () => {
     const { container } = render(App);
 
     vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     vi.advanceTimersByTime(0);
     flushSync();
     expect(live(container)?.textContent).toBe('');
+  });
+});
+
+describe('App notices stay until a key, an edit or Escape (spec item 5)', () => {
+  const TEXT = 'Could not open 1 file: b.bin';
+  const DETAILS = 'Could not open /b.bin: not UTF-8';
+  const IDLE = 'Markdown · UTF-8';
+
+  function app() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    const view = { dispatch: vi.fn(), focus: vi.fn(), state: { doc: { length: 3 }, facet: () => [] } } as unknown as EditorView;
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const rendered = render(App);
+    const show = vi.mocked(setReloadNoticeShower).mock.calls[0][0];
+    const showOpen = vi.mocked(setOpenNoticeShower).mock.calls[0][0];
+    const shown = () => rendered.container.querySelector('footer .notice-text')?.textContent;
+    const button = () => rendered.getByRole('button', { name: TEXT });
+    const panel = () => document.getElementById('notice-details');
+    return { ...rendered, a, view, show, showOpen, shown, button, panel };
+  }
+
+  async function wait(ms: number) {
+    await vi.advanceTimersByTimeAsync(ms);
+    flushSync();
+  }
+
+  it('stays after a modifier key alone, a pointer move and a click', async () => {
+    const { show, shown } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta']) await fireEvent.keyDown(document.body, { key });
+    await fireEvent.pointerMove(document.body);
+    await fireEvent.pointerDown(document.body);
+    await fireEvent.click(document.body);
+
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('counts 10 s again from each other key, and clears 10 s after the last', async () => {
+    const { show, shown } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+
+    await wait(6000);
+    await fireEvent.keyDown(document.body, { key: 'a' });
+    await wait(6000);
+    expect(shown()).toBe('a.md reloaded from disk');
+    await wait(3999);
+    expect(shown()).toBe('a.md reloaded from disk');
+    await wait(1);
+    expect(shown()).toBe(IDLE);
+  });
+
+  it('waits while the status bar holds focus itself, and Escape there puts focus in the document (Ruling 119)', async () => {
+    const { show, shown, view, container } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+    const bar = container.querySelector<HTMLElement>('.status-bar')!;
+    bar.focus();
+
+    await wait(20_000);
+    expect(shown()).toBe('a.md reloaded from disk');
+
+    await fireEvent.keyDown(bar, { key: 'Escape' });
+    expect(shown()).toBe(IDLE);
+    expect(view.focus).toHaveBeenCalled();
+  });
+
+  it('guard: clears on Escape', async () => {
+    const { show, shown } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(shown()).toBe(IDLE);
+  });
+
+  it('clears on an edit to the shown doc, but not on a tab switch', () => {
+    const { a, show, shown } = app();
+    const b = createDoc({ path: '/b.md', raw: 'two', hash: 'h', mode: 'edit' });
+    show('a.md reloaded from disk');
+    flushSync();
+
+    setActive(b.id);
+    setActive(a.id);
+    expect(shown()).toBe('a.md reloaded from disk');
+
+    a.text = 'one more';
+    flushSync();
+    expect(shown()).toBe(IDLE);
+  });
+
+  it('guard: is replaced by a new notice, which counts its own 10 s', async () => {
+    const { show, shown } = app();
+    show('first');
+    flushSync();
+    await wait(6000);
+
+    show('second');
+    flushSync();
+    expect(shown()).toBe('second');
+    await wait(6000);
+    expect(shown()).toBe('second');
+    await wait(4000);
+    expect(shown()).toBe(IDLE);
+  });
+
+  it('gives screen readers the text, then each detail line as a sentence (Ruling 56)', async () => {
+    const { showOpen, container } = app();
+    showOpen({
+      text: 'Could not open 2 files: b.bin, c.bin',
+      details: 'Could not open /b.bin: not UTF-8\nCould not open /c.bin: Lintel opens UTF-8 text files only.',
+    });
+    await wait(0);
+
+    expect(live(container)?.textContent).toBe(
+      'Could not open 2 files: b.bin, c.bin. Could not open /b.bin: not UTF-8. Could not open /c.bin: Lintel opens UTF-8 text files only.',
+    );
+  });
+
+  it('does not count the 10 s again for a modifier key alone (Ruling 57)', async () => {
+    const { show, shown } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+
+    await wait(6000);
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta']) await fireEvent.keyDown(document.body, { key });
+    await wait(4000);
+    expect(shown()).toBe(IDLE);
+  });
+
+  it('keeps the notice on an Escape that cancels an input method (Ruling 55)', async () => {
+    const { show, shown } = app();
+    show('a.md reloaded from disk');
+    flushSync();
+
+    await fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true });
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('closes only the details panel on Escape in it, back to its button; the next Escape clears the notice (Ruling 44)', async () => {
+    const { showOpen, shown, button, panel, view } = app();
+    showOpen({ text: TEXT, details: DETAILS });
+    flushSync();
+    await fireEvent.click(button());
+    expect(document.activeElement).toBe(panel());
+
+    const notHandled = await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+    // Handled, so App's Escape does not close the lint list too.
+    expect(notHandled).toBe(false);
+    expect(panel()).toBeNull();
+    expect(shown()).toBe(TEXT);
+    expect(document.activeElement).toBe(button());
+
+    await fireEvent.keyDown(button(), { key: 'Escape' });
+    expect(shown()).toBe(IDLE);
+    expect(view.focus).toHaveBeenCalledOnce();
+  });
+
+  it('holds the 10 s while focus is on the notice button, and counts again once it leaves (Ruling 44)', async () => {
+    const { showOpen, shown, button, view } = app();
+    showOpen({ text: TEXT, details: DETAILS });
+    flushSync();
+    button().focus();
+
+    await wait(30_000);
+    expect(shown()).toBe(TEXT);
+
+    button().blur();
+    await wait(9999);
+    expect(shown()).toBe(TEXT);
+    await wait(1);
+    expect(shown()).toBe(IDLE);
+    expect(view.focus).not.toHaveBeenCalled();
+  });
+
+  it('puts focus in the shown view when a new notice replaces one whose button has focus (Ruling 44)', () => {
+    const { showOpen, show, shown, button, view } = app();
+    showOpen({ text: TEXT, details: DETAILS });
+    flushSync();
+    button().focus();
+
+    show('a.md reloaded from disk');
+    flushSync();
+
+    expect(shown()).toBe('a.md reloaded from disk');
+    expect(view.focus).toHaveBeenCalledOnce();
+  });
+});
+
+describe('App notices: an Escape another control takes keeps the notice (Ruling 55)', () => {
+  function app() {
+    settings.spelling.enabled = true;
+    const a = createDoc({ path: '/a.md', raw: 'one\n', hash: 'h', mode: 'edit' });
+    const view = followDoc(a, document.body, editorExtensions());
+    onTestFinished(() => closeFollower(view));
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const rendered = render(App);
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('a.md reloaded from disk');
+    flushSync();
+    const shown = () => rendered.container.querySelector('footer .notice-text')?.textContent;
+    return { ...rendered, a, view, shown };
+  }
+
+  it('keeps it when Escape closes Find', async () => {
+    const { view, shown } = app();
+    openSearchPanel(view);
+    const field = view.dom.querySelector<HTMLElement>('.cm-search input')!;
+    field.focus();
+
+    await fireEvent.keyDown(field, { key: 'Escape' });
+
+    expect(searchPanelOpen(view.state)).toBe(false);
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('keeps it when Escape closes the language list', async () => {
+    const { getByRole, queryByRole, shown } = app();
+    await fireEvent.click(getByRole('button', { name: /^Spelling language: / }));
+    expect(queryByRole('menu')).not.toBeNull();
+
+    await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+
+    expect(queryByRole('menu')).toBeNull();
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('keeps it when Escape closes the lint list, from in the list', async () => {
+    const { a, getByRole, shown } = app();
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
+    flushSync();
+    await fireEvent.click(getByRole('button', { name: '1 lint warning' }));
+    const list = document.querySelector<HTMLElement>('#lint-list')!;
+
+    await fireEvent.keyDown(document.activeElement ?? list, { key: 'Escape' });
+
+    expect(document.querySelector('#lint-list')).toBeNull();
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('keeps it when a window-level Escape closes the lint list (Ruling 58)', async () => {
+    const { a, getByRole, shown } = app();
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
+    flushSync();
+    await fireEvent.click(getByRole('button', { name: '1 lint warning' }));
+    expect(document.querySelector('#lint-list')).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    flushSync();
+
+    expect(document.querySelector('#lint-list')).toBeNull();
+    expect(shown()).toBe('a.md reloaded from disk');
+  });
+
+  it('guard: clears it on an Escape in the editor that nothing else takes', async () => {
+    const { view, shown } = app();
+    view.contentDOM.focus();
+
+    await fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+
+    expect(shown()).toBe('Markdown · UTF-8');
+  });
+
+  it('stays after a real reload from disk, which changes the text just before its notice comes (Ruling 57)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one\n', hash: 'h', mode: 'edit' });
+    const view = followDoc(a, document.body, editorExtensions());
+    onTestFinished(() => closeFollower(view));
+    onTestFinished(registerView(a.id, a.id, view));
+    fake.active = a.id;
+    const { container } = render(App);
+    const reload = await vi.importActual<typeof import('./lib/docs/reload')>('./lib/docs/reload');
+    reload.setReloadNoticeShower(vi.mocked(setReloadNoticeShower).mock.calls[0][0]);
+    onTestFinished(() => reload.setReloadNoticeShower(() => {}));
+    vi.mocked(readTextFile).mockResolvedValueOnce({ text: 'two\n', hash: 'h2' });
+
+    await reload.handleFileChanged({ path: '/a.md', hash: 'h2' });
+    flushSync();
+
+    expect(a.text).toBe('two\n');
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe('a.md reloaded from disk');
+  });
+});
+
+describe('App notices in an empty window keep focus in the page (Ruling 54)', () => {
+  function app() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const rendered = render(App);
+    vi.mocked(setOpenNoticeShower).mock.calls[0][0]({ text: 'Could not open 1 file: b.bin', details: 'why' });
+    flushSync();
+    const button = () => rendered.getByRole('button', { name: 'Could not open 1 file: b.bin' });
+    const openFile = () => rendered.getByRole('button', { name: 'Open a file' });
+    return { ...rendered, button, openFile };
+  }
+
+  it('names the notice bar "Status bar" and lets it take focus, for F6 (spec item 8, Ruling 102)', () => {
+    const { getByRole } = app();
+    const bar = getByRole('contentinfo', { name: 'Status bar' });
+
+    expect(bar.classList.contains('notice-bar')).toBe(true);
+    expect(bar.getAttribute('tabindex')).toBe('-1');
+    const ring = cssRule(readSource('src/App.svelte'), '.notice-bar:focus-visible');
+    expect(ring).toMatch(/outline: 2px solid var\(--accent\)/);
+    expect(ring).toMatch(/outline-offset: -2px/);
+  });
+
+  it('keeps a text-only notice while its bar holds focus, and puts focus on Open a file when it goes (Ruling 119)', async () => {
+    const { container, openFile } = app();
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('Live reload is off: gone');
+    flushSync();
+    const bar = container.querySelector<HTMLElement>('.notice-bar')!;
+    bar.focus();
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    flushSync();
+    expect(container.querySelector('.notice-bar .notice-text')?.textContent).toBe('Live reload is off: gone');
+
+    await fireEvent.keyDown(bar, { key: 'Escape' });
+    expect(container.querySelector('.notice-bar')).toBeNull();
+    expect(document.activeElement).toBe(openFile());
+  });
+
+  it('makes Open a file and the notice bar the F6 stops of an empty window (Rulings 102, 121)', () => {
+    const { button, openFile, container } = app();
+    const root = container.querySelector<HTMLElement>('.app')!;
+    openFile().focus();
+
+    focusArea(1, root, null);
+    expect(document.activeElement).toBe(button());
+    focusArea(-1, root, null);
+    expect(document.activeElement).toBe(openFile());
+  });
+
+  it('puts focus on Open a file when Escape on the notice button clears it', async () => {
+    const { button, openFile, container } = app();
+    button().focus();
+
+    await fireEvent.keyDown(button(), { key: 'Escape' });
+
+    expect(container.querySelector('.notice-bar')).toBeNull();
+    expect(document.activeElement).toBe(openFile());
+  });
+
+  it('puts focus on Open a file when a notice with no details replaces it', () => {
+    const { button, openFile, container } = app();
+    button().focus();
+
+    vi.mocked(setReloadNoticeShower).mock.calls[0][0]('Live reload is off: gone');
+    flushSync();
+
+    expect(container.querySelector('.notice-bar .notice-text')?.tagName).toBe('SPAN');
+    expect(document.activeElement).toBe(openFile());
   });
 });

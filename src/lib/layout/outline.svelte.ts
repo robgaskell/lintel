@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { Heading } from '../render/markdown';
 
-const MIN_WIDTH = 160;
+export const MIN_WIDTH = 160;
 const MAX_WIDTH = 480;
 const DEFAULT_WIDTH = 210;
 
@@ -27,6 +27,11 @@ const MIN_DOCK_WIDTH = 320;
 /** The width to show: the saved one, narrowed to leave the tabs 320 px, but never below 160. */
 export function shownOutlineWidth(saved: number, windowWidth: number): number {
   return Math.max(MIN_WIDTH, Math.min(saved, windowWidth - MIN_DOCK_WIDTH));
+}
+
+/** The widest the column can show: 480 px, less in a window that must leave the tabs 320 px. */
+export function maxOutlineWidth(windowWidth: number): number {
+  return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, windowWidth - MIN_DOCK_WIDTH));
 }
 
 /** A saved width is kept only as a whole number of px in range; a v0.1.0 session has none. */

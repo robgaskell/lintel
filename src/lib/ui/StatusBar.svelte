@@ -1,9 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { a11yStrings } from '../a11y/strings';
   import { readingMinutes } from '../docs/stats';
   import { SPELL_LANGS, type SpellLang } from '../ipc';
   import type { ResolvedSpellLang } from '../spell/language';
   import { spellStrings } from '../spell/strings';
+  import NoticeDetails, { detailsContain, NOTICE_DETAILS_ID } from './NoticeDetails.svelte';
 
   let {
     line,
@@ -34,9 +36,9 @@
     onFixAll?: () => void;
     onLintList?: () => void; // opens or closes the lint list
     lintListOpen?: boolean;
-    lintConfigStatus?: { text: string; details: string | null } | null; // details shown on hover
+    lintConfigStatus?: { text: string; details: string | null } | null;
     notice: string | null;
-    noticeDetails?: string | null; // shown on hover
+    noticeDetails?: string | null;
     update: 'none' | 'ready';
     onUpdate?: () => void;
     reading?: boolean; // Read mode shows reading time instead of cursor and save state
@@ -48,6 +50,14 @@
   const SAVE_LABEL = { saved: 'Saved', unsaved: 'Unsaved', untitled: 'Not saved yet' } as const;
 
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+  const LINT_CONFIG_DETAILS = 'lint-config-details';
+  let footer = $state<HTMLElement>();
+  const lintConfigButton = $derived(lintConfigStatus !== null && lintConfigStatus.details !== null);
+  // Before the button goes, or focus would drop to the page (Ruling 196).
+  $effect.pre(() => {
+    if (!lintConfigButton && detailsContain(LINT_CONFIG_DETAILS, document.activeElement)) footer?.focus();
+  });
 
   const langShown = $derived(
     spellLang === null
@@ -148,7 +158,8 @@
   });
 </script>
 
-<footer class="status-bar">
+<!-- F6 focuses the bar itself when it holds no control (Ruling 2). -->
+<footer class="status-bar" tabindex="-1" aria-label={a11yStrings.statusBar} bind:this={footer}>
   <!-- The count comes first: the facts change width with the mode, and would move it. -->
   <span class="group left">
     {#if lintCount !== null}
@@ -169,7 +180,12 @@
       {/if}
     {/if}
     {#if lintConfigStatus}
-      <span class="lint-config" title={lintConfigStatus.details}>{lintConfigStatus.text}</span>
+      <NoticeDetails
+        text={lintConfigStatus.text}
+        details={lintConfigStatus.details}
+        id={LINT_CONFIG_DETAILS}
+        class="lint-config"
+      />
     {/if}
     <span class="facts">
       {#if reading}
@@ -188,7 +204,7 @@
   <span class="group right">
     {#if notice}
       <!-- App's live region reads it out (Ruling 91). -->
-      <span class="notice-text" title={noticeDetails}>{notice}</span>
+      <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
     {:else}
       <span class="notice-text">Markdown · UTF-8</span>
     {/if}
@@ -255,6 +271,12 @@
     white-space: nowrap;
   }
 
+  /* Inside the box: the bar clips what overflows it. */
+  .status-bar:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
   .group {
     display: flex;
     align-items: center;
@@ -279,13 +301,16 @@
     gap: 12px;
   }
 
-  .notice-text {
-    flex: 1 1 auto;
-    width: 0;
-    min-width: 4em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-align: right;
+  /* Global: NoticeDetails renders the notice, as a span or a button. */
+  .right :global {
+    .notice-text {
+      flex: 1 1 auto;
+      width: 0;
+      min-width: 4em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: right;
+    }
   }
 
   /* A block, so the facts end in an ellipsis; the spaces between its spans are the gaps. */
@@ -309,15 +334,24 @@
     font-weight: 600;
   }
 
-  .lint-config {
-    flex: 0 1000 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  /* Global: NoticeDetails renders it. As a button it keeps a 24 px target. */
+  .left :global {
+    .lint-config {
+      flex: 0 1000 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    button.lint-config {
+      min-width: 24px;
+    }
   }
 
+  /* 24 px tall in the 28 px bar: the lint count, Fix all and the update button. */
   .link {
-    padding: 0;
+    min-height: 24px;
+    padding: 0 3px;
     border: 0;
     background: none;
     color: var(--accent);
@@ -330,9 +364,10 @@
     font-weight: 600;
   }
 
+  /* Inside the box: the bar clips to 27 px, too little for a ring outside a 24 px button. */
   .link:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: -2px;
     border-radius: 2px;
   }
 
@@ -354,10 +389,10 @@
     cursor: default;
   }
 
-  /* No offset, so the bar's overflow: hidden does not cut the ring off. */
+  /* Inside the box, as .link's, so the bar's overflow: hidden does not cut the ring off. */
   .spell-lang:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 0;
+    outline-offset: -2px;
   }
 
   /* The lint list's look (LintList.svelte), as a small menu just above the bar. */
@@ -370,7 +405,7 @@
     min-width: 12em;
     padding: 4px 0;
     color-scheme: var(--scheme);
-    border: 1px solid var(--border);
+    border: 1px solid var(--control-border);
     border-radius: 6px;
     box-shadow: var(--lint-card-shadow);
     background: var(--bg);

@@ -19,6 +19,11 @@
   export function shownPreview(panelId: string): HTMLElement | null {
     return shownPreviews.get(panelId)?.() ?? null;
   }
+
+  /** What takes the keyboard in Read: the preview, or the error shown in its place (Ruling 41). */
+  export function readFocusTarget(pane: ParentNode | null | undefined): HTMLElement | null {
+    return pane?.querySelector<HTMLElement>('.preview, .render-error') ?? null;
+  }
 </script>
 
 <script lang="ts">
@@ -31,7 +36,11 @@
   import { keepMine, loadDisk } from '../docs/reload';
   import { attachEditorContextMenu } from '../editor/contextMenu';
   import { toggleTask } from '../editor/tasks';
-  import { goTo, registerFind, registerView, takePendingGoTo } from '../editor/views';
+  import { goTo, registerFind, registerPane, registerView, takePendingGoTo, viewPlace } from '../editor/views';
+  import { editorName, previewName } from '../a11y/names';
+  import { a11yStrings } from '../a11y/strings';
+  import { announce, setPaneShown, withdraw } from '../ui/announce';
+  import { announceWhile } from '../ui/announceWhile.svelte';
   import { attachLint } from '../lint/lintState.svelte';
   import { attachSpelling } from '../spell/spellState.svelte';
   import { settings } from '../settings/settings.svelte';
@@ -51,6 +60,7 @@
   let result = $state.raw<RenderResult | null>(null);
   let renderedLines = $state(1);
   let renderError = $state<string | null>(null);
+  const largeFile = $derived(largeFileNotices.has(doc.id));
 
   // Restored from the session: scrolled to the top once the pane shows (Ruling 208).
   const startLine = untrack(() => takeStartTopLine(panelId));
@@ -68,7 +78,26 @@
   // Marks the editor scroll that following the preview causes, so it is not sent back.
   const editorLock = createScrollLock(300);
   let paneHidden = $state(false);
+  // Known only once the observer reports a size: a background tab's pane mounts out of the page.
+  let paneShown = $state(false);
+  setPaneShown(() => paneShown);
+  announceWhile(() => (largeFile ? a11yStrings.largeFilePreviewOffIn(doc.title) : null));
+  // Not when the error has focus, as entering Read gives it: focus reads it already (Ruling 68).
+  let errorEl = $state<HTMLParagraphElement>();
+  let spokenError: string | null = null;
+  function unsayError() {
+    if (spokenError !== null) withdraw(spokenError, 'assertive');
+    spokenError = null;
+  }
+  $effect(() => {
+    if (!renderError || !paneShown || !errorEl || document.activeElement === errorEl) return;
+    spokenError = a11yStrings.renderErrorIn(doc.title, renderError);
+    announce(spokenError, 'assertive');
+    return unsayError;
+  });
   const cleanups: (() => void)[] = [];
+  const place = $derived(viewPlace(panelId));
+  onMount(() => registerPane(panelId));
 
   function onReady(editor: EditorView) {
     view = editor;
@@ -361,6 +390,7 @@
         putEditorBack(topLine);
       }
       paneHidden = hidden;
+      paneShown = !hidden;
     });
     observer.observe(pane);
     pane.addEventListener(PANE_MOVED, restoreScroll);
@@ -403,23 +433,24 @@
       {#if doc.external === 'conflict'}
         <ConflictBanner fileName={doc.title} onKeep={() => keepMine(doc.id)} onLoad={() => loadDisk(doc.id)} />
       {/if}
-      {#if largeFileNotices.has(doc.id)}
-        <div class="notice" role="status">Large file: preview is off. Switch to Split or Read to render it.</div>
+      {#if largeFile}
+        <div class="notice">{a11yStrings.largeFilePreviewOff}</div>
       {/if}
       <div class="doc-row">
         <!-- Inert in Read, so keys never edit a hidden document. -->
         <div class="editor-host" inert={doc.mode === 'read'}>
-          <Editor {doc} {onReady} extensions={endHoldOnMove} />
+          <Editor {doc} name={editorName(doc.title, place)} {onReady} extensions={endHoldOnMove} />
         </div>
         <div class="preview-host">
           {#if renderError}
-            <p class="render-error" role="alert">{renderError}</p>
+            <p class="render-error" tabindex="-1" bind:this={errorEl} onfocus={unsayError}>{renderError}</p>
           {:else if result}
             <Preview
               bind:this={preview}
               {result}
               docId={doc.id}
               docPath={doc.path}
+              name={previewName(doc.title, place)}
               reading={doc.mode === 'read'}
               lineCount={renderedLines}
               onLineVisible={onPreviewLine}
@@ -461,9 +492,39 @@
 
   .editor-host,
   .preview-host {
+    position: relative;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
+  }
+
+  /* Not on the editor host: a stacking context there capped CodeMirror's cards (z-index 500),
+     so the next group's editor covered them (Ruling 201). */
+  .preview-host {
+    isolation: isolate;
+  }
+
+  /* The focus sign (spec item 3), inside the host so nothing clips it. A border, not a
+     background, so Windows high contrast keeps it. */
+  .editor-host:focus-within::before,
+  .preview-host:focus-within::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    border-top: 2px solid var(--accent);
+    pointer-events: none;
+  }
+
+  /* Above the find panel (editorTheme.ts), under the outline edge, lint list and popups. */
+  .editor-host:focus-within::before {
+    z-index: 3;
+  }
+
+  /* Above the preview's own find bar; the host's isolation keeps it inside. */
+  .preview-host:focus-within::before {
+    z-index: 301;
   }
 
   .mode-split .editor-host {

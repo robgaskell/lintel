@@ -1,4 +1,13 @@
+<script module lang="ts">
+  /** The Open a file button under `root`, if an empty window shows one. */
+  export function openFileButton(root: ParentNode): HTMLElement | null {
+    return root.querySelector<HTMLElement>('.empty-state .open-file');
+  }
+</script>
+
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { a11yStrings } from '../a11y/strings';
   import { isMac } from '../os/platform';
 
   let {
@@ -14,6 +23,17 @@
   } = $props();
 
   const mod = isMac() ? 'Cmd' : 'Ctrl';
+  let openButton: HTMLButtonElement;
+
+  // Checked a tick after mount: the last tab's pane, which may hold focus, leaves the page
+  // after its doc leaves the store (Ruling 31). Focus on a control still in the page stays.
+  onMount(() => {
+    const timer = setTimeout(() => {
+      const focused = document.activeElement;
+      if (!focused || focused === document.body) openButton.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  });
 
   function split(path: string): { name: string; folder: string } {
     const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
@@ -22,9 +42,10 @@
 </script>
 
 <div class="empty-state">
+  <h1 class="visually-hidden">{a11yStrings.emptyWindowHeading}</h1>
   <div class="card">
     <p class="lead">
-      <button type="button" class="link" onclick={onOpen}>Open a file</button> ({mod}+O) or
+      <button type="button" class="link open-file" bind:this={openButton} onclick={onOpen}>Open a file</button> ({mod}+O) or
       <button type="button" class="link" onclick={onNew}>create one</button> ({mod}+N)
     </p>
     {#if recent.length > 0}
@@ -54,6 +75,18 @@
     padding: 24px;
     background: var(--editor-bg);
     color: var(--muted-strong);
+  }
+
+  /* Out of flow, so the centred card does not move. */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .card {

@@ -3,6 +3,8 @@
   import { get } from 'svelte/store';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
+  import { windowTitle } from './lib/a11y/names';
+  import { a11yStrings } from './lib/a11y/strings';
   import { cursorOf } from './lib/docs/cursor.svelte';
   import {
     followWorkspace,
@@ -24,8 +26,9 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-  import { shownPreview } from './lib/layout/DocPane.svelte';
+  import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { outline } from './lib/layout/outline.svelte';
+  import { activeTabState } from './lib/layout/tabMenu';
   import WindowOutline from './lib/layout/WindowOutline.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
   import type { LintIssue } from './lib/lint/lint';
@@ -36,6 +39,7 @@
     menuShortcuts,
     setOutlineChecked,
     setSplitEnabled,
+    setTabMenuState,
     setToolbarChecked,
     syncAppMenu,
     takeAppMenu,
@@ -63,25 +67,32 @@
     type UpdateState,
   } from './lib/os/updater';
   import { handleCloseRequested } from './lib/os/window';
-  import { listenForAdoption, listenForDragOut, listenForReveal } from './lib/os/windows';
+  import { syncWindowTitle } from './lib/os/windowTitle';
+  import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeByLength, tooLargeToMove } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
   import type { SpellLang } from './lib/ipc';
   import { setDocumentLang } from './lib/spell/frontMatterLang';
   import { docLangOf, resolveSpellLang } from './lib/spell/language';
   import { setSpellNoticeShower } from './lib/spell/nextMisspelling';
+  import { setLintNoticeShower } from './lib/lint/nextLintProblem';
   import { spellStrings } from './lib/spell/strings';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
-  import EmptyState from './lib/ui/EmptyState.svelte';
+  import Announcer from './lib/ui/Announcer.svelte';
+  import { announce, withdraw } from './lib/ui/announce';
+  import EmptyState, { openFileButton } from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
+  import NoticeDetails, { NOTICE_DETAILS_ID, detailsContain } from './lib/ui/NoticeDetails.svelte';
   import StatusBar from './lib/ui/StatusBar.svelte';
   import UpdateBanner from './lib/ui/UpdateBanner.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
 
   const RECENT_SHOWN = 5;
   const NOTICE_MS = 10_000;
+  const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
   // main.ts shows the window by then even if its restore has not settled (Ruling 242).
   const OPEN_FILES_DEADLINE_MS = 2000;
+  const MOVE_CHECK_MS = 250;
   const label = getCurrentWindow().label;
 
   let host: HTMLElement;
@@ -92,6 +103,8 @@
   // Set with View > Split's enabled state, so the toolbar and the menu always agree.
   let canSplit = $state(false);
   const active = $derived(activeDocId === null ? undefined : docs.get(activeDocId));
+  const shownTitle = $derived(windowTitle(active?.title ?? null));
+  $effect(() => syncWindowTitle(shownTitle));
   const cursor = $derived(activePanelId === null ? undefined : cursorOf(activePanelId));
   // null or missing: not linted, so the status bar shows no count.
   const issues = $derived(activeDocId === null ? null : (lintIssues.get(activeDocId) ?? null));
@@ -128,12 +141,24 @@
     else lintListOpen = true;
   }
 
-  function closeLintList() {
+  // Escape in the list and its Close button go back to the status text that opened it
+  // (Rulings 29, 40). Looked up, not remembered: WebKit does not focus a clicked button.
+  function closeLintList(returnTo: 'opener' | 'view' = 'view') {
     if (!lintListOpen) return;
+    const opener = returnTo === 'opener' ? document.querySelector<HTMLElement>('[aria-controls="lint-list"]') : null;
     lintListOpen = false;
-    if (!active) return;
+    if (opener) opener.focus();
+    else focusActiveView();
+  }
+
+  function focusActiveView() {
+    // An empty window has no view, so Open a file takes focus, as when the window empties (Ruling 54).
+    if (!active) {
+      openFileButton(document)?.focus();
+      return;
+    }
     // In Read the editor is inert, so the preview takes the keyboard.
-    if (active.mode === 'read') host.querySelector<HTMLElement>(`[data-doc-pane="${activePanelId}"] .preview`)?.focus();
+    if (active.mode === 'read') readFocusTarget(host.querySelector(`[data-doc-pane="${activePanelId}"]`))?.focus();
     else activeEditor()?.focus();
   }
 
@@ -191,6 +216,27 @@
     untrack(() => scheduleWindowSave(label));
   });
 
+  // Set in onMount, where the workspace is.
+  let syncTabMenu = () => {};
+  // Encoding a doc near the move limit takes milliseconds, so it waits for a pause in typing (Ruling 95).
+  let activeTooLarge = $state(false);
+  $effect(() => {
+    const doc = active;
+    const known = doc ? tooLargeByLength(textSource(doc).length) : false;
+    if (known !== null) {
+      activeTooLarge = known;
+      return;
+    }
+    const timer = setTimeout(() => (activeTooLarge = tooLargeToMove(doc!)), MOVE_CHECK_MS);
+    return () => clearTimeout(timer);
+  });
+  // Pin, Save As and passing the move limit fire no layout event, so they are watched here (Ruling 81).
+  const activeTabFacts = $derived(JSON.stringify(activeTabState(active, false, activeTooLarge)));
+  $effect(() => {
+    void activeTabFacts;
+    untrack(() => syncTabMenu());
+  });
+
   // The last print stays in the page while its doc is active and unchanged (Ruling 302).
   $effect(() => {
     // Runs on every edit, but reads the text only while a print is shown.
@@ -198,32 +244,70 @@
     dropStalePrintRoot(active);
   });
 
-  // Until the next key or click, or 10 s (Ruling 212). `details` shows on hover (Ruling 238).
+  // Until the next notice, an edit, an Escape nothing else takes, or 10 s after the last key
+  // (spec item 5, Ruling 55).
+  // `details` opens from the notice's button (Ruling 238).
   let notice = $state<string | null>(null);
   let noticeDetails = $state<string | null>(null);
   let clearNotice = () => {};
-  // What the live region holds: empty, then the text a task later, so a screen reader
-  // reads the same notice again when it comes twice (Ruling 91).
-  let spokenNotice = $state('');
+  // The active doc's text when the notice came, so neither the reload that raised it nor a tab
+  // switch clears it. Any later change to the text, a reload included, does.
+  let noticeBase: { id: string; text: ReturnType<typeof textSource> } | null = null;
+  // A bar that F6 focused itself holds the notice too (Ruling 119).
+  const holdsNotice = (node: Node | null) =>
+    detailsContain(NOTICE_DETAILS_ID, node) || (node instanceof Element && node.matches('.status-bar, .notice-bar'));
+  const noticeHasFocus = () => holdsNotice(document.activeElement);
   function showNotice(text: string, details: string | null = null) {
     clearNotice();
     notice = text;
     noticeDetails = details;
-    const speak = setTimeout(() => (spokenNotice = text), 0);
+    noticeBase = active ? { id: active.id, text: textSource(active) } : null;
+    const spoken = details === null ? text : a11yStrings.noticeWithDetails(text, details);
+    announce(spoken);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const count = () => {
+      clearTimeout(timer);
+      timer = setTimeout(expire, NOTICE_MS);
+    };
+    // Ruling 44: the count waits while focus is on the notice's button or panel, or its bar.
+    const expire = () => {
+      if (noticeHasFocus()) window.addEventListener('focusout', onFocusOut, true);
+      else clear();
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      if (holdsNotice(e.relatedTarget as Node | null)) return;
+      window.removeEventListener('focusout', onFocusOut, true);
+      count();
+    };
+    const onKeydown = (e: KeyboardEvent) => {
+      if (!MODIFIER_KEYS.has(e.key)) count();
+    };
     const clear = () => {
+      const refocus = noticeHasFocus();
       notice = null;
       noticeDetails = null;
-      spokenNotice = '';
-      clearTimeout(speak);
+      withdraw(spoken);
       clearTimeout(timer);
-      window.removeEventListener('keydown', clear, true);
-      window.removeEventListener('pointerdown', clear, true);
+      window.removeEventListener('keydown', onKeydown, true);
+      window.removeEventListener('focusout', onFocusOut, true);
+      clearNotice = () => {};
+      // Focus leaves the notice before it goes or changes (Ruling 44).
+      if (refocus) focusActiveView();
     };
     clearNotice = clear;
-    const timer = setTimeout(clear, NOTICE_MS);
-    window.addEventListener('keydown', clear, true);
-    window.addEventListener('pointerdown', clear, true);
+    count();
+    window.addEventListener('keydown', onKeydown, true);
   }
+  $effect(() => {
+    if (!active) return;
+    const { id } = active;
+    // A new value after every edit, so this compares without copying the text.
+    const text = textSource(active);
+    untrack(() => {
+      if (notice !== null && noticeBase?.id === id && noticeBase.text !== text) clearNotice();
+      else noticeBase = { id, text };
+    });
+  });
 
   // Shown in the status bar, or in the notice bar when no doc is open (Ruling 343).
   let update = $state<UpdateState | null>(null);
@@ -232,7 +316,23 @@
   const updateBar = $derived(updateReady && !update?.dismissed);
   // Until the relaunch, or a failed install unlocks it (Ruling 349).
   const installing = $derived(update?.status === 'installing');
+  $effect(() => {
+    if (installing) announce(a11yStrings.installingUpdate);
+  });
   $effect(() => setEditorsLocked(installing));
+  // An inert .app loses its focus, so it goes back when the install ends with no relaunch (Ruling 39).
+  // Taken before the DOM update that makes .app inert.
+  let focusBeforeInstall: Element | null = null;
+  $effect.pre(() => {
+    if (installing) focusBeforeInstall = document.activeElement;
+  });
+  $effect(() => {
+    if (installing || !focusBeforeInstall) return;
+    const before = focusBeforeInstall;
+    focusBeforeInstall = null;
+    if (before instanceof HTMLElement && before !== document.body && before.isConnected) before.focus();
+    else untrack(focusActiveView);
+  });
 
   // Spec item 7. Read keeps its editor behind the preview, so the picker works there too.
   const spellLang = $derived(
@@ -292,10 +392,12 @@
     const stopDrops = listenForDrops();
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
     setSpellNoticeShower((text) => showNotice(text));
+    setLintNoticeShower((text) => showNotice(text));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
     activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {
       activePanelId = id;
+      syncTabMenu();
       // A go-to from Read belongs to the tab it was chosen in (Ruling 26).
       clearPendingGoTos();
     });
@@ -305,9 +407,19 @@
       canSplit = workspace.activePanelId() !== null;
       setSplitEnabled(canSplit).catch((err) => console.error('Could not update View > Split:', err));
     };
+    syncTabMenu = () => {
+      const panelId = workspace.activePanelId();
+      const doc = panelId === null ? undefined : docs.get(docIdOfPanel(panelId));
+      const hasRight = panelId !== null && workspace.panelIdsToSide(panelId, 'right').length > 0;
+      setTabMenuState(activeTabState(doc, hasRight, activeTooLarge)).catch((err) =>
+        console.error('Could not update the Window menu tab items:', err),
+      );
+    };
     syncSplit();
+    syncTabMenu();
     const stopLayout = workspace.onLayoutChange(() => {
       syncSplit();
+      syncTabMenu();
       scheduleWindowSave(label);
     });
     const stopQuit = listenForQuitRequests();
@@ -324,6 +436,7 @@
       outline,
       setOutlineChecked,
       setToolbarChecked,
+      focusActiveView,
     });
     const menuHandlers = handlers;
     const stopTabKeys = listenTabSwitchKeys(menuHandlers, currentPlatform());
@@ -331,12 +444,15 @@
     // Off macOS only: there WebKit's print is Lintel's own path, and a fill would swap out its diagrams.
     const stopBrowserPrint = currentPlatform() === 'macos' ? () => {} : listenBrowserPrint(() => active, printablePreview);
     // Before keepUnhandledEscape, which marks every Escape handled and would hide it from this.
+    // An Escape that closes the lint list, or that another control took, keeps the notice (Ruling 55).
     const onEscape = (e: KeyboardEvent) => {
-      if (isUnhandledEscape(e)) closeLintList();
+      if (!isUnhandledEscape(e)) return;
+      if (lintListOpen) closeLintList();
+      else clearNotice();
     };
     window.addEventListener('keydown', onEscape);
     const stopEscape = keepUnhandledEscape(currentPlatform());
-    // In the editor the list goes first, so the selection stays (spec item 12).
+    // In the editor the list goes first, so the selection stays (spec item 12); so does focus.
     const stopEditorEscape = setEditorEscape(() => {
       if (!lintListOpen) return false;
       closeLintList();
@@ -406,6 +522,7 @@
         console.error('Could not tick View > Show Outline:', err),
       );
       syncSplit();
+      syncTabMenu();
     });
     return () => {
       disposed = true;
@@ -443,7 +560,8 @@
   });
 </script>
 
-<div class="app">
+<!-- Inert while an update installs, so Tab cannot reach anything under the overlay. -->
+<div class="app" inert={installing}>
   {#if settings.showToolbar && handlers}
     <WindowToolbar {handlers} {canSplit} outlineVisible={outline.visible} />
   {/if}
@@ -466,7 +584,7 @@
         onFix={fixIssue}
         onFixAll={fixAllActive}
         onGoTo={goToIssue}
-        onClose={closeLintList}
+        onClose={(from) => closeLintList(from === 'outside' ? 'view' : 'opener')}
       />
     {/if}
     {#if docs.size === 0 && handlers}
@@ -501,19 +619,21 @@
     />
   {:else if notice || updateReady}
     <!-- With nothing restored there is no status bar, but the notice still shows (Ruling 235). -->
-    <footer class="notice-bar">
-      {#if notice}<span class="notice-text" title={noticeDetails}>{notice}</span>{/if}
+    <footer class="notice-bar" tabindex="-1" aria-label={a11yStrings.statusBar}>
+      {#if notice}
+        <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
+      {/if}
       {#if updateReady}
         <button type="button" class="update" onclick={restartForUpdate}>Update ready: restart</button>
       {/if}
     </footer>
   {/if}
-  {#if installing}
-    <div class="installing" role="status">Installing update…</div>
-  {/if}
-  <!-- Always in the page: a live region added with its text already in it may not be read. -->
-  <div class="notice-live visually-hidden" role="status">{spokenNotice}</div>
 </div>
+{#if installing}
+  <div class="installing">{a11yStrings.installingUpdate}</div>
+{/if}
+<!-- Outside .app, so an install's inert never silences it. -->
+<Announcer />
 
 <style>
   .app {
@@ -550,6 +670,12 @@
     gap: 12px;
   }
 
+  /* As the status bar's, for F6 (Ruling 102). */
+  .notice-bar:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
   /* Blocks the mouse; close requests are refused. The editor lock (setup.ts) swallows keys
      (except moving and copying), typed input, paste, cut and drop, and its change filter
      drops other changes. History changes skip that filter, so history is blocked at its keys. */
@@ -566,25 +692,25 @@
     font-weight: 600;
   }
 
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  /* As in the status bar: the notice gives way, the link never shrinks or clips. Global, as
+     NoticeDetails renders it. */
+  .notice-bar :global {
+    .notice-text {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    button.notice-text {
+      min-width: 24px;
+    }
   }
 
-  /* As in the status bar: the notice gives way, the link never shrinks or clips. */
-  .notice-text {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
+  /* 24 px tall, as the status bar's update button (spec item 10). */
   .update {
     flex: none;
+    min-height: 24px;
     padding: 0;
     border: 0;
     background: none;
