@@ -2374,6 +2374,30 @@ describe('tab names (spec item 1)', () => {
     expect(tabNamed('c.md, unsaved changes')).toBeTruthy();
   });
 
+  it('names again only the tab that moved', async () => {
+    const [a, b, c] = ['a.md', 'b.md', 'c.md'].map(fileDoc);
+    for (const doc of [a, b, c]) ws.openDoc(doc);
+    a.text = 'edited';
+    await tick();
+    // The group's own label changes on a move too; count only tab writes.
+    const written: (string | undefined)[] = [];
+    const note = (records: MutationRecord[]) => {
+      for (const { target } of records) {
+        if ((target as HTMLElement).matches('.dv-tab')) written.push((target as HTMLElement).dataset.tabPanelId);
+      }
+    };
+    const observer = new MutationObserver(note);
+    observer.observe(host, { subtree: true, attributeFilter: ['aria-label'] });
+    onTestFinished(() => observer.disconnect());
+
+    dockview().getPanel(c.id)!.api.moveTo({ index: 0 });
+    await tick();
+    note(observer.takeRecords());
+
+    expect(written).toEqual([c.id]);
+    expect(tabNamed('a.md, unsaved changes')).toBeTruthy();
+  });
+
   it('keeps the full name of a pinned tab that unpinning another moves', async () => {
     const [p1, p2] = ['p1.md', 'p2.md'].map(fileDoc);
     ws.openDoc(p1);

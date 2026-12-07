@@ -41,7 +41,7 @@ describe('Outline', () => {
       Object.defineProperty(row, 'clientWidth', { configurable: true, value: 100 });
       Object.defineProperty(row, 'scrollWidth', { configurable: true, value: scrollWidth });
       expect(row.hasAttribute('title')).toBe(false);
-      return { row, enter: () => fireEvent.pointerEnter(row) };
+      return { ...view, row, enter: () => fireEvent.pointerEnter(row), leave: () => fireEvent.pointerLeave(row) };
     }
 
     it('shows the full text when the row is cut off', async () => {
@@ -54,6 +54,29 @@ describe('Outline', () => {
       const { row, enter } = hover(100);
       await enter();
       expect(row.hasAttribute('title')).toBe(false);
+    });
+
+    it('goes when the pointer leaves', async () => {
+      const { row, enter, leave } = hover(180);
+      await enter();
+
+      await leave();
+
+      expect(row.hasAttribute('title')).toBe(false);
+    });
+
+    // Rows are keyed by slug, so an edited heading keeps its link element.
+    it('shows the new text after the heading is edited under the same slug', async () => {
+      const { row, enter, leave, rerender } = hover(180);
+      await enter();
+      await leave();
+
+      await rerender({ headings: [{ level: 2, text: 'Goals!', id: 'h-goals', line: 3 }] });
+
+      expect(within(document.body).getByRole('link', { name: 'Goals!, heading level 2' })).toBe(row);
+      expect(row.hasAttribute('title')).toBe(false);
+      await enter();
+      expect(row.getAttribute('title')).toBe('Goals!');
     });
   });
 
