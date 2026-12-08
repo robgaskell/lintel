@@ -463,7 +463,8 @@ export const en = {
   'toolbar.splitRight': 'Split Right',
   'toolbar.splitDown': 'Split Down',
   'toolbar.outline': 'Outline',
-  // The B, I and H buttons show a glyph, so a translation names them with it, e.g. "Fett (B)" (Ruling 42).
+  // The B, I and H buttons show a glyph, so a translation names them with it as a word, e.g. "Fett, B".
+  // No brackets: the tooltip adds "(keys)" after the name (Rulings 42 and 96).
   'toolbar.formatting': 'Formatting',
   'toolbar.bold': 'Bold',
   'toolbar.italic': 'Italic',

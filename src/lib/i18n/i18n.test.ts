@@ -46,17 +46,34 @@ function languageExports(files: Record<string, Record<string, unknown>>): { info
 
 const RULE_FILES = import.meta.glob<Record<string, unknown>>(['./*.rules.ts', '!./en.rules.ts'], { eager: true });
 
+// A blank entry shows nothing, which is worse than English (spec item 7).
 function missingKeys(info: LanguageInfo, source: Catalog = en): string[] {
   const own = info.messages as Record<string, unknown>;
-  return Object.keys(source).filter((key) => !Object.hasOwn(own, key) || own[key] === undefined);
+  const blank = (entry: unknown): boolean =>
+    typeof entry === 'string' ? entry.trim() === '' : typeof entry === 'object' && Object.values(entry!).some(blank);
+  return Object.keys(source).filter((key) => !Object.hasOwn(own, key) || own[key] === undefined || blank(own[key]));
 }
 
-// Each language's rule text sits in `<tag>.rules.ts`, as English's does.
-function missingRules(tag: string, files: Record<string, Record<string, unknown>> = RULE_FILES): string[] {
+type RuleFiles = Record<string, Record<string, unknown>>;
+
+// `<tag>.rules.ts` exports `<tag>Rules`, its rule text, and `<tag>RulesFrom`, the English it was translated from.
+function rulesExport(tag: string, suffix: 'Rules' | 'RulesFrom', files: RuleFiles): Record<string, unknown> | undefined {
   const file = files[`./${tag}.rules.ts`];
-  if (!file) return [`./${tag}.rules.ts`];
-  const rules = Object.assign({}, ...Object.values(file)) as Record<string, unknown>;
+  return Object.entries(file ?? {}).find(([name]) => name.endsWith(suffix))?.[1] as Record<string, unknown> | undefined;
+}
+
+function missingRules(tag: string, files: RuleFiles = RULE_FILES): string[] {
+  const rules = rulesExport(tag, 'Rules', files);
+  if (!rules) return [`./${tag}.rules.ts`];
   return Object.keys(enRules).filter((key) => typeof rules[key] !== 'string');
+}
+
+// A rule whose English changed since it was translated, so the translation may say the old thing.
+function staleRules(tag: string, files: RuleFiles = RULE_FILES): string[] {
+  const from = rulesExport(tag, 'RulesFrom', files) ?? {};
+  return Object.entries(enRules)
+    .filter(([key, english]) => from[key] !== english)
+    .map(([key, english]) => `${key}: English is now "${english}"; ${tag} was translated from "${from[key] ?? 'nothing'}"`);
 }
 
 describe('t', () => {
@@ -416,11 +433,11 @@ describe('catalog shape', () => {
 describe('shipped languages are complete (Ruling 94)', () => {
   const { infos } = languageExports(LANGUAGE_FILES);
 
-  it('finds a key a language lacks or leaves undefined, which would show English', () => {
+  it('finds a key a language lacks, leaves undefined or leaves blank', () => {
     const { 'menu.file': _dropped, ...rest } = en;
-    const info = fixture(XX, { ...rest, 'menu.edit': undefined });
+    const info = fixture(XX, { ...rest, 'menu.edit': undefined, 'menu.view': ' ', 'status.words': { one: '{n} Wort', other: '' } });
 
-    expect(missingKeys(info)).toEqual(['menu.file', 'menu.edit']);
+    expect(missingKeys(info)).toEqual(['menu.file', 'menu.edit', 'menu.view', 'status.words']);
     expect(missingKeys(fixture(XX, en))).toEqual([]);
   });
 
@@ -432,6 +449,15 @@ describe('shipped languages are complete (Ruling 94)', () => {
     expect(missingRules(XX, {})).toEqual(['./xx-x-fixture.rules.ts']);
   });
 
+  it('names a rule whose English changed since it was translated', () => {
+    const from = { ...enRules, 'lint.rules.MD013': 'Line length (old)' };
+
+    expect(staleRules(XX, { './xx-x-fixture.rules.ts': { xxRules: enRules, xxRulesFrom: from } })).toEqual([
+      'lint.rules.MD013: English is now "Line length"; xx-x-fixture was translated from "Line length (old)"',
+    ]);
+    expect(staleRules(XX, { './xx-x-fixture.rules.ts': { xxRules: enRules, xxRulesFrom: enRules } })).toEqual([]);
+  });
+
   it('ships German', () => {
     expect(infos.map((info) => [info.tag, info.nativeName])).toEqual([['de', 'Deutsch']]);
   });
@@ -440,12 +466,17 @@ describe('shipped languages are complete (Ruling 94)', () => {
     expect(i18n.languages().map((l) => l.tag)).toEqual(['en', ...infos.map((info) => info.tag)]);
   });
 
-  it.each(infos.map((info) => [info.tag, info] as const))('%s has every English key, so none falls back', (_tag, info) => {
+  it.each(infos.map((info) => [info.tag, info] as const))('%s has every English key, none blank, so none falls back', (_tag, info) => {
     expect(missingKeys(info)).toEqual([]);
   });
 
   // A markdownlint upgrade that adds a rule fails here until each language has it.
   it.each(infos.map((info) => [info.tag] as const))('%s.rules.ts has every rule en.rules.ts has', (tag) => {
     expect(missingRules(tag)).toEqual([]);
+  });
+
+  // A reworded English rule fails here until the translator checks that rule again.
+  it.each(infos.map((info) => [info.tag] as const))('%s.rules.ts was translated from the English en.rules.ts has now', (tag) => {
+    expect(staleRules(tag)).toEqual([]);
   });
 });

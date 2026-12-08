@@ -10,6 +10,10 @@ import { applyUiLanguage } from '../settings/uiLanguage';
 import StatusBar from '../ui/StatusBar.svelte';
 import Toolbar from '../ui/Toolbar.svelte';
 import { shortcut } from '../ui/shortcut';
+import { hint } from '../ui/formattingHint';
+import { cycleHeading, toggleBold, toggleItalic } from '../editor/commands';
+import { createDoc } from '../docs/store.svelte';
+import { tabMenuItems } from '../layout/tabMenu';
 import { de } from './de';
 import { en } from './en';
 import { setUiLanguage, t, uiLanguage } from './index.svelte';
@@ -54,13 +58,15 @@ describe('German, chosen in Settings (spec item 10)', () => {
     expect(document.documentElement.lang).toBe('de');
   });
 
-  it('names the menus in German on each OS', () => {
+  it('names the menu bar and the File menu in German on each OS', () => {
     const top = (platform: Platform) => menuEntries(handlers(), [], platform).map((e) => e.text);
+    const file = (platform: Platform) =>
+      (menuEntries(handlers(), [], platform)[platform === 'macos' ? 1 : 0] as Entry).items!.map((e) => e.text).filter(Boolean);
 
     expect(top('macos')).toEqual(['Lintel', 'Datei', 'Bearbeiten', 'Ansicht', 'Fenster', 'Hilfe']);
     expect(top('windows')).toEqual(['Datei', 'Bearbeiten', 'Ansicht', 'Fenster', 'Hilfe']);
-    const file = (platform: Platform) => (menuEntries(handlers(), [], platform)[platform === 'macos' ? 1 : 0] as Entry).items!;
-    expect(file('windows').map((e) => e.text).filter(Boolean)).toEqual([
+    expect(top('linux')).toEqual(top('windows'));
+    const fileOnMac = [
       'Neu',
       'Öffnen …',
       'Zuletzt geöffnet',
@@ -71,9 +77,10 @@ describe('German, chosen in Settings (spec item 10)', () => {
       'Als PDF exportieren …',
       'Als HTML exportieren …',
       'Als Word exportieren …',
-      'Einstellungen …',
-      'Beenden',
-    ]);
+    ];
+    expect(file('macos')).toEqual(fileOnMac);
+    expect(file('windows')).toEqual([...fileOnMac, 'Einstellungen …', 'Beenden']);
+    expect(file('linux')).toEqual(file('windows'));
   });
 
   // muda would show its own English for these 16 items (Ruling 31).
@@ -143,17 +150,39 @@ describe('German, chosen in Settings (spec item 10)', () => {
 });
 
 describe('German names and keys', () => {
-  // Voice control users say the letter they see (WCAG 2.5.3, Rulings 42 and 96).
-  it('names the B, I and H buttons with the letter each shows', () => {
+  // Speech input matches words, so each name has the letter it shows as a word (WCAG 2.5.3, Rulings 42 and 96).
+  it('names the B, I and H buttons with the letter each shows, as a word', () => {
     const view = render(Toolbar, { panelId: 'p1', mode: 'edit', formatting: true, onModeChange: vi.fn() });
     const buttons = [...view.getByRole('toolbar', { name: 'Formatierung' }).querySelectorAll('button')];
     const glyphs = buttons.filter((b) => /^\p{L}$/u.test(b.textContent!.trim()));
 
     expect(glyphs.map((b) => b.textContent!.trim())).toEqual(['B', 'I', 'H']);
     for (const b of glyphs) {
-      expect(b.getAttribute('aria-label')!.toLowerCase()).toContain(b.textContent!.trim().toLowerCase());
+      const words = b.getAttribute('aria-label')!.toLowerCase().split(/[^\p{L}]+/u);
+      expect(words).toContain(b.textContent!.trim().toLowerCase());
     }
-    expect(glyphs.map((b) => b.getAttribute('aria-label'))).toEqual(['Fett (B)', 'Kursiv', 'Überschrift']);
+  });
+
+  // The tooltip adds "(keys)" after the name, so a name with brackets would show two groups.
+  it('shows one bracket group in the B, I and H tooltips on each OS', () => {
+    const tips = (mac: boolean) =>
+      [
+        hint(t('toolbar.bold'), toggleBold, mac),
+        hint(t('toolbar.italic'), toggleItalic, mac),
+        hint(t('toolbar.heading'), cycleHeading, mac),
+      ];
+
+    expect(tips(false)).toEqual(['Fett, B (Strg+B)', 'Kursiv, I (Strg+I)', 'Überschrift, H (Strg+Umschalt+H)']);
+    expect(tips(true)).toEqual(['Fett, B (⌘B)', 'Kursiv, I (⌘I)', 'Überschrift, H (⇧⌘H)']);
+  });
+
+  // The editor's search panel and Read's find bar say the same words, each label capitalised.
+  it('uses one set of find words in the search panel and the find bar', () => {
+    expect(t('find.next')).toMatch(new RegExp(`^${t('cm.next')} `, 'u'));
+    expect(t('find.previous')).toMatch(new RegExp(`^${t('cm.previous')} `, 'u'));
+    expect([t('cm.findField'), t('cm.replaceField')]).toEqual([t('find.field'), t('dialog.replace')]);
+    const panel = ['cm.next', 'cm.previous', 'cm.all', 'cm.matchCase', 'cm.regexp', 'cm.wholeWord', 'cm.replace', 'cm.replaceAll', 'cm.close'];
+    expect(panel.map((key) => t(key as keyof typeof en)).filter((label) => !/^\p{Lu}/u.test(label))).toEqual([]);
   });
 
   // macOS symbols stay; German keyboards say Strg and Umschalt (Rulings 55 and 97).
@@ -163,14 +192,18 @@ describe('German names and keys', () => {
     expect(t('keys.cmd')).toBe('Befehl');
   });
 
-  it('gives each item in a German menu its own access key, at most one per label', () => {
+  // The editor menu's labels come from the catalog: its builder is not exported.
+  it('gives each item its own access key, at most one per label, in the menu bar, tab menu and editor menu', () => {
     for (const platform of PLATFORMS) {
       for (const labels of menus(menuEntries(handlers(), ['/notes/a&b.md'], platform) as Entry[])) {
         expect(accessKeyProblems(labels), platform).toEqual([]);
       }
+      const tabMenu = tabMenuItems(createDoc({ path: '/notes/a.md', raw: 'x', hash: 'h', mode: 'edit' }), platform);
+      expect(accessKeyProblems(tabMenu.map((item) => item.label)), platform).toEqual([]);
     }
-    const contextMenu = Object.keys(en).filter((key) => key.startsWith('contextMenu.'));
-    expect(accessKeyProblems(contextMenu.map((key) => t(key as keyof typeof en)))).toEqual([]);
+    const spelling = [t('spell.menuHeading', { word: 'Wort' }), t('spell.noSuggestions'), t('spell.addToDictionary'), t('spell.ignore')];
+    const usual = Object.keys(en).filter((key) => key.startsWith('contextMenu.'));
+    expect(accessKeyProblems([...spelling, ...usual.map((key) => t(key as keyof typeof en))])).toEqual([]);
   });
 
   it('finds two items sharing a letter, and a label with two', () => {

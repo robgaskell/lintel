@@ -1,4 +1,5 @@
-// Written by hand: scripts/gen-lint-rules.mjs writes only en.rules.ts, so a new rule needs a line here.
+// Written by hand: scripts/gen-lint-rules.mjs writes only en.rules.ts, so a new or reworded rule needs a
+// line here, and its English in deRulesFrom.
 
 /** Each markdownlint rule's description in German; de.ts spreads them into the catalog. */
 export const deRules = {
@@ -55,4 +56,61 @@ export const deRules = {
   'lint.rules.MD058': 'Tabellen sollten von Leerzeilen umgeben sein',
   'lint.rules.MD059': 'Linktext sollte aussagekräftig sein',
   'lint.rules.MD060': 'Stil der Tabellenspalten',
+} as const;
+
+/** The English each line above was translated from. i18n.test.ts fails when en.rules.ts no longer says it. */
+export const deRulesFrom = {
+  'lint.rules.MD001': 'Heading levels should only increment by one level at a time',
+  'lint.rules.MD003': 'Heading style',
+  'lint.rules.MD004': 'Unordered list style',
+  'lint.rules.MD005': 'Inconsistent indentation for list items at the same level',
+  'lint.rules.MD007': 'Unordered list indentation',
+  'lint.rules.MD009': 'Trailing spaces',
+  'lint.rules.MD010': 'Hard tabs',
+  'lint.rules.MD011': 'Reversed link syntax',
+  'lint.rules.MD012': 'Multiple consecutive blank lines',
+  'lint.rules.MD013': 'Line length',
+  'lint.rules.MD014': 'Dollar signs used before commands without showing output',
+  'lint.rules.MD018': 'No space after hash on atx style heading',
+  'lint.rules.MD019': 'Multiple spaces after hash on atx style heading',
+  'lint.rules.MD020': 'No space inside hashes on closed atx style heading',
+  'lint.rules.MD021': 'Multiple spaces inside hashes on closed atx style heading',
+  'lint.rules.MD022': 'Headings should be surrounded by blank lines',
+  'lint.rules.MD023': 'Headings must start at the beginning of the line',
+  'lint.rules.MD024': 'Multiple headings with the same content',
+  'lint.rules.MD025': 'Multiple top-level headings in the same document',
+  'lint.rules.MD026': 'Trailing punctuation in heading',
+  'lint.rules.MD027': 'Multiple spaces after blockquote symbol',
+  'lint.rules.MD028': 'Blank line inside blockquote',
+  'lint.rules.MD029': 'Ordered list item prefix',
+  'lint.rules.MD030': 'Spaces after list markers',
+  'lint.rules.MD031': 'Fenced code blocks should be surrounded by blank lines',
+  'lint.rules.MD032': 'Lists should be surrounded by blank lines',
+  'lint.rules.MD033': 'Inline HTML',
+  'lint.rules.MD034': 'Bare URL used',
+  'lint.rules.MD035': 'Horizontal rule style',
+  'lint.rules.MD036': 'Emphasis used instead of a heading',
+  'lint.rules.MD037': 'Spaces inside emphasis markers',
+  'lint.rules.MD038': 'Spaces inside code span elements',
+  'lint.rules.MD039': 'Spaces inside link text',
+  'lint.rules.MD040': 'Fenced code blocks should have a language specified',
+  'lint.rules.MD041': 'First line in a file should be a top-level heading',
+  'lint.rules.MD042': 'No empty links',
+  'lint.rules.MD043': 'Required heading structure',
+  'lint.rules.MD044': 'Proper names should have the correct capitalization',
+  'lint.rules.MD045': 'Images should have alternate text (alt text)',
+  'lint.rules.MD046': 'Code block style',
+  'lint.rules.MD047': 'Files should end with a single newline character',
+  'lint.rules.MD048': 'Code fence style',
+  'lint.rules.MD049': 'Emphasis style',
+  'lint.rules.MD050': 'Strong style',
+  'lint.rules.MD051': 'Link fragments should be valid',
+  'lint.rules.MD052': 'Reference links and images should use a label that is defined',
+  'lint.rules.MD053': 'Link and image reference definitions should be needed',
+  'lint.rules.MD054': 'Link and image style',
+  'lint.rules.MD055': 'Table pipe style',
+  'lint.rules.MD056': 'Table column count',
+  'lint.rules.MD058': 'Tables should be surrounded by blank lines',
+  'lint.rules.MD059': 'Link text should be descriptive',
+  'lint.rules.MD060': 'Table column style',
 } as const;
