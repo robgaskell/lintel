@@ -349,9 +349,10 @@ computer's language, whichever language you choose:
   does not yet tell macOS that it has a German version.
 - Windows and Linux: the shortcut beside a menu item is drawn by the system, so it may say
   Ctrl and Shift while Lintel's tooltips say Strg and Umschalt.
-- macOS: in a German prompt, Escape may not press Abbrechen (Cancel), and Cmd-D may not
-  press Nicht speichern (Don't Save). macOS gives these keys to buttons by their English
-  names. Click the button instead. Escape never saves, replaces or quits.
+- macOS: in a German prompt, such as Save or Replace, Escape does nothing. It does not press
+  Abbrechen (Cancel). Cmd-D may not press Nicht speichern (Don't Save). macOS gives these
+  keys to buttons by their English names. Click the button instead. Escape never saves,
+  replaces or quits.
 - A status bar notice that is showing when you change the language keeps the old language
   until it goes.
 - Spelling still uses English (UK) or English (US) dictionaries. There is no German
