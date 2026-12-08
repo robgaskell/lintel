@@ -86,6 +86,19 @@ describe('LintList (spec item 9a)', () => {
     expect(getByText('and 734 more')).toBeTruthy();
   });
 
+  // WCAG 2.5.3, matched without case (Ruling 42).
+  it.each(['en', 'de'])("names each Fix button with the word it shows, in '%s'", (tag) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const { rows, fix } = list(lintText(TEXT, CONFIG));
+    const buttons = rows().flatMap((_, i) => fix(i) ?? []);
+
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) {
+      expect(button.getAttribute('aria-label')!.toLowerCase()).toContain(button.textContent!.trim().toLowerCase());
+    }
+  });
+
   it('says "warning" for one, and has no Fix all when nothing is fixable', () => {
     expect(list(lintText('# T\n\nTrailing \n', CONFIG)).getByText('1 warning, 1 fixable')).toBeTruthy();
 

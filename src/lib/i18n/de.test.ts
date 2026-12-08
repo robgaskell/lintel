@@ -163,6 +163,11 @@ describe('German names and keys', () => {
     }
   });
 
+  // A suggestion button shows the word alone (WCAG 2.5.3).
+  it('puts the suggestion each spelling button shows in its name', () => {
+    expect(t('spell.replaceWith', { suggestion: 'Farbe' })).toContain('Farbe');
+  });
+
   // The tooltip adds "(keys)" after the name, so a name with brackets would show two groups.
   it('shows one bracket group in the B, I and H tooltips on each OS', () => {
     const tips = (mac: boolean) =>

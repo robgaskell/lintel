@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDoc, type DocState } from '../docs/store.svelte';
 import { viewNumberOfPanel, viewPanelId } from '../editor/views';
+import { setUiLanguage } from '../i18n/index.svelte';
 import { editorName, previewName, tabName, windowTitle } from './names';
 
 vi.mock('../ipc', () => ({
@@ -24,6 +25,17 @@ describe('accessible names (spec item 1)', () => {
 
   it('adds the view number to the preview from the second view on', () => {
     expect(previewName('notes.md', 2)).toBe('notes.md, preview, view 2');
+  });
+
+  // The tab shows the file name, so each view's name holds it (WCAG 2.5.3).
+  it.each(['en', 'de'])("keeps the file name the tab shows in each view's name, in '%s'", (tag) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+
+    for (const view of [1, 2]) {
+      expect(editorName('Notizen.md', view)).toContain('Notizen.md');
+      expect(previewName('Notizen.md', view)).toContain('Notizen.md');
+    }
   });
 });
 

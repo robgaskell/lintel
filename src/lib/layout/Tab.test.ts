@@ -58,7 +58,7 @@ describe('Tab', () => {
   });
 
   // WCAG 2.5.3, matched without case (Ruling 42): the badge is a word in the name.
-  it.each(['en', 'xx'])("names the tab with the words its badges and marks show, in '%s'", (tag) => {
+  it.each(['en', 'de', 'xx'])("names the tab with the words its badges and marks show, in '%s'", (tag) => {
     registerLanguage({
       tag: 'xx',
       nativeName: 'xx',
@@ -77,7 +77,11 @@ describe('Tab', () => {
     });
     setUiLanguage(tag);
     onTestFinished(() => setUiLanguage('en'));
-    const shown = { en: ['Updated', 'Deleted on disk', 'Changed on disk'], xx: ['Neu geladen', 'Gelöscht', 'Geändert'] }[tag]!;
+    const shown = {
+      en: ['Updated', 'Deleted on disk', 'Changed on disk'],
+      de: ['Aktualisiert', 'Auf dem Datenträger gelöscht', 'Auf dem Datenträger geändert'],
+      xx: ['Neu geladen', 'Gelöscht', 'Geändert'],
+    }[tag]!;
 
     (['updated', 'deleted', 'conflict'] as const).forEach((external, i) => {
       const wrapper = dockviewTab();

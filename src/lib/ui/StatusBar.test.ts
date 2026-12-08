@@ -337,6 +337,22 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     expect(pickerLabelUnknown('en-US', 'de')).toBe('Spelling language: English (US), as “de” is not understood');
   });
 
+  // WCAG 2.5.3, matched without case (Ruling 42).
+  it.each(['en', 'de'])("names the picker with the words it shows, in '%s'", (tag) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const cases = [uk, usDoc, { lang: 'en-GB', source: 'app', unknownDocLang: 'fr' } as const];
+
+    for (const spellLang of cases) {
+      const view = bar({ spellLang, onSpellLang: () => {} });
+      const button = view.container.querySelector<HTMLButtonElement>('.spell-lang')!;
+
+      expect(button.textContent!.trim()).not.toBe('');
+      expect(button.getAttribute('aria-label')!.toLowerCase()).toContain(button.textContent!.trim().toLowerCase());
+      view.unmount();
+    }
+  });
+
   it('shows no picker without a language or a handler', () => {
     expect(bar({ spellLang: null, onSpellLang: () => {} }).queryByText('English (UK)')).toBeNull();
     expect(bar({ spellLang: uk }).queryByText('English (UK)')).toBeNull();

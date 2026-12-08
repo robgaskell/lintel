@@ -34,19 +34,23 @@ describe('Outline', () => {
   });
 
   // WCAG 2.5.3, matched without case (Ruling 42).
-  it('names the outline and each row with the words they show, in the UI language', () => {
+  it.each([
+    ['en', 'Outline'],
+    ['de', 'Gliederung'],
+    ['xx', 'Überblick'],
+  ])("names the outline and each row with the words they show, in '%s'", (tag, shown) => {
     registerLanguage({
       tag: 'xx',
       nativeName: 'xx',
-      messages: { 'outline.title': 'Gliederung', 'a11y.outlineRow': '{text} (Ebene {level})' } as Record<string, string>,
+      messages: { 'outline.title': 'Überblick', 'a11y.outlineRow': '{text} (Ebene {level})' } as Record<string, string>,
     });
-    setUiLanguage('xx');
+    setUiLanguage(tag);
     onTestFinished(() => setUiLanguage('en'));
     const view = render(Outline, { headings, activeLine: 1, onPick: vi.fn(), onCollapse: vi.fn() });
     const nav = view.container.querySelector('nav')!;
     const label = nav.querySelector('.label')!.textContent!.trim();
 
-    expect(label).toBe('Gliederung');
+    expect(label).toBe(shown);
     expect(nav.getAttribute('aria-label')!.toLowerCase()).toContain(label.toLowerCase());
     for (const row of within(nav).getAllByRole('link')) {
       expect(row.getAttribute('aria-label')!.toLowerCase()).toContain(row.textContent!.toLowerCase());

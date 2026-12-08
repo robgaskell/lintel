@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { render } from '@testing-library/svelte';
+import { render, within } from '@testing-library/svelte';
 import { isMac } from '../os/platform';
 import { hint } from './formattingHint';
 import Toolbar from './Toolbar.svelte';
@@ -95,5 +95,32 @@ describe('Toolbar: shortcut hints (M4.5)', () => {
   it('gives a command with no key binding its plain name', () => {
     expect(hint('Nothing', () => false, true)).toBe('Nothing');
     expect(hint('Nothing', () => false, false)).toBe('Nothing');
+  });
+});
+
+// WCAG 2.5.3, matched without case (Ruling 42).
+describe.each(['en', 'de'])("Toolbar: each name holds the words shown, in '%s'", (tag) => {
+  beforeEach(() => setUiLanguage(tag));
+  afterEach(() => setUiLanguage('en'));
+
+  const toolbar = () => render(Toolbar, { panelId: 'p1', mode: 'edit', formatting: true, onModeChange: vi.fn() }).container;
+
+  it('names B, I and H with the letter each shows', () => {
+    const buttons = [...toolbar().querySelectorAll<HTMLButtonElement>('.formatting button')];
+    const glyphs = buttons.filter((b) => /^\p{L}$/u.test(b.textContent!.trim()));
+
+    expect(glyphs.map((b) => b.textContent!.trim())).toEqual(['B', 'I', 'H']);
+    for (const b of glyphs) expect(b.getAttribute('aria-label')!.toLowerCase()).toContain(b.textContent!.trim().toLowerCase());
+  });
+
+  it('names each mode button by the word it shows', () => {
+    const group = toolbar().querySelector<HTMLElement>('.mode-switch')!;
+    const buttons = [...group.querySelectorAll('button')];
+
+    expect(buttons).toHaveLength(3);
+    for (const b of buttons) {
+      const shown = b.textContent!.trim().toLowerCase();
+      expect(within(group).getByRole('button', { name: (name) => name.toLowerCase().includes(shown) })).toBe(b);
+    }
   });
 });

@@ -131,6 +131,25 @@ describe('SpellingSection: your words (spec item 10)', () => {
     expect(within(list).getAllByRole('button')).toHaveLength(3);
   });
 
+  // WCAG 2.5.3, matched without case (Ruling 42).
+  it.each(['en', 'de'])("names each Remove button with the word it shows and the saved word, in '%s'", async (tag) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    saved.words = ['colour', 'Lintel'];
+    const view = render(SpellingSection);
+
+    const buttons = await vi.waitFor(() => {
+      const found = [...view.container.querySelectorAll<HTMLButtonElement>('.words .remove')];
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    buttons.forEach((button, i) => {
+      const name = button.getAttribute('aria-label')!.toLowerCase();
+      expect(name).toContain(button.textContent!.trim().toLowerCase());
+      expect(name).toContain(saved.words[i]!.toLowerCase());
+    });
+  });
+
   it('says so when there are no saved words', async () => {
     const view = render(SpellingSection);
 
