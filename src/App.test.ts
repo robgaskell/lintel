@@ -6,7 +6,7 @@ import { Text } from '@codemirror/state';
 import { openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
-import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
+import { createDoc, docs, setWatchFailureReporter, untitledCounter, type ViewMode } from './lib/docs/store.svelte';
 import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo, viewPanelId } from './lib/editor/views';
 import { undo } from '@codemirror/commands';
 import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
@@ -99,6 +99,7 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
     }
     isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
     panelIdsToSide = () => [];
+    refreshTabs() {}
     dispose() {}
   }
   return {
@@ -1581,6 +1582,27 @@ describe('App UI language (spec items 4 and 5)', () => {
       await chooseLanguage('en-XA');
       expect(heardIn).toContain('en-XA');
     });
+  });
+
+  // dockview speaks its own stored copy of the title, not the live one.
+  it('names a closed Untitled tab in the new language after a switch', async () => {
+    await realSettingsEvents();
+    fake.realWorkspace = true;
+    render(App);
+    await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
+    untitledCounter.n = 0;
+    const a = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    const ws = fake.workspace as Workspace;
+    ws.openDoc(a);
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('de');
+      expect(uiLanguage.tag).toBe('de');
+    });
+    flushSync();
+    await ws.closeDoc(a.id);
+
+    expect(document.querySelector('.dv-live-region[aria-live="polite"]')?.textContent).toBe('Unbenannt-1 geschlossen');
   });
 
   it('uses the stored language once settings load, not before', async () => {

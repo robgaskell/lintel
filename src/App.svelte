@@ -350,11 +350,11 @@
     if (!view || installing) return;
     if (!setDocumentLang(view, lang)) showNotice(t('spell.langNotChanged'));
   }
-  let workspaceForUpdate: Workspace | undefined;
+  let mountedWorkspace: Workspace | undefined;
   let restarting = $state(false);
   function restartForUpdate() {
     restarting = true;
-    void restartToUpdate(workspaceForUpdate).finally(() => (restarting = false));
+    void restartToUpdate(mountedWorkspace).finally(() => (restarting = false));
   }
   function dismissUpdateBar() {
     dismissUpdate().catch((err) => console.error('Could not hide the update bar:', err));
@@ -385,6 +385,7 @@
     void uiLanguage.tag;
     untrack(relabelAppMenu);
     untrack(relabelEditors);
+    untrack(() => mountedWorkspace?.refreshTabs());
   });
 
   onMount(() => {
@@ -436,7 +437,7 @@
     });
     const stopQuit = listenForQuitRequests();
     const stopUpdateState = followUpdates((state) => (update = state));
-    workspaceForUpdate = workspace;
+    mountedWorkspace = workspace;
     const stopRestartRequests = listenForRestartRequests(label, restartForUpdate);
     const stopForgets = listenForForgets(label);
     const stopRecent = onRecentChanged(() => {

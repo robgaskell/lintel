@@ -403,6 +403,11 @@ export class Workspace {
     if (doc) this.api.getPanel(panelId)?.api.setTitle(doc.title);
   }
 
+  /** After a language change: dockview names a closed tab from its stored title. */
+  refreshTabs(): void {
+    for (const panel of this.api.panels) this.refreshTab(panel.id);
+  }
+
   dispose(): void {
     this.el.removeEventListener('keydown', this.onKeydown, true);
     this.el.removeEventListener('click', this.onClick);
