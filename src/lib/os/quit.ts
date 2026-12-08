@@ -366,9 +366,9 @@ async function askWindow(label: string, round: string, purpose: QuitPurpose): Pr
   }
 }
 
-// On Windows and Linux, Escape and closing the prompt answer with the cancel button, so Cancel
-// goes there (Ruling 110). AppKit instead binds keys by title: Cancel first leaves Return
-// unbound in English and on Cancel in German, so Return never quits (Ruling 235).
+// Windows and Linux: Escape and closing the prompt pick the cancel slot, so Cancel goes there.
+// macOS binds keys by button title, not slot. With Cancel as the first button, Return does
+// nothing in English and presses Abbrechen in German. Either way, Return never quits.
 function notRespondingOptions(anyway: string) {
   const cancel = t('dialog.cancel');
   return {
