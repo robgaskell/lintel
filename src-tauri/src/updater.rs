@@ -1389,6 +1389,52 @@ mod tests {
         );
     }
 
+    /// Shaped like the real feed: its own words for a bad signature, which download_bytes
+    /// passes on as text.
+    struct SignatureFeed;
+    struct BadlySigned;
+
+    impl Feed for SignatureFeed {
+        type Found = BadlySigned;
+        async fn check(&self) -> Result<Option<BadlySigned>, String> {
+            Ok(Some(BadlySigned))
+        }
+    }
+
+    impl Found for BadlySigned {
+        fn version(&self) -> String {
+            "0.1.1".to_owned()
+        }
+        async fn download_bytes(&self) -> Result<Vec<u8>, String> {
+            self.download_worded().await.map_err(|err| err.message)
+        }
+        async fn download_worded(&self) -> Result<Vec<u8>, UiError> {
+            Err(bad_signature("Invalid input length: 5".to_owned()))
+        }
+        fn install_bytes(&self, _: &[u8]) -> Result<(), String> {
+            unreachable!("a badly signed update is never ready")
+        }
+    }
+
+    // Critic M3.2 finding 2: wrapping download_bytes' text again would say it twice.
+    #[test]
+    fn a_bad_signature_reaches_the_state_with_its_own_code_said_once() {
+        let hooks = Hooks {
+            publish: Box::new(|_| {}),
+            auto_check: Box::new(|| true),
+            on_install: Box::new(|_| {}),
+        };
+        let service = Service::new(SignatureFeed, "0.1.0".to_owned(), true, SCHEDULE, hooks);
+        run(service.check());
+
+        let error = service.state().error.unwrap();
+        assert_eq!(error.code, "updater.badSignature");
+        assert_eq!(
+            error.message,
+            "Could not download the update: the update's signature is not valid (Invalid input length: 5)"
+        );
+    }
+
     // The stand-in feed's download fails as "offline"; the real feed's own words are above.
     #[test]
     fn a_failed_download_is_sent_with_its_code() {

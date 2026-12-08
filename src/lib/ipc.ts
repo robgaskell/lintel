@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
+import { t } from './i18n/index.svelte';
 import type { UiError } from './i18n/uiError';
 
 export interface ReadResult {
@@ -247,9 +248,14 @@ export interface OsActionResultEvent extends UiError {
   ok: boolean;
 }
 
-/** Rust did not answer in time. Settings words it (Ruling 80). */
+/** Rust did not answer in time (Ruling 80). */
 export class NoAnswerError extends Error {
   override name = 'NoAnswerError';
+
+  // Read when shown, not when thrown, so it follows a change of language.
+  override get message(): string {
+    return t('settings.files.noAnswer');
+  }
 }
 
 /** Installs the `lintel` command. Resolves to Rust's words naming its path, with a PATH hint if needed. */
