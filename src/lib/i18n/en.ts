@@ -93,6 +93,7 @@ export const en = {
   // `{error}` is the reason as Rust or the store gave it.
   'settings.loadError': 'Could not load settings: {error}',
   'settings.saveError': 'Could not save: {error}',
+  'settings.notLoadedNotSaved': 'Settings could not be loaded, so this change was not saved. Restart Lintel to try again.',
 
   'settings.theme.heading': 'Theme',
   'settings.theme.light': 'Light',

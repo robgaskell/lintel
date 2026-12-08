@@ -290,8 +290,9 @@ function stopTrailingFocusRefresh(): void {
 }
 
 function asFindError(err: unknown): FindFailure {
-  const found = typeof err === 'object' && err !== null ? (err as Partial<LintConfigError>) : null;
-  if (found && isUiError(found.message)) {
+  const found = typeof err === 'object' && err !== null ? (err as Partial<Omit<LintConfigError, 'message'>> & { message?: unknown }) : null;
+  // A UiError from Rust, or the message string an Error or other object carries.
+  if (found && (isUiError(found.message) || typeof found.message === 'string')) {
     return { path: found.path ?? null, error: found.message, timedOut: found.timedOut ?? false };
   }
   return { path: null, error: err, timedOut: false };

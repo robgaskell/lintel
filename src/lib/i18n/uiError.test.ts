@@ -37,8 +37,17 @@ describe('uiErrorText', () => {
 
   it("gives Rust's message for a code the catalog lacks", () => {
     expect(ui.uiErrorText({ code: 'files.fromTheFuture', args: {}, message: 'Rust says no.' })).toBe('Rust says no.');
-    // Inherited names are not catalog keys (Ruling 68).
-    expect(ui.uiErrorText({ code: '__proto__', args: {}, message: 'm' })).toBe('m');
+  });
+
+  // Ruling 68: only the catalog's own keys count, never one an object inherits.
+  it('gives the message for a key the catalog only inherits', () => {
+    const key = 'errors.fixture.inherited';
+    Object.defineProperty(Object.prototype, key, { value: 'Inherited text', configurable: true });
+    try {
+      expect(ui.uiErrorText({ code: 'fixture.inherited', args: {}, message: 'm' })).toBe('m');
+    } finally {
+      delete (Object.prototype as Record<string, unknown>)[key];
+    }
   });
 
   it('passes a string through', () => {
@@ -94,17 +103,22 @@ describe('hasCatalogText', () => {
 
 // Every UiError::new in Rust names its code and its English entry as literals.
 const RUST_DIR = 'src-tauri/src';
-const CALL = /UiError::new\(\s*"([\w.]+)",\s*"((?:[^"\\]|\\.)*)"/g;
+const CALL = /UiError::new\(\s*"([\w.]+)",\s*"((?:[^"\\]|\\.)*)",\s*\[([^\]]*)\]/g;
 // The front end puts these in a sentence of their own (Ruling 73).
 const LIVE_RELOAD_OFF = 'Live reload is off: ';
 
-function rustErrors(): { file: string; code: string; english: string }[] {
+function rustErrors(): { file: string; code: string; english: string; args: string[] }[] {
   return readdirSync(RUST_DIR)
     .filter((name) => name.endsWith('.rs'))
     .flatMap((file) => {
       // Test modules make errors of their own.
       const source = readFileSync(join(RUST_DIR, file), 'utf8').replace(/\r\n/g, '\n').split('#[cfg(test)]\nmod tests')[0]!;
-      return [...source.matchAll(CALL)].map((m) => ({ file, code: m[1]!, english: m[2]!.replace(/\\(.)/g, '$1') }));
+      return [...source.matchAll(CALL)].map((m) => ({
+        file,
+        code: m[1]!,
+        english: m[2]!.replace(/\\(.)/g, '$1'),
+        args: [...m[3]!.matchAll(/\(\s*"(\w+)"\s*,/g)].map((arg) => arg[1]!),
+      }));
     });
 }
 
@@ -121,6 +135,16 @@ describe("Rust's error codes", () => {
       const want = code.startsWith('watch.') ? LIVE_RELOAD_OFF + english : english;
       const have = catalog[`errors.${code}`];
       return have === want ? [] : [`${file}: errors.${code} is ${JSON.stringify(have)}, Rust says ${JSON.stringify(want)}`];
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it('name an arg for each placeholder in their English, and no other', () => {
+    const sorted = (names: Iterable<string>) => [...new Set(names)].sort().join(', ');
+    const wrong = found.flatMap(({ file, code, english, args }) => {
+      const placeholders = sorted([...english.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!));
+      return placeholders === sorted(args) ? [] : [`${file}: ${code} fills {${placeholders}} with args (${sorted(args)})`];
     });
 
     expect(wrong).toEqual([]);

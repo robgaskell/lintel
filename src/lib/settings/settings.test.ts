@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { writeTextFile } from '../ipc';
 import * as fakes from '../../test/fakes';
 import settings023 from '../../test/settings-0.2.3.json';
@@ -11,7 +11,9 @@ import {
   settings,
   updateSettings,
 } from './settings.svelte';
-import { registerLanguage, resolveLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { registerLanguage, resolveLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('@tauri-apps/api/event', () => import('../../test/fakes').then((f) => f.eventModule));
@@ -443,6 +445,23 @@ describe('after a failed load (Ruling 159)', () => {
 
     expect(store().data.get('version')).toBe(2);
     expect(store().data.has('remoteImages')).toBe(false);
+  });
+
+  // The Settings window shows this refusal, so it follows the language when shown.
+  it('says why in the language in use, and in English as before', async () => {
+    store().data.set('version', 2);
+    vi.mocked(writeTextFile).mockRejectedValueOnce('disk full');
+    await expect(loadSettings()).rejects.toBe('disk full');
+    let refusal: unknown;
+    await updateSettings({ remoteImages: 'load' }).catch((err: unknown) => (refusal = err));
+
+    expect(String(refusal)).toBe(
+      'Error: Settings could not be loaded, so this change was not saved. Restart Lintel to try again.',
+    );
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    onTestFinished(() => setUiLanguage('en'));
+    expect((refusal as Error).message).toMatch(/^⟦Settings could not be loaded, so this change was not saved\. Restart Lintel to try again\.~+⟧$/);
   });
 
   it('saves again once a later load succeeds', async () => {

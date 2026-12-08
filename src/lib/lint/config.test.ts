@@ -362,6 +362,25 @@ describe('currentConfig and refreshConfig', () => {
   });
 
   describe('in the UI language (M2.1, Ruling 23)', () => {
+    // Only a different failure lints again; the same one in another language does not.
+    it('lints again for a new failure, not for a language switch', async () => {
+      const doc = open();
+      editorFor(doc);
+      const failWith = (message: object) =>
+        vi.mocked(findLintConfig).mockRejectedValue({ path: '/repo/.markdownlint.yaml', message, timedOut: false });
+      failWith(notUtf8);
+      await refreshConfig(doc);
+      vi.mocked(relint).mockClear();
+
+      setUiLanguage('en-XA');
+      await refreshConfig(doc);
+      expect(relint).not.toHaveBeenCalled();
+
+      failWith(notRead);
+      await refreshConfig(doc);
+      expect(relint).toHaveBeenCalledOnce();
+    });
+
     // Ruling 73: kept as Rust sent it and put in words when shown.
     it("wraps the search's error once the language changes", async () => {
       const doc = open();
@@ -423,6 +442,18 @@ describe('currentConfig and refreshConfig', () => {
       expect(configStatus(loopDoc)?.details).toMatch(/^⟦The file refers to itself in a loop\.~+⟧$/u);
       expect(configStatus(noRulesDoc)?.details).toMatch(/^⟦Expected a set of rules, such as MD013: false\.~+⟧$/u);
     });
+  });
+
+  // As at 0.2.4: a rejection with a message string shows that message (critic M3.1 F6).
+  it('shows the message of an Error or of an object that has one', async () => {
+    const doc = open();
+    vi.mocked(findLintConfig).mockRejectedValueOnce(new Error('no invoke'));
+    await refreshConfig(doc);
+    expect(configStatus(doc)?.details).toBe('no invoke');
+
+    vi.mocked(findLintConfig).mockRejectedValueOnce({ message: 'plain object' });
+    await refreshConfig(doc);
+    expect(configStatus(doc)?.details).toBe('plain object');
   });
 
   it('names the config file the search could not read (Ruling 299)', async () => {

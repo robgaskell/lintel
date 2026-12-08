@@ -7,7 +7,7 @@ import { ruleKey } from '../lint/ruleNames';
 import type { UpdateState } from '../os/updater';
 import { currentPlatform } from '../os/platform';
 import { installCli, makeDefaultHandler, spellRemoveWord, spellWords } from '../ipc';
-import { DEFAULT_SETTINGS, loadSettings, settings, updateSettings, type Settings } from '../settings/settings.svelte';
+import { DEFAULT_SETTINGS, loadSettings, NotLoadedError, settings, updateSettings, type Settings } from '../settings/settings.svelte';
 import SettingsApp from '../../settings/SettingsApp.svelte';
 import { saveError } from '../../settings/save.svelte';
 import { EDITOR_FONTS, READING_FONTS } from '../../settings/AppearanceSection.svelte';
@@ -393,6 +393,28 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     });
     await fireEvent.click(view.container.querySelector('[aria-pressed="false"]')!);
     await vi.waitFor(() => expect(view.container.querySelector('.error')?.textContent).toContain('disk-full'));
+    expectOnlyCatalog(view.container);
+    expectFollowsSwitch(view.container);
+  });
+
+  // A file of another version whose backup cannot be written: Rust's UiError (Ruling 74).
+  it("shows Rust's error in a failed load from the catalog", async () => {
+    load.fail = { code: 'files.readOnly', args: {}, message: 'Rust English' };
+    history.replaceState(null, '', '/?view=settings&section=editor');
+    const { container } = render(SettingsApp);
+    setUiLanguage('en-XA');
+    flushSync();
+
+    await vi.waitFor(() => expect(container.querySelector('.error')?.textContent).toMatch(/⟦This file is read-only\.~+⟧/));
+    expectOnlyCatalog(container);
+  });
+
+  it('shows a save refused after a failed load only from the catalog', async () => {
+    const view = await openSection('editor');
+    vi.mocked(updateSettings).mockRejectedValueOnce(new NotLoadedError());
+    await fireEvent.click(view.container.querySelector('[aria-pressed="false"]')!);
+
+    await vi.waitFor(() => expect(view.container.querySelector('.error')?.textContent).toMatch(/⟦Settings could not be loaded[^⟧]*Restart Lintel to try again\.~+⟧/));
     expectOnlyCatalog(view.container);
     expectFollowsSwitch(view.container);
   });

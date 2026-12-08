@@ -4,6 +4,7 @@ import { appDataDir, join } from '@tauri-apps/api/path';
 import { load, type Store } from '@tauri-apps/plugin-store';
 import type { ViewMode } from '../docs/store.svelte';
 import { SPELL_LANGS, writeTextFile, type SpellLang } from '../ipc';
+import { t } from '../i18n/index.svelte';
 import { normaliseRules } from '../lint/ruleNames';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -117,6 +118,14 @@ export function loadSettings(): Promise<Settings> {
   });
 }
 
+/** Why a save was refused after a failed load. */
+export class NotLoadedError extends Error {
+  // Read when shown, not when thrown, so it follows a change of language.
+  override get message(): string {
+    return t('settings.notLoadedNotSaved');
+  }
+}
+
 /**
  * Saves the patched keys to settings.json, then tells every window. Rust's
  * `update_settings` merges each patch into the stored value under one lock, so changes
@@ -126,9 +135,7 @@ export function loadSettings(): Promise<Settings> {
 export function updateSettings(patch: SettingsPatch): Promise<void> {
   return oneAtATime(async () => {
     if (loadFailed) {
-      throw new Error(
-        'Settings could not be loaded, so this change was not saved. Restart Lintel to try again.',
-      );
+      throw new NotLoadedError();
     }
     let written = await write(patch);
     const repairs = repairsFor(new Map(Object.entries(written.entries)));

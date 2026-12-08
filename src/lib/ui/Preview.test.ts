@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { flushSync } from 'svelte';
 import { get } from 'svelte/store';
 import { cleanup, render } from '@testing-library/svelte';
+import { message } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
 import { ImageLoader } from '../render/imageLoader';
@@ -330,6 +331,23 @@ describe('Preview remote images (spec: Remote images)', () => {
     expect(updateSettings).toHaveBeenCalledWith({ remoteImages: 'load' });
     expect(banner(container)).toBeUndefined();
     await vi.waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(chartUri));
+  });
+
+  // As update_settings rejects when the store cannot save.
+  it('says why Always load could not be saved, in words from the catalog', async () => {
+    vi.mocked(updateSettings).mockRejectedValueOnce({
+      code: 'settings.notSaved',
+      args: { reason: 'disk full' },
+      message: 'Rust English',
+    });
+    const { container } = show(CHART);
+
+    click(button(container, 'Always load'));
+    flushSync();
+
+    await vi.waitFor(() =>
+      expect(vi.mocked(message)).toHaveBeenCalledWith('Could not save settings: disk full', { title: 'Lintel', kind: 'error' }),
+    );
   });
 
   it('closing the banner keeps the image blocked', () => {

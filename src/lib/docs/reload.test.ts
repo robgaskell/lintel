@@ -370,7 +370,12 @@ describe('loadDisk', () => {
     const doc = openDoc('old\n');
     doc.text = 'mine\n';
     await conflictOver(doc, 'theirs\n', 'h-theirs');
-    read.mockRejectedValueOnce('Could not read /notes/plan.md: gone');
+    // As read_text_file rejects; the catalog's text is shown, not `message`.
+    read.mockRejectedValueOnce({
+      code: 'files.notRead',
+      args: { path: '/notes/plan.md', reason: 'gone' },
+      message: 'Rust English',
+    });
 
     await loadDisk(doc.id);
 
@@ -489,6 +494,16 @@ describe('live reload switched off (Ruling 265)', () => {
     (failed as (e: unknown) => void)({ payload: folderNotWatched });
 
     expect(notices).toEqual(['Live reload is off: Could not watch /notes: too many files']);
+    quiet.mockRestore();
+  });
+
+  // Only watch.* entries are whole "Live reload is off" sentences (Ruling 73).
+  it('puts any other UiError after "Live reload is off:"', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    reportLiveReloadOff({ code: 'files.notRead', args: { path: '/notes', reason: 'gone' }, message: 'm' });
+
+    expect(notices).toEqual(['Live reload is off: Could not read /notes: gone']);
     quiet.mockRestore();
   });
 
