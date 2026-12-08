@@ -63,8 +63,10 @@ it and translate only the value. Do not add a key that `en.ts` lacks.
   or a browser console, `new Intl.PluralRules('<tag>').resolvedOptions().pluralCategories`
   lists them. Polish, for example, needs `one`, `few`, `many` and `other`.
 - **Markup.** Some sentences hold a part shown as a button, a link or bold text, marked like
-  `<open>Open a file</open>`. Keep the same names, and the same number of them. Translate
-  the text between the marks, and move them where your sentence needs them.
+  `<open>Open a file</open>`. Use the same names as English, with none left out and none
+  added. `pnpm test` checks the names only, not how often each one appears, so use each name
+  as often as English does. Translate the text between the marks, and move them where your
+  sentence needs them.
 - **Access keys.** In menu labels, `&` marks the letter that Alt and that letter choose on
   Windows and Linux, such as `'&Kopieren'`. macOS hides it. Use at most one `&` in a label,
   where English has one, and never give two items in one menu the same letter. **A real `&`
