@@ -6,6 +6,7 @@ import { docs, setDocHooks, watchFailed, type DocState } from '../docs/store.sve
 import { viewFor } from '../editor/views';
 import { findLintConfig, unwatchPath, watchPath, type LintConfigError, type LintConfigResult } from '../ipc';
 import { t } from '../i18n/index.svelte';
+import { isUiError, rejectionText } from '../i18n/uiError';
 import type { Messages } from '../i18n/types';
 import { settings } from '../settings/settings.svelte';
 import { relint } from './lintExtension';
@@ -100,7 +101,15 @@ interface CachedConfig extends ParsedLintConfig {
 
 interface Failure {
   name: string | null;
-  message: string;
+  /** As find_lint_config rejected, put in words when shown (Ruling 73). */
+  error: unknown;
+}
+
+/** A rejection of find_lint_config, whatever it held. */
+interface FindFailure {
+  path: string | null;
+  error: unknown;
+  timedOut: boolean;
 }
 
 // By config path. Reactive, so the status bar follows a config that breaks or mends.
@@ -151,7 +160,7 @@ export function configStatus(doc: DocState | undefined): { text: string; details
   const failure = failures.get(doc.id);
   if (failure) {
     const text = failure.name === null ? t('lint.config.error') : t('lint.config.errorIn', { name: failure.name });
-    return { text, details: failure.message };
+    return { text, details: rejectionText(failure.error) };
   }
   const file = doc.lintConfigPath ? cache.get(doc.lintConfigPath) : undefined;
   if (file?.error) return { text: t('lint.config.errorIn', { name: file.name }), details: configText(file.error) };
@@ -169,7 +178,7 @@ export async function refreshConfig(doc: DocState, view?: EditorView): Promise<v
   latest.set(doc.id, refresh);
   const path = doc.path;
   let found: LintConfigResult | null = null;
-  let failure: LintConfigError | null = null;
+  let failure: FindFailure | null = null;
   if (path !== null) {
     try {
       found = await findLintConfig(path);
@@ -192,7 +201,7 @@ export async function refreshConfig(doc: DocState, view?: EditorView): Promise<v
     }
     watchOnly(doc.id, next);
   } else {
-    failures.set(doc.id, { name: failure.path === null ? null : baseName(failure.path), message: failure.message });
+    failures.set(doc.id, { name: failure.path === null ? null : baseName(failure.path), error: failure.error });
     doc.lintConfigPath = null;
     // Settings rules apply. The old config and the failing file stay watched, so a repair
     // to either is heard (Rulings 298, 310). The failing file's hash is unknown.
@@ -200,7 +209,7 @@ export async function refreshConfig(doc: DocState, view?: EditorView): Promise<v
     if (failure.path !== null && !kept.has(failure.path)) kept.set(failure.path, '');
     watchOnly(doc.id, kept);
   }
-  const key = found ? `${found.path}\n${found.hash}` : `none\n${failure?.path}\n${failure?.message}`;
+  const key = found ? `${found.path}\n${found.hash}` : `none\n${failure?.path}\n${errorIdentity(failure?.error)}`;
   if (linted.get(doc.id) === key) return;
   linted.set(doc.id, key);
   const target = view ?? viewFor(doc.id);
@@ -280,12 +289,17 @@ function stopTrailingFocusRefresh(): void {
   trailingFocusRefresh = null;
 }
 
-function asFindError(err: unknown): LintConfigError {
-  if (typeof err === 'object' && err !== null && typeof (err as LintConfigError).message === 'string') {
-    const { path = null, message, timedOut = false } = err as Partial<LintConfigError> & { message: string };
-    return { path, message, timedOut };
+function asFindError(err: unknown): FindFailure {
+  const found = typeof err === 'object' && err !== null ? (err as Partial<LintConfigError>) : null;
+  if (found && isUiError(found.message)) {
+    return { path: found.path ?? null, error: found.message, timedOut: found.timedOut ?? false };
   }
-  return { path: null, message: String(err), timedOut: false };
+  return { path: null, error: err, timedOut: false };
+}
+
+// The same in every language, so a language switch never counts as a new failure.
+function errorIdentity(err: unknown): string {
+  return isUiError(err) ? JSON.stringify([err.code, err.args]) : rejectionText(err);
 }
 
 /** Lintel wrote `path`: a config in use is read again; a new one may now apply. */

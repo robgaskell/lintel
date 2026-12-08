@@ -15,6 +15,7 @@ import { REPO_URL, type MenuHandlers } from './menu';
 import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
 import { t } from '../i18n/index.svelte';
+import { uiErrorText } from '../i18n/uiError';
 import { quitApp } from './quit';
 import { clearRecent, recentMayHaveChanged } from './recent';
 import { closeTabOrWindow } from './window';
@@ -258,6 +259,6 @@ function guarded(action: () => void | Promise<void>): () => void {
   return () => {
     Promise.resolve()
       .then(action)
-      .catch((err) => message(err instanceof Error ? err.message : String(err), { title: 'Lintel', kind: 'error' }));
+      .catch((err) => message(uiErrorText(err), { title: 'Lintel', kind: 'error' }));
   };
 }

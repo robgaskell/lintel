@@ -400,14 +400,38 @@ describe('openPaths with path spellings', () => {
     expect(text).toContain('Permission denied');
   });
 
+  // Ruling 71: whether Rust's error names the path comes from its args.
   it('names the path only once in the error text', async () => {
-    read.mockRejectedValue('Could not read /x.md: Permission denied');
+    read.mockRejectedValue({
+      code: 'files.notRead',
+      args: { path: '/x.md', reason: 'Permission denied' },
+      message: 'Could not read /x.md: Permission denied',
+    });
 
     await openPaths(['/x.md']);
 
-    const text = String(messageDialog.mock.calls[0][0]);
-    expect(text.split('/x.md').length - 1).toBe(1);
-    expect(text).toContain('Permission denied');
+    expect(messageDialog.mock.calls[0][0]).toBe('Could not read /x.md: Permission denied');
+  });
+
+  it("adds the path to Rust's error when its args lack one", async () => {
+    read.mockRejectedValue({ code: 'files.notUtf8', args: {}, message: 'Lintel opens UTF-8 text files only.' });
+
+    await openPaths(['/x.md']);
+
+    expect(messageDialog.mock.calls[0][0]).toBe('Could not open /x.md: Lintel opens UTF-8 text files only.');
+  });
+
+  it("shows Rust's error in the language in use, naming the path once", async () => {
+    inPseudoLanguage();
+    normalize.mockRejectedValue({
+      code: 'files.notOpened',
+      args: { path: '/x.md', reason: 'No such file or directory (os error 2)' },
+      message: 'Could not open /x.md: No such file or directory (os error 2)',
+    });
+
+    await openPaths(['/x.md']);
+
+    expect(messageDialog.mock.calls[0][0]).toMatch(/^⟦Could not open \/x\.md: No such file or directory \(os error 2\)~+⟧$/u);
   });
 
   it('creates one doc when two calls open the same path at once', async () => {
@@ -500,11 +524,13 @@ describe('openPaths from outside Lintel (Ruling 238)', () => {
 
   it('names every file that failed in one notice, with the reasons, and shows no dialog', async () => {
     normalize.mockImplementation(async (path) => {
-      if (path === '/y/missing.md') throw 'Could not open /y/missing.md: No such file';
+      if (path === '/y/missing.md') {
+        throw { code: 'files.notOpened', args: { path, reason: 'No such file' }, message: 'm' };
+      }
       return path;
     });
     read.mockImplementation(async (path) => {
-      if (path === '/x/bad.bin') throw 'Lintel opens UTF-8 text files only.';
+      if (path === '/x/bad.bin') throw { code: 'files.notUtf8', args: {}, message: 'm' };
       return { text: 'ok', hash: 'h' };
     });
 

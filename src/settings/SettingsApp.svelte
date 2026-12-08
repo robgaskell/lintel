@@ -7,6 +7,7 @@
   import SpellingSection from './SpellingSection.svelte';
   import UpdatesSection from './UpdatesSection.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { rejectionText } from '../lib/i18n/uiError';
   import type { Messages } from '../lib/i18n/types';
 
   /** The sidebar, in order. Labels are read at each render, so they follow a change of language. */
@@ -46,8 +47,8 @@
   let current = $state(known(new URLSearchParams(location.search).get('section')) ?? sections[0].id);
   let ready = $state(false);
   // The reason only, so the message follows a change of language (Ruling 63).
-  let loadFailure = $state<string | null>(null);
-  const loadError = $derived(loadFailure === null ? '' : t('settings.loadError', { error: loadFailure }));
+  let loadFailure = $state<{ error: unknown } | null>(null);
+  const loadError = $derived(loadFailure === null ? '' : t('settings.loadError', { error: rejectionText(loadFailure.error) }));
   const problem = $derived(loadError || saveErrorText());
   // A failed save announces itself in track().
   $effect(() => {
@@ -87,7 +88,7 @@
         ready = true;
       },
       (err) => {
-        loadFailure = String(err);
+        loadFailure = { error: err };
         // The system's language, from followUiLanguage, stays.
         languageApplied = true;
       },

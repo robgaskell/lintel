@@ -9,6 +9,7 @@
     type UpdateState,
   } from '../lib/os/updater';
   import { t, uiLanguage } from '../lib/i18n/index.svelte';
+  import { rejectionText } from '../lib/i18n/uiError';
   import { settings } from '../lib/settings/settings.svelte';
   import { save } from './save.svelte';
   import { SECTION_HEADING_ID } from './settingsWindow';
@@ -71,7 +72,7 @@
     try {
       await checkForUpdates();
     } catch (err) {
-      askError = { key: 'settings.updates.checkFailed', error: String(err) };
+      askError = { key: 'settings.updates.checkFailed', error: rejectionText(err) };
       stopCheckSending();
     }
   }
@@ -103,7 +104,7 @@
     try {
       await restartFromSettings();
     } catch (err) {
-      askError = { key: 'settings.updates.restartFailed', error: String(err) };
+      askError = { key: 'settings.updates.restartFailed', error: rejectionText(err) };
     }
   }
 

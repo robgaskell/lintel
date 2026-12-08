@@ -557,7 +557,11 @@ describe('makeMenuHandlers', () => {
   });
 
   it('opens nothing when the copy cannot be made, and says why', async () => {
-    vi.mocked(copyNotices).mockRejectedValueOnce('Could not open the third-party notices: disk full');
+    vi.mocked(copyNotices).mockRejectedValueOnce({
+      code: 'notices.notOpened',
+      args: { reason: 'disk full' },
+      message: 'Could not open the third-party notices: disk full',
+    });
 
     makeMenuHandlers(deps()).openNotices();
 

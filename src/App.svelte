@@ -89,6 +89,7 @@
   import UpdateBanner from './lib/ui/UpdateBanner.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
   import { t, uiLanguage } from './lib/i18n/index.svelte';
+  import { rejectionText } from './lib/i18n/uiError';
 
   const RECENT_SHOWN = 5;
   const NOTICE_MS = 10_000;
@@ -469,7 +470,7 @@
       closeLintList();
       return true;
     });
-    const showError = (err: unknown) => message(String(err), { title: 'Lintel', kind: 'error' });
+    const showError = (err: unknown) => message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     let disposed = false;
     let stopMenu = () => {};
     let stopTheme = () => {};

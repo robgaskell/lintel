@@ -13,6 +13,7 @@ import {
 import { recordRecent } from '../os/recent';
 import { detectLineEnding, toBuffer, toDisk, type LineEnding } from './text';
 import { t } from '../i18n/index.svelte';
+import { isUiError, rejectionText } from '../i18n/uiError';
 
 export type ViewMode = 'edit' | 'split' | 'read';
 
@@ -395,7 +396,7 @@ async function runSave(doc: DocState): Promise<boolean> {
     try {
       await writeTo(doc, path, doc.diskHash);
     } catch (err) {
-      if (err !== CHANGED_ON_DISK) throw err;
+      if (!isUiError(err) || err.code !== CHANGED_ON_DISK) throw err;
       if (!(await mayReplace(doc))) return false;
       await writeTo(doc, path, null);
     }
@@ -404,8 +405,8 @@ async function runSave(doc: DocState): Promise<boolean> {
   return true;
 }
 
-/** Rust's CHANGED_ON_DISK in files.rs: another program changed the file since Lintel read it. */
-export const CHANGED_ON_DISK = 'The file changed on disk since Lintel last read it.';
+/** The code of files.rs's changed_on_disk: another program changed the file since Lintel read it. */
+export const CHANGED_ON_DISK = 'files.changedOnDisk';
 
 // Cancel keeps both versions: the user's text stays unsaved and the file stays as it is.
 async function mayReplace(doc: DocState): Promise<boolean> {
@@ -497,7 +498,7 @@ async function mayClose(doc: DocState): Promise<boolean> {
   try {
     if (!(await saveDoc(doc.id))) return false;
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     return false;
   }
   // A save already running when Save was chosen wrote an older snapshot (Ruling 42).

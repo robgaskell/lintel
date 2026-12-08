@@ -77,6 +77,8 @@ const SAVED_WORD = 'fixtureword';
 const RUST_INSTALLED = 'RUST-installed-text';
 const RUST_FAILED = 'RUST-failure-text';
 const RUST_UPDATE_ERROR = 'RUST-update-error';
+// A library's own error text: the store plugin's, or Tauri's for an event it could not send.
+const LIBRARY_FAILED = 'LIBRARY-failure-text';
 // The six real family names; "System" and "System mono" are text (Ruling 60).
 const FAMILIES = [...READING_FONTS, ...EDITOR_FONTS].flatMap((font) => font.family ?? []);
 
@@ -96,8 +98,12 @@ const EXCEPTIONS: { reason: string; allows: (token: string, where: Where) => boo
       where.lang !== null && languages().some((l) => l.tag === where.lang && l.nativeName === where.whole),
   },
   {
-    reason: 'text Rust sends (update error, install and default outcomes) stays English until M3.1/M3.2 (Ruling 61)',
+    reason: 'text the updater and OS integration send (update error, install and default outcomes) stays English until M3.2 (Ruling 61)',
     allows: (token) => [RUST_INSTALLED, RUST_FAILED, RUST_UPDATE_ERROR].includes(token),
+  },
+  {
+    reason: "library text: the store plugin's load error, and Tauri's when Check now or Restart now cannot reach Rust (Ruling 74)",
+    allows: (token) => token === LIBRARY_FAILED,
   },
 ];
 
@@ -343,10 +349,10 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     expectOnlyCatalog(container);
     expectFollowsSwitch(container);
 
-    rust.restart.mockRejectedValueOnce(RUST_FAILED);
+    rust.restart.mockRejectedValueOnce(LIBRARY_FAILED);
     await fireEvent.click(restartNow!);
     await settle();
-    expect(container.querySelector('#update-result')!.textContent).toContain(RUST_FAILED);
+    expect(container.querySelector('#update-result')!.textContent).toContain(LIBRARY_FAILED);
     expectOnlyCatalog(container);
     expectFollowsSwitch(container);
 
@@ -356,19 +362,19 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     expectFollowsSwitch(container);
 
     send({});
-    rust.check.mockRejectedValueOnce(RUST_FAILED);
+    rust.check.mockRejectedValueOnce(LIBRARY_FAILED);
     await fireEvent.click(checkNow!);
     await settle();
-    expect(container.querySelector('#update-result')!.textContent).toContain(RUST_FAILED);
+    expect(container.querySelector('#update-result')!.textContent).toContain(LIBRARY_FAILED);
     expectOnlyCatalog(container);
     expectFollowsSwitch(container);
   });
 
   it('shows a failed load and a failed save only from the catalog', async () => {
-    load.fail = RUST_FAILED;
+    load.fail = LIBRARY_FAILED;
     history.replaceState(null, '', '/?view=settings&section=editor');
     const failed = render(SettingsApp);
-    await vi.waitFor(() => expect(failed.container.querySelector('.error')?.textContent).toContain(RUST_FAILED));
+    await vi.waitFor(() => expect(failed.container.querySelector('.error')?.textContent).toContain(LIBRARY_FAILED));
     // With no settings, the window speaks the system's language; a switch relabels the message.
     expect(win.setTitle.mock.calls).toEqual([['Settings']]);
     setUiLanguage('en-XA');
@@ -379,9 +385,14 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
 
     load.fail = null;
     const view = await openSection('editor');
-    vi.mocked(updateSettings).mockRejectedValueOnce(new Error(RUST_FAILED));
+    // As settings.rs rejects; the reason is the OS's own text (Ruling 74).
+    vi.mocked(updateSettings).mockRejectedValueOnce({
+      code: 'settings.notSaved',
+      args: { reason: 'disk-full' },
+      message: 'Could not save settings: disk-full',
+    });
     await fireEvent.click(view.container.querySelector('[aria-pressed="false"]')!);
-    await vi.waitFor(() => expect(view.container.querySelector('.error')?.textContent).toContain(RUST_FAILED));
+    await vi.waitFor(() => expect(view.container.querySelector('.error')?.textContent).toContain('disk-full'));
     expectOnlyCatalog(view.container);
     expectFollowsSwitch(view.container);
   });

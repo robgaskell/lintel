@@ -6,6 +6,7 @@ import type { Workspace } from '../layout/workspace';
 import { readyForOpenFilesAgain } from './open';
 import { forgetWindowSessionLater, saveWindowSession } from './session';
 import { docWindowLabels, refuseAdoptions } from './windows';
+import { rejectionText } from '../i18n/uiError';
 
 /**
  * The window's close-requested handler. Prompts once per dirty doc, each shown first;
@@ -39,7 +40,7 @@ export async function handleCloseRequested(
     event.preventDefault();
     refuseAdoptions(false);
     readyForOpenFilesAgain();
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     return;
   }
   await endWindowSession(label);

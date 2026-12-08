@@ -59,6 +59,12 @@ const write = vi.mocked(writeTextFile);
 const normalize = vi.mocked(normalizePath);
 const saveDialog = vi.mocked(save);
 const messageDialog = vi.mocked(message);
+// As write_text_file rejects when the file changed since Lintel read it (Ruling 70).
+const changedOnDisk = {
+  code: 'files.changedOnDisk',
+  args: {},
+  message: 'The file changed on disk since Lintel last read it.',
+};
 
 beforeEach(() => {
   docs.clear();
@@ -302,7 +308,7 @@ describe('saving over a newer version on disk (Ruling 357)', () => {
   it('asks when the file changed on disk unnoticed, and Cancel leaves it', async () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
     doc.text = 'mine\n';
-    write.mockRejectedValue(CHANGED_ON_DISK);
+    write.mockRejectedValue(changedOnDisk);
     messageDialog.mockResolvedValue('Cancel');
 
     expect(await saveDoc(doc.id)).toBe(false);
@@ -316,7 +322,7 @@ describe('saving over a newer version on disk (Ruling 357)', () => {
   it('writes over a file changed unnoticed on Replace', async () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
     doc.text = 'mine\n';
-    write.mockRejectedValueOnce(CHANGED_ON_DISK).mockResolvedValueOnce('h-mine');
+    write.mockRejectedValueOnce(changedOnDisk).mockResolvedValueOnce('h-mine');
     messageDialog.mockResolvedValue('Replace');
 
     expect(await saveDoc(doc.id)).toBe(true);
@@ -338,9 +344,27 @@ describe('saving over a newer version on disk (Ruling 357)', () => {
     expect(doc.external).toBe('conflict');
   });
 
-  it('matches the error Rust sends (files.rs CHANGED_ON_DISK)', () => {
-    const rust = readFileSync('src-tauri/src/files.rs', 'utf8');
-    expect(rust).toContain(`pub const CHANGED_ON_DISK: &str = "${CHANGED_ON_DISK}";`);
+  // Ruling 70: matched by its code, so a translated message still asks.
+  it('matches the code of the error Rust sends (files.rs changed_on_disk)', () => {
+    const rust = readFileSync('src-tauri/src/files.rs', 'utf8').replace(/\r\n/g, '\n');
+    expect(rust).toMatch(new RegExp(`fn changed_on_disk\\(\\) -> UiError \\{\\s*UiError::new\\(\\s*"${CHANGED_ON_DISK}"`));
+  });
+
+  it('shows any other save error in the UI language', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    onTestFinished(() => setUiLanguage('en'));
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    doc.text = 'mine\n';
+    write.mockRejectedValue({ code: 'files.readOnly', args: {}, message: 'This file is read-only.' });
+    messageDialog.mockResolvedValueOnce(pseudoLocalize(en)['dialog.save'] as string);
+
+    expect(await closeDocWithPrompt(doc.id)).toBe(false);
+
+    expect(messageDialog).toHaveBeenLastCalledWith(expect.stringMatching(/^⟦This file is read-only\.~+⟧$/), {
+      title: 'Lintel',
+      kind: 'error',
+    });
   });
 });
 

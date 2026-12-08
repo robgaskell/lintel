@@ -147,7 +147,11 @@ describe('Preview images', () => {
   });
 
   it('shows the alt text with the reason when an image cannot be read', async () => {
-    readImage.mockRejectedValue('Lintel shows png, jpg, jpeg, gif, webp and svg images only.');
+    readImage.mockRejectedValue({
+      code: 'files.notAnImage',
+      args: {},
+      message: 'Lintel shows png, jpg, jpeg, gif, webp and svg images only.',
+    });
     const { container, getByRole } = show('![notes](a.bmp)\n');
 
     await vi.waitFor(() => expect(shownParts(container.querySelector('.image-alt'))).toEqual(['notes', 'Lintel shows png, jpg, jpeg, gif, webp and svg images only.']));
@@ -376,7 +380,7 @@ describe('Preview remote images (spec: Remote images)', () => {
 
   it('shows the alt text with the reason when a fetch fails', async () => {
     settings.remoteImages = 'load';
-    fetchRemote.mockRejectedValue('Not an image file.');
+    fetchRemote.mockRejectedValue({ code: 'files.notImageFile', args: {}, message: 'Not an image file.' });
     const { container } = show(CHART);
 
     await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toBe('Not an image file.'));
@@ -396,6 +400,31 @@ describe('Preview remote images (spec: Remote images)', () => {
       await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toContain('404'));
     }
 
+    expect(fetchRemote).toHaveBeenCalledTimes(1);
+  });
+
+  // Ruling 73: the failure is kept as Rust sent it, so a later render says it in a new language.
+  it('says why a fetch failed in the language in use when the doc renders again', async () => {
+    registerLanguage({
+      tag: 'en-x-fixture',
+      nativeName: 'Fixture',
+      messages: { 'errors.remote.serverAnswered': 'Fixture: {status}' },
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    settings.remoteImages = 'load';
+    fetchRemote.mockRejectedValue({
+      code: 'remote.serverAnswered',
+      args: { status: '404 Not Found' },
+      message: 'The server answered 404 Not Found.',
+    });
+    const { container, rerender } = show(CHART);
+    await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toBe('The server answered 404 Not Found.'));
+
+    setUiLanguage('en-x-fixture');
+    void rerender({ result: renderMarkdown(`Again.\n\n${CHART}`) });
+    flushSync();
+
+    await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toBe('Fixture: 404 Not Found'));
     expect(fetchRemote).toHaveBeenCalledTimes(1);
   });
 

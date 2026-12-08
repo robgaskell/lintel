@@ -622,12 +622,17 @@ describe('quitApp', () => {
   it('stays open when the save chosen at the prompt fails', async () => {
     dirtyDoc('/a.md');
     messageDialog.mockResolvedValueOnce('Save').mockResolvedValue('Ok');
-    writeFile.mockRejectedValue(new Error('disk full'));
+    // As write_text_file rejects (files.rs).
+    writeFile.mockRejectedValue({
+      code: 'files.notSaved',
+      args: { path: '/a.md', reason: 'disk full' },
+      message: 'Could not save /a.md: disk full',
+    });
 
     await quitApp();
 
     expect(exitApp).not.toHaveBeenCalled();
-    expect(String(messageDialog.mock.calls.at(-1)?.[0])).toContain('disk full');
+    expect(messageDialog.mock.calls.at(-1)?.[0]).toBe('Could not save /a.md: disk full');
   });
 
   it('waits for a save already running before asking', async () => {

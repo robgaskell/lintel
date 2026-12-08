@@ -16,6 +16,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State, Window};
 
 use crate::files;
+use crate::ui_error::UiError;
 
 pub const FILE_CHANGED: &str = "lintel://file-changed";
 pub const FILE_REMOVED: &str = "lintel://file-removed";
@@ -40,16 +41,12 @@ pub struct FileRemovedEvent {
     pub path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct WatchFailedEvent {
-    pub message: String,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Changed(FileChangedEvent),
     Removed(FileRemovedEvent),
-    Failed(WatchFailedEvent),
+    /// The payload of WATCH_FAILED.
+    Failed(UiError),
 }
 
 type Sink = Arc<dyn Fn(&str, Notice) + Send + Sync>;
@@ -58,7 +55,7 @@ type FolderWatcher = Debouncer<RecommendedWatcher, RecommendedCache>;
 /// The OS watcher, or why it could not start, and the folders it watches. OS calls can
 /// block on a stalled mount, so only the OS watcher thread and the event handler take this.
 struct Folders {
-    watcher: Result<FolderWatcher, String>,
+    watcher: Result<FolderWatcher, UiError>,
     watching: HashSet<PathBuf>,
 }
 
@@ -188,7 +185,8 @@ impl Watcher {
         let sink: Sink = Arc::new(sink);
         let files = Arc::new(Mutex::new(Files::default()));
         let folders = Arc::new(Mutex::new(Folders {
-            watcher: Err(String::new()),
+            // Replaced below once the OS watcher has started or failed.
+            watcher: Err(not_started("")),
             watching: HashSet::new(),
         }));
         let (on_files, on_sink) = (Arc::clone(&files), Arc::clone(&sink));
@@ -214,7 +212,7 @@ impl Watcher {
                 }
             },
         )
-        .map_err(|e| format!("the file watcher could not start: {e}"));
+        .map_err(not_started);
         if let Err(err) = &started {
             eprintln!("{err}");
         }
@@ -370,8 +368,8 @@ impl Watcher {
         &self,
         label: &str,
         path: &str,
-        write: impl FnOnce() -> Result<String, String>,
-    ) -> Result<String, String> {
+        write: impl FnOnce() -> Result<String, UiError>,
+    ) -> Result<String, UiError> {
         let key = watch_key(path);
         if let Some(watched) = self.lock().by_key.get_mut(&key) {
             watched.saves += 1;
@@ -474,9 +472,9 @@ fn serve_os_requests(
                 // Catches a change made before the watch began.
                 Ok(true) => HashSet::from([folder]),
                 Ok(false) => continue,
-                Err(message) => {
-                    eprintln!("{message}");
-                    send(sink, failed(files, &folder, &message));
+                Err(err) => {
+                    eprintln!("{err}");
+                    send(sink, failed(files, &folder, &err));
                     continue;
                 }
             },
@@ -494,7 +492,7 @@ fn serve_os_requests(
 }
 
 /// A Failed notice for each window watching a file in `folder`.
-fn failed(files: &Mutex<Files>, folder: &Path, message: &str) -> Vec<(String, Notice)> {
+fn failed(files: &Mutex<Files>, folder: &Path, err: &UiError) -> Vec<(String, Notice)> {
     let files = lock(files);
     let labels: BTreeSet<&str> = files
         .by_key
@@ -502,12 +500,9 @@ fn failed(files: &Mutex<Files>, folder: &Path, message: &str) -> Vec<(String, No
         .filter(|(key, _)| folder_of(key) == folder)
         .flat_map(|(_, watched)| watched.subs.keys().map(|(label, _)| label.as_str()))
         .collect();
-    let event = WatchFailedEvent {
-        message: message.to_owned(),
-    };
     labels
         .into_iter()
-        .map(|label| (label.to_owned(), Notice::Failed(event.clone())))
+        .map(|label| (label.to_owned(), Notice::Failed(err.clone())))
         .collect()
 }
 
@@ -519,7 +514,7 @@ fn sync_folder(
     folders: &Mutex<Folders>,
     folder: &Path,
     renew: bool,
-) -> Result<bool, String> {
+) -> Result<bool, UiError> {
     let mut guard = lock(folders);
     let os = &mut *guard;
     let wanted = lock(files).wants(folder);
@@ -538,9 +533,29 @@ fn sync_folder(
     let watcher = os.watcher.as_mut().map_err(|err| err.clone())?;
     watcher
         .watch(folder, RecursiveMode::NonRecursive)
-        .map_err(|e| format!("Could not watch {}: {e}", folder.display()))?;
+        .map_err(|e| folder_not_watched(folder, e))?;
     os.watching.insert(folder.to_path_buf());
     Ok(true)
+}
+
+// The front end puts each in its own "Live reload is off" sentence (Ruling 73).
+fn not_started(e: impl std::fmt::Display) -> UiError {
+    UiError::new(
+        "watch.notStarted",
+        "the file watcher could not start: {reason}",
+        [("reason", e.to_string())],
+    )
+}
+
+fn folder_not_watched(folder: &Path, e: impl std::fmt::Display) -> UiError {
+    UiError::new(
+        "watch.folderNotWatched",
+        "Could not watch {folder}: {reason}",
+        [
+            ("folder", folder.display().to_string()),
+            ("reason", e.to_string()),
+        ],
+    )
 }
 
 /// Decides each watched file the batch touched by what is on disk now, never by the event
@@ -1118,7 +1133,7 @@ mod tests {
     fn stuck_save(
         watcher: &Arc<Watcher>,
         path: &str,
-    ) -> (thread::JoinHandle<Result<String, String>>, Sender<()>) {
+    ) -> (thread::JoinHandle<Result<String, UiError>>, Sender<()>) {
         let (started, begun) = mpsc::channel();
         let (release, stuck) = mpsc::channel::<()>();
         let (watcher, path) = (Arc::clone(watcher), path.to_owned());
@@ -1225,13 +1240,11 @@ mod tests {
         let dir = TempDir::new();
         let a = dir.file("a.md", "a");
         let (watcher, notices) = watcher();
-        lock(&watcher.folders).watcher = Err("the file watcher could not start".to_owned());
+        lock(&watcher.folders).watcher = Err(not_started("no inotify"));
 
         assert_eq!(watcher.watch("w-1", a, &hash("a")), Ok(()));
 
-        let failed = Notice::Failed(WatchFailedEvent {
-            message: "the file watcher could not start".to_owned(),
-        });
+        let failed = Notice::Failed(not_started("no inotify"));
         assert_eq!(next(&notices, "a watch that failed"), ("w-1".to_owned(), failed));
         assert_quiet(&notices);
     }
@@ -1690,6 +1703,22 @@ mod tests {
         );
     }
 
+    // Spec item 7: each error keeps today's English as its message (Ruling 69).
+    #[test]
+    fn errors_serialise_with_their_code_args_and_english() {
+        assert_eq!(
+            serde_json::to_value(not_started("no inotify")).unwrap(),
+            serde_json::json!({"code": "watch.notStarted", "args": {"reason": "no inotify"},
+                "message": "the file watcher could not start: no inotify"})
+        );
+        assert_eq!(
+            serde_json::to_value(folder_not_watched(Path::new("/notes"), "denied")).unwrap(),
+            serde_json::json!({"code": "watch.folderNotWatched",
+                "args": {"folder": "/notes", "reason": "denied"},
+                "message": "Could not watch /notes: denied"})
+        );
+    }
+
     mod in_the_app {
         use super::*;
         use crate::open_queue::OpenQueue;
@@ -1775,7 +1804,7 @@ mod tests {
                 Some(hash("base")),
             ));
 
-            assert_eq!(saved, Err(files::CHANGED_ON_DISK.to_owned()));
+            assert_eq!(saved, Err(files::changed_on_disk()));
             assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
         }
 

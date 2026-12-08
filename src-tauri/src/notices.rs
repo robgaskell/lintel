@@ -9,22 +9,33 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::files;
+use crate::ui_error::UiError;
 
 /// The file name in the bundle's resources and in the cache folder.
 const NOTICES: &str = "THIRD_PARTY_NOTICES.md";
 
 /// Returns the path of a fresh read-only copy of the bundled notices.
 #[tauri::command]
-pub fn copy_notices<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+pub fn copy_notices<R: Runtime>(app: AppHandle<R>) -> Result<String, UiError> {
     let paths = app.path();
     let source = paths
         .resource_dir()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| UiError::plain(e.to_string()))?
         .join(NOTICES);
-    let cache = paths.app_cache_dir().map_err(|e| e.to_string())?;
+    let cache = paths
+        .app_cache_dir()
+        .map_err(|e| UiError::plain(e.to_string()))?;
     read_only_copy(&source, &cache)
         .map(|path| path.to_string_lossy().into_owned())
-        .map_err(|e| format!("Could not open the third-party notices: {e}"))
+        .map_err(not_opened)
+}
+
+fn not_opened(e: io::Error) -> UiError {
+    UiError::new(
+        "notices.notOpened",
+        "Could not open the third-party notices: {reason}",
+        [("reason", e.to_string())],
+    )
 }
 
 /// Copies `source` into `dir` under the same name, replacing an earlier copy, and makes the
@@ -128,5 +139,17 @@ mod tests {
         assert!(read_only_copy(&root.join(NOTICES), &root.join("cache")).is_err());
         assert!(!root.join("cache").join(NOTICES).exists());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    // Spec item 7: each error keeps today's English as its message (Ruling 69).
+    #[test]
+    fn errors_serialise_with_their_code_args_and_english() {
+        let gone = io::Error::new(io::ErrorKind::NotFound, "gone");
+
+        assert_eq!(
+            serde_json::to_value(not_opened(gone)).unwrap(),
+            serde_json::json!({"code": "notices.notOpened", "args": {"reason": "gone"},
+                "message": "Could not open the third-party notices: gone"})
+        );
     }
 }

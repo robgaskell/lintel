@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
+import type { UiError } from './i18n/uiError';
 
 export interface ReadResult {
   text: string;
@@ -17,7 +18,7 @@ export function copyNotices(): Promise<string> {
 
 /**
  * Resolves to the sha-256 hex of the bytes written. With `expectedHash`, a file on disk with
- * other bytes is left alone and the call rejects with CHANGED_ON_DISK (Ruling 357).
+ * other bytes is left alone and the call rejects with the code CHANGED_ON_DISK (Ruling 357).
  */
 export function writeTextFile(
   path: string,
@@ -76,9 +77,8 @@ export const FILE_REMOVED = 'lintel://file-removed';
 /** Sent by Rust to each window watching a file whose folder it could not watch (Ruling 358). */
 export const WATCH_FAILED = 'lintel://watch-failed';
 
-export interface WatchFailedEvent {
-  message: string;
-}
+/** Why the folder was not watched. */
+export type WatchFailedEvent = UiError;
 
 export interface FileChangedEvent {
   path: string;
@@ -112,7 +112,7 @@ export interface LintConfigResult {
 /** Why find_lint_config failed; `path` is the config file it could not read, if any. */
 export interface LintConfigError {
   path: string | null;
-  message: string;
+  message: UiError;
   timedOut: boolean;
 }
 

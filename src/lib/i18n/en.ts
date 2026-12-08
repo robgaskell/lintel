@@ -341,6 +341,47 @@ export const en = {
     other: 'Lintel used the first {max} of the {n} files dropped.',
   },
 
+  // Errors Rust sends, by code (spec item 7). Each English entry is the `UiError::new` text in
+  // src-tauri/src, which uiError.test.ts checks. `{reason}` is the OS's or a library's own
+  // text, which stays as it comes.
+  'errors.uiError.plain': '{text}',
+  'errors.files.notRead': 'Could not read {path}: {reason}',
+  'errors.files.notUtf8': 'Lintel opens UTF-8 text files only.',
+  'errors.files.relativePath': 'Could not open {path}: the folder it was given from could not be read.',
+  'errors.files.notOpened': 'Could not open {path}: {reason}',
+  'errors.files.notUnicode': 'Could not open {path}: the path is not valid Unicode.',
+  'errors.files.imageNotRead': 'Could not read the image: {reason}',
+  'errors.files.readTimedOut': 'Timed out reading {path}.',
+  'errors.files.readStopped': 'Could not read {path}.',
+  'errors.files.networkPath': 'Lintel does not load images from network paths.',
+  'errors.files.tooManyLinks': 'Too many links to follow.',
+  'errors.files.notAnImage': 'Lintel shows png, jpg, jpeg, gif, webp and svg images only.',
+  'errors.files.imageTooBig': '{path} is larger than 10 MB, so it is not shown.',
+  'errors.files.notImageFile': 'Not an image file.',
+  'errors.files.changedOnDisk': 'The file changed on disk since Lintel last read it.',
+  'errors.files.notSaved': 'Could not save {path}: {reason}',
+  'errors.files.readOnly': 'This file is read-only.',
+  'errors.lintConfig.timedOut': 'Looking for a lint config took too long.',
+  'errors.lintConfig.crashed': 'Looking for a lint config failed unexpectedly.',
+  'errors.lintConfig.notRead': 'Could not read the file: {reason}',
+  'errors.lintConfig.tooLarge': 'Lintel does not read lint config files over 1 MB.',
+  'errors.lintConfig.notUtf8': 'Lintel reads lint config files in UTF-8 only.',
+  'errors.notices.notOpened': 'Could not open the third-party notices: {reason}',
+  'errors.remote.onlyWeb': 'Lintel loads images from http and https addresses only.',
+  'errors.remote.localAddress': 'Lintel does not load images from this computer or the local network.',
+  'errors.remote.tooManyRedirects': 'The image address redirects too many times.',
+  'errors.remote.tooBig': 'The image is larger than 10 MB, so it is not shown.',
+  'errors.remote.timedOut': 'Timed out loading the image.',
+  // `{status}` is the HTTP status, such as 404 Not Found.
+  'errors.remote.serverAnswered': 'The server answered {status}.',
+  'errors.remote.notLoaded': 'Could not load the image: {reason}',
+  // A window sent a repair Rust could not read; `{key}` is the setting's name.
+  'errors.settings.badRepair': 'Bad repair for {key}: {reason}',
+  'errors.settings.notSaved': 'Could not save settings: {reason}',
+  // Whole sentences: Rust's text is the part after "Live reload is off:" (Ruling 73).
+  'errors.watch.notStarted': 'Live reload is off: the file watcher could not start: {reason}',
+  'errors.watch.folderNotWatched': 'Live reload is off: Could not watch {folder}: {reason}',
+
   // Export and print (Ruling 53). Dialog titles have no ellipsis, unlike the menu items.
   'export.title.html': 'Export as HTML',
   'export.title.pdf': 'Export as PDF',

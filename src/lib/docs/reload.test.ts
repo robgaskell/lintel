@@ -462,6 +462,13 @@ describe('markSeen', () => {
   });
 });
 
+// As watch.rs sends it on WATCH_FAILED.
+const folderNotWatched = {
+  code: 'watch.folderNotWatched',
+  args: { folder: '/notes', reason: 'too many files' },
+  message: 'Could not watch /notes: too many files',
+};
+
 describe('live reload switched off (Ruling 265)', () => {
   it('says so once per window, with the first reason', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -479,9 +486,18 @@ describe('live reload switched off (Ruling 265)', () => {
     await listenForFileEvents('w-1').ready;
     const failed = vi.mocked(listen).mock.calls.find(([event]) => event === WATCH_FAILED)?.[1];
 
-    (failed as (e: unknown) => void)({ payload: { message: 'Could not watch /notes: too many files' } });
+    (failed as (e: unknown) => void)({ payload: folderNotWatched });
 
     expect(notices).toEqual(['Live reload is off: Could not watch /notes: too many files']);
+    quiet.mockRestore();
+  });
+
+  it("says Rust's own message for a cause the catalog lacks", () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    reportLiveReloadOff({ code: 'watch.fromTheFuture', args: {}, message: 'the watcher is asleep' });
+
+    expect(notices).toEqual(['Live reload is off: the watcher is asleep']);
     quiet.mockRestore();
   });
 
@@ -551,6 +567,17 @@ describe('reload notices in en-XA', () => {
     expect(notices).toHaveLength(2);
     expect(notices[0]).toContain('plan.md');
     expect(notices[1]).toContain('too many open files');
+    quiet.mockRestore();
+  });
+
+  // Ruling 73: one whole sentence per cause, with the folder in it.
+  it("says why Rust could not watch a folder, as one sentence", () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    reportLiveReloadOff(folderNotWatched);
+
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/^⟦Live reload is off: Could not watch \/notes: too many files~+⟧$/);
     quiet.mockRestore();
   });
 });

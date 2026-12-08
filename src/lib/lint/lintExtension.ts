@@ -26,6 +26,7 @@ import {
 } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
 import { t } from '../i18n/index.svelte';
+import { uiErrorText } from '../i18n/uiError';
 import type { LintIssue } from './lint';
 import { disableRule } from './ruleSettings';
 import { issueMessage } from './ruleText';
@@ -516,7 +517,7 @@ export function cardActions(view: EditorView): CardActions {
     turnOff: (issue) => {
       disableRule(issue.alias).catch((err) =>
         message(
-          t('lint.card.turnOffFailed', { rule: issue.rule, error: err instanceof Error ? err.message : String(err) }),
+          t('lint.card.turnOffFailed', { rule: issue.rule, error: uiErrorText(err) }),
           { title: 'Lintel', kind: 'error' },
         ),
       );

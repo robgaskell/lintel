@@ -14,6 +14,7 @@ mod spelling;
 mod startup;
 #[cfg(test)]
 mod test_support;
+mod ui_error;
 mod updater;
 mod watch;
 mod windows;

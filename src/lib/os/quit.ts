@@ -13,6 +13,7 @@ import {
 } from '../docs/store.svelte';
 import { handoffStatus } from '../ipc';
 import { t } from '../i18n/index.svelte';
+import { rejectionText } from '../i18n/uiError';
 import type { Workspace } from '../layout/workspace';
 import { requireWorkspace } from './open';
 import { saveWindowSession } from './session';
@@ -115,7 +116,7 @@ async function runStep(then: () => Promise<unknown>): Promise<QuitOutcome> {
     await then();
     return 'proceed';
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     return 'cancelled';
   }
 }
@@ -156,7 +157,7 @@ async function runQuit(
     await saveWindowState(GEOMETRY).catch((err) => console.error('Could not save window positions:', err));
     return (await runStep(then)) === 'proceed' ? 'proceed' : 'failed';
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     return 'cancelled';
   } finally {
     await announceRound(self, false);
@@ -304,7 +305,7 @@ async function replyToQuit(label: string, requestId: string, round: string): Pro
   try {
     answer = await answerQuit(label, round);
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
   } finally {
     answeringFor.delete(requestId);
     if (answeringFor.size === 0) {

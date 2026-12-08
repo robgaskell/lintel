@@ -10,6 +10,7 @@ import { untilButtonsReleased } from '../os/buttonRelease';
 import { currentPlatform, type Platform } from '../os/platform';
 import { openDocInNewWindow, tooLargeToMove } from '../os/windows';
 import { t } from '../i18n/index.svelte';
+import { rejectionText } from '../i18n/uiError';
 import type { Workspace } from './workspace';
 
 export interface TabMenuItem {
@@ -198,7 +199,7 @@ export function attachTabMenu(el: HTMLElement, workspace: TabActions): () => voi
     if (!id) return;
     event.preventDefault();
     showTabMenu(id, untilButtonsReleased(event)).catch((err) =>
-      message(t('dialog.tabMenuFailed', { error: String(err) }), { title: 'Lintel', kind: 'error' }),
+      message(t('dialog.tabMenuFailed', { error: rejectionText(err) }), { title: 'Lintel', kind: 'error' }),
     );
   };
   el.addEventListener('contextmenu', onContextMenu);
@@ -285,7 +286,7 @@ function runAction(id: string): void {
   const target = tabs;
   Promise.resolve()
     .then(() => runTabAction(id, target, doc, panelId))
-    .catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
+    .catch((err) => message(rejectionText(err), { title: 'Lintel', kind: 'error' }));
 }
 
 function isTabMenuId(id: string): id is TabMenuId {

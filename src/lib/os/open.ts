@@ -20,6 +20,7 @@ import type { Workspace } from '../layout/workspace';
 import { settings } from '../settings/settings.svelte';
 import { currentPlatform, type Platform } from './platform';
 import { plural, t } from '../i18n/index.svelte';
+import { rejectionText, uiErrorArgs, uiErrorText } from '../i18n/uiError';
 import { recordRecent } from './recent';
 
 type DocOpener = Pick<Workspace, 'openDoc' | 'activateDoc' | 'closeDoc'>;
@@ -50,7 +51,8 @@ export const MAX_DROPPED_FILES = 100;
 
 interface Failure {
   given: string;
-  text: string;
+  /** As Rust rejected, put in words when shown (Ruling 73). */
+  error: unknown;
 }
 
 let showNotice: (notice: OpenNotice) => void = () => {};
@@ -89,7 +91,7 @@ export function setWorkspace(target: Workspace): void {
  */
 export async function openPaths(paths: string[], options: OpenOptions = {}): Promise<void> {
   if (!options.fromOutside) {
-    await openEach(paths, false, (failure) => showOpenError(failure.text));
+    await openEach(paths, false, (failure) => showOpenError(failureText(failure)));
     return;
   }
   const failures = await openEach(paths, true, null);
@@ -106,18 +108,19 @@ async function openEach(
   const failures: Failure[] = [];
   for (const given of paths) {
     let path = given;
-    let text: string | null;
+    let failed: { error: unknown } | null;
     try {
-      text = await openOne(target, given, fromOutside, (normalised) => {
+      failed = await openOne(target, given, fromOutside, (normalised) => {
         path = normalised;
         opening.add(path);
       });
     } finally {
       opening.delete(path);
     }
-    if (text === null) continue;
-    if (report) await report({ given, text });
-    else failures.push({ given, text });
+    if (failed === null) continue;
+    const failure = { given, error: failed.error };
+    if (report) await report(failure);
+    else failures.push(failure);
   }
   return failures;
 }
@@ -127,7 +130,7 @@ function noticeFor(failures: Failure[]): OpenNotice {
   const names = failures.map(({ given }) => given.split(/[\\/]/).pop() || given);
   return {
     text: plural('notice.couldNotOpenFiles', n, { names: names.join(', ') }),
-    details: failures.map(({ text }) => text).join('\n'),
+    details: failures.map(failureText).join('\n'),
   };
 }
 
@@ -237,7 +240,7 @@ async function takeDrop(paths: string[], position: Point): Promise<void> {
     const taken = files.slice(0, MAX_DROPPED_FILES);
     const failures = await insertImages(taken.filter(isImagePath), target);
     const opened = await openEach(taken.filter((path) => !isImagePath(path)), false, null);
-    failures.push(...opened.map(({ text }) => text));
+    failures.push(...opened.map(failureText));
     const lines = failures.slice();
     if (files.length > MAX_DROPPED_FILES) {
       lines.push(plural('dialog.droppedTooMany', files.length, { max: MAX_DROPPED_FILES }));
@@ -271,13 +274,13 @@ async function insertImages(images: string[], target: DropTarget | null): Promis
 }
 
 // `claiming` names the path before it is claimed, so the claim stays while no tab has it.
-// Resolves to the error text when the file could not be opened.
+// Resolves to the error when the file could not be opened.
 async function openOne(
   target: DocOpener,
   given: string,
   fromOutside: boolean,
   claiming: (path: string) => void,
-): Promise<string | null> {
+): Promise<{ error: unknown } | null> {
   let path = given;
   let claimed = false;
   let result: ReadResult;
@@ -300,7 +303,7 @@ async function openOne(
     result = await readTextFile(path);
   } catch (err) {
     if (claimed) void releaseQuietly(path);
-    return openErrorText(given, path, err);
+    return { error: err };
   }
   // Another openPaths call may have opened it while this read was in flight.
   const raced = findByPath(path);
@@ -378,9 +381,8 @@ async function releaseQuietly(path: string): Promise<void> {
   }
 }
 
-// Most Rust errors already name the path; add it only when they do not.
-function openErrorText(given: string, normalised: string, err: unknown): string {
-  const text = String(err);
-  if (text.includes(given) || text.includes(normalised)) return text;
-  return t('dialog.couldNotOpen', { path: given, reason: text });
+// Most of Rust's errors name the path; it is added only when their args lack it (Ruling 71).
+function failureText({ given, error }: Failure): string {
+  if (Object.hasOwn(uiErrorArgs(error), 'path')) return uiErrorText(error);
+  return t('dialog.couldNotOpen', { path: given, reason: rejectionText(error) });
 }

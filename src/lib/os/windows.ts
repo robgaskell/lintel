@@ -25,6 +25,7 @@ import { largeFileNotices, requireWorkspace, revealAnswered } from './open';
 import { ignoredWordsOf, ignoreWordInDoc } from '../spell/spellState.svelte';
 import { isMac } from './platform';
 import { t } from '../i18n/index.svelte';
+import { rejectionText } from '../i18n/uiError';
 
 /** Sent by a document window once its Workspace is mounted and it listens for adoption. */
 export const WINDOW_READY = 'lintel://window-ready';
@@ -190,7 +191,7 @@ export function listenForDragOut(ws: Pick<Workspace, 'onDragOutside'>): () => vo
     const moving = dropOutside(panelId, screen);
     // Counted from the drop, as the window lookup comes before the move starts (Ruling 216).
     trackHandoff(moving);
-    moving.catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
+    moving.catch((err) => message(rejectionText(err), { title: 'Lintel', kind: 'error' }));
   });
 }
 

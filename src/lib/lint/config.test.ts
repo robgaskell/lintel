@@ -101,6 +101,10 @@ afterEach(async () => {
   await settled();
 });
 
+// As find_lint_config rejects (lint_config.rs FindError).
+const notRead = { code: 'lintConfig.notRead', args: { reason: 'gone' }, message: 'Could not read the file: gone' };
+const notUtf8 = { code: 'lintConfig.notUtf8', args: {}, message: 'Lintel reads lint config files in UTF-8 only.' };
+
 describe('parseLintConfig', () => {
   it('accepts JSONC with comments and trailing commas', () => {
     const text = '{\n  // lists use asterisks\n  "MD004": { "style": "asterisk" },\n  /* off */ "MD013": false,\n}';
@@ -358,6 +362,18 @@ describe('currentConfig and refreshConfig', () => {
   });
 
   describe('in the UI language (M2.1, Ruling 23)', () => {
+    // Ruling 73: kept as Rust sent it and put in words when shown.
+    it("wraps the search's error once the language changes", async () => {
+      const doc = open();
+      vi.mocked(findLintConfig).mockRejectedValue({ path: '/repo/.markdownlint.yaml', message: notUtf8, timedOut: false });
+      await refreshConfig(doc);
+      expect(configStatus(doc)?.details).toBe('Lintel reads lint config files in UTF-8 only.');
+
+      setUiLanguage('en-XA');
+
+      expect(configStatus(doc)?.details).toMatch(/^⟦Lintel reads lint config files in UTF-8 only\.~+⟧$/u);
+    });
+
     beforeEach(() => registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) }));
     afterEach(() => setUiLanguage('en'));
 
@@ -413,7 +429,7 @@ describe('currentConfig and refreshConfig', () => {
     const doc = open();
     vi.mocked(findLintConfig).mockRejectedValue({
       path: '/repo/.markdownlint.yaml',
-      message: 'Lintel reads lint config files in UTF-8 only.',
+      message: notUtf8,
       timedOut: false,
     });
 
@@ -427,7 +443,7 @@ describe('currentConfig and refreshConfig', () => {
 
   it('clears the error once the config reads again (Ruling 298)', async () => {
     const doc = open();
-    vi.mocked(findLintConfig).mockRejectedValueOnce({ path: REPO, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValueOnce({ path: REPO, message: notRead, timedOut: false });
     await refreshConfig(doc);
     vi.mocked(findLintConfig).mockResolvedValue(result('{ "MD004": false }'));
 
@@ -443,7 +459,7 @@ describe('currentConfig and refreshConfig', () => {
     vi.mocked(findLintConfig).mockResolvedValueOnce(result('{ "MD004": false }'));
     await refreshConfig(doc);
     vi.mocked(relint).mockClear();
-    vi.mocked(findLintConfig).mockRejectedValue({ path: null, message: 'took too long', timedOut: true });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: null, message: { code: 'lintConfig.timedOut', args: {}, message: 'took too long' }, timedOut: true });
 
     await refreshConfig(doc);
 
@@ -674,7 +690,7 @@ describe('watching config files', () => {
     const doc = open();
     await settled();
 
-    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: notRead, timedOut: false });
     handleConfigFileEvent(REPO);
     await settled();
     expect(currentConfig(doc)).toEqual({ MD013: false });
@@ -756,7 +772,7 @@ describe('watching config files', () => {
     const doc = open();
     await settled();
 
-    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: notRead, timedOut: false });
     handleConfigFileEvent(REPO);
     await settled();
     expect(watchPath).toHaveBeenCalledWith(near, '');
@@ -772,7 +788,7 @@ describe('watching config files', () => {
 
   it('watches a config that is broken when the doc opens, so its repair is heard (Ruling 310)', async () => {
     stop = followDocConfigs();
-    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: notRead, timedOut: false });
     const doc = open();
     await settled();
     expect(watchPath).toHaveBeenCalledWith(REPO, '');
@@ -852,7 +868,7 @@ describe('watching config files', () => {
   it('lets go of the failing file once the doc moves to another config or closes', async () => {
     stop = followDocConfigs();
     const near = '/repo/docs/.markdownlint.yaml';
-    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: notRead, timedOut: false });
     const doc = open();
     await settled();
 

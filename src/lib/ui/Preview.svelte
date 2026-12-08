@@ -36,6 +36,7 @@
   import type { RenderResult } from '../render/markdown';
   import { cleanAnchors, lineToOffset, offsetToLine, type Anchor } from '../render/scrollSync';
   import { t, uiLanguage } from '../i18n/index.svelte';
+  import { rejectionText } from '../i18n/uiError';
 
   let {
     result,
@@ -344,7 +345,7 @@
     img.removeAttribute('src');
     const loading = loader.load(key).then(
       (uri) => (img.src = uri),
-      (err) => img.isConnected && img.replaceWith(altBox(img, String(err))),
+      (err) => img.isConnected && img.replaceWith(altBox(img, rejectionText(err))),
     );
     if (print) imagesLoading.push(loading);
   }
@@ -410,7 +411,7 @@
   }
 
   function showError(err: unknown) {
-    void message(String(err), { title: 'Lintel', kind: 'error' });
+    void message(rejectionText(err), { title: 'Lintel', kind: 'error' });
   }
 
   // Read in Web Inspector: performance.getEntriesByName('lintel:patch') (Ruling 66).
