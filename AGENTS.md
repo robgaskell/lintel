@@ -13,7 +13,7 @@ Lintel is a desktop Markdown editor with a linter: Tauri 2 (Rust) around a Svelt
 
 ## Versions
 
-Use the pinned versions: node 24.16.0, pnpm 12.21.0 (`packageManager` in package.json), Rust 1.97.1, Tauri 2.12.7. Do not add an npm package or a crate unless the task asks for it. If a build used a different tool version, its result proves nothing.
+Use the pinned versions: node 24.16.0, pnpm 12.21.0 (`packageManager` in package.json), Rust 1.97.1, and the `tauri` crate 2.12.7. The npm packages `@tauri-apps/cli` and `@tauri-apps/api` have their own version numbers; use the exact versions in package.json. Do not add an npm package or a crate unless the task asks for it. If a build used a different tool version, its result proves nothing.
 
 ## Before every push
 
