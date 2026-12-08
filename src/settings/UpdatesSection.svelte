@@ -9,7 +9,7 @@
     type UpdateState,
   } from '../lib/os/updater';
   import { t, uiLanguage } from '../lib/i18n/index.svelte';
-  import { rejectionText } from '../lib/i18n/uiError';
+  import { rejectionText, uiErrorText } from '../lib/i18n/uiError';
   import { settings } from '../lib/settings/settings.svelte';
   import { save } from './save.svelte';
   import { SECTION_HEADING_ID } from './settingsWindow';
@@ -17,7 +17,7 @@
   const CHECK_GIVE_UP_MS = 10_000;
 
   // Kinds and values, not text, so a message on screen follows a change of language (Ruling 63).
-  // `error` is Rust's or the bridge's own text, English until M3.2 (Ruling 61).
+  // `error` is the bridge's own text when a request cannot reach Rust (Ruling 74).
   type AskError =
     | { key: 'settings.updates.noWindow' }
     | { key: 'settings.updates.checkFailed' | 'settings.updates.restartFailed'; error: string };
@@ -131,7 +131,7 @@
       case 'installing':
         return t('settings.updates.installing', { version });
       case 'error':
-        return state.error ?? t('settings.updates.lastFailed');
+        return state.error ? uiErrorText(state.error) : t('settings.updates.lastFailed');
       case 'none':
         return state.lastChecked === null
           ? t('settings.updates.notChecked')

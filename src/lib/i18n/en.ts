@@ -147,6 +147,8 @@ export const en = {
   'settings.defaultApp.done': 'Lintel is now the default for Markdown files.',
   // Windows does not let an app make itself the default, so Lintel opens Default apps.
   'settings.defaultApp.windows': 'In Default apps, choose Lintel for .md and .markdown files.',
+  // Rust gave no answer to either button within 30 s.
+  'settings.files.noAnswer': 'Lintel did not answer. Try again.',
 
   'settings.lint.enabled': 'Lint documents with markdownlint',
   'settings.lint.rulesHeading': 'Rules',
@@ -368,6 +370,30 @@ export const en = {
   'errors.lintConfig.tooLarge': 'Lintel does not read lint config files over 1 MB.',
   'errors.lintConfig.notUtf8': 'Lintel reads lint config files in UTF-8 only.',
   'errors.notices.notOpened': 'Could not open the third-party notices: {reason}',
+  // Settings > Files outcomes. Success is worded by Rust too (Ruling 78): one whole sentence
+  // per case, `{path}` the command and `{folder}` its folder as shown (spec item 6).
+  'errors.os.cliInstalled': 'Installed the lintel command at {path}.',
+  'errors.os.cliInstalledNewTerminal': 'Installed the lintel command at {path}. Open a new terminal (or log in again) to use it.',
+  'errors.os.cliInstalledAddToPath': 'Installed the lintel command at {path}. Add {folder} to your PATH.',
+  'errors.os.cliInstalledAddToPathNewTerminal':
+    'Installed the lintel command at {path}. Add {folder} to your PATH. Open a new terminal (or log in again) to use it.',
+  'errors.os.cliInstalledMaybeAddToPath':
+    'Installed the lintel command at {path}. If `lintel` is not found, add {folder} to your PATH.',
+  'errors.os.cliInstalledMaybeAddToPathNewTerminal':
+    'Installed the lintel command at {path}. If `lintel` is not found, add {folder} to your PATH. Open a new terminal (or log in again) to use it.',
+  'errors.os.ownProgramNotFound': "Could not find Lintel's own program: {reason}",
+  'errors.os.cliNotInstalled': 'Could not install the lintel command: {reason}',
+  'errors.os.cliNotReplaced': 'A different `lintel` already exists at {path}, so it was not replaced.',
+  'errors.os.noHomeFolder': 'Lintel could not find your home folder.',
+  'errors.os.unknownAction': 'Lintel does not know the action {action}.',
+  'errors.os.defaultAppsNotOpened': 'Could not open the Default apps settings: {reason}',
+  'errors.os.xdgMimeNotRun': 'Could not run xdg-mime: {reason}',
+  // `{status}` is how xdg-mime ended, such as "exit status: 1".
+  'errors.os.xdgMimeRefused': 'xdg-mime could not make Lintel the default ({status}).',
+  'errors.os.appNotFound':
+    'macOS does not know where Lintel is installed. Open Lintel from your Applications folder, then try again.',
+  // `{status}` is the LaunchServices error number.
+  'errors.os.launchServicesFailed': 'macOS could not make Lintel the default (error {status}).',
   'errors.remote.onlyWeb': 'Lintel loads images from http and https addresses only.',
   'errors.remote.localAddress': 'Lintel does not load images from this computer or the local network.',
   'errors.remote.tooManyRedirects': 'The image address redirects too many times.',
@@ -379,6 +405,12 @@ export const en = {
   // A window sent a repair Rust could not read; `{key}` is the setting's name.
   'errors.settings.badRepair': 'Bad repair for {key}: {reason}',
   'errors.settings.notSaved': 'Could not save settings: {reason}',
+  'errors.updater.checksOff': 'Could not check for updates: update checks are off in development builds.',
+  'errors.updater.notReady': 'No update is ready to install.',
+  'errors.updater.checkFailed': 'Could not check for updates: {reason}',
+  'errors.updater.downloadFailed': 'Could not download the update: {reason}',
+  'errors.updater.badSignature': "Could not download the update: the update's signature is not valid ({reason})",
+  'errors.updater.installFailed': 'Could not install the update: {reason}',
   // Whole sentences: Rust's text is the part after "Live reload is off:" (Ruling 73).
   'errors.watch.notStarted': 'Live reload is off: the file watcher could not start: {reason}',
   'errors.watch.folderNotWatched': 'Live reload is off: Could not watch {folder}: {reason}',

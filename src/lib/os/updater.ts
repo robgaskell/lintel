@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
+import type { UiError } from '../i18n/uiError';
 import type { Workspace } from '../layout/workspace';
 import { QUIT_ROUND, runQuitRounds, type QuitRoundEvent } from './quit';
 
@@ -19,7 +20,8 @@ export interface UpdateState {
   status: UpdateStatus;
   /** The update's version, once one is found. */
   version: string | null;
-  error: string | null;
+  /** Why the last check or download failed, for the catalog to word. */
+  error: UiError | null;
   appVersion: string;
   /** Milliseconds since 1970 when the last check ended. */
   lastChecked: number | null;

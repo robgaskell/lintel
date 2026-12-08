@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Listener, Manager, Runtime, Url};
 use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
 
+use crate::ui_error::UiError;
+
 /// Sent to every window whenever the state changes.
 pub const UPDATE_STATE: &str = "lintel://update-state";
 /// Settings has no app commands, so it asks by event: `{ action: "state" | "check" | "restart" }`
@@ -33,8 +35,51 @@ const RELAUNCH_MARKER: &str = "relaunched-for-update";
 /// An older marker, or one dated after now, is left from a relaunch that never happened.
 const RELAUNCH_MARKER_AGE: Duration = Duration::from_secs(60);
 
-const CHECKS_OFF: &str = "Could not check for updates: update checks are off in development builds.";
-const NOT_READY: &str = "No update is ready to install.";
+fn checks_off() -> UiError {
+    UiError::new(
+        "updater.checksOff",
+        "Could not check for updates: update checks are off in development builds.",
+        [],
+    )
+}
+
+fn not_ready() -> UiError {
+    UiError::new("updater.notReady", "No update is ready to install.", [])
+}
+
+fn check_failed(reason: String) -> UiError {
+    UiError::new(
+        "updater.checkFailed",
+        "Could not check for updates: {reason}",
+        [("reason", reason)],
+    )
+}
+
+fn download_failed(reason: String) -> UiError {
+    UiError::new(
+        "updater.downloadFailed",
+        "Could not download the update: {reason}",
+        [("reason", reason)],
+    )
+}
+
+// Ruling 359: the plugin's own text, such as "Invalid input length: 5", does not say what
+// it is about.
+fn bad_signature(reason: String) -> UiError {
+    UiError::new(
+        "updater.badSignature",
+        "Could not download the update: the update's signature is not valid ({reason})",
+        [("reason", reason)],
+    )
+}
+
+fn install_failed(reason: String) -> UiError {
+    UiError::new(
+        "updater.installFailed",
+        "Could not install the update: {reason}",
+        [("reason", reason)],
+    )
+}
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -56,7 +101,7 @@ pub struct UpdateState {
     pub status: Status,
     /// The update's version, once one is found.
     pub version: Option<String>,
-    pub error: Option<String>,
+    pub error: Option<UiError>,
     pub app_version: String,
     /// Milliseconds since 1970 when the last check ended.
     pub last_checked: Option<u64>,
@@ -145,6 +190,11 @@ pub trait Feed: Send + Sync + 'static {
 pub trait Found: Send + Sync + 'static {
     fn version(&self) -> String;
     fn download_bytes(&self) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
+    /// The download, with a failure in words. The real feed names a bad signature.
+    fn download_worded(&self) -> impl Future<Output = Result<Vec<u8>, UiError>> + Send {
+        let bytes = self.download_bytes();
+        async move { bytes.await.map_err(download_failed) }
+    }
     /// On Windows this exits the app once the installer starts.
     fn install_bytes(&self, bytes: &[u8]) -> Result<(), String>;
 }
@@ -281,26 +331,26 @@ impl<F: Feed> Service<F> {
                     state.status = Status::Downloading;
                     state.version = Some(version);
                 });
-                match update.download_bytes().await {
+                match update.download_worded().await {
                     Ok(bytes) => Ok(Some(Ready { update, bytes })),
-                    Err(err) => Err(format!("Could not download the update: {err}")),
+                    Err(err) => Err(err),
                 }
             }
             Ok(None) => Ok(None),
-            Err(err) => Err(format!("Could not check for updates: {err}")),
+            Err(err) => Err(check_failed(err)),
         };
         Some(self.end_check(outcome))
     }
 
     /// Installs the downloaded update, then asks for the relaunch. A failure leaves it
     /// ready to try again; a second request while one runs is told so.
-    pub fn install(&self) -> Result<Install, String> {
+    pub fn install(&self) -> Result<Install, UiError> {
         let ready = {
             let mut inner = self.lock();
             if inner.state.status == Status::Installing {
                 return Ok(Install::Installing);
             }
-            let ready = inner.ready.take().ok_or(NOT_READY)?;
+            let ready = inner.ready.take().ok_or_else(not_ready)?;
             (self.hooks.on_install)(InstallStep::Started);
             self.apply(&mut inner, |state| state.status = Status::Installing);
             ready
@@ -317,7 +367,7 @@ impl<F: Feed> Service<F> {
                 self.apply(&mut inner, |state| state.status = Status::Ready);
                 drop(inner);
                 (self.hooks.on_install)(InstallStep::Failed);
-                Err(format!("Could not install the update: {err}"))
+                Err(install_failed(err))
             }
         }
     }
@@ -333,7 +383,7 @@ impl<F: Feed> Service<F> {
         if !self.enabled {
             self.apply(&mut inner, |state| {
                 state.status = Status::Error;
-                state.error = Some(CHECKS_OFF.to_owned());
+                state.error = Some(checks_off());
             });
             return false;
         }
@@ -345,7 +395,7 @@ impl<F: Feed> Service<F> {
         true
     }
 
-    fn end_check(&self, outcome: Result<Option<Ready<F::Found>>, String>) -> Checked {
+    fn end_check(&self, outcome: Result<Option<Ready<F::Found>>, UiError>) -> Checked {
         let mut inner = self.lock();
         let (status, error) = match outcome {
             Ok(Some(ready)) => {
@@ -532,6 +582,10 @@ impl Found for Update {
     }
 
     async fn download_bytes(&self) -> Result<Vec<u8>, String> {
+        self.download_worded().await.map_err(|err| err.message)
+    }
+
+    async fn download_worded(&self) -> Result<Vec<u8>, UiError> {
         self.download(|_, _| {}, || {}).await.map_err(download_error)
     }
 
@@ -540,15 +594,11 @@ impl Found for Update {
     }
 }
 
-/// A signature that cannot be decoded or does not check out is named, as the plugin's own
-/// text, such as "Invalid input length: 5", does not say what it is about (Ruling 359).
-fn download_error(err: tauri_plugin_updater::Error) -> String {
+fn download_error(err: tauri_plugin_updater::Error) -> UiError {
     use tauri_plugin_updater::Error;
     match err {
-        Error::Base64(_) | Error::Minisign(_) | Error::SignatureUtf8(_) => {
-            format!("the update's signature is not valid ({err})")
-        }
-        other => other.to_string(),
+        Error::Base64(_) | Error::Minisign(_) | Error::SignatureUtf8(_) => bad_signature(err.to_string()),
+        other => download_failed(other.to_string()),
     }
 }
 
@@ -936,11 +986,11 @@ pub fn update_state<R: Runtime>(app: AppHandle<R>) -> UpdateState {
 /// Installs the downloaded update and relaunches; on Windows its installer relaunches.
 /// The caller must run every window's quit prompts first: this command cannot tell.
 #[tauri::command]
-pub async fn install_update<R: Runtime>(app: AppHandle<R>) -> Result<Install, String> {
+pub async fn install_update<R: Runtime>(app: AppHandle<R>) -> Result<Install, UiError> {
     let service = Arc::clone(app.state::<AppUpdates<R>>().inner());
     tauri::async_runtime::spawn_blocking(move || service.install())
         .await
-        .map_err(|err| err.to_string())?
+        .map_err(|err| UiError::plain(err.to_string()))?
 }
 
 #[cfg(test)]
@@ -1133,7 +1183,7 @@ mod tests {
         run(service.tick_at(t0()));
         let state = service.state();
         assert_eq!(state.status, Status::Error);
-        assert_eq!(state.error.as_deref(), Some("Could not check for updates: offline"));
+        assert_eq!(state.error.map(|err| err.message).as_deref(), Some("Could not check for updates: offline"));
 
         run(service.tick_at(t0() + 9 * MIN));
         assert_eq!(probe.checks(), 1);
@@ -1167,9 +1217,9 @@ mod tests {
         run(service.check());
         let state = service.state();
         assert_eq!(state.status, Status::Error);
-        assert_eq!(state.error.as_deref(), Some("Could not download the update: offline"));
+        assert_eq!(state.error.map(|err| err.message).as_deref(), Some("Could not download the update: offline"));
         assert_eq!(state.version, None);
-        assert_eq!(service.install(), Err(NOT_READY.to_owned()));
+        assert_eq!(service.install().map_err(|err| err.message), Err("No update is ready to install.".to_owned()));
     }
 
     #[test]
@@ -1195,7 +1245,7 @@ mod tests {
     #[test]
     fn an_install_locks_the_windows_installs_the_bytes_then_relaunches() {
         let (service, probe) = service_with(&[Ok(Some("0.1.1"))], true, true);
-        assert_eq!(service.install(), Err(NOT_READY.to_owned()));
+        assert_eq!(service.install().map_err(|err| err.message), Err("No update is ready to install.".to_owned()));
         run(service.check());
 
         assert_eq!(service.install(), Ok(Install::Installed));
@@ -1211,7 +1261,7 @@ mod tests {
         run(service.check());
         *probe.stub.install_fails.lock().unwrap() = true;
 
-        assert_eq!(service.install(), Err("Could not install the update: denied".to_owned()));
+        assert_eq!(service.install().map_err(|err| err.message), Err("Could not install the update: denied".to_owned()));
         assert_eq!(probe.steps(), [InstallStep::Started, InstallStep::Failed]);
         let statuses = probe.statuses();
         assert_eq!(
@@ -1258,7 +1308,7 @@ mod tests {
         assert_eq!(state.status, Status::Error);
         // Ruling 359: worded like every other failed check.
         assert_eq!(
-            state.error.as_deref(),
+            state.error.map(|err| err.message).as_deref(),
             Some("Could not check for updates: update checks are off in development builds.")
         );
     }
@@ -1269,16 +1319,84 @@ mod tests {
         use base64::prelude::{Engine as _, BASE64_STANDARD};
         let bad = BASE64_STANDARD.decode("bogus").unwrap_err();
 
-        let message = download_error(tauri_plugin_updater::Error::from(bad));
+        let message = download_error(tauri_plugin_updater::Error::from(bad)).message;
 
-        assert_eq!(message, "the update's signature is not valid (Invalid input length: 5)");
+        assert_eq!(
+            message,
+            "Could not download the update: the update's signature is not valid (Invalid input length: 5)"
+        );
     }
 
     #[test]
     fn other_download_errors_keep_their_own_text() {
-        let message = download_error(tauri_plugin_updater::Error::EmptyEndpoints);
+        let message = download_error(tauri_plugin_updater::Error::EmptyEndpoints).message;
 
-        assert_eq!(message, "Updater does not have any endpoints set.");
+        assert_eq!(message, "Could not download the update: Updater does not have any endpoints set.");
+    }
+
+    #[test]
+    fn errors_serialise_with_their_code_args_and_english() {
+        let reason = || "offline".to_owned();
+        let cases = [
+            (
+                checks_off(),
+                serde_json::json!({"code": "updater.checksOff", "args": {},
+                    "message": "Could not check for updates: update checks are off in development builds."}),
+            ),
+            (
+                not_ready(),
+                serde_json::json!({"code": "updater.notReady", "args": {},
+                    "message": "No update is ready to install."}),
+            ),
+            (
+                check_failed(reason()),
+                serde_json::json!({"code": "updater.checkFailed", "args": {"reason": "offline"},
+                    "message": "Could not check for updates: offline"}),
+            ),
+            (
+                download_failed(reason()),
+                serde_json::json!({"code": "updater.downloadFailed", "args": {"reason": "offline"},
+                    "message": "Could not download the update: offline"}),
+            ),
+            (
+                bad_signature("Invalid input length: 5".to_owned()),
+                serde_json::json!({"code": "updater.badSignature", "args": {"reason": "Invalid input length: 5"},
+                    "message": "Could not download the update: the update's signature is not valid (Invalid input length: 5)"}),
+            ),
+            (
+                install_failed("denied".to_owned()),
+                serde_json::json!({"code": "updater.installFailed", "args": {"reason": "denied"},
+                    "message": "Could not install the update: denied"}),
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(serde_json::to_value(&err).unwrap(), expected);
+        }
+    }
+
+    // Every window reads `error` from the state Rust sends.
+    #[test]
+    fn the_state_sends_its_error_with_a_code() {
+        let (service, _) = service_with(&[Err("offline")], true, true);
+        run(service.check());
+
+        let sent = serde_json::to_value(service.state()).unwrap();
+
+        assert_eq!(
+            sent["error"],
+            serde_json::json!({"code": "updater.checkFailed", "args": {"reason": "offline"},
+                "message": "Could not check for updates: offline"})
+        );
+    }
+
+    // The stand-in feed's download fails as "offline"; the real feed's own words are above.
+    #[test]
+    fn a_failed_download_is_sent_with_its_code() {
+        let (service, _) = service_with(&[Ok(Some("bad"))], true, true);
+        run(service.check());
+
+        assert_eq!(service.state().error.map(|err| err.code), Some("updater.downloadFailed"));
+        assert_eq!(service.install().map_err(|err| err.code), Err("updater.notReady"));
     }
 
     fn env(vars: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {

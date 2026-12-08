@@ -807,9 +807,10 @@ describe('runQuitRounds for an update (Ruling 343)', () => {
     expect(exitApp).not.toHaveBeenCalled();
   });
 
+  // install_update rejects with a UiError; the catalog words it, not Rust's message.
   it('says why a failed install failed, and quits nothing', async () => {
     const install = vi.fn(async () => {
-      throw 'No update is ready to install.';
+      throw { code: 'updater.notReady', args: {}, message: 'Rust English' };
     });
 
     expect(await runQuitRounds(undefined, install)).toBe('cancelled');

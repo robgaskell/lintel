@@ -126,7 +126,12 @@ describe('SettingsApp', () => {
     history.replaceState(null, '', '/?view=settings&section=updates');
     const { container } = render(SettingsApp);
     const onState = vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0];
-    onState(updateState({ status: 'error', error: 'Could not check for updates: offline' }));
+    onState(
+      updateState({
+        status: 'error',
+        error: { code: 'updater.checkFailed', args: { reason: 'offline' }, message: 'Could not check for updates: offline' },
+      }),
+    );
     flushSync();
 
     // Stand-ins for the theme's --muted and --lint-warning, so the two can be told apart.
@@ -145,7 +150,8 @@ describe('SettingsApp', () => {
     history.replaceState(null, '', '/?view=settings&section=files');
     void listen(OS_ACTION, ({ payload }) => {
       const { action, requestId } = payload as OsActionEvent;
-      void emit(OS_ACTION_RESULT, { requestId, ok: false, message: `${action} broke` });
+      const text = `${action} broke`;
+      void emit(OS_ACTION_RESULT, { requestId, ok: false, code: 'uiError.plain', args: { text }, message: text });
     });
     const { container, getByRole, getByText } = render(SettingsApp);
     load.finish();

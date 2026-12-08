@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n/index.svelte';
-  import { installCli, makeDefaultHandler } from '../lib/ipc';
+  import { uiErrorText } from '../lib/i18n/uiError';
+  import { installCli, makeDefaultHandler, NoAnswerError } from '../lib/ipc';
   import { currentPlatform } from '../lib/os/platform';
   import { settings } from '../lib/settings/settings.svelte';
   import { save } from './save.svelte';
@@ -24,15 +25,16 @@
     if (limit !== settings.recentLimit) save({ recentLimit: limit });
   }
 
-  // Rust's text as it came (English until M3), or which of Lintel's own messages to show,
-  // so a message on screen follows a change of language (Ruling 63).
+  // What Rust said, or which of Lintel's own messages to show, worded when shown so a message
+  // on screen follows a change of language (Ruling 63).
   type Outcome =
-    | { ok: boolean; from: 'rust'; text: string }
-    | { ok: true; from: 'lintel'; key: 'settings.defaultApp.done' | 'settings.defaultApp.windows' };
+    | { ok: boolean; from: 'rust'; said: unknown }
+    | { ok: true; from: 'lintel'; key: 'settings.defaultApp.done' | 'settings.defaultApp.windows' }
+    | { ok: false; from: 'lintel'; key: 'settings.files.noAnswer' };
 
   function outcomeText(outcome: Outcome | null): string {
     if (!outcome) return '';
-    return outcome.from === 'rust' ? outcome.text : t(outcome.key);
+    return outcome.from === 'rust' ? uiErrorText(outcome.said) : t(outcome.key);
   }
 
   // A menu name without its access-key mark: & marks the key and && is a literal &.
@@ -49,7 +51,8 @@
     try {
       return await action();
     } catch (err) {
-      return { ok: false, from: 'rust', text: err instanceof Error ? err.message : String(err) };
+      if (err instanceof NoAnswerError) return { ok: false, from: 'lintel', key: 'settings.files.noAnswer' };
+      return { ok: false, from: 'rust', said: err };
     }
   }
 
@@ -58,7 +61,7 @@
     if (installing) return;
     installing = true;
     installed = null;
-    installed = await outcome(async () => ({ ok: true, from: 'rust', text: await installCli() }));
+    installed = await outcome(async () => ({ ok: true, from: 'rust', said: await installCli() }));
     installing = false;
   }
 

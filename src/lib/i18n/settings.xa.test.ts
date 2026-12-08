@@ -47,7 +47,7 @@ vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
   spellWords: vi.fn(async () => [SAVED_WORD]),
   spellRemoveWord: vi.fn(async () => {}),
-  installCli: vi.fn(async () => RUST_INSTALLED),
+  installCli: vi.fn(async () => INSTALLED),
   makeDefaultHandler: vi.fn(async () => {}),
 }));
 // Rust's update service, as Settings hears it.
@@ -73,10 +73,11 @@ vi.mock('../os/updater', () => ({
 
 const VERSION = '9.8.7';
 const SAVED_WORD = 'fixtureword';
-// Text Rust sends, one token each, so the exception below allows nothing else.
-const RUST_INSTALLED = 'RUST-installed-text';
-const RUST_FAILED = 'RUST-failure-text';
-const RUST_UPDATE_ERROR = 'RUST-update-error';
+// What Rust sends: a code the catalog words. Its English message must never show (Ruling 81).
+const rustSays = (code: string, args: Record<string, string> = {}) => ({ code, args, message: 'Rust English' });
+const INSTALLED = rustSays('os.cliInstalled', { path: '/h/.local/bin/lintel' });
+// Spelling's failures are logged, never shown.
+const SPELL_ENGINE_FAILED = new Error('spell-engine-text');
 // A library's own error text: the store plugin's, or Tauri's for an event it could not send.
 const LIBRARY_FAILED = 'LIBRARY-failure-text';
 // The six real family names; "System" and "System mono" are text (Ruling 60).
@@ -96,10 +97,6 @@ const EXCEPTIONS: { reason: string; allows: (token: string, where: Where) => boo
     reason: 'each language is named in its own language (spec item 4)',
     allows: (_token, where) =>
       where.lang !== null && languages().some((l) => l.tag === where.lang && l.nativeName === where.whole),
-  },
-  {
-    reason: 'text the updater and OS integration send (update error, install and default outcomes) stays English until M3.2 (Ruling 61)',
-    allows: (token) => [RUST_INSTALLED, RUST_FAILED, RUST_UPDATE_ERROR].includes(token),
   },
   {
     reason: "library text: the store plugin's load error, and Tauri's when Check now or Restart now cannot reach Rust (Ruling 74)",
@@ -255,7 +252,7 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     }
   });
 
-  it('shows Files and its outcomes only from the catalog, apart from what Rust says', async () => {
+  it("shows Files and its outcomes only from the catalog, Rust's included", async () => {
     const { container, getAllByRole } = await openSection('files');
     expectOnlyCatalog(container);
     expectFollowsSwitch(container);
@@ -265,23 +262,34 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     await fireEvent.click(install!);
     await fireEvent.click(makeDefault!);
     await vi.waitFor(() => expect(container.querySelector('#default-outcome')!.textContent).not.toBe(''));
-    expect(container.querySelector('#install-outcome')!.textContent).toBe(RUST_INSTALLED);
+    expect(container.querySelector('#install-outcome')!.textContent).toMatch(/^⟦Installed the lintel command at \/h\/\.local\/bin\/lintel\.~+⟧$/);
     expectOnlyCatalog(container);
     expectFollowsSwitch(container);
 
     vi.mocked(currentPlatform).mockReturnValue('windows');
-    vi.mocked(installCli).mockRejectedValueOnce(new Error(RUST_FAILED));
+    vi.mocked(installCli).mockRejectedValueOnce(rustSays('os.cliNotReplaced', { path: '/h/.local/bin/lintel' }));
     await fireEvent.click(install!);
     await fireEvent.click(makeDefault!);
-    await vi.waitFor(() => expect(container.querySelector('#install-outcome')!.textContent).toBe(RUST_FAILED));
+    await vi.waitFor(() => expect(container.querySelector('#install-outcome')!.textContent).toMatch(/^⟦A different `lintel` already exists at \/h\/\.local\/bin\/lintel,/));
     // The Windows sentence must be on screen for the scan to see it (Ruling 76).
     await vi.waitFor(() => expect(container.querySelector('#default-outcome')!.textContent).toMatch(/Default apps/));
     expectOnlyCatalog(container);
     expectFollowsSwitch(container);
 
-    vi.mocked(makeDefaultHandler).mockRejectedValueOnce(new Error(RUST_FAILED));
+    vi.mocked(makeDefaultHandler).mockRejectedValueOnce(rustSays('os.appNotFound'));
     await fireEvent.click(makeDefault!);
-    await vi.waitFor(() => expect(container.querySelector('#default-outcome')!.textContent).toBe(RUST_FAILED));
+    await vi.waitFor(() => expect(container.querySelector('#default-outcome')!.textContent).toMatch(/^⟦macOS does not know where Lintel is installed\./));
+    expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
+
+    // The real request, left unanswered: Settings words the timeout itself (Ruling 80).
+    const { installCli: ask } = await vi.importActual<typeof import('../ipc')>('../ipc');
+    vi.mocked(installCli).mockImplementationOnce(ask);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    await fireEvent.click(install!);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(container.querySelector('#install-outcome')!.textContent).toMatch(/^⟦Lintel did not answer\. Try again\.~+⟧$/);
     expectOnlyCatalog(container);
     expectFollowsSwitch(container);
   });
@@ -295,14 +303,14 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
   });
 
   it("shows Spelling's two failures only from the catalog", async () => {
-    vi.mocked(spellWords).mockRejectedValueOnce(new Error(RUST_FAILED));
+    vi.mocked(spellWords).mockRejectedValueOnce(SPELL_ENGINE_FAILED);
     const unread = await openSection('spelling');
     await vi.waitFor(() => expect(unread.container.querySelector('.problem')).not.toBeNull());
     expectOnlyCatalog(unread.container);
     expectFollowsSwitch(unread.container);
     unread.unmount();
 
-    vi.mocked(spellRemoveWord).mockRejectedValueOnce(new Error(RUST_FAILED));
+    vi.mocked(spellRemoveWord).mockRejectedValueOnce(SPELL_ENGINE_FAILED);
     const { container } = await openSection('spelling');
     await vi.waitFor(() => expect(container.querySelector('.remove')).not.toBeNull());
     await fireEvent.click(container.querySelector('.remove')!);
@@ -323,7 +331,7 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     expect(container.querySelector('#recent-limit-hint')!.textContent).toBe('0 hides Fixture-file > Open Recent & more.');
   });
 
-  it('shows Updates in every state only from the catalog, apart from what Rust says', async () => {
+  it("shows Updates in every state only from the catalog, Rust's error included", async () => {
     const { container } = await openSection('updates');
     expect(headings(container)).toEqual(['H2 settings-section-heading']);
     const states: Partial<UpdateState>[] = [
@@ -333,7 +341,8 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
       { status: 'downloading', version: '9.9.9' },
       { status: 'installing', version: '9.9.9' },
       { status: 'error' },
-      { status: 'error', error: RUST_UPDATE_ERROR },
+      { status: 'error', error: rustSays('updater.checkFailed', { reason: 'offline' }) },
+      { status: 'error', error: rustSays('updater.checksOff') },
       { status: 'ready', version: '9.9.9' },
     ];
     for (const state of states) {

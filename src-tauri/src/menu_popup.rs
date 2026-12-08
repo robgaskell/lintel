@@ -9,13 +9,15 @@ use std::sync::Arc;
 use tauri::menu::{ContextMenu, Menu};
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview, Window};
 
+use crate::ui_error::UiError;
+
 /// Shows menu `rid` on the calling window at the mouse. Returns once the menu has closed.
 #[tauri::command]
 pub async fn popup_menu<R: Runtime>(
     webview: Webview<R>,
     window: Window<R>,
     rid: ResourceId,
-) -> Result<(), String> {
+) -> Result<(), UiError> {
     // Menu calls now run while the menu is open. Never append, insert or remove items on
     // an open menu: muda keeps a RefCell borrow of it across the menu loop, so that panics.
     with_resource(&webview, rid, |menu: Arc<Menu<R>>| {
@@ -25,6 +27,8 @@ pub async fn popup_menu<R: Runtime>(
         // (v0.2 Ruling 61).
         menu.popup(window).map_err(|err| err.to_string())
     })
+    // Tauri's or muda's own text: the tab menu puts it in a sentence of its own.
+    .map_err(UiError::plain)
 }
 
 /// Runs `show` on resource `rid` of `owner` with the resources table unlocked.

@@ -241,14 +241,19 @@ export interface OsActionEvent {
   requestId: string;
 }
 
-export interface OsActionResultEvent {
+/** Rust words a success as well as a failure (Ruling 78). */
+export interface OsActionResultEvent extends UiError {
   requestId: string;
   ok: boolean;
-  message: string;
 }
 
-/** Installs the `lintel` command. Resolves to a message naming its path, with a PATH hint if needed. */
-export function installCli(): Promise<string> {
+/** Rust did not answer in time. Settings words it (Ruling 80). */
+export class NoAnswerError extends Error {
+  override name = 'NoAnswerError';
+}
+
+/** Installs the `lintel` command. Resolves to Rust's words naming its path, with a PATH hint if needed. */
+export function installCli(): Promise<UiError> {
   return runOsAction('install-cli');
 }
 
@@ -257,18 +262,20 @@ export async function makeDefaultHandler(): Promise<void> {
   await runOsAction('make-default');
 }
 
-async function runOsAction(action: OsActionEvent['action']): Promise<string> {
+// Rejects with Rust's UiError, so the catalog can word it.
+async function runOsAction(action: OsActionEvent['action']): Promise<UiError> {
   const requestId = crypto.randomUUID();
-  let resolve: (message: string) => void = () => {};
-  let reject: (err: Error) => void = () => {};
-  const answer = new Promise<string>((res, rej) => ((resolve = res), (reject = rej)));
+  let resolve: (outcome: UiError) => void = () => {};
+  let reject: (err: UiError | NoAnswerError) => void = () => {};
+  const answer = new Promise<UiError>((res, rej) => ((resolve = res), (reject = rej)));
   // Listens before asking, so a quick answer cannot be missed.
   const stop = await listen<OsActionResultEvent>(OS_ACTION_RESULT, ({ payload }) => {
     if (payload.requestId !== requestId) return;
-    if (payload.ok) resolve(payload.message);
-    else reject(new Error(payload.message));
+    const { code, args, message } = payload;
+    if (payload.ok) resolve({ code, args, message });
+    else reject({ code, args, message });
   });
-  const timer = setTimeout(() => reject(new Error('Lintel did not answer. Try again.')), OS_ACTION_TIMEOUT_MS);
+  const timer = setTimeout(() => reject(new NoAnswerError()), OS_ACTION_TIMEOUT_MS);
   try {
     await emit(OS_ACTION, { action, requestId } satisfies OsActionEvent);
     return await answer;

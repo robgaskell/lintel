@@ -11,6 +11,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Listener, Runtime};
 
 use crate::files::write_atomic;
+use crate::ui_error::UiError;
 
 const OS_ACTION: &str = "lintel://os-action";
 const OS_ACTION_RESULT: &str = "lintel://os-action-result";
@@ -143,9 +144,8 @@ fn shell_quote(path: &Path) -> String {
 }
 
 /// Installs the `lintel` command for this user and resolves to its path.
-pub fn install_cli() -> Result<String, String> {
-    let exe =
-        std::env::current_exe().map_err(|e| format!("Could not find Lintel's own program: {e}"))?;
+pub fn install_cli() -> Result<String, UiError> {
+    let exe = std::env::current_exe().map_err(|e| own_program_not_found(e.to_string()))?;
     let path = install_cli_in(&home()?, TargetOs::current(), &exe)?;
     Ok(path.display().to_string())
 }
@@ -156,18 +156,15 @@ fn cli_folder(home: &Path, os: TargetOs) -> PathBuf {
     home.join(relative.parent().unwrap_or(Path::new("")))
 }
 
-fn install_cli_in(home: &Path, os: TargetOs, exe_path: &Path) -> Result<PathBuf, String> {
+fn install_cli_in(home: &Path, os: TargetOs, exe_path: &Path) -> Result<PathBuf, UiError> {
     let (relative, script) = cli_script(os, exe_path);
     let path = home.join(relative);
-    let failed = |e: io::Error| format!("Could not install the lintel command: {e}");
+    let failed = |e: io::Error| cli_not_installed(e.to_string());
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(failed)?;
     }
     if !may_replace(&path).map_err(failed)? {
-        return Err(format!(
-            "A different `lintel` already exists at {}, so it was not replaced.",
-            path.display()
-        ));
+        return Err(cli_not_replaced(path.display().to_string()));
     }
     write_atomic(&path, script.as_bytes(), executable()).map_err(failed)?;
     Ok(path)
@@ -201,24 +198,32 @@ fn executable() -> Option<fs::Permissions> {
     None
 }
 
-fn home() -> Result<PathBuf, String> {
+fn home() -> Result<PathBuf, UiError> {
     // Debug builds only, so a manual check can install somewhere other than the real home.
     if cfg!(debug_assertions) {
         if let Some(home) = std::env::var_os("LINTEL_DEBUG_HOME") {
             return Ok(PathBuf::from(home));
         }
     }
-    std::env::home_dir().ok_or_else(|| "Lintel could not find your home folder.".to_owned())
+    std::env::home_dir().ok_or_else(no_home_folder)
 }
 
-/// What to add after the installed path. `search_path` is None when it could not be read.
-fn path_hint(dir: &Path, shown: &str, search_path: Option<&OsStr>) -> Option<String> {
+/// Whether the command's folder is on the PATH a terminal gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnPath {
+    Yes,
+    No,
+    /// The PATH could not be read.
+    Unknown,
+}
+
+fn folder_on_path(dir: &Path, search_path: Option<&OsStr>) -> OnPath {
     match search_path {
-        Some(search) if std::env::split_paths(search).any(|entry| same_dir(&entry, dir)) => None,
-        Some(_) => Some(format!("Add {shown} to your PATH.")),
-        None => Some(format!(
-            "If `lintel` is not found, add {shown} to your PATH."
-        )),
+        Some(search) if std::env::split_paths(search).any(|entry| same_dir(&entry, dir)) => {
+            OnPath::Yes
+        }
+        Some(_) => OnPath::No,
+        None => OnPath::Unknown,
     }
 }
 
@@ -235,17 +240,118 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// `made_folder` is whether this install created the command's folder.
-fn install_message(os: TargetOs, path: &str, hint: Option<String>, made_folder: bool) -> String {
-    let mut message = format!("Installed the lintel command at {path}.");
+/// `folder` is the command's folder as shown; `made_folder` is whether this install created it.
+/// One whole sentence per case, so a translation can order each its own way (spec item 6).
+fn install_message(
+    os: TargetOs,
+    path: &str,
+    folder: &str,
+    on_path: OnPath,
+    made_folder: bool,
+) -> UiError {
     // Ruling 253: a Linux desktop session's PATH was set before the folder existed.
-    let new_terminal = (os == TargetOs::Linux && made_folder)
-        .then(|| "Open a new terminal (or log in again) to use it.".to_owned());
-    for extra in [hint, new_terminal].into_iter().flatten() {
-        message.push(' ');
-        message.push_str(&extra);
+    let new_terminal = os == TargetOs::Linux && made_folder;
+    let (path, folder) = (path.to_owned(), folder.to_owned());
+    match (on_path, new_terminal) {
+        (OnPath::Yes, false) => UiError::new(
+            "os.cliInstalled",
+            "Installed the lintel command at {path}.",
+            [("path", path)],
+        ),
+        (OnPath::Yes, true) => UiError::new(
+            "os.cliInstalledNewTerminal",
+            "Installed the lintel command at {path}. Open a new terminal (or log in again) to use it.",
+            [("path", path)],
+        ),
+        (OnPath::No, false) => UiError::new(
+            "os.cliInstalledAddToPath",
+            "Installed the lintel command at {path}. Add {folder} to your PATH.",
+            [("path", path), ("folder", folder)],
+        ),
+        (OnPath::No, true) => UiError::new(
+            "os.cliInstalledAddToPathNewTerminal",
+            "Installed the lintel command at {path}. Add {folder} to your PATH. Open a new terminal (or log in again) to use it.",
+            [("path", path), ("folder", folder)],
+        ),
+        (OnPath::Unknown, false) => UiError::new(
+            "os.cliInstalledMaybeAddToPath",
+            "Installed the lintel command at {path}. If `lintel` is not found, add {folder} to your PATH.",
+            [("path", path), ("folder", folder)],
+        ),
+        (OnPath::Unknown, true) => UiError::new(
+            "os.cliInstalledMaybeAddToPathNewTerminal",
+            "Installed the lintel command at {path}. If `lintel` is not found, add {folder} to your PATH. Open a new terminal (or log in again) to use it.",
+            [("path", path), ("folder", folder)],
+        ),
     }
-    message
+}
+
+fn own_program_not_found(reason: String) -> UiError {
+    UiError::new(
+        "os.ownProgramNotFound",
+        "Could not find Lintel's own program: {reason}",
+        [("reason", reason)],
+    )
+}
+
+fn cli_not_installed(reason: String) -> UiError {
+    UiError::new(
+        "os.cliNotInstalled",
+        "Could not install the lintel command: {reason}",
+        [("reason", reason)],
+    )
+}
+
+fn cli_not_replaced(path: String) -> UiError {
+    UiError::new(
+        "os.cliNotReplaced",
+        "A different `lintel` already exists at {path}, so it was not replaced.",
+        [("path", path)],
+    )
+}
+
+fn no_home_folder() -> UiError {
+    UiError::new(
+        "os.noHomeFolder",
+        "Lintel could not find your home folder.",
+        [],
+    )
+}
+
+fn unknown_action(action: String) -> UiError {
+    UiError::new(
+        "os.unknownAction",
+        "Lintel does not know the action {action}.",
+        [("action", action)],
+    )
+}
+
+// Ruling 83: built and tested on every OS, though only Windows or Linux shows each.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn default_apps_not_opened(reason: String) -> UiError {
+    UiError::new(
+        "os.defaultAppsNotOpened",
+        "Could not open the Default apps settings: {reason}",
+        [("reason", reason)],
+    )
+}
+
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn xdg_mime_not_run(reason: String) -> UiError {
+    UiError::new(
+        "os.xdgMimeNotRun",
+        "Could not run xdg-mime: {reason}",
+        [("reason", reason)],
+    )
+}
+
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn xdg_mime_refused(status: String) -> UiError {
+    UiError::new(
+        "os.xdgMimeRefused",
+        "xdg-mime could not make Lintel the default ({status}).",
+        [("status", status)],
+    )
 }
 
 /// The PATH a terminal gets. On macOS and Linux an app started from the desktop has a bare
@@ -294,29 +400,27 @@ fn login_shell_path(shell: &OsStr, timeout: Duration) -> Option<String> {
 /// Makes Lintel the default app for Markdown files. Windows apps may not do this
 /// themselves, so there it opens the Default apps settings page.
 #[cfg(target_os = "macos")]
-pub fn make_default_handler() -> Result<(), String> {
+pub fn make_default_handler() -> Result<(), UiError> {
     launch_services::make_default("net.daringfireball.markdown", BUNDLE_ID)
 }
 
 #[cfg(windows)]
-pub fn make_default_handler() -> Result<(), String> {
+pub fn make_default_handler() -> Result<(), UiError> {
     tauri_plugin_opener::open_url("ms-settings:defaultapps", None::<&str>)
-        .map_err(|e| format!("Could not open the Default apps settings: {e}"))
+        .map_err(|e| default_apps_not_opened(e.to_string()))
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn make_default_handler() -> Result<(), String> {
+pub fn make_default_handler() -> Result<(), UiError> {
     let (program, args) = xdg_mime_default();
     let status = std::process::Command::new(program)
         .args(args)
         .status()
-        .map_err(|e| format!("Could not run xdg-mime: {e}"))?;
+        .map_err(|e| xdg_mime_not_run(e.to_string()))?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!(
-            "xdg-mime could not make Lintel the default ({status})."
-        ))
+        Err(xdg_mime_refused(status.to_string()))
     }
 }
 
@@ -324,6 +428,8 @@ pub fn make_default_handler() -> Result<(), String> {
 mod launch_services {
     use core_foundation::base::TCFType;
     use core_foundation::string::{CFString, CFStringRef};
+
+    use crate::ui_error::UiError;
 
     // core-foundation does not export these.
     const K_LS_ROLES_ALL: u32 = 0xFFFF_FFFF;
@@ -338,7 +444,7 @@ mod launch_services {
         ) -> i32;
     }
 
-    pub fn make_default(content_type: &str, bundle_id: &str) -> Result<(), String> {
+    pub fn make_default(content_type: &str, bundle_id: &str) -> Result<(), UiError> {
         let content_type = CFString::new(content_type);
         let bundle_id = CFString::new(bundle_id);
         // SAFETY: both CFStrings outlive the call, which does not keep them.
@@ -352,11 +458,19 @@ mod launch_services {
         result(status)
     }
 
-    pub fn result(status: i32) -> Result<(), String> {
+    pub fn result(status: i32) -> Result<(), UiError> {
         match status {
             0 => Ok(()),
-            K_LS_APPLICATION_NOT_FOUND_ERR => Err("macOS does not know where Lintel is installed. Open Lintel from your Applications folder, then try again.".to_owned()),
-            other => Err(format!("macOS could not make Lintel the default (error {other}).")),
+            K_LS_APPLICATION_NOT_FOUND_ERR => Err(UiError::new(
+                "os.appNotFound",
+                "macOS does not know where Lintel is installed. Open Lintel from your Applications folder, then try again.",
+                [],
+            )),
+            other => Err(UiError::new(
+                "os.launchServicesFailed",
+                "macOS could not make Lintel the default (error {status}).",
+                [("status", other.to_string())],
+            )),
         }
     }
 }
@@ -395,7 +509,9 @@ struct OsActionRequest {
 struct OsActionResult {
     request_id: String,
     ok: bool,
-    message: String,
+    /// Rust's words for a success as well as a failure (Ruling 78).
+    #[serde(flatten)]
+    outcome: UiError,
 }
 
 /// Settings has no app commands (Ruling 160), so its buttons ask by event (Ruling 245).
@@ -406,7 +522,7 @@ pub fn listen_for_os_actions<R: Runtime>(app: &AppHandle<R>) {
 fn answer_os_actions<R, F>(app: &AppHandle<R>, run: F)
 where
     R: Runtime,
-    F: Fn(OsAction) -> Result<String, String> + Send + Sync + 'static,
+    F: Fn(OsAction) -> Result<UiError, UiError> + Send + Sync + 'static,
 {
     let run = Arc::new(run);
     let handle = app.clone();
@@ -420,19 +536,16 @@ where
         std::thread::spawn(move || {
             let outcome = match OsAction::named(&request.action) {
                 Some(action) => run(action),
-                None => Err(format!(
-                    "Lintel does not know the action {}.",
-                    request.action
-                )),
+                None => Err(unknown_action(request.action)),
             };
-            let (ok, message) = match outcome {
-                Ok(message) => (true, message),
-                Err(message) => (false, message),
+            let (ok, outcome) = match outcome {
+                Ok(outcome) => (true, outcome),
+                Err(outcome) => (false, outcome),
             };
             let result = OsActionResult {
                 request_id: request.request_id,
                 ok,
-                message,
+                outcome,
             };
             if let Err(err) = handle.emit_to(crate::SETTINGS, OS_ACTION_RESULT, result) {
                 eprintln!("Could not answer Settings: {err}");
@@ -441,7 +554,7 @@ where
     });
 }
 
-fn run_action(action: OsAction) -> Result<String, String> {
+fn run_action(action: OsAction) -> Result<UiError, UiError> {
     match action {
         OsAction::InstallCli => {
             let made_folder = !cli_folder(&home()?, TargetOs::current()).is_dir();
@@ -451,16 +564,17 @@ fn run_action(action: OsAction) -> Result<String, String> {
                 TargetOs::Windows => dir.display().to_string(),
                 _ => "~/.local/bin".to_owned(),
             };
-            let hint = path_hint(dir, &shown, user_search_path().as_deref());
+            let on_path = folder_on_path(dir, user_search_path().as_deref());
             Ok(install_message(
                 TargetOs::current(),
                 &path,
-                hint,
+                &shown,
+                on_path,
                 made_folder,
             ))
         }
         // Settings words the success itself (Default apps opens on Windows).
-        OsAction::MakeDefault => make_default_handler().map(|()| String::new()),
+        OsAction::MakeDefault => make_default_handler().map(|()| UiError::plain(String::new())),
     }
 }
 
@@ -794,7 +908,7 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("log")).unwrap(), expected);
     }
 
-    fn install(home: &Path) -> Result<PathBuf, String> {
+    fn install(home: &Path) -> Result<PathBuf, UiError> {
         install_cli_in(home, TargetOs::MacOs, Path::new("/x/lintel"))
     }
 
@@ -850,7 +964,10 @@ mod tests {
         // The marker below the first lines does not count.
         let other = "#!/bin/sh\n# another tool\n\n\necho '# Installed by Lintel'\n";
         fs::write(&path, other).unwrap();
-        assert_eq!(install(&home), Err(refusal(&path)));
+        assert_eq!(
+            install(&home).map_err(|err| err.message),
+            Err(refusal(&path))
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), other);
     }
 
@@ -859,7 +976,10 @@ mod tests {
         let home = temp_dir();
         let path = home.join(".local/bin/lintel");
         fs::create_dir_all(&path).unwrap();
-        assert_eq!(install(&home), Err(refusal(&path)));
+        assert_eq!(
+            install(&home).map_err(|err| err.message),
+            Err(refusal(&path))
+        );
         assert!(path.is_dir());
     }
 
@@ -874,7 +994,10 @@ mod tests {
         let ours = "#!/bin/sh\n# Installed by Lintel\nexec dev \"$@\"\n";
         fs::write(&target, ours).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        assert_eq!(install(&home), Err(refusal(&path)));
+        assert_eq!(
+            install(&home).map_err(|err| err.message),
+            Err(refusal(&path))
+        );
         assert_eq!(fs::read_to_string(&target).unwrap(), ours);
         assert!(fs::symlink_metadata(&path)
             .unwrap()
@@ -886,7 +1009,7 @@ mod tests {
     fn install_reports_a_folder_it_cannot_make() {
         let home = temp_dir();
         fs::write(home.join(".local"), "a file where the folder goes").unwrap();
-        let err = install(&home).unwrap_err();
+        let err = install(&home).unwrap_err().message;
         assert!(
             err.starts_with("Could not install the lintel command: "),
             "{err}"
@@ -898,59 +1021,148 @@ mod tests {
     }
 
     #[test]
-    fn no_path_hint_when_the_folder_is_on_path() {
+    fn the_folder_is_on_path_when_any_entry_names_it() {
         let dir = Path::new("/h/.local/bin");
         for dirs in [["/usr/bin", "/h/.local/bin"], ["/h/.local/bin/", "/bin"]] {
             let path = search_path(&dirs);
-            assert_eq!(
-                path_hint(dir, "~/.local/bin", Some(&path)),
-                None,
-                "{dirs:?}"
-            );
+            assert_eq!(folder_on_path(dir, Some(&path)), OnPath::Yes, "{dirs:?}");
         }
     }
 
     #[test]
-    fn path_hint_when_the_folder_is_missing_from_path() {
+    fn the_folder_is_missing_from_path_when_no_entry_names_it() {
         let path = search_path(&["/usr/bin", "/h/.local/binx"]);
         assert_eq!(
-            path_hint(Path::new("/h/.local/bin"), "~/.local/bin", Some(&path)).as_deref(),
-            Some("Add ~/.local/bin to your PATH.")
+            folder_on_path(Path::new("/h/.local/bin"), Some(&path)),
+            OnPath::No
         );
     }
 
     #[test]
-    fn hedged_path_hint_when_path_could_not_be_read() {
+    fn the_folder_is_unknown_when_path_could_not_be_read() {
         assert_eq!(
-            path_hint(Path::new("/h/.local/bin"), "~/.local/bin", None).as_deref(),
-            Some("If `lintel` is not found, add ~/.local/bin to your PATH.")
+            folder_on_path(Path::new("/h/.local/bin"), None),
+            OnPath::Unknown
         );
     }
 
+    fn installed(os: TargetOs, on_path: OnPath, made_folder: bool) -> serde_json::Value {
+        let message = install_message(
+            os,
+            "/h/.local/bin/lintel",
+            "~/.local/bin",
+            on_path,
+            made_folder,
+        );
+        serde_json::to_value(message).unwrap()
+    }
+
+    // One whole sentence per case (spec item 6), each worded as before.
     #[test]
     fn install_message_names_the_path_then_the_hint() {
-        let hint = || Some("Add ~/.local/bin to your PATH.".to_owned());
+        let path = "/h/.local/bin/lintel";
+        let folder = "~/.local/bin";
         assert_eq!(
-            install_message(TargetOs::MacOs, "/h/.local/bin/lintel", hint(), false),
-            "Installed the lintel command at /h/.local/bin/lintel. Add ~/.local/bin to your PATH."
+            installed(TargetOs::MacOs, OnPath::Yes, true),
+            serde_json::json!({"code": "os.cliInstalled", "args": {"path": path},
+                "message": "Installed the lintel command at /h/.local/bin/lintel."})
         );
         assert_eq!(
-            install_message(TargetOs::MacOs, "/h/.local/bin/lintel", None, true),
-            "Installed the lintel command at /h/.local/bin/lintel."
+            installed(TargetOs::MacOs, OnPath::No, false),
+            serde_json::json!({"code": "os.cliInstalledAddToPath", "args": {"path": path, "folder": folder},
+                "message": "Installed the lintel command at /h/.local/bin/lintel. Add ~/.local/bin to your PATH."})
+        );
+        assert_eq!(
+            installed(TargetOs::Windows, OnPath::Unknown, true),
+            serde_json::json!({"code": "os.cliInstalledMaybeAddToPath", "args": {"path": path, "folder": folder},
+                "message": "Installed the lintel command at /h/.local/bin/lintel. If `lintel` is not found, add ~/.local/bin to your PATH."})
         );
     }
 
     // Ruling 253: the desktop session's PATH was set before the folder existed.
     #[test]
     fn linux_message_says_to_open_a_new_terminal_when_the_folder_is_new() {
+        let path = "/h/.local/bin/lintel";
+        let folder = "~/.local/bin";
         assert_eq!(
-            install_message(TargetOs::Linux, "/h/.local/bin/lintel", None, true),
-            "Installed the lintel command at /h/.local/bin/lintel. Open a new terminal (or log in again) to use it."
+            installed(TargetOs::Linux, OnPath::Yes, true),
+            serde_json::json!({"code": "os.cliInstalledNewTerminal", "args": {"path": path},
+                "message": "Installed the lintel command at /h/.local/bin/lintel. Open a new terminal (or log in again) to use it."})
         );
         assert_eq!(
-            install_message(TargetOs::Linux, "/h/.local/bin/lintel", None, false),
-            "Installed the lintel command at /h/.local/bin/lintel."
+            installed(TargetOs::Linux, OnPath::No, true),
+            serde_json::json!({"code": "os.cliInstalledAddToPathNewTerminal", "args": {"path": path, "folder": folder},
+                "message": "Installed the lintel command at /h/.local/bin/lintel. Add ~/.local/bin to your PATH. Open a new terminal (or log in again) to use it."})
         );
+        assert_eq!(
+            installed(TargetOs::Linux, OnPath::Unknown, true),
+            serde_json::json!({"code": "os.cliInstalledMaybeAddToPathNewTerminal", "args": {"path": path, "folder": folder},
+                "message": "Installed the lintel command at /h/.local/bin/lintel. If `lintel` is not found, add ~/.local/bin to your PATH. Open a new terminal (or log in again) to use it."})
+        );
+        assert_eq!(
+            installed(TargetOs::Linux, OnPath::Yes, false),
+            installed(TargetOs::MacOs, OnPath::Yes, false)
+        );
+    }
+
+    // Ruling 83: the Windows and Linux texts are built here too, so every OS tests them.
+    #[test]
+    fn errors_serialise_with_their_code_args_and_english() {
+        let cases = [
+            (
+                own_program_not_found("gone".to_owned()),
+                serde_json::json!({"code": "os.ownProgramNotFound", "args": {"reason": "gone"},
+                    "message": "Could not find Lintel's own program: gone"}),
+            ),
+            (
+                cli_not_installed("denied".to_owned()),
+                serde_json::json!({"code": "os.cliNotInstalled", "args": {"reason": "denied"},
+                    "message": "Could not install the lintel command: denied"}),
+            ),
+            (
+                cli_not_replaced("/h/.local/bin/lintel".to_owned()),
+                serde_json::json!({"code": "os.cliNotReplaced", "args": {"path": "/h/.local/bin/lintel"},
+                    "message": "A different `lintel` already exists at /h/.local/bin/lintel, so it was not replaced."}),
+            ),
+            (
+                no_home_folder(),
+                serde_json::json!({"code": "os.noHomeFolder", "args": {},
+                    "message": "Lintel could not find your home folder."}),
+            ),
+            (
+                unknown_action("format-disk".to_owned()),
+                serde_json::json!({"code": "os.unknownAction", "args": {"action": "format-disk"},
+                    "message": "Lintel does not know the action format-disk."}),
+            ),
+            (
+                default_apps_not_opened("denied".to_owned()),
+                serde_json::json!({"code": "os.defaultAppsNotOpened", "args": {"reason": "denied"},
+                    "message": "Could not open the Default apps settings: denied"}),
+            ),
+            (
+                xdg_mime_not_run("not found".to_owned()),
+                serde_json::json!({"code": "os.xdgMimeNotRun", "args": {"reason": "not found"},
+                    "message": "Could not run xdg-mime: not found"}),
+            ),
+            (
+                xdg_mime_refused("exit status: 1".to_owned()),
+                serde_json::json!({"code": "os.xdgMimeRefused", "args": {"status": "exit status: 1"},
+                    "message": "xdg-mime could not make Lintel the default (exit status: 1)."}),
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(serde_json::to_value(&err).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_refused_install_names_the_path_in_its_args() {
+        let home = temp_dir();
+        let path = home.join(".local/bin/lintel");
+        fs::create_dir_all(&path).unwrap();
+        let err = install(&home).unwrap_err();
+        assert_eq!(err.code, "os.cliNotReplaced");
+        assert_eq!(err.args["path"], path.display().to_string());
     }
 
     // The folder goes with the shell, so it lives as long as the test holds it.
@@ -1087,13 +1299,17 @@ mod tests {
     #[test]
     fn launch_services_errors_say_what_went_wrong() {
         assert_eq!(launch_services::result(0), Ok(()));
+        let sent =
+            |status| serde_json::to_value(launch_services::result(status).unwrap_err()).unwrap();
         assert_eq!(
-            launch_services::result(-10814),
-            Err("macOS does not know where Lintel is installed. Open Lintel from your Applications folder, then try again.".into())
+            sent(-10814),
+            serde_json::json!({"code": "os.appNotFound", "args": {},
+                "message": "macOS does not know where Lintel is installed. Open Lintel from your Applications folder, then try again."})
         );
         assert_eq!(
-            launch_services::result(-50),
-            Err("macOS could not make Lintel the default (error -50).".into())
+            sent(-50),
+            serde_json::json!({"code": "os.launchServicesFailed", "args": {"status": "-50"},
+                "message": "macOS could not make Lintel the default (error -50)."})
         );
     }
 
@@ -1111,7 +1327,7 @@ mod tests {
         std::env::set_var("LINTEL_DEBUG_HOME", &*home);
         let ran = |shell: &Path| {
             std::env::set_var("SHELL", shell);
-            run_action(OsAction::InstallCli).unwrap()
+            run_action(OsAction::InstallCli).unwrap().message
         };
         let installed = format!(
             "Installed the lintel command at {}.",
@@ -1168,8 +1384,8 @@ mod tests {
         fn settings_hears_each_action_s_outcome() {
             let (app, heard) = settings_app();
             answer_os_actions(app.handle(), |action| match action {
-                OsAction::InstallCli => Ok("Installed.".into()),
-                OsAction::MakeDefault => Err("Refused.".into()),
+                OsAction::InstallCli => Ok(UiError::plain("Installed.")),
+                OsAction::MakeDefault => Err(UiError::plain("Refused.")),
             });
             let ask = |action: &str, id: &str| {
                 let request = serde_json::json!({ "action": action, "requestId": id });
@@ -1182,9 +1398,9 @@ mod tests {
             assert_eq!(
                 wait_for(&heard, 3),
                 [
-                    serde_json::json!({ "requestId": "r1", "ok": true, "message": "Installed." }),
-                    serde_json::json!({ "requestId": "r2", "ok": false, "message": "Refused." }),
-                    serde_json::json!({ "requestId": "r3", "ok": false, "message": "Lintel does not know the action format-disk." }),
+                    serde_json::json!({ "requestId": "r1", "ok": true, "code": "uiError.plain", "args": { "text": "Installed." }, "message": "Installed." }),
+                    serde_json::json!({ "requestId": "r2", "ok": false, "code": "uiError.plain", "args": { "text": "Refused." }, "message": "Refused." }),
+                    serde_json::json!({ "requestId": "r3", "ok": false, "code": "os.unknownAction", "args": { "action": "format-disk" }, "message": "Lintel does not know the action format-disk." }),
                 ]
             );
         }
@@ -1202,7 +1418,7 @@ mod tests {
             assert_eq!(
                 wait_for(&heard, 1),
                 [
-                    serde_json::json!({ "requestId": "s1", "ok": false, "message": "Lintel does not know the action nothing." })
+                    serde_json::json!({ "requestId": "s1", "ok": false, "code": "os.unknownAction", "args": { "action": "nothing" }, "message": "Lintel does not know the action nothing." })
                 ]
             );
         }

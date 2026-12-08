@@ -199,8 +199,13 @@ describe('UpdatesSection (Ruling 343)', () => {
     expect(result(container)).toBe('Lintel 0.1.1 is ready to install.');
     send({ status: 'installing', version: '0.1.1' });
     expect(result(container)).toBe('Installing Lintel 0.1.1…');
-    send({ status: 'error', error: 'Could not download the update: offline' });
+    // Rust's message is not shown: the catalog words the code (Ruling 81).
+    send({ status: 'error', error: { code: 'updater.downloadFailed', args: { reason: 'offline' }, message: 'Rust English' } });
     expect(result(container)).toBe('Could not download the update: offline');
+    send({ status: 'error', error: { code: 'updater.fromTheFuture', args: {}, message: 'A newer Rust said this.' } });
+    expect(result(container)).toBe('A newer Rust said this.');
+    send({ status: 'error' });
+    expect(result(container)).toBe('The last check failed.');
   });
 
   it('Check now with an update ready says so, and asks Rust nothing (Ruling 349)', async () => {
@@ -322,7 +327,11 @@ describe('UpdatesSection (Ruling 343)', () => {
     getByRole('button', { name: 'Restart now' }).focus();
     send({ status: 'installing', version: '0.1.1', revision: 2 });
     await settle();
-    send({ status: 'error', error: 'Could not install the update: disk full', revision: 3 });
+    send({
+      status: 'error',
+      error: { code: 'updater.installFailed', args: { reason: 'disk full' }, message: 'Could not install the update: disk full' },
+      revision: 3,
+    });
     await settle();
 
     send({ status: 'ready', version: '0.1.2', revision: 4 });

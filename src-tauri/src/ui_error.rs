@@ -113,6 +113,85 @@ mod tests {
         assert_eq!(err.message, "a {b} {c");
     }
 
+    // Ruling 82: each command that still rejects with a String, and why no user sees it.
+    const STRING_COMMANDS: [(&str, &str); 8] = [
+        ("set_window_appearance", "theme.ts only logs it"),
+        (
+            "spell_check",
+            "the spell checker logs it once and stops marking",
+        ),
+        (
+            "spell_suggest",
+            "the menu shows no suggestions; the error is logged",
+        ),
+        (
+            "spell_add_word",
+            "the word stays marked; the error is logged",
+        ),
+        (
+            "spell_remove_word",
+            "Settings > Spelling words the failure itself",
+        ),
+        (
+            "spell_words",
+            "Settings > Spelling words the failure itself",
+        ),
+        (
+            "watch_path",
+            "it never fails: a failure arrives as WATCH_FAILED, a UiError",
+        ),
+        ("unwatch_path", "it never fails"),
+    ];
+
+    /// Each `#[tauri::command]` in src-tauri/src, with whether it returns `Result<_, String>`.
+    fn commands() -> Vec<(String, bool)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            // Windows checks out CRLF.
+            let source = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
+            let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            for after in code.split("#[tauri::command]").skip(1) {
+                let signature = &after[..after.find('{').unwrap()];
+                let name = signature.split("fn ").nth(1).unwrap();
+                let name = &name[..name.find(['<', '(']).unwrap()];
+                let returns: String = signature
+                    .rsplit_once("->")
+                    .map_or("", |(_, ret)| ret)
+                    .split_whitespace()
+                    .collect();
+                let string = returns.starts_with("Result<") && returns.ends_with(",String>");
+                found.push((name.trim().to_owned(), string));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn only_the_listed_commands_reject_with_a_string() {
+        let found = commands();
+        assert!(found.len() > 20, "found only {found:?}");
+
+        let mut strings: Vec<&str> = found
+            .iter()
+            .filter(|(_, s)| *s)
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let mut allowed: Vec<&str> = STRING_COMMANDS.iter().map(|(name, _)| *name).collect();
+        strings.sort_unstable();
+        allowed.sort_unstable();
+        assert_eq!(
+            strings, allowed,
+            "a String error reaches no catalog: return UiError, or list it with a reason"
+        );
+    }
+
     #[test]
     fn plain_text_is_its_own_message() {
         let err = UiError::plain("Access is denied.");
