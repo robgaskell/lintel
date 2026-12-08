@@ -7,23 +7,27 @@
   import SpellingSection from './SpellingSection.svelte';
   import UpdatesSection from './UpdatesSection.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import type { Messages } from '../lib/i18n/types';
 
-  /** The sidebar, in order. */
-  export const sections: { id: string; label: string; component: Component }[] = [
-    { id: 'appearance', label: 'Appearance', component: AppearanceSection },
-    { id: 'editor', label: 'Editor', component: EditorSection },
-    { id: 'files', label: 'Files', component: FilesSection },
-    { id: 'lint', label: 'Lint', component: LintSection },
-    {
-      id: 'spelling',
-      // Read at each render, so it follows a change of language.
-      get label() {
-        return t('spell.settingsSection');
-      },
-      component: SpellingSection,
-    },
-    { id: 'updates', label: 'Updates', component: UpdatesSection },
+  /** The sidebar, in order. Labels are read at each render, so they follow a change of language. */
+  export const sections: { id: string; readonly label: string; component: Component }[] = [
+    section('appearance', 'settings.section.appearance', AppearanceSection),
+    section('editor', 'settings.section.editor', EditorSection),
+    section('files', 'settings.section.files', FilesSection),
+    section('lint', 'settings.section.lint', LintSection),
+    section('spelling', 'spell.settingsSection', SpellingSection),
+    section('updates', 'settings.section.updates', UpdatesSection),
   ];
+
+  function section(id: string, key: keyof Messages, component: Component) {
+    return {
+      id,
+      get label() {
+        return t(key);
+      },
+      component,
+    };
+  }
 </script>
 
 <script lang="ts">
@@ -32,7 +36,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { loadSettings, settings, type Settings } from '../lib/settings/settings.svelte';
   import { DEFAULT_PALETTES, followTheme } from '../lib/theme/theme';
-  import { saveError } from './save.svelte';
+  import { saveErrorText } from './save.svelte';
   import { isMac } from '../lib/os/platform';
   import { SECTION_EVENT, SECTION_HEADING_ID } from './settingsWindow';
   import { applyUiLanguage, followUiLanguage } from '../lib/settings/uiLanguage';
@@ -41,14 +45,23 @@
 
   let current = $state(known(new URLSearchParams(location.search).get('section')) ?? sections[0].id);
   let ready = $state(false);
-  let loadError = $state('');
-  const problem = $derived(loadError || saveError.message);
+  // The reason only, so the message follows a change of language (Ruling 63).
+  let loadFailure = $state<string | null>(null);
+  const loadError = $derived(loadFailure === null ? '' : t('settings.loadError', { error: loadFailure }));
+  const problem = $derived(loadError || saveErrorText());
   // A failed save announces itself in track().
   $effect(() => {
     if (loadError) announce(loadError, 'assertive');
   });
   const Section = $derived(sections.find((s) => s.id === current)!.component);
   let heading = $state<HTMLHeadingElement>();
+
+  // The opener names the window once; this keeps the name in the UI language (Ruling 59).
+  $effect(() => {
+    getCurrentWindow()
+      .setTitle(t('settings.windowTitle'))
+      .catch((err) => console.error('Could not set the Settings window title:', err));
+  });
 
   function known(id: unknown): string | null {
     return sections.some((s) => s.id === id) ? (id as string) : null;
@@ -67,7 +80,7 @@
         stopTheme = followTheme(withDefaultPalettes, { remember: false });
         ready = true;
       },
-      (err) => (loadError = `Could not load settings: ${err}`),
+      (err) => (loadFailure = String(err)),
     );
     const stopSection = listen<string>(SECTION_EVENT, ({ payload }) => {
       const id = known(payload);
@@ -105,7 +118,7 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div class="settings-app">
-  <nav aria-label="Settings sections">
+  <nav aria-label={t('settings.sectionsLabel')}>
     {#each sections as section (section.id)}
       <button
         type="button"

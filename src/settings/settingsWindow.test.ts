@@ -3,6 +3,9 @@ import { emitTo } from '@tauri-apps/api/event';
 import { settings } from '../lib/settings/settings.svelte';
 import { focusedSettingsWindow, openSettingsWindow } from './settingsWindow';
 import { unknownWindowOptions } from '../test/tauriWindowConfig';
+import { registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
+import { en } from '../lib/i18n/en';
+import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 const tauri = vi.hoisted(() => {
   type Handler = (event: { payload: unknown }) => void;
@@ -122,6 +125,18 @@ describe('openSettingsWindow', () => {
       height: 640,
       resizable: true,
     });
+  });
+
+  it('names a new window in the UI language', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    try {
+      await openSettingsWindow();
+    } finally {
+      setUiLanguage('en');
+    }
+
+    expect(tauri.constructed[0]!.options).toMatchObject({ title: '⟦Settings~~~~⟧' });
   });
 
   // create_webview_window refuses the whole call over one unknown key (Ruling 59).

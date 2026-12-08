@@ -81,6 +81,93 @@ export const en = {
   // Settings > Appearance > Language (spec item 4). Each language is listed by its own name.
   'settings.languageLabel': 'Language',
   'settings.languageAuto': 'Match system',
+
+  // The Settings window (M2.5). Each surface has its own keys (Ruling 41).
+  'settings.windowTitle': 'Settings',
+  'settings.sectionsLabel': 'Settings sections',
+  'settings.section.appearance': 'Appearance',
+  'settings.section.editor': 'Editor',
+  'settings.section.files': 'Files',
+  'settings.section.lint': 'Lint',
+  'settings.section.updates': 'Updates',
+  // `{error}` is the reason as Rust or the store gave it.
+  'settings.loadError': 'Could not load settings: {error}',
+  'settings.saveError': 'Could not save: {error}',
+
+  'settings.theme.heading': 'Theme',
+  'settings.theme.light': 'Light',
+  'settings.theme.dark': 'Dark',
+  'settings.theme.system': 'Match system',
+  'settings.accent.heading': 'Accent colour',
+  'settings.accent.blue': 'Blue',
+  'settings.accent.teal': 'Teal',
+  'settings.accent.violet': 'Violet',
+  'settings.accent.orange': 'Orange',
+  'settings.accent.pink': 'Pink',
+  'settings.accent.custom': 'Custom…',
+  'settings.readingFont': 'Reading font',
+  'settings.editorFont': 'Editor font',
+  // The other fonts are listed by their family names, which stay as they are.
+  'settings.font.system': 'System',
+  'settings.font.systemMono': 'System mono',
+  'settings.textSize': 'Text size: {size} px',
+  'settings.preview.heading': 'Preview',
+  // Sample content in the preview box. `<link>` shows in the link colour, `<code>` as code.
+  'settings.preview.title': 'Field notes',
+  'settings.preview.sample':
+    'Spotted <strong>three herons</strong> by the river this morning. Photos are in the <link>trip album</link>, filed under <code>2026-11</code>.',
+  'settings.remoteImages.heading': 'Remote images',
+  'settings.remoteImages.ask': 'Ask',
+  'settings.remoteImages.load': 'Always load',
+  'settings.remoteImages.block': 'Always block',
+
+  'settings.palette.lightHeading': 'Light palette',
+  'settings.palette.darkHeading': 'Dark palette',
+  'settings.palette.sample': 'Text, a <link>link</link> and <code>code</code>',
+  'settings.palette.background': 'Background',
+  'settings.palette.text': 'Text',
+  'settings.palette.accent': 'Accent',
+  'settings.palette.link': 'Link',
+  'settings.palette.codeBackground': 'Code background',
+  'settings.palette.restore': 'Restore default colours',
+
+  'settings.defaultMode.heading': 'Default mode for new tabs',
+  'settings.defaultMode.edit': 'Edit',
+  'settings.defaultMode.split': 'Split',
+  'settings.defaultMode.read': 'Read',
+
+  'settings.recentLimit': 'Recent files to show',
+  // `{file}` and `{menu}` are the File and Open Recent menu names (Ruling 62).
+  'settings.recentLimitHint': '0 hides {file} > {menu}.',
+  'settings.cli.lead': 'Open Markdown files in Lintel from a terminal',
+  'settings.cli.install': 'Install command-line tool',
+  'settings.defaultApp.lead': 'Open .md and .markdown files in Lintel by default',
+  'settings.defaultApp.make': 'Make Lintel the default',
+  'settings.defaultApp.done': 'Lintel is now the default for Markdown files.',
+  // Windows does not let an app make itself the default, so Lintel opens Default apps.
+  'settings.defaultApp.windows': 'In Default apps, choose Lintel for .md and .markdown files.',
+
+  'settings.lint.enabled': 'Lint documents with markdownlint',
+  'settings.lint.rulesHeading': 'Rules',
+  'settings.lint.folderHint': "Documents in a folder with a .markdownlint file use that file's rules instead.",
+
+  'settings.updates.versionLabel': 'Version',
+  'settings.updates.version': 'Lintel {version}',
+  'settings.updates.autoCheck': 'Check for updates automatically',
+  'settings.updates.autoCheckHint': 'Lintel checks GitHub once a day and downloads an update in the background.',
+  'settings.updates.checkNow': 'Check now',
+  'settings.updates.restartNow': 'Restart now',
+  'settings.updates.noWindow': 'Open a document window, then try again.',
+  'settings.updates.checkFailed': 'Could not check for updates: {error}',
+  'settings.updates.restartFailed': 'Could not restart Lintel: {error}',
+  'settings.updates.ready': 'Lintel {version} is ready to install.',
+  'settings.updates.checking': 'Checking for updates…',
+  'settings.updates.downloading': 'Downloading Lintel {version}…',
+  'settings.updates.installing': 'Installing Lintel {version}…',
+  'settings.updates.lastFailed': 'The last check failed.',
+  'settings.updates.notChecked': 'Not checked yet.',
+  // `{date}` is the date and time in the UI language.
+  'settings.updates.upToDate': 'Lintel is up to date. Last checked {date}.',
   // Spelling (spec item 15).
   'spell.menuHeading': 'Spelling: “{word}” is not in the dictionary',
   'spell.noSuggestions': 'No spelling suggestions',

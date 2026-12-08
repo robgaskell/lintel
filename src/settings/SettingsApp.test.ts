@@ -55,7 +55,7 @@ vi.mock('../lib/theme/theme', async (importOriginal) => ({
   }),
 }));
 vi.mock('@tauri-apps/api/event', () => import('../test/fakes').then((f) => f.eventModule));
-const win = vi.hoisted(() => ({ destroy: vi.fn(async () => {}) }));
+const win = vi.hoisted(() => ({ destroy: vi.fn(async () => {}), setTitle: vi.fn(async (_title: string) => {}) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }));
 vi.mock('../lib/os/platform', () => ({ isMac: vi.fn(() => true) }));
 vi.mock('../lib/os/updater', () => ({
@@ -118,7 +118,7 @@ describe('SettingsApp', () => {
 
   it('takes the Spelling label from the catalog (Ruling 106)', () => {
     expect(sections.find((s) => s.id === 'spelling')?.label).toBe(t('spell.settingsSection'));
-    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/return t\('spell\.settingsSection'\)/);
+    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/section\('spelling', 'spell\.settingsSection'/);
   });
 
   // Ruling 359: the section's own warning colour must beat the shared hint grey.

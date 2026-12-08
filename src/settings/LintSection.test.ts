@@ -4,7 +4,7 @@ import { fireEvent, render, within } from '@testing-library/svelte';
 import { fakeStore, resetFakes } from '../test/fakes';
 import { LINT_RULES } from '../lib/lint/rules';
 import { loadSettings, settings, updateSettings } from '../lib/settings/settings.svelte';
-import { saveError } from './save.svelte';
+import { saveError, saveErrorText } from './save.svelte';
 import LintSection from './LintSection.svelte';
 import { en } from '../lib/i18n/en';
 import { registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
@@ -25,7 +25,7 @@ beforeEach(async () => {
   resetFakes();
   await loadSettings();
   vi.mocked(updateSettings).mockClear();
-  saveError.message = '';
+  saveError.error = null;
 });
 
 describe('LintSection', () => {
@@ -106,7 +106,7 @@ describe('LintSection', () => {
 
     await fireEvent.click(getByRole('switch', { name: 'MD004 ul-style' }));
 
-    await vi.waitFor(() => expect(saveError.message).toBe('Could not save: disk full'));
+    await vi.waitFor(() => expect(saveErrorText()).toBe('Could not save: disk full'));
   });
 });
 

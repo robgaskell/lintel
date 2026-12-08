@@ -16,8 +16,11 @@
 
   let words = $state<string[] | null>(null);
   let loadFailed = $state(false);
-  let removeProblem = $state('');
-  const problem = $derived(loadFailed ? t('spell.wordsNotLoaded') : removeProblem);
+  // The word, not the message, so the message follows a change of language (Ruling 63).
+  let notRemoved = $state<string | null>(null);
+  const problem = $derived(
+    loadFailed ? t('spell.wordsNotLoaded') : notRemoved === null ? '' : t('spell.wordNotRemoved', { word: notRemoved }),
+  );
   $effect(() => {
     if (problem) announce(problem, 'assertive');
   });
@@ -34,7 +37,7 @@
       if (ask !== asked) return;
       words = fetched;
       loadFailed = false;
-      removeProblem = '';
+      notRemoved = null;
     } catch {
       if (ask === asked) loadFailed = true;
     }
@@ -50,14 +53,14 @@
       () => false,
     );
     if (removed) {
-      removeProblem = '';
+      notRemoved = null;
       words = (words ?? []).filter((w) => w !== word);
       await tick();
       // The next word's button, else the previous one, else the message (Ruling 109).
       const buttons = list?.querySelectorAll<HTMLButtonElement>('.remove') ?? [];
       (buttons[Math.min(index, buttons.length - 1)] ?? empty)?.focus();
     } else {
-      removeProblem = t('spell.wordNotRemoved', { word });
+      notRemoved = word;
     }
     removing = false;
   }

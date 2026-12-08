@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n/index.svelte';
   import { installCli, makeDefaultHandler } from '../lib/ipc';
   import { currentPlatform } from '../lib/os/platform';
   import { settings } from '../lib/settings/settings.svelte';
@@ -23,9 +24,20 @@
     if (limit !== settings.recentLimit) save({ recentLimit: limit });
   }
 
-  interface Outcome {
-    ok: boolean;
-    text: string;
+  // Rust's text as it came (English until M3), or which of Lintel's own messages to show,
+  // so a message on screen follows a change of language (Ruling 63).
+  type Outcome =
+    | { ok: boolean; from: 'rust'; text: string }
+    | { ok: true; from: 'lintel'; key: 'settings.defaultApp.done' | 'settings.defaultApp.windows' };
+
+  function outcomeText(outcome: Outcome | null): string {
+    if (!outcome) return '';
+    return outcome.from === 'rust' ? outcome.text : t(outcome.key);
+  }
+
+  // A menu name without its access-key mark: & marks the key and && is a literal &.
+  function menuName(key: 'menu.file' | 'menu.openRecent'): string {
+    return t(key).replace(/&(&?)/g, '$1');
   }
 
   let installing = $state(false);
@@ -33,11 +45,11 @@
   let defaulting = $state(false);
   let defaulted = $state<Outcome | null>(null);
 
-  async function outcome(action: () => Promise<string>): Promise<Outcome> {
+  async function outcome(action: () => Promise<Outcome>): Promise<Outcome> {
     try {
-      return { ok: true, text: await action() };
+      return await action();
     } catch (err) {
-      return { ok: false, text: err instanceof Error ? err.message : String(err) };
+      return { ok: false, from: 'rust', text: err instanceof Error ? err.message : String(err) };
     }
   }
 
@@ -46,7 +58,7 @@
     if (installing) return;
     installing = true;
     installed = null;
-    installed = await outcome(installCli);
+    installed = await outcome(async () => ({ ok: true, from: 'rust', text: await installCli() }));
     installing = false;
   }
 
@@ -57,16 +69,18 @@
     defaulted = await outcome(async () => {
       await makeDefaultHandler();
       // Windows apps may not set the default, so Rust opened Default apps instead.
-      return currentPlatform() === 'windows'
-        ? 'In Default apps, choose Lintel for .md and .markdown files.'
-        : 'Lintel is now the default for Markdown files.';
+      return {
+        ok: true,
+        from: 'lintel',
+        key: currentPlatform() === 'windows' ? 'settings.defaultApp.windows' : 'settings.defaultApp.done',
+      };
     });
     defaulting = false;
   }
 </script>
 
 <div class="field">
-  <label class="field-label" for="recent-limit">Recent files to show</label>
+  <label class="field-label" for="recent-limit">{t('settings.recentLimit')}</label>
   <input
     id="recent-limit"
     class="count"
@@ -80,24 +94,26 @@
     onblur={commit}
     onkeydown={(e) => e.key === 'Enter' && commit()}
   />
-  <span class="hint" id="recent-limit-hint">0 hides File &gt; Open Recent.</span>
+  <span class="hint" id="recent-limit-hint"
+    >{t('settings.recentLimitHint', { file: menuName('menu.file'), menu: menuName('menu.openRecent') })}</span
+  >
 </div>
 
 <div class="field">
   <div class="action-row">
-    <span>Open Markdown files in Lintel from a terminal</span>
+    <span>{t('settings.cli.lead')}</span>
     <button type="button" class="choice" aria-disabled={installing} aria-describedby="install-outcome" onclick={install}>
-      Install command-line tool
+      {t('settings.cli.install')}
     </button>
   </div>
-  <p id="install-outcome" class="hint outcome" class:failed={installed?.ok === false} role="status">{installed?.text ?? ''}</p>
+  <p id="install-outcome" class="hint outcome" class:failed={installed?.ok === false} role="status">{outcomeText(installed)}</p>
   <div class="action-row">
-    <span>Open .md and .markdown files in Lintel by default</span>
+    <span>{t('settings.defaultApp.lead')}</span>
     <button type="button" class="choice" aria-disabled={defaulting} aria-describedby="default-outcome" onclick={makeDefault}>
-      Make Lintel the default
+      {t('settings.defaultApp.make')}
     </button>
   </div>
-  <p id="default-outcome" class="hint outcome" class:failed={defaulted?.ok === false} role="status">{defaulted?.text ?? ''}</p>
+  <p id="default-outcome" class="hint outcome" class:failed={defaulted?.ok === false} role="status">{outcomeText(defaulted)}</p>
 </div>
 
 <style>

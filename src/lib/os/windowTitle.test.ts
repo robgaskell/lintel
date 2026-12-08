@@ -83,11 +83,14 @@ describe('syncWindowTitle', () => {
 });
 
 describe('set-title permission', () => {
-  it('is granted to document windows and in no other capability file', () => {
+  it('is granted to document windows and the Settings window, and in no other capability file', () => {
     const files = readdirSync(capabilities).filter((f) => f.endsWith('.json'));
     expect(files).toContain('default.json');
     expect(files).toContain('settings.json');
-    // The Settings window's title stays Settings.
-    expect(files.filter((f) => permissionIds(f).includes('core:window:allow-set-title'))).toEqual(['default.json']);
+    // The Settings window keeps its own title in the UI language (Ruling 59).
+    expect(files.filter((f) => permissionIds(f).includes('core:window:allow-set-title')).sort()).toEqual([
+      'default.json',
+      'settings.json',
+    ]);
   });
 });

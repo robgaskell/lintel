@@ -1,6 +1,7 @@
 import { emitTo } from '@tauri-apps/api/event';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { get } from 'svelte/store';
+import { t } from '../lib/i18n/index.svelte';
 import { settings } from '../lib/settings/settings.svelte';
 import { DEFAULT_PALETTES, resolvedTheme } from '../lib/theme/theme';
 
@@ -51,7 +52,8 @@ function create(section?: SettingsSection): Promise<void> {
   if (section) query.set('section', section);
   const win = new WebviewWindow(SETTINGS_LABEL, {
     url: `/?${query}`,
-    title: 'Settings',
+    // SettingsApp keeps it in the UI language after this.
+    title: t('settings.windowTitle'),
     width: 900,
     height: 640,
     resizable: true,

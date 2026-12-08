@@ -1,24 +1,28 @@
 <script module lang="ts">
+  // Names are catalog keys, read at each render (Ruling 63).
   export const ACCENTS = [
-    { name: 'Blue', light: '#2563EB', dark: '#8AB4FF' },
-    { name: 'Teal', light: '#0F766E', dark: '#5EEAD4' },
-    { name: 'Violet', light: '#7C3AED', dark: '#C4B5FD' },
-    { name: 'Orange', light: '#C2410C', dark: '#FDBA74' },
-    { name: 'Pink', light: '#BE185D', dark: '#F9A8D4' },
+    { name: 'settings.accent.blue', light: '#2563EB', dark: '#8AB4FF' },
+    { name: 'settings.accent.teal', light: '#0F766E', dark: '#5EEAD4' },
+    { name: 'settings.accent.violet', light: '#7C3AED', dark: '#C4B5FD' },
+    { name: 'settings.accent.orange', light: '#C2410C', dark: '#FDBA74' },
+    { name: 'settings.accent.pink', light: '#BE185D', dark: '#F9A8D4' },
   ] as const;
 
-  export const READING_FONTS = [
-    { label: 'System', value: '' },
-    { label: 'Georgia', value: 'Georgia, serif' },
-    { label: 'Charter', value: "Charter, 'Bitstream Charter', serif" },
-    { label: 'Iowan Old Style', value: "'Iowan Old Style', Palatino, serif" },
+  /** A font choice: its family name, or null for the system font, which the catalog names. */
+  export type FontChoice = { family: string | null; value: string };
+
+  export const READING_FONTS: FontChoice[] = [
+    { family: null, value: '' },
+    { family: 'Georgia', value: 'Georgia, serif' },
+    { family: 'Charter', value: "Charter, 'Bitstream Charter', serif" },
+    { family: 'Iowan Old Style', value: "'Iowan Old Style', Palatino, serif" },
   ];
 
-  export const EDITOR_FONTS = [
-    { label: 'System mono', value: '' },
-    { label: 'Menlo', value: 'Menlo, Consolas, monospace' },
-    { label: 'JetBrains Mono', value: "'JetBrains Mono', monospace" },
-    { label: 'Cascadia Code', value: "'Cascadia Code', monospace" },
+  export const EDITOR_FONTS: FontChoice[] = [
+    { family: null, value: '' },
+    { family: 'Menlo', value: 'Menlo, Consolas, monospace' },
+    { family: 'JetBrains Mono', value: "'JetBrains Mono', monospace" },
+    { family: 'Cascadia Code', value: "'Cascadia Code', monospace" },
   ];
 </script>
 
@@ -30,22 +34,23 @@
     type ThemeChoice,
   } from '../lib/settings/settings.svelte';
   import { resolvedTheme } from '../lib/theme/theme';
-  import { languages, t } from '../lib/i18n/index.svelte';
+  import { languages, t, tParts } from '../lib/i18n/index.svelte';
+  import type { Messages } from '../lib/i18n/types';
   import PaletteEditor from './PaletteEditor.svelte';
   import { save } from './save.svelte';
 
   const MIN_SIZE = 12;
   const MAX_SIZE = 24;
 
-  const themes: { id: ThemeChoice; label: string }[] = [
-    { id: 'light', label: 'Light' },
-    { id: 'dark', label: 'Dark' },
-    { id: 'system', label: 'Match system' },
+  const themes: { id: ThemeChoice; label: keyof Messages }[] = [
+    { id: 'light', label: 'settings.theme.light' },
+    { id: 'dark', label: 'settings.theme.dark' },
+    { id: 'system', label: 'settings.theme.system' },
   ];
-  const remoteChoices: { id: RemoteImagesChoice; label: string }[] = [
-    { id: 'ask', label: 'Ask' },
-    { id: 'load', label: 'Always load' },
-    { id: 'block', label: 'Always block' },
+  const remoteChoices: { id: RemoteImagesChoice; label: keyof Messages }[] = [
+    { id: 'ask', label: 'settings.remoteImages.ask' },
+    { id: 'load', label: 'settings.remoteImages.load' },
+    { id: 'block', label: 'settings.remoteImages.block' },
   ];
 
   let customOpen = $state(false);
@@ -81,34 +86,34 @@
   }
 
   // A hand-edited font outside the list still shows, rather than a blank select.
-  function withCurrent(fonts: { label: string; value: string }[], current: string) {
-    return fonts.some((f) => f.value === current) ? fonts : [...fonts, { label: current, value: current }];
+  function withCurrent(fonts: FontChoice[], current: string): FontChoice[] {
+    return fonts.some((f) => f.value === current) ? fonts : [...fonts, { family: current, value: current }];
   }
 </script>
 
 <div class="field">
-  <h3 class="field-label" id="theme-label">Theme</h3>
+  <h3 class="field-label" id="theme-label">{t('settings.theme.heading')}</h3>
   <div class="choices" role="group" aria-labelledby="theme-label">
     {#each themes as theme (theme.id)}
       <button
         type="button"
         class="choice"
         aria-pressed={settings.theme === theme.id}
-        onclick={() => update({ theme: theme.id })}>{theme.label}</button
+        onclick={() => update({ theme: theme.id })}>{t(theme.label)}</button
       >
     {/each}
   </div>
 </div>
 
 <div class="field">
-  <h3 class="field-label" id="accent-label">Accent colour</h3>
+  <h3 class="field-label" id="accent-label">{t('settings.accent.heading')}</h3>
   <div class="choices accents" role="group" aria-labelledby="accent-label">
     {#each ACCENTS as accent (accent.name)}
       <button
         type="button"
         class="swatch"
-        aria-label={accent.name}
-        title={accent.name}
+        aria-label={t(accent.name)}
+        title={t(accent.name)}
         aria-pressed={isPicked(accent)}
         style:--swatch={accent.light}
         style:--swatch-dark={accent.dark}
@@ -120,7 +125,7 @@
       class="choice"
       aria-expanded={customOpen}
       aria-controls="palette-editor"
-      onclick={() => (customOpen = !customOpen)}>Custom…</button
+      onclick={() => (customOpen = !customOpen)}>{t('settings.accent.custom')}</button
     >
   </div>
   {#if customOpen}
@@ -130,24 +135,24 @@
 
 <div class="grid2">
   <label class="field">
-    <span class="field-label">Reading font</span>
+    <span class="field-label">{t('settings.readingFont')}</span>
     <select
       value={settings.readingFont}
       onchange={(e) => update({ readingFont: e.currentTarget.value })}
     >
       {#each withCurrent(READING_FONTS, settings.readingFont) as font (font.value)}
-        <option value={font.value}>{font.label}</option>
+        <option value={font.value}>{font.family ?? t('settings.font.system')}</option>
       {/each}
     </select>
   </label>
   <label class="field">
-    <span class="field-label">Editor font</span>
+    <span class="field-label">{t('settings.editorFont')}</span>
     <select
       value={settings.editorFont}
       onchange={(e) => update({ editorFont: e.currentTarget.value })}
     >
       {#each withCurrent(EDITOR_FONTS, settings.editorFont) as font (font.value)}
-        <option value={font.value}>{font.label}</option>
+        <option value={font.value}>{font.family ?? t('settings.font.systemMono')}</option>
       {/each}
     </select>
   </label>
@@ -166,7 +171,7 @@
 </div>
 
 <label class="field">
-  <span class="field-label">Text size: {settings.fontSize} px</span>
+  <span class="field-label">{t('settings.textSize', { size: settings.fontSize })}</span>
   <input
     class="size"
     type="range"
@@ -179,7 +184,7 @@
 </label>
 
 <div class="field">
-  <h3 class="field-label" id="preview-label">Preview</h3>
+  <h3 class="field-label" id="preview-label">{t('settings.preview.heading')}</h3>
   <div
     class="preview"
     role="group"
@@ -187,24 +192,25 @@
     style:background={palette.background}
     style:color={palette.text}
   >
-    <div class="preview-title">Field notes</div>
+    <div class="preview-title">{t('settings.preview.title')}</div>
     <div>
-      Spotted <strong>three herons</strong> by the river this morning. Photos are in the
-      <span class="preview-link" style:color={palette.link}>trip album</span>, filed under
-      <code style:background={palette.codeBackground}>2026-11</code>.
+      {#each tParts('settings.preview.sample') as part, i (i)}{#if part.slot === 'strong'}<strong>{part.text}</strong
+        >{:else if part.slot === 'link'}<span class="preview-link" style:color={palette.link}>{part.text}</span
+        >{:else if part.slot === 'code'}<code style:background={palette.codeBackground}>{part.text}</code
+        >{:else}{part.text}{/if}{/each}
     </div>
   </div>
 </div>
 
 <div class="field">
-  <h3 class="field-label" id="remote-label">Remote images</h3>
+  <h3 class="field-label" id="remote-label">{t('settings.remoteImages.heading')}</h3>
   <div class="choices" role="group" aria-labelledby="remote-label">
     {#each remoteChoices as choice (choice.id)}
       <button
         type="button"
         class="choice"
         aria-pressed={settings.remoteImages === choice.id}
-        onclick={() => update({ remoteImages: choice.id })}>{choice.label}</button
+        onclick={() => update({ remoteImages: choice.id })}>{t(choice.label)}</button
       >
     {/each}
   </div>

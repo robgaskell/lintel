@@ -8,19 +8,20 @@
     type ContrastProblem,
     type ResolvedTheme,
   } from '../lib/theme/theme';
-  import { t } from '../lib/i18n/index.svelte';
+  import { t, tParts } from '../lib/i18n/index.svelte';
+  import type { Messages } from '../lib/i18n/types';
   import { save } from './save.svelte';
 
-  const themes: { id: ResolvedTheme; label: string }[] = [
-    { id: 'light', label: 'Light' },
-    { id: 'dark', label: 'Dark' },
+  const themes: { id: ResolvedTheme; heading: keyof Messages }[] = [
+    { id: 'light', heading: 'settings.palette.lightHeading' },
+    { id: 'dark', heading: 'settings.palette.darkHeading' },
   ];
-  const colours: { key: keyof Palette; label: string }[] = [
-    { key: 'background', label: 'Background' },
-    { key: 'text', label: 'Text' },
-    { key: 'accent', label: 'Accent' },
-    { key: 'link', label: 'Link' },
-    { key: 'codeBackground', label: 'Code background' },
+  const colours: { key: keyof Palette; label: keyof Messages }[] = [
+    { key: 'background', label: 'settings.palette.background' },
+    { key: 'text', label: 'settings.palette.text' },
+    { key: 'accent', label: 'settings.palette.accent' },
+    { key: 'link', label: 'settings.palette.link' },
+    { key: 'codeBackground', label: 'settings.palette.codeBackground' },
   ];
 
   function setColour(theme: ResolvedTheme, key: keyof Palette, value: string) {
@@ -60,10 +61,12 @@
     {@const list = `palette-${theme.id}-problems`}
     {@const leadIn = `palette-${theme.id}-problems-lead-in`}
     <div class="palette" role="group" aria-labelledby="palette-{theme.id}">
-      <h4 class="field-label" id="palette-{theme.id}">{theme.label} palette</h4>
+      <h4 class="field-label" id="palette-{theme.id}">{t(theme.heading)}</h4>
       <div class="sample" style:background={p.background} style:color={p.text} style:border-color={p.accent}>
-        Text, a <span style:color={p.link}>link</span> and
-        <code style:background={p.codeBackground}>code</code>
+        {#each tParts('settings.palette.sample') as part, i (i)}{#if part.slot === 'link'}<span style:color={p.link}
+              >{part.text}</span
+            >{:else if part.slot === 'code'}<code style:background={p.codeBackground}>{part.text}</code
+            >{:else}{part.text}{/if}{/each}
       </div>
       {#each colours as colour (colour.key)}
         {@const id = `colour-${theme.id}-${colour.key}`}
@@ -75,7 +78,7 @@
             aria-describedby={weak.has(colour.key) ? `${leadIn} ${list}` : undefined}
             oninput={(e) => setColour(theme.id, colour.key, e.currentTarget.value)}
           />
-          <label for={id}>{colour.label}</label>
+          <label for={id}>{t(colour.label)}</label>
         </div>
       {/each}
       <!-- Always in the page, so screen readers hear the lead-in and list when they change
@@ -92,7 +95,7 @@
         {/if}
       </div>
       <button type="button" class="choice" onclick={() => restoreDefaults(theme.id)}
-        >Restore default colours</button
+        >{t('settings.palette.restore')}</button
       >
     </div>
   {/each}
