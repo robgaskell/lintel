@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { inflateRawSync } from 'node:zlib';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { createDoc, docs, opening, type DocState } from '../docs/store.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeBinaryFile } from '../ipc';
 import { renderMarkdown } from '../render/markdown';
 import { renderMermaidToSvg } from '../render/mermaid';
@@ -1003,5 +1004,47 @@ describe('exportDocx', () => {
       kind: 'info',
     });
     expect(vi.mocked(writeBinaryFile).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(message).mock.invocationCallOrder[0]!);
+  });
+});
+
+// What Lintel writes into the file and its dialogs is in the UI language at export time (Rulings 50, 53).
+describe('Word export in the UI language', () => {
+  beforeEach(() => {
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: {
+        'a11y.diagram': 'Schaubild',
+        'export.filterWord': 'Word-Dokument',
+        'export.saveFirstForImages': 'Erst sichern.',
+        'export.title.word': 'Als Word',
+        'export.fileOpenInLintel': 'Schon offen.',
+      } as Record<string, string>,
+    });
+    setUiLanguage('de-x-fixture');
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(save).mockResolvedValue('/out/doc.docx');
+  });
+
+  it("names a diagram's picture in the UI language", async () => {
+    const xml = (await parts('```mermaid\ngraph TD; A-->B\n```\n')).get('word/document.xml')!;
+
+    expect(xml).toContain('descr="Schaubild"');
+    expect(xml).not.toContain('Diagram');
+  });
+
+  it('names the file type and says why images were left out in the UI language', async () => {
+    await exportDocx(doc('![Rel](img/a.png)\n', null, 'Untitled-1'));
+
+    expect(vi.mocked(save).mock.calls[0]![0]!.filters).toEqual([{ name: 'Word-Dokument', extensions: ['docx'] }]);
+    expect(message).toHaveBeenCalledWith('Erst sichern.', { title: 'Als Word', kind: 'info' });
+  });
+
+  it('refuses a file open in Lintel in the UI language', async () => {
+    opening.add('/out/doc.docx');
+
+    await exportDocx(doc('# Title\n'));
+
+    expect(message).toHaveBeenCalledWith('Schon offen.', { title: 'Lintel', kind: 'error' });
   });
 });

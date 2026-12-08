@@ -20,6 +20,7 @@
     docIdOfPanel,
     followEditorFont,
     goTo,
+    relabelEditors,
     setActiveDocSource,
     setEditorsLocked,
     setPendingGoTo,
@@ -377,10 +378,12 @@
     if (docs.size === 0) loadRecent();
   });
   // The menu bar is native, so it is rebuilt to follow the language; menu.ts skips a build
-  // before settings load and for the language it already shows (Ruling 30).
+  // before settings load and for the language it already shows (Ruling 30). CodeMirror's
+  // phrases are editor state, so open editors are given the new ones too.
   $effect(() => {
     void uiLanguage.tag;
     untrack(relabelAppMenu);
+    untrack(relabelEditors);
   });
 
   onMount(() => {

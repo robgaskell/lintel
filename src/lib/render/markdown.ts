@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
 import type { StateCore, Token } from 'markdown-it';
-import { parseFrontMatter, splitFrontMatter } from './frontMatter';
+import { parseFrontMatter, splitFrontMatter, type FrontMatterError } from './frontMatter';
 import { highlightCode } from './highlight';
 import { displayPlaceholder, mathPlugin } from './math';
 
@@ -11,7 +11,7 @@ export interface RenderResult {
   html: string; // sanitised; block elements carry data-source-line (1-based)
   headings: Heading[]; // document order
   frontMatter: Record<string, unknown> | null; // parsed YAML, null if absent or invalid
-  frontMatterError: string | null; // YAML parse message when invalid
+  frontMatterError: FrontMatterError | null;
   bodyStartLine: number; // first source line after front matter, 1-based
 }
 

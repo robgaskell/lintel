@@ -253,11 +253,11 @@ async function openNotices() {
   await openPath(await copyNotices());
 }
 
-// Menu actions are fire-and-forget, so errors are shown here.
+// Menu actions are fire-and-forget, so errors are shown here: the sentence only, with no English "Error: ".
 function guarded(action: () => void | Promise<void>): () => void {
   return () => {
     Promise.resolve()
       .then(action)
-      .catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
+      .catch((err) => message(err instanceof Error ? err.message : String(err), { title: 'Lintel', kind: 'error' }));
   };
 }

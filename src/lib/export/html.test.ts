@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { createDoc, docs, opening, type DocState } from '../docs/store.svelte';
 import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeTextFile } from '../ipc';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
 import { renderMarkdown } from '../render/markdown';
@@ -840,5 +841,49 @@ describe('exportHtml', () => {
     await exportHtml(d);
     expect(writeTextFile).toHaveBeenCalledTimes(1);
     expect(message).not.toHaveBeenCalled();
+  });
+});
+
+// What Lintel writes into the page and its dialogs is in the UI language at export time (Rulings 50, 53).
+describe('HTML export in the UI language', () => {
+  beforeEach(() => {
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: {
+        'a11y.diagram': 'Schaubild',
+        'a11y.imageNotAvailable': 'Bild fehlt',
+        'render.math.tooLong': 'Zu lang: {count} Zeichen, höchstens {limit}.',
+        'export.filterHtml': 'HTML-Seite',
+        'export.saveFirstForImages': 'Erst sichern.',
+        'export.title.html': 'Als HTML',
+      } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+  });
+
+  it("writes an image box's reason, a diagram's name and a formula's error in the language in use", async () => {
+    const text = `![Rel](img/a.png)\n\n\`\`\`mermaid\ngraph TD; A-->B\n\`\`\`\n\n$$\n${'x'.repeat(4001)}\n$$\n`;
+    const english = parse(await buildStandaloneHtml(doc(text, null, 'Untitled-1'), { theme: 'light' }));
+    expect(english.querySelector('.math-error strong')!.textContent).toBe(
+      'This formula is too long to draw: 4,001 characters. The limit is 4,000.',
+    );
+
+    setUiLanguage('de-x-fixture');
+    const page = parse(await buildStandaloneHtml(doc(text, null, 'Untitled-1'), { theme: 'light' }));
+
+    expect(shownParts(page.querySelector('.image-alt'))).toEqual(['Rel', 'Bild fehlt']);
+    expect(page.querySelector('.mermaid-diagram')!.getAttribute('aria-label')).toBe('Schaubild');
+    expect(page.querySelector('.math-error strong')!.textContent).toBe('Zu lang: 4.001 Zeichen, höchstens 4.000.');
+  });
+
+  it('names the file type and says why images were left out in the UI language', async () => {
+    setUiLanguage('de-x-fixture');
+    vi.mocked(save).mockResolvedValue('/out/doc.html');
+
+    await exportHtml(doc('![Rel](img/a.png)\n', null, 'Untitled-1'));
+
+    expect(vi.mocked(save).mock.calls[0]![0]!.filters).toEqual([{ name: 'HTML-Seite', extensions: ['html', 'htm'] }]);
+    expect(message).toHaveBeenCalledWith('Erst sichern.', { title: 'Als HTML', kind: 'info' });
   });
 });

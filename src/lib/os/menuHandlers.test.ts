@@ -415,7 +415,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(d).toggleToolbar();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: Settings could not be loaded', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('Settings could not be loaded', { title: 'Lintel', kind: 'error' }),
     );
     expect(d.setToolbarChecked).toHaveBeenLastCalledWith(true);
     expect(settings.showToolbar).toBe(true);
@@ -452,7 +452,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).print();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: print is not allowed', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('print is not allowed', { title: 'Lintel', kind: 'error' }),
     );
   });
 
@@ -491,7 +491,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).exportHtml();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: This file is read-only.', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('This file is read-only.', { title: 'Lintel', kind: 'error' }),
     );
   });
 
@@ -516,7 +516,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).exportDocx();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: This file is read-only.', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('This file is read-only.', { title: 'Lintel', kind: 'error' }),
     );
   });
 
@@ -553,7 +553,7 @@ describe('makeMenuHandlers', () => {
 
     makeMenuHandlers(deps()).openGithub();
 
-    await vi.waitFor(() => expect(message).toHaveBeenCalledWith('Error: No browser.', { title: 'Lintel', kind: 'error' }));
+    await vi.waitFor(() => expect(message).toHaveBeenCalledWith('No browser.', { title: 'Lintel', kind: 'error' }));
   });
 
   it('opens nothing when the copy cannot be made, and says why', async () => {
@@ -576,7 +576,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).openNotices();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: No application knows how to open it.', {
+      expect(message).toHaveBeenCalledWith('No application knows how to open it.', {
         title: 'Lintel',
         kind: 'error',
       }),

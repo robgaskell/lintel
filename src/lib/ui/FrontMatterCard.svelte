@@ -2,8 +2,9 @@
   // Styled by article.css, which the HTML export inlines too (Ruling 306).
   import { stringify } from 'yaml';
   import { t } from '../i18n/index.svelte';
+  import type { FrontMatterError } from '../render/frontMatter';
 
-  let { data, error }: { data: Record<string, unknown> | null; error: string | null } = $props();
+  let { data, error }: { data: Record<string, unknown> | null; error: FrontMatterError | null } = $props();
 
   type Row =
     | { key: string; kind: 'text'; text: string; code: boolean }
@@ -39,7 +40,7 @@
   <section class="front-matter" aria-label={t('preview.frontMatter')}>
     <div class="fm-title">{t('preview.frontMatter')}</div>
     {#if error}
-      <div class="fm-error">{error}</div>
+      <div class="fm-error">{error.kind === 'yaml' ? error.message : t('preview.frontMatterNotMapping')}</div>
     {:else}
       <div class="fm-grid">
         {#each rows as row, i (i)}

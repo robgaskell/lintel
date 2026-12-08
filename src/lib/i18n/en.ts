@@ -210,6 +210,18 @@ export const en = {
   'menu.tab.revealWindows': 'Show in Explorer',
   'menu.tab.revealLinux': 'Show in Folder',
 
+  // The editor's right-click menu (Ruling 52). Cut, Copy, Paste and Select All are native items,
+  // which muda names in English with Windows access keys unless Lintel names them (Ruling 31).
+  'contextMenu.undo': 'Undo',
+  'contextMenu.redo': 'Redo',
+  'contextMenu.cut': 'Cu&t',
+  'contextMenu.copy': '&Copy',
+  'contextMenu.paste': '&Paste',
+  'contextMenu.selectAll': 'Select &All',
+  'contextMenu.bold': 'Bold',
+  'contextMenu.italic': 'Italic',
+  'contextMenu.link': 'Link',
+
   // Dialogs. Each button's label is also what the dialog returns when it is chosen.
   'dialog.cancel': 'Cancel',
   'dialog.save': 'Save',
@@ -241,6 +253,20 @@ export const en = {
     one: 'Lintel used the first {max} of the {n} file dropped.',
     other: 'Lintel used the first {max} of the {n} files dropped.',
   },
+
+  // Export and print (Ruling 53). Dialog titles have no ellipsis, unlike the menu items.
+  'export.title.html': 'Export as HTML',
+  'export.title.pdf': 'Export as PDF',
+  'export.title.word': 'Export as Word',
+  'export.filterHtml': 'HTML',
+  'export.filterWord': 'Word document',
+  'export.saveFirstForImages': 'Save the document first to embed its local images.',
+  'export.fileOpenInLintel': 'That file is open in Lintel. Choose another name.',
+  'export.wordNotMade': 'The Word file could not be made.',
+  // Each names the PDF option of that OS's print dialog (Ruling 295).
+  'export.pdfHint.macos': 'In the print dialog, choose PDF > Save as PDF.',
+  'export.pdfHint.windows': 'In the print dialog, choose Microsoft Print to PDF.',
+  'export.pdfHint.linux': 'In the print dialog, choose Print to File, then PDF.',
 
   // Status bar notices. `{names}` lists file names, joined by commas.
   'notice.couldNotOpenFiles': { one: 'Could not open {n} file: {names}', other: 'Could not open {n} files: {names}' },
@@ -341,11 +367,47 @@ export const en = {
   'find.matchOf': '{current} of {count}',
   // The preview. An image box names the image and says why it is not shown.
   'preview.frontMatter': 'Front matter',
+  // The yaml library's own parse errors stay as it gives them.
+  'preview.frontMatterNotMapping': 'Front matter must be a YAML mapping (key: value lines).',
   'preview.image': 'Image',
   'preview.webImagesOnly': 'Lintel loads images from http and https addresses only.',
   'preview.remoteImagesBlocked': 'Remote images are blocked to protect your privacy.',
   'preview.saveForRelativeImages': 'Save the document to show relative images.',
   'preview.imagePathNotSupported': 'This image path is not supported.',
+
+  // CodeMirror's own words, one per phrase it asks for (Ruling 49). Plain strings: CodeMirror
+  // puts a number in for `$`, so no {name} or plural forms here.
+  'cm.findField': 'Find',
+  'cm.replaceField': 'Replace',
+  'cm.next': 'next',
+  'cm.previous': 'previous',
+  'cm.all': 'all',
+  'cm.matchCase': 'match case',
+  'cm.regexp': 'regexp',
+  // CodeMirror says "by word".
+  'cm.wholeWord': 'whole word',
+  'cm.replace': 'replace',
+  'cm.replaceAll': 'replace all',
+  'cm.close': 'close',
+  // CodeMirror joins these itself: "current match. <the match> on line 12."
+  'cm.currentMatch': 'current match',
+  'cm.onLine': 'on line',
+  'cm.replacedMatchOnLine': 'replaced match on line $',
+  'cm.replacedMatches': 'replaced $ matches',
+  'cm.goToLine': 'Go to line',
+  'cm.go': 'go',
+  'cm.controlCharacter': 'Control character',
+  'cm.selectionDeleted': 'Selection deleted',
+
+  // Why a formula or diagram is not drawn. KaTeX's and mermaid's own messages stay as they give them.
+  'render.math.tooLong': 'This formula is too long to draw: {count} characters. The limit is {limit}.',
+  // `{name}` is the TeX command, such as def.
+  'render.math.macroDefinition': 'Lintel does not run macro definitions (\\{name}).',
+  // `{size}` is as the formula wrote it, such as 20em.
+  'render.math.sizeTooLarge': 'This formula uses a size of {size}, and Lintel draws sizes up to {max}em only.',
+  'render.math.tooDeep': 'This formula is nested too deeply to draw.',
+  // `{error}` is the loader's own error text.
+  'render.diagramsNotLoaded': 'Diagrams could not load: {error}',
 
   // Palette contrast problems (spec item 7), one per checked pair in theme.ts.
   'theme.paletteProblemsLeadIn': 'Some colours are hard to tell apart:',

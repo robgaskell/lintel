@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { openSearchPanel } from '@codemirror/search';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { pseudoLocalize } from '../i18n/pseudo';
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { editorExtensions, fontCompartment } from './setup';
 import {
@@ -11,6 +15,7 @@ import {
   followEditorFont,
   nextViewPanelId,
   registerView,
+  relabelEditors,
   setActiveDocSource,
   setEditorsLocked,
   viewFor,
@@ -217,5 +222,79 @@ describe('setEditorsLocked (Ruling 349)', () => {
       forget();
       open.destroy();
     }
+  });
+});
+
+describe("CodeMirror's phrases (spec item 8, Ruling 49)", () => {
+  const editor = () =>
+    new EditorView({
+      parent: document.body,
+      state: EditorState.create({ doc: 'a b a', extensions: editorExtensions(() => {}) }),
+    });
+  // Every word the search panel shows or says: labels, placeholders, names and buttons.
+  const panelText = (view: EditorView) => {
+    const panel = view.dom.querySelector('.cm-panel.cm-search')!;
+    const fields = [...panel.querySelectorAll('input:not([type=checkbox])')].flatMap((el) => [
+      el.getAttribute('placeholder'),
+      el.getAttribute('aria-label'),
+    ]);
+    const buttons = [...panel.querySelectorAll('button')].map((el) => el.getAttribute('aria-label') ?? el.textContent);
+    const labels = [...panel.querySelectorAll('label')].map((el) => el.textContent);
+    return [...fields, ...buttons, ...labels];
+  };
+  const ENGLISH = ['Find', 'Find', 'Replace', 'Replace', 'next', 'previous', 'all', 'replace', 'replace all', 'close'];
+  const CHECKS = ['match case', 'regexp', 'whole word'];
+
+  function inPseudo() {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    setUiLanguage('en-XA');
+  }
+
+  it('wraps every phrase of the search panel, Go to line and the announcements in en-XA', () => {
+    inPseudo();
+    const view = editor();
+    onTestFinished(() => view.destroy());
+    openSearchPanel(view);
+
+    const shown = panelText(view);
+    expect(shown).toHaveLength(ENGLISH.length + CHECKS.length);
+    for (const text of shown) expect(text).toMatch(/^⟦.*⟧$/);
+    for (const phrase of ['Go to line', 'go', 'current match', 'on line', 'Control character', 'Selection deleted']) {
+      expect(view.state.phrase(phrase), phrase).toMatch(/^⟦.*⟧$/);
+    }
+    // CodeMirror puts the number in for `$`.
+    expect(view.state.phrase('replaced $ matches', 3)).toMatch(/^⟦replaced 3 matches~+⟧$/);
+    expect(view.state.phrase('replaced match on line $', 12)).toMatch(/^⟦replaced match on line 12~+⟧$/);
+  });
+
+  it("relabels an open editor's search panel when the language changes, keeping its query", () => {
+    inPseudo();
+    const view = editor();
+    const forget = registerView('doc-phrases', 'doc-phrases', view);
+    onTestFinished(() => {
+      forget();
+      view.destroy();
+    });
+    openSearchPanel(view);
+    const field = view.dom.querySelector<HTMLInputElement>('.cm-search [name=search]')!;
+    field.value = 'b';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(panelText(view)[0]).toMatch(/^⟦Find~+⟧$/);
+
+    setUiLanguage('en');
+    relabelEditors();
+
+    expect(panelText(view)).toEqual([...ENGLISH, ...CHECKS]);
+    expect(view.dom.querySelector<HTMLInputElement>('.cm-search [name=search]')!.value).toBe('b');
+  });
+
+  it('gives an editor made after a change the new phrases', () => {
+    inPseudo();
+    const view = editor();
+    onTestFinished(() => view.destroy());
+
+    expect(view.state.phrase('next')).toMatch(/^⟦next~+⟧$/);
+    expect(view.state.phrase('by word')).toMatch(/^⟦whole word~+⟧$/);
   });
 });

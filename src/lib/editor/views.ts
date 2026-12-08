@@ -1,6 +1,14 @@
 import { EditorView } from '@codemirror/view';
 import { SvelteMap } from 'svelte/reactivity';
-import { fontCompartment, fontTheme, lockCompartment, lockExtension, setNewEditorsLocked } from './setup';
+import {
+  fontCompartment,
+  fontTheme,
+  lockCompartment,
+  lockExtension,
+  phrasesCompartment,
+  phrasesExtension,
+  setNewEditorsLocked,
+} from './setup';
 import { onSettingsChanged, settings, type Settings } from '../settings/settings.svelte';
 
 /** The panel id of a doc's `n`th view: the doc id for the first, so v0.1.0 sessions restore. */
@@ -232,6 +240,14 @@ export function setEditorsLocked(locked: boolean): void {
   for (const view of allViews()) {
     view.dispatch({ effects: lockCompartment.reconfigure(lockExtension(locked)) });
   }
+}
+
+/**
+ * Puts CodeMirror's words in the UI language into every editor in this window; new ones get
+ * them from editorExtensions. An open search panel is rebuilt, so its field loses focus (Ruling 49).
+ */
+export function relabelEditors(): void {
+  for (const view of allViews()) view.dispatch({ effects: phrasesCompartment.reconfigure(phrasesExtension()) });
 }
 
 function setFont(view: EditorView, s: Settings): void {

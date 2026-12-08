@@ -14,7 +14,7 @@ import {
 } from '../spell/spellExtension';
 import { insertLink, toggleBold, toggleItalic } from './commands';
 import { runHistoryCommand } from './setup';
-import { t } from '../i18n/index.svelte';
+import { t, uiLanguage } from '../i18n/index.svelte';
 
 type MenuEntry = MenuItemOptions | PredefinedMenuItemOptions;
 type Command = (view: EditorView) => boolean;
@@ -23,6 +23,8 @@ type SpellingMenu = { menu: Menu; stopFollowing: () => void };
 // Tauri routes menu clicks through one app-wide map keyed by item id, so per-editor
 // menus with the same ids would steal each other's clicks. One menu serves every editor.
 let menu: Promise<Menu> | null = null;
+let menuLanguage = '';
+let menuClosed: Promise<unknown> = Promise.resolve();
 let target: EditorView | null = null;
 
 // The menu built for the last right-click on a misspelt word. It is closed when the next is
@@ -88,10 +90,18 @@ async function showSharedMenu(released: Promise<boolean>): Promise<void> {
 }
 
 function sharedMenu(): Promise<Menu> {
-  menu ??= Menu.new({ items: usualItems('', onTarget) }).catch((err) => {
-    menu = null; // let the next right-click try again
-    throw err;
-  });
+  if (menu && menuLanguage !== uiLanguage.tag) {
+    // Closed before the new one is built: closing drops the click handlers of its ids, which the new one reuses.
+    menuClosed = menu.then((old) => old.close()).catch((err) => console.error('Could not close the editor menu', err));
+    menu = null;
+  }
+  menuLanguage = uiLanguage.tag;
+  menu ??= menuClosed
+    .then(() => Menu.new({ items: usualItems('', onTarget) }))
+    .catch((err) => {
+      menu = null; // let the next right-click try again
+      throw err;
+    });
   return menu;
 }
 
@@ -198,17 +208,17 @@ function closeOnUnload(): void {
 function usualItems(idPrefix: string, run: (command: Command) => void): MenuEntry[] {
   return [
     // The document's history: a native Undo item would not reach it on every OS.
-    { id: `${idPrefix}undo`, text: 'Undo', action: () => run((view) => runHistoryCommand(view, undo)) },
-    { id: `${idPrefix}redo`, text: 'Redo', action: () => run((view) => runHistoryCommand(view, redo)) },
+    { id: `${idPrefix}undo`, text: t('contextMenu.undo'), action: () => run((view) => runHistoryCommand(view, undo)) },
+    { id: `${idPrefix}redo`, text: t('contextMenu.redo'), action: () => run((view) => runHistoryCommand(view, redo)) },
     { item: 'Separator' },
-    { item: 'Cut' },
-    { item: 'Copy' },
-    { item: 'Paste' },
-    { item: 'SelectAll' },
+    { item: 'Cut', text: t('contextMenu.cut') },
+    { item: 'Copy', text: t('contextMenu.copy') },
+    { item: 'Paste', text: t('contextMenu.paste') },
+    { item: 'SelectAll', text: t('contextMenu.selectAll') },
     { item: 'Separator' },
-    { id: `${idPrefix}bold`, text: 'Bold', action: () => run(toggleBold) },
-    { id: `${idPrefix}italic`, text: 'Italic', action: () => run(toggleItalic) },
-    { id: `${idPrefix}link`, text: 'Link', action: () => run(insertLink) },
+    { id: `${idPrefix}bold`, text: t('contextMenu.bold'), action: () => run(toggleBold) },
+    { id: `${idPrefix}italic`, text: t('contextMenu.italic'), action: () => run(toggleItalic) },
+    { id: `${idPrefix}link`, text: t('contextMenu.link'), action: () => run(insertLink) },
   ];
 }
 

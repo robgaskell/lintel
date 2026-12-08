@@ -1,4 +1,5 @@
 import katex from 'katex';
+import { t } from '../i18n/index.svelte';
 import { MAX_FORMULA_LENGTH } from './math';
 
 // trust: false draws \href, \url, \includegraphics and \html… as red command text.
@@ -59,7 +60,8 @@ const EM_PER_UNIT: Record<string, number> = {
 // Read in document order, so a document with more formulas than this misses every time (Ruling 69).
 const CACHED = 2000;
 type BuildTree = { toNode(): Node };
-type Drawn = { tree: BuildTree } | { error: string };
+// Errors are kept as functions, so each draw words them in the UI language (Ruling 50).
+type Drawn = { tree: BuildTree } | { error: () => string };
 const cache = new Map<string, Drawn>();
 
 /**
@@ -88,7 +90,8 @@ function draw(el: HTMLElement) {
   cache.set(key, drawn);
   if (cache.size > CACHED) cache.delete(cache.keys().next().value!);
   if ('error' in drawn) {
-    el.replaceWith(block ? errorBox(el, drawn.error, source) : inlineError(el, drawn.error, source));
+    const error = drawn.error();
+    el.replaceWith(block ? errorBox(el, error, source) : inlineError(el, error, source));
   } else {
     el.replaceChildren(drawn.tree.toNode());
   }
@@ -96,11 +99,11 @@ function draw(el: HTMLElement) {
 
 function drawFresh(source: string, displayMode: boolean): Drawn {
   if (source.length > MAX_FORMULA_LENGTH) {
-    const count = source.length.toLocaleString('en');
-    return { error: `This formula is too long to draw: ${count} characters. The limit is ${MAX_FORMULA_LENGTH.toLocaleString('en')}.` };
+    const count = source.length;
+    return { error: () => t('render.math.tooLong', { count, limit: MAX_FORMULA_LENGTH }) };
   }
   const defines = definedMacro(source);
-  if (defines) return { error: `Lintel does not run macro definitions (\\${defines}).` };
+  if (defines) return { error: () => t('render.math.macroDefinition', { name: defines }) };
   const options = { ...OPTIONS, displayMode };
   try {
     const refused = treeRefusal(katexInternals().__parse(source, options));
@@ -108,7 +111,8 @@ function drawFresh(source: string, displayMode: boolean): Drawn {
     // What katex.render draws, kept before it becomes nodes; nodes, not markup, skip an HTML parse.
     return { tree: katexInternals().__renderToDomTree(source, options) };
   } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) };
+    const message = err instanceof Error ? err.message : String(err);
+    return { error: () => message };
   }
 }
 
@@ -130,7 +134,7 @@ function definedMacro(source: string): string | null {
 
 // Every size in the parse tree is a {number, unit} object, whatever command holds it.
 // Every parse node has a `type`, and each one counts as a level.
-function treeRefusal(tree: unknown): string | null {
+function treeRefusal(tree: unknown): (() => string) | null {
   const stack: [unknown, number][] = [[tree, 0]];
   const seen = new Set<object>();
   while (stack.length > 0) {
@@ -140,12 +144,14 @@ function treeRefusal(tree: unknown): string | null {
     const { number, unit, type } = value as { number?: unknown; unit?: unknown; type?: unknown };
     if (typeof number === 'number' && typeof unit === 'string') {
       if (Math.abs(number * (EM_PER_UNIT[unit] ?? 1)) > MAX_EM) {
-        return `This formula uses a size of ${number}${unit}, and Lintel draws sizes up to ${MAX_EM}em only.`;
+        // As the formula wrote it, so never grouped.
+        const size = `${number}${unit}`;
+        return () => t('render.math.sizeTooLarge', { size, max: MAX_EM });
       }
       continue;
     }
     const level = typeof type === 'string' ? depth + 1 : depth;
-    if (level > MAX_DEPTH) return 'This formula is nested too deeply to draw.';
+    if (level > MAX_DEPTH) return () => t('render.math.tooDeep');
     for (const [name, child] of Object.entries(value)) {
       if (name !== 'loc') stack.push([child, level]);
     }

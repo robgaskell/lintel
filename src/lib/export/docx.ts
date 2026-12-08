@@ -3,6 +3,7 @@ import type { ParagraphChild } from 'docx';
 import type { Code, Nodes, PhrasingContent, Root } from 'mdast';
 import type { RemarkDocxPlugin } from 'remark-docx';
 import type { DocState } from '../docs/store.svelte';
+import { t } from '../i18n/index.svelte';
 import { readImageAsDataUri, writeBinaryFile } from '../ipc';
 import { splitFrontMatter } from '../render/frontMatter';
 import { classifyHref, classifyImageSrc, headingIdFor, resolveTarget } from '../render/links';
@@ -32,7 +33,7 @@ export async function buildDocx(doc: ExportDoc): Promise<Uint8Array> {
 export async function exportDocx(doc: DocState): Promise<void> {
   const path = await save({
     defaultPath: exportName(doc, 'docx'),
-    filters: [{ name: 'Word document', extensions: ['docx'] }],
+    filters: [{ name: t('export.filterWord'), extensions: ['docx'] }],
   });
   if (path === null) return;
   const built = await writeUnlessOpen(path, async () => {
@@ -41,7 +42,7 @@ export async function exportDocx(doc: DocState): Promise<void> {
     return result;
   });
   if (built?.unembedded) {
-    await message('Save the document first to embed its local images.', { title: 'Export as Word', kind: 'info' });
+    await message(t('export.saveFirstForImages'), { title: t('export.title.word'), kind: 'info' });
   }
 }
 
@@ -71,7 +72,7 @@ async function build(doc: ExportDoc): Promise<{ bytes: Uint8Array; unembedded: b
     })
     // remark-docx prints front matter as text, so it goes first.
     .process(splitFrontMatter(doc.text).body);
-  if (!(file.value instanceof Uint8Array)) throw new Error('The Word file could not be made.');
+  if (!(file.value instanceof Uint8Array)) throw new Error(t('export.wordNotMade'));
   return { bytes: await gateDocx(file.value), unembedded: images.unembedded() };
 }
 
@@ -135,7 +136,7 @@ function diagrams(docx: Docx): RemarkDocxPlugin {
         const key = keys.get(node);
         if (key === undefined || !ctx.images.get(key)) return null;
         // An image renders to one run.
-        const runs = ctx.render([{ type: 'image', url: key, alt: 'Diagram' }]) as ParagraphChild[];
+        const runs = ctx.render([{ type: 'image', url: key, alt: t('a11y.diagram') }]) as ParagraphChild[];
         return new docx.Paragraph({ children: runs });
       },
     };

@@ -10,13 +10,13 @@ import { cssVariables } from '../theme/theme';
 import Preview from '../ui/Preview.svelte';
 import './print.css';
 import { t } from '../i18n/index.svelte';
+import type { Messages } from '../i18n/types';
 
-// Each names the PDF option of that OS's print dialog (Ruling 295).
-const PDF_HINTS: Record<Platform, string> = {
-  macos: 'In the print dialog, choose PDF > Save as PDF.',
-  windows: 'In the print dialog, choose Microsoft Print to PDF.',
-  linux: 'In the print dialog, choose Print to File, then PDF.',
-};
+const PDF_HINTS = {
+  macos: 'export.pdfHint.macos',
+  windows: 'export.pdfHint.windows',
+  linux: 'export.pdfHint.linux',
+} as const satisfies Record<Platform, keyof Messages>;
 
 let shown: { docId: string; text: string; root: HTMLElement } | null = null;
 // Set from the print call until the next key, click or window focus after it returns, as
@@ -35,7 +35,7 @@ let fallback: { root: HTMLElement; preview: ReturnType<typeof mount> | null } | 
  * after print returns, since macOS returns before its dialog even opens (Rulings 294, 302).
  */
 export async function printDoc(doc: DocState, opts: { pdfHint: boolean }): Promise<void> {
-  if (opts.pdfHint) await message(PDF_HINTS[currentPlatform()], { title: 'Export as PDF', kind: 'info' });
+  if (opts.pdfHint) await message(t(PDF_HINTS[currentPlatform()]), { title: t('export.title.pdf'), kind: 'info' });
   endPrint();
   dropFallback();
   dropPrintRoot();

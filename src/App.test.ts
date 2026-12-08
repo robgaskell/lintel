@@ -1548,6 +1548,25 @@ describe('App UI language (spec items 4 and 5)', () => {
     expect(document.documentElement.lang).toBe('en-XA');
   });
 
+  it("relabels an open editor's search panel when the language changes in any window (Ruling 49)", async () => {
+    await realSettingsEvents();
+    fake.realWorkspace = true;
+    const { getByRole } = render(App);
+    await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
+    const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
+    (fake.workspace as Workspace).openDoc(a);
+    const editor = await vi.waitFor(() => getByRole('textbox', { name: 'a.md, Markdown source' }));
+    const view = EditorView.findFromDOM(editor.closest<HTMLElement>('.cm-editor')!)!;
+    openSearchPanel(view);
+    const nextButton = () => view.dom.querySelector('.cm-search button[name=next]')?.textContent;
+    expect(nextButton()).toBe('next');
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(nextButton()).toBe(xa['cm.next']);
+    });
+  });
+
   it('asks the menu bar to relabel in the new language when it changes in any window (Ruling 30)', async () => {
     await realSettingsEvents();
     const heardIn: string[] = [];

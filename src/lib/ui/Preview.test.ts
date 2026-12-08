@@ -672,6 +672,28 @@ describe('Preview diagrams', () => {
     expect(wrapper.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
   });
 
+  // A language change patches again, so both come back in the new language (Rulings 38, 50).
+  it('names a diagram and says why a formula is not drawn in the UI language, and again in a new one', async () => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: { 'a11y.diagram': 'Schaubild', 'render.math.tooDeep': 'Zu tief.' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    const deep = `${'{'.repeat(45)}x${'}'.repeat(45)}`;
+    const { container, getByRole } = show(`${diagram('Named')}\n$$\n${deep}\n$$\n\nInline $${deep}$.\n`);
+    await vi.waitFor(() => expect(getByRole('img', { name: 'Diagram' })).toBeTruthy());
+    expect(container.querySelector('.math-error strong')!.textContent).toBe('This formula is nested too deeply to draw.');
+
+    setUiLanguage('xx');
+    flushSync();
+
+    await vi.waitFor(() => expect(getByRole('img', { name: 'Schaubild' })).toBeTruthy());
+    expect(container.querySelector('.math-error strong')!.textContent).toBe('Zu tief.');
+    const inline = container.querySelector<HTMLElement>('.math-inline-error')!;
+    expect([inline.title, inline.querySelector('.sr-only')!.textContent]).toEqual(['Zu tief.', 'Zu tief.']);
+  });
+
   it('is named "Diagram" without accTitle (spec item 9)', async () => {
     const { container, getByRole } = show(diagram('Plain'));
     await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());

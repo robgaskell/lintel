@@ -25,20 +25,26 @@ export function splitFrontMatter(src: string): { yaml: string | null; body: stri
   };
 }
 
+/**
+ * Why front matter is not shown: the yaml library's own message, or a kind Lintel puts into
+ * words when shown, so it follows the UI language (F10).
+ */
+export type FrontMatterError = { kind: 'yaml'; message: string } | { kind: 'notMapping' };
+
 /** Parses the YAML from `splitFrontMatter`. Errors are one line, numbered by file line. */
 export function parseFrontMatter(yaml: string): {
   frontMatter: Record<string, unknown> | null;
-  frontMatterError: string | null;
+  frontMatterError: FrontMatterError | null;
 } {
   let value: unknown;
   try {
     value = parse(yaml);
   } catch (err) {
-    return { frontMatter: null, frontMatterError: errorLine(err) };
+    return { frontMatter: null, frontMatterError: { kind: 'yaml', message: errorLine(err) } };
   }
   if (value === null || value === undefined) return { frontMatter: {}, frontMatterError: null };
   if (typeof value !== 'object' || Array.isArray(value)) {
-    return { frontMatter: null, frontMatterError: 'Front matter must be a YAML mapping (key: value lines).' };
+    return { frontMatter: null, frontMatterError: { kind: 'notMapping' } };
   }
   return { frontMatter: value as Record<string, unknown>, frontMatterError: null };
 }

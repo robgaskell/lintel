@@ -54,23 +54,23 @@ describe('parseFrontMatter', () => {
   it('reports invalid YAML on one line, with the file line number', () => {
     const r = parseFrontMatter('a: 1\nb: [1,\n');
     expect(r.frontMatter).toBeNull();
-    expect(r.frontMatterError).toMatch(/at line 4, column 1$/);
-    expect(r.frontMatterError).not.toContain('\n');
+    expect(r.frontMatterError).toEqual({ kind: 'yaml', message: expect.stringMatching(/at line 4, column 1$/) });
+    expect(r.frontMatterError).not.toEqual({ kind: 'yaml', message: expect.stringContaining('\n') });
   });
 
   // Ruling 117: yaml reports where it noticed the problem; the file line is that plus the fence.
   it('numbers an unclosed flow sequence by file line, matching the yaml library', () => {
     const alone = parseFrontMatter('name: [unclosed');
-    expect(alone.frontMatterError).toMatch(/at line 2, column 16$/);
+    expect(alone.frontMatterError).toHaveProperty('message', expect.stringMatching(/at line 2, column 16$/));
 
     // yaml only notices at the next key, block line 2, which is file line 3.
     const followed = parseFrontMatter('name: [unclosed\ndescription: x');
-    expect(followed.frontMatterError).toMatch(/at line 3, column 1$/);
+    expect(followed.frontMatterError).toHaveProperty('message', expect.stringMatching(/at line 3, column 1$/));
   });
 
   it('refuses YAML that is not a mapping', () => {
     const r = parseFrontMatter('- a\n- b');
     expect(r.frontMatter).toBeNull();
-    expect(r.frontMatterError).toBe('Front matter must be a YAML mapping (key: value lines).');
+    expect(r.frontMatterError).toEqual({ kind: 'notMapping' });
   });
 });

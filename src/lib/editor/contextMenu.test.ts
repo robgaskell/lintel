@@ -155,7 +155,7 @@ describe('editor context menu', () => {
 
     const items = vi.mocked(Menu.new).mock.calls[0][0]!.items as { text?: string; item?: string }[];
     const names = items.map((i) => i.text ?? i.item);
-    expect(names.slice(0, 4)).toEqual(['Undo', 'Redo', 'Separator', 'Cut']);
+    expect(names.slice(0, 4)).toEqual(['Undo', 'Redo', 'Separator', 'Cu&t']);
   });
 
   it('undoes nothing while the editor is locked for an update', async () => {
@@ -223,6 +223,89 @@ describe('editor context menu', () => {
     expect(tauri.popupMenu).not.toHaveBeenCalled();
     await rightClick(view);
     await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce());
+  });
+});
+
+describe('editor context menu language (Rulings 31, 52)', () => {
+  const FIXTURE = {
+    'contextMenu.undo': 'xx Undo',
+    'contextMenu.redo': 'xx Redo',
+    'contextMenu.cut': 'xx Cut',
+    'contextMenu.copy': 'xx Copy',
+    'contextMenu.paste': 'xx Paste',
+    'contextMenu.selectAll': 'xx Select All',
+    'contextMenu.bold': 'xx Bold',
+    'contextMenu.italic': 'xx Italic',
+    'contextMenu.link': 'xx Link',
+  } as Record<string, string>;
+  // contextMenu is a fresh module in each test, so it reads a fresh i18n module too.
+  let i18n: typeof import('../i18n/index.svelte');
+  beforeEach(async () => {
+    i18n = await import('../i18n/index.svelte');
+    i18n.registerLanguage({ tag: 'xx', nativeName: 'xx', messages: FIXTURE });
+  });
+  afterEach(() => i18n.setUiLanguage('en'));
+
+  const names = (call: number) =>
+    (vi.mocked(Menu.new).mock.calls[call]![0]!.items as { text?: string; item?: string }[]).map((i) => i.text ?? i.item);
+
+  it("gives the native clipboard items muda's own English, access keys included", async () => {
+    attachEditorContextMenu(editor('alpha'));
+
+    await rightClick(views[0]);
+
+    expect(names(0)).toEqual([
+      'Undo',
+      'Redo',
+      'Separator',
+      'Cu&t',
+      '&Copy',
+      '&Paste',
+      'Select &All',
+      'Separator',
+      'Bold',
+      'Italic',
+      'Link',
+    ]);
+  });
+
+  it('names every item in the UI language, the native ones too', async () => {
+    i18n.setUiLanguage('xx');
+    attachEditorContextMenu(editor('alpha'));
+
+    await rightClick(views[0]);
+
+    expect(names(0)).toEqual([
+      'xx Undo',
+      'xx Redo',
+      'Separator',
+      'xx Cut',
+      'xx Copy',
+      'xx Paste',
+      'xx Select All',
+      'Separator',
+      'xx Bold',
+      'xx Italic',
+      'xx Link',
+    ]);
+  });
+
+  it('builds the shared menu again after a language change, and its items still work', async () => {
+    const view = editor('alpha');
+    attachEditorContextMenu(view);
+    await rightClick(view);
+
+    i18n.setUiLanguage('xx');
+    view.contentDOM.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(2));
+
+    expect(Menu.new).toHaveBeenCalledTimes(2);
+    expect(names(1)[0]).toBe('xx Undo');
+    expect(tauri.menus[0]!.close).toHaveBeenCalled();
+    expect(tauri.popupMenu).toHaveBeenLastCalledWith(tauri.menus[1]!.rid);
+    // The old menu shares the new one's ids, so it must close first or take their handlers with it.
+    click('bold');
+    expect(view.state.doc.toString()).toBe('**alpha**');
   });
 });
 
@@ -294,10 +377,10 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
       'Undo',
       'Redo',
       'Separator',
-      'Cut',
-      'Copy',
-      'Paste',
-      'SelectAll',
+      'Cu&t',
+      '&Copy',
+      '&Paste',
+      'Select &All',
       'Separator',
       'Bold',
       'Italic',

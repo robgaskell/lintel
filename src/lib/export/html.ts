@@ -35,7 +35,7 @@ export async function buildStandaloneHtml(doc: ExportDoc, opts: { theme: 'light'
 export async function exportHtml(doc: DocState): Promise<void> {
   const path = await save({
     defaultPath: exportName(doc, 'html'),
-    filters: [{ name: 'HTML', extensions: ['html', 'htm'] }],
+    filters: [{ name: t('export.filterHtml'), extensions: ['html', 'htm'] }],
   });
   if (path === null) return;
   const built = await writeUnlessOpen(path, async () => {
@@ -44,7 +44,7 @@ export async function exportHtml(doc: DocState): Promise<void> {
     return result;
   });
   if (built?.unembedded) {
-    await message('Save the document first to embed its local images.', { title: 'Export as HTML', kind: 'info' });
+    await message(t('export.saveFirstForImages'), { title: t('export.title.html'), kind: 'info' });
   }
 }
 
