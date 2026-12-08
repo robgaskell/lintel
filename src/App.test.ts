@@ -1585,24 +1585,33 @@ describe('App UI language (spec items 4 and 5)', () => {
   });
 
   // dockview speaks its own stored copy of the title, not the live one.
-  it('names a closed Untitled tab in the new language after a switch', async () => {
+  it('names each closed Untitled tab, in every group, in the new language after a switch', async () => {
     await realSettingsEvents();
     fake.realWorkspace = true;
     render(App);
     await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
     untitledCounter.n = 0;
-    const a = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    const untitled = () => createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    const [a, b, c] = [untitled(), untitled(), untitled()];
     const ws = fake.workspace as Workspace;
     ws.openDoc(a);
+    ws.openDoc(b);
+    // In a second group, and active, so a refresh of only one group or tab misses some.
+    ws.openDoc(c, { referenceId: ws.panelIdsInOrder()[0], direction: 'right' });
+    expect(ws.groupCount()).toBe(2);
 
     await vi.waitFor(async () => {
       await chooseLanguage('de');
       expect(uiLanguage.tag).toBe('de');
     });
     flushSync();
-    await ws.closeDoc(a.id);
 
-    expect(document.querySelector('.dv-live-region[aria-live="polite"]')?.textContent).toBe('Unbenannt-1 geschlossen');
+    const heard: (string | null | undefined)[] = [];
+    for (const doc of [a, b, c]) {
+      await ws.closeDoc(doc.id);
+      heard.push(document.querySelector('.dv-live-region[aria-live="polite"]')?.textContent);
+    }
+    expect(heard).toEqual(['Unbenannt-1 geschlossen', 'Unbenannt-2 geschlossen', 'Unbenannt-3 geschlossen']);
   });
 
   it('uses the stored language once settings load, not before', async () => {

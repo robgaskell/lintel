@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forEachDiagnostic } from '@codemirror/lint';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { eventModule, resetFakes } from '../../test/fakes';
 import { registerView } from '../editor/views';
 import { setUiLanguage } from '../i18n/index.svelte';
 import { DEFAULT_SETTINGS, loadSettings, settings } from '../settings/settings.svelte';
 import { followUiLanguage } from '../settings/uiLanguage';
-import { lintExtension, openLintCardAtCursor } from './lintExtension';
+import { lintExtension } from './lintExtension';
 import { followLintSettings } from './lintState.svelte';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
@@ -40,7 +40,7 @@ function messages(view: EditorView): string[] {
 describe('lint text after a Language change (the whole chain)', () => {
   // Tauri calls a window's listeners in no set order, in one task. The lint listener goes first
   // here, so only lintSource's await on loadLint lets the language change land before the text.
-  it('lints again and gives every problem and its card the new language', async () => {
+  it('lints again and gives every problem the new language', async () => {
     await loadSettings();
     const view = new EditorView({
       state: EditorState.create({ doc: TEXT, extensions: lintExtension(() => ({ default: true }), () => {}) }),
@@ -58,11 +58,8 @@ describe('lint text after a Language change (the whole chain)', () => {
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
 
+    // Only the stored text proves the re-lint: the lint card words each issue as it opens.
     await vi.waitFor(() => expect(messages(view)).toContain(`${DE_MD004} ${DETAIL}`));
     expect(messages(view).filter((m) => m.startsWith(EN_MD004))).toEqual([]);
-    view.dispatch({ selection: EditorSelection.cursor(TEXT.indexOf('* b')) });
-    openLintCardAtCursor(view);
-    const card = [...document.querySelectorAll('.cm-lintCard-message')].map((m) => m.textContent);
-    expect(card).toContain(`${DE_MD004} ${DETAIL}`);
   });
 });
