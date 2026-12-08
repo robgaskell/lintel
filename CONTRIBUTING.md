@@ -28,6 +28,78 @@ CI runs on macOS, Windows and Linux. A pull request from a first-time contributo
 the maintainer to approve its CI run. The maintainer reviews every pull request and merges it
 as one squashed commit.
 
+## Translating Lintel
+
+Lintel keeps all its words in one catalog for each language, in `src/lib/i18n/`. English is
+`en.ts` and German is `de.ts`. Open an issue before you start a new language.
+
+### Add a language
+
+1. Copy `de.ts` to `<tag>.ts`, where `<tag>` is the language's tag, such as `fr` or `pt-BR`.
+   The file exports one `LanguageInfo`: the `tag`, the `nativeName` (the language's name in
+   itself, such as `Français`) and the `messages`.
+2. Copy `de.rules.ts` to `<tag>.rules.ts`. It holds the lint rule descriptions and exports
+   two objects, named after the tag: `<tag>Rules`, such as `frRules`, with your text, and
+   `<tag>RulesFrom`, such as `frRulesFrom`, with the English each line was translated from.
+   `<tag>.ts` spreads `<tag>Rules` into its messages, as `de.ts` does. Write this file by
+   hand: `scripts/gen-lint-rules.mjs` writes only `en.rules.ts`.
+3. Register the language in `src/lib/i18n/index.svelte.ts`: import it and add it to
+   `registry`. Settings > Appearance > Language then lists it by its `nativeName`.
+4. Add your language to the list in the "ships German" test in `i18n.test.ts`. Copy
+   `de.test.ts` to `<tag>.test.ts` and change its German to your language.
+
+### Keys and values
+
+Each entry has a key, such as `'status.saved'`, and a value. Keep every key as English has
+it and translate only the value. Do not add a key that `en.ts` lacks.
+
+- **Placeholders.** `{title}` and other names in braces are filled in by Lintel, such as
+  `'{title}, Vorschau'`. Keep the names as they are. You may move one or leave it out, but
+  not add one English lacks.
+- **Plurals.** A count has one form for each plural category, such as
+  `{ one: '{n} Wort', other: '{n} Wörter' }`. `{n}` is the count, written the way your
+  language writes numbers (1.234 in German). Give every form your language needs. In Node
+  or a browser console, `new Intl.PluralRules('<tag>').resolvedOptions().pluralCategories`
+  lists them. Polish, for example, needs `one`, `few`, `many` and `other`.
+- **Markup.** Some sentences hold a part shown as a button, a link or bold text, marked like
+  `<open>Open a file</open>`. Keep the same names, and the same number of them. Translate
+  the text between the marks, and move them where your sentence needs them.
+- **Access keys.** In menu labels, `&` marks the letter that Alt and that letter choose on
+  Windows and Linux, such as `'&Kopieren'`. macOS hides it. Use one `&` in each label, and
+  never give two items in one menu the same letter. **A real `&` must be written `&&`**,
+  such as `'Suchen && Ersetzen'`. A single `&` turns the next letter into an access key and
+  the `&` disappears.
+- **Names that hold what a control shows.** A screen reader name must contain the words on
+  screen, so voice control can find it. For example, the tab badge Aktualisiert is in the
+  tab's name "notes.md, aktualisiert". The tests for this run in each language listed in
+  `Tab.test.ts`, `Outline.test.ts`, `StatusBar.test.ts`, `LintList.test.ts`,
+  `Toolbar.test.ts` and `SpellingSection.test.ts`. Add your tag to them.
+
+### Run the checks
+
+`pnpm test` runs every test. These are the ones a translator meets most:
+
+- `src/lib/i18n/i18n.test.ts` fails when:
+  - a key is missing or blank, which would show nothing or fall back to English
+  - a value has the wrong shape, placeholders, markup or plural forms
+  - `<tag>.rules.ts` lacks a rule
+  - `<tag>RulesFrom` no longer matches the English in `en.rules.ts`. A changed English rule
+    fails here until you check your line and copy the new English into `<tag>RulesFrom`.
+- `<tag>.test.ts`, copied from `de.test.ts`, fails when two items in one menu share an
+  access key, or a label has more than one `&`.
+
+`en-XA` is a made-up language for tests only. It wraps every entry in ⟦…⟧ and makes it
+40 % longer, so any English that is not in the catalog stands out. You cannot choose it in
+the app. Run its checks with:
+
+```
+pnpm vitest run src/lib/i18n/window.xa.test.ts src/lib/i18n/settings.xa.test.ts
+```
+
+These tests run without a real screen, so they cannot show text that is cut off. To check
+that your words fit, build Lintel as AGENTS.md says ("Running the app") and follow the
+"Languages" section of [docs/smoke-test.md](docs/smoke-test.md).
+
 ## Licence
 
 Lintel is released under the [MIT licence](LICENSE). By opening a pull request, you agree

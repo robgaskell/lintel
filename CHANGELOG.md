@@ -31,6 +31,7 @@ Each version's section becomes the notes of its GitHub release. See
 - The known issues page now has an Accessibility section: what this release does not fix yet, and what comes later.
 - Settings > Appearance > Language chooses the language of menus and labels. "Match system" follows your computer's language. English and German so far.
 - Lintel's menus, labels, dialogs and messages are available in German.
+- The known issues page now lists what stays in English when you choose German, and CONTRIBUTING.md explains how to add a language.
 
 ### Changed
 

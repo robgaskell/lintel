@@ -321,6 +321,39 @@ Lintel reads front matter only between two `---` lines. A block closed with `...
 allows, shows as text, and the status bar language picker will not change it. Close the
 block with `---` instead.
 
+## What stays in English
+
+Lintel's own menus, labels, dialogs and messages are in English and German. Choose the
+language in Settings > Appearance > Language. These stay in English, or follow your
+computer's language, whichever language you choose:
+
+- markdownlint's detail on a lint warning, the part in square brackets, such as
+  "[Expected: h2; Actual: h3]". The rule's description before it is translated.
+- Error messages from the maths and diagram libraries (KaTeX and Mermaid), and from the
+  front matter reader, such as "at line 2, column 5".
+- An error that comes from a library or from the system, after Lintel's own words. For
+  example, the reason a settings file could not be read, why an update check failed, or why
+  a file did not open.
+- Insert table writes `Column 1` and `Column 2` into your document.
+- Dialogs the system draws, such as Open, Save and Print, and the items in the Services
+  submenu on macOS. They follow your computer's language.
+- Windows and Linux: the shortcut beside a menu item is drawn by the system, so it may say
+  Ctrl and Shift while Lintel's tooltips say Strg and Umschalt.
+- macOS: in a German prompt, Escape may not press Abbrechen (Cancel), and Cmd-D may not
+  press Nicht speichern (Don't Save). To be confirmed in the GUI run. Escape does not save,
+  replace or quit instead.
+- A status bar notice that is showing when you change the language keeps the old language
+  until it goes.
+- Spelling still uses English (UK) or English (US) dictionaries. There is no German
+  dictionary yet.
+- Lintel's logs, this documentation, the README, the changelog, the release notes and the
+  website.
+
+If your computer is set to Swiss German, Lintel uses its German. That German writes ß,
+which Swiss German does not use, and writes numbers as 1.234, not 1'234.
+
+Lintel has no other languages yet, and no right-to-left languages.
+
 ## Accessibility
 
 Lintel's accessibility work comes in two parts. These are the gaps the first part leaves.
