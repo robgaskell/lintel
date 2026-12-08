@@ -43,6 +43,17 @@ vi.mock('./docxGate', async (importOriginal) => {
   return { ...real, gateDocx: vi.fn(real.gateDocx) };
 });
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(async () => {}), save: vi.fn() }));
+// The real plugin; a test can make it give no bytes, to reach "could not be made".
+const remarkDocxFake = vi.hoisted(() => ({ noBytes: false }));
+vi.mock('remark-docx', async (importOriginal) => {
+  const real = await importOriginal<typeof import('remark-docx')>();
+  function plugin(this: { compiler: unknown }, ...args: unknown[]) {
+    const transform = (real.default as (...a: unknown[]) => unknown).apply(this, args);
+    if (remarkDocxFake.noBytes) this.compiler = () => 'not bytes';
+    return transform;
+  }
+  return { ...real, default: plugin };
+});
 
 const fetchSpy = vi.fn(async () => new Response(PNG));
 
@@ -1038,6 +1049,18 @@ describe('Word export in the UI language', () => {
 
     expect(vi.mocked(save).mock.calls[0]![0]!.filters).toEqual([{ name: 'Word-Dokument', extensions: ['docx'] }]);
     expect(message).toHaveBeenCalledWith('Erst sichern.', { title: 'Als Word', kind: 'info' });
+  });
+
+  it('says the Word file could not be made in the UI language (Ruling 65)', async () => {
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: { 'export.wordNotMade': 'Keine Word-Datei.' } as Record<string, string>,
+    });
+    remarkDocxFake.noBytes = true;
+    onTestFinished(() => void (remarkDocxFake.noBytes = false));
+
+    await expect(buildDocx(doc('# Title\n'))).rejects.toThrow('Keine Word-Datei.');
   });
 
   it('refuses a file open in Lintel in the UI language', async () => {

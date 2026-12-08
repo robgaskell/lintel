@@ -247,7 +247,12 @@ export function setEditorsLocked(locked: boolean): void {
  * them from editorExtensions. An open search panel is rebuilt, so its field loses focus (Ruling 49).
  */
 export function relabelEditors(): void {
-  for (const view of allViews()) view.dispatch({ effects: phrasesCompartment.reconfigure(phrasesExtension()) });
+  for (const view of allViews()) {
+    const reading = view.scrollSnapshot();
+    view.dispatch({ effects: phrasesCompartment.reconfigure(phrasesExtension()) });
+    // New phrases redraw the whole editor, which ignores a scroll in the same transaction (Ruling 65).
+    view.dispatch({ effects: reading });
+  }
 }
 
 function setFont(view: EditorView, s: Settings): void {

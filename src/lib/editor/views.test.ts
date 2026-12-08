@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { EditorState } from '@codemirror/state';
+import { EditorState, type StateEffect, type Transaction, type TransactionSpec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { openSearchPanel } from '@codemirror/search';
 import { en } from '../i18n/en';
@@ -287,6 +287,40 @@ describe("CodeMirror's phrases (spec item 8, Ruling 49)", () => {
 
     expect(panelText(view)).toEqual([...ENGLISH, ...CHECKS]);
     expect(view.dom.querySelector<HTMLInputElement>('.cm-search [name=search]')!.value).toBe('b');
+  });
+
+  it('relabels every open editor and puts each back where it was scrolled (Ruling 65)', () => {
+    inPseudo();
+    const views = [editor(), editor()];
+    const forget = views.map((view, i) => registerView(`doc-relabel-${i}`, `doc-relabel-${i}`, view));
+    onTestFinished(() => {
+      forget.forEach((f) => f());
+      views.forEach((view) => view.destroy());
+    });
+    const kind = (effect: StateEffect<unknown>) =>
+      (effect.value as { isSnapshot?: boolean } | null)?.isSnapshot ? 'snapshot' : 'other';
+    const sent = views.map((view) => {
+      const effects: string[][] = [];
+      const dispatch = view.dispatch.bind(view) as (tr: Transaction) => void;
+      vi.spyOn(view, 'dispatch').mockImplementation(((spec: TransactionSpec) => {
+        const tr = view.state.update(spec);
+        effects.push(tr.effects.map(kind));
+        dispatch(tr);
+      }) as EditorView['dispatch']);
+      return effects;
+    });
+
+    setUiLanguage('en');
+    relabelEditors();
+
+    for (const [i, view] of views.entries()) {
+      expect(view.state.phrase('next'), `view ${i}`).toBe('next');
+      // The phrases change redraws the editor and drops any scroll in the same transaction,
+      // so the snapshot comes after it.
+      expect(sent[i], `view ${i}`).toEqual([['other'], ['snapshot']]);
+      // CodeMirror's own record of where to scroll on its next measure: the snapshot survived.
+      expect((view as unknown as { viewState: { scrollTarget: unknown } }).viewState.scrollTarget, `view ${i}`).not.toBeNull();
+    }
   });
 
   it('gives an editor made after a change the new phrases', () => {

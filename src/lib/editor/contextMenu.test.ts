@@ -72,6 +72,12 @@ function click(id: string): void {
   tauri.channels.get(id)?.(id);
 }
 
+// The id of a shared menu item, which carries the window's own part (Ruling 65).
+function sharedId(name: string): string {
+  const items = vi.mocked(Menu.new).mock.calls.at(-1)![0]!.items as { id?: string }[];
+  return items.find((item) => item.id === name || (item.id?.startsWith('editor-') && item.id.endsWith(`-${name}`)))!.id!;
+}
+
 beforeEach(async () => {
   // The menu is app-wide, so each test needs a fresh module.
   vi.resetModules();
@@ -96,7 +102,7 @@ describe('editor context menu', () => {
     await rightClick(b);
     await rightClick(a);
     await rightClick(b);
-    click('bold');
+    click(sharedId('bold'));
 
     expect(b.state.doc.toString()).toBe('**beta**');
     expect(a.state.doc.toString()).toBe('alpha');
@@ -112,7 +118,7 @@ describe('editor context menu', () => {
     await rightClick(b);
     detachA();
     await rightClick(b);
-    click('italic');
+    click(sharedId('italic'));
 
     expect(b.state.doc.toString()).toBe('*beta*');
   });
@@ -123,9 +129,9 @@ describe('editor context menu', () => {
     attachEditorContextMenu(view);
 
     await rightClick(view);
-    click('undo');
+    click(sharedId('undo'));
     expect(view.state.doc.toString()).toBe('alpha');
-    click('redo');
+    click(sharedId('redo'));
     expect(view.state.doc.toString()).toBe('alpha!');
   });
 
@@ -141,9 +147,9 @@ describe('editor context menu', () => {
     one.dispatch({ changes: { from: 5, insert: '!' }, userEvent: 'input.type' });
 
     await rightClick(two);
-    click('undo');
+    click(sharedId('undo'));
     expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['alpha', 'alpha', 'alpha']);
-    click('redo');
+    click(sharedId('redo'));
     expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['alpha!', 'alpha!', 'alpha!']);
     [one, two].forEach(closeFollower);
   });
@@ -163,7 +169,7 @@ describe('editor context menu', () => {
     attachEditorContextMenu(view);
 
     await rightClick(view);
-    click('undo');
+    click(sharedId('undo'));
 
     expect(view.state.doc.toString()).toBe('alpha!');
   });
@@ -223,6 +229,26 @@ describe('editor context menu', () => {
     expect(tauri.popupMenu).not.toHaveBeenCalled();
     await rightClick(view);
     await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce());
+  });
+});
+
+describe('editor context menus in two windows (Ruling 65)', () => {
+  it("runs an item in the window whose menu it is, though the other window's menu was built later", async () => {
+    const a = editor('alpha');
+    attachEditorContextMenu(a);
+    await rightClick(a);
+    const boldInA = sharedId('bold');
+
+    vi.resetModules(); // the second window's own copy of the module
+    const other = await import('./contextMenu');
+    const b = editor('beta');
+    other.attachEditorContextMenu(b);
+    b.contentDOM.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(2));
+
+    expect(sharedId('bold')).not.toBe(boldInA);
+    click(boldInA);
+    expect([a.state.doc.toString(), b.state.doc.toString()]).toEqual(['**alpha**', 'beta']);
   });
 });
 
@@ -295,6 +321,14 @@ describe('editor context menu language (Rulings 31, 52)', () => {
     attachEditorContextMenu(view);
     await rightClick(view);
 
+    // In Tauri, close and build are two IPC calls, so a slow close must still finish first.
+    const old = tauri.menus[0]!;
+    const closeNow = old.close.getMockImplementation() as () => Promise<void>;
+    old.close.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await closeNow();
+    });
+
     i18n.setUiLanguage('xx');
     view.contentDOM.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(2));
@@ -303,15 +337,15 @@ describe('editor context menu language (Rulings 31, 52)', () => {
     expect(names(1)[0]).toBe('xx Undo');
     expect(tauri.menus[0]!.close).toHaveBeenCalled();
     expect(tauri.popupMenu).toHaveBeenLastCalledWith(tauri.menus[1]!.rid);
-    // The old menu shares the new one's ids, so it must close first or take their handlers with it.
-    click('bold');
+    // The old menu shares the new one's ids, so closing it after the build would unhook them.
+    click(sharedId('bold'));
     expect(view.state.doc.toString()).toBe('**alpha**');
   });
 });
 
 describe('spelling menu (spec item 8, Ruling 63)', () => {
   const WRONG = new Set(['teh', 'wrold', 'Lintel', "Lintel's", 'Lintel’s']);
-  const SHARED_IDS = ['undo', 'redo', 'bold', 'italic', 'link'];
+  const SHARED_NAMES = ['undo', 'redo', 'bold', 'italic', 'link'];
   let spell: typeof import('../spell/spellExtension');
   let suggestions: Promise<string[]>;
   const config = {
@@ -446,6 +480,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const view = await spelt('teh beta');
 
     await rightClickAt(view, 6);
+    const shared = SHARED_NAMES.map(sharedId);
     await rightClickAt(view, 1);
     const first = items().flatMap((i) => (i.id ? [i.id] : []));
     await rightClickAt(view, 1);
@@ -453,8 +488,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     expect(first.length).toBe(items().filter((i) => !i.item).length);
     expect(new Set([...first, ...second]).size).toBe(first.length + second.length);
-    expect(first.filter((id) => SHARED_IDS.includes(id))).toEqual([]);
-    expect(SHARED_IDS.every((id) => tauri.channels.has(id))).toBe(true);
+    expect(first.filter((id) => shared.includes(id))).toEqual([]);
+    expect(shared.every((id) => tauri.channels.has(id))).toBe(true);
   });
 
   it('closes the last spelling menu when the next is built or the window unloads, never as it closes', async () => {

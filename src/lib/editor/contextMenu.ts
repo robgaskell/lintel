@@ -21,7 +21,8 @@ type Command = (view: EditorView) => boolean;
 type SpellingMenu = { menu: Menu; stopFollowing: () => void };
 
 // Tauri routes menu clicks through one app-wide map keyed by item id, so per-editor
-// menus with the same ids would steal each other's clicks. One menu serves every editor.
+// menus with the same ids would steal each other's clicks. One menu serves every editor
+// in this window; its ids carry WINDOW_PART, so another window's menu cannot take them (Ruling 65).
 let menu: Promise<Menu> | null = null;
 let menuLanguage = '';
 let menuClosed: Promise<unknown> = Promise.resolve();
@@ -34,7 +35,7 @@ let spellingMenu: SpellingMenu | null = null;
 // is dropped, so at most one shows and the latest always gets its menu (Rulings 81, 82).
 let rightClicks = 0;
 let closesOnUnload = false;
-// Spelling menu ids are app-wide too, so they carry this window's own random part.
+// Menu ids are app-wide, so each carries this window's own random part.
 const WINDOW_PART = Math.random().toString(36).slice(2, 10);
 // The engine answers in a few ms; a stuck one must not hold the menu back (Ruling 75).
 const SUGGEST_LIMIT_MS = 800;
@@ -97,7 +98,7 @@ function sharedMenu(): Promise<Menu> {
   }
   menuLanguage = uiLanguage.tag;
   menu ??= menuClosed
-    .then(() => Menu.new({ items: usualItems('', onTarget) }))
+    .then(() => Menu.new({ items: usualItems(`editor-${WINDOW_PART}-`, onTarget) }))
     .catch((err) => {
       menu = null; // let the next right-click try again
       throw err;

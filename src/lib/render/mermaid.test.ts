@@ -425,6 +425,14 @@ describe('renderMermaidIn in the UI language (Rulings 38, 50)', () => {
     expect(mermaid.render).toHaveBeenCalledTimes(1);
   });
 
+  it('places nothing again on a second render in the same language (Ruling 65)', async () => {
+    i18n.setUiLanguage('de-x-fixture');
+    const container = page('graph TD; A');
+    await renderMermaidIn(container, 'light');
+
+    expect(await renderMermaidIn(container, 'light')).toBe(0);
+  });
+
   it("leaves mermaid's own message as mermaid gives it in en-XA", async () => {
     const { en } = await import('../i18n/en');
     const { pseudoLocalize } = await import('../i18n/pseudo');

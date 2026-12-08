@@ -480,9 +480,10 @@ describe('App lint count (M6.1)', () => {
     expect(statusText(container)).not.toContain('lint');
   });
 
+  // A registered stand-in needs scrollSnapshot too: App relabels every editor's phrases at start.
   it("fixes the active doc's issues in its own editor, linting again if they are stale", async () => {
     const a = createDoc({ path: '/a.md', raw: 'x', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+    const view = { dispatch: vi.fn(), scrollSnapshot: vi.fn() } as unknown as Parameters<typeof registerView>[2];
     const stop = registerView(a.id, a.id, view);
     fake.active = a.id;
     const { getByRole } = render(App);
@@ -500,7 +501,7 @@ describe('App lint count (M6.1)', () => {
   it("lints a stale Fix all again with the doc's config file (Ruling 282)", async () => {
     vi.mocked(findLintConfig).mockResolvedValue(repoConfig('{ "MD004": { "style": "asterisk" } }'));
     const a = createDoc({ path: '/repo/a.md', raw: 'x', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+    const view = { dispatch: vi.fn(), scrollSnapshot: vi.fn() } as unknown as Parameters<typeof registerView>[2];
     const stop = registerView(a.id, a.id, view);
     fake.active = a.id;
     const { getByRole } = render(App);
@@ -684,6 +685,7 @@ describe('App update ready (Ruling 343)', () => {
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
     const view = {
       dispatch: vi.fn(),
+      scrollSnapshot: vi.fn(),
       focus: vi.fn(),
       scrollDOM: document.createElement('div'),
       state: { doc: { length: 3 }, facet: () => [] },
@@ -1936,6 +1938,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
   const standInView = () =>
     ({
       dispatch: vi.fn(),
+      scrollSnapshot: vi.fn(),
       focus: vi.fn(),
       scrollDOM: document.createElement('div'),
       state: { doc: { length: TEXT.length }, facet: () => [] },
@@ -2797,7 +2800,12 @@ describe('App notices stay until a key, an edit or Escape (spec item 5)', () => 
   function app() {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn(), focus: vi.fn(), state: { doc: { length: 3 }, facet: () => [] } } as unknown as EditorView;
+    const view = {
+      dispatch: vi.fn(),
+      scrollSnapshot: vi.fn(),
+      focus: vi.fn(),
+      state: { doc: { length: 3 }, facet: () => [] },
+    } as unknown as EditorView;
     onTestFinished(registerView(a.id, a.id, view));
     fake.active = a.id;
     const rendered = render(App);
