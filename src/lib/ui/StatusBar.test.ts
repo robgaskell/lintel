@@ -341,7 +341,12 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
   it.each(['en', 'de'])("names the picker with the words it shows, in '%s'", (tag) => {
     setUiLanguage(tag);
     onTestFinished(() => setUiLanguage('en'));
-    const cases = [uk, usDoc, { lang: 'en-GB', source: 'app', unknownDocLang: 'fr' } as const];
+    const cases = [
+      uk,
+      usDoc,
+      { lang: 'en-GB', source: 'app', unknownDocLang: 'fr' } as const,
+      { lang: 'en-US', source: 'document', unknownDocLang: 'fr' } as const,
+    ];
 
     for (const spellLang of cases) {
       const view = bar({ spellLang, onSpellLang: () => {} });

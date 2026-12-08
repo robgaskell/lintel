@@ -39,8 +39,9 @@ Lintel keeps all its words in one catalog for each language, in `src/lib/i18n/`.
    The file exports one `LanguageInfo`: the `tag`, the `nativeName` (the language's name in
    itself, such as `Français`) and the `messages`.
 2. Copy `de.rules.ts` to `<tag>.rules.ts`. It holds the lint rule descriptions and exports
-   two objects, named after the tag: `<tag>Rules`, such as `frRules`, with your text, and
-   `<tag>RulesFrom`, such as `frRulesFrom`, with the English each line was translated from.
+   two objects, named after the tag: `<tag>Rules`, such as `frRules` (or `ptBRRules` for
+   `pt-BR`), with your text, and `<tag>RulesFrom`, such as `frRulesFrom`, with the English
+   each line was translated from.
    `<tag>.ts` spreads `<tag>Rules` into its messages, as `de.ts` does. Write this file by
    hand: `scripts/gen-lint-rules.mjs` writes only `en.rules.ts`.
 3. Register the language in `src/lib/i18n/index.svelte.ts`: import it and add it to
@@ -65,15 +66,18 @@ it and translate only the value. Do not add a key that `en.ts` lacks.
   `<open>Open a file</open>`. Keep the same names, and the same number of them. Translate
   the text between the marks, and move them where your sentence needs them.
 - **Access keys.** In menu labels, `&` marks the letter that Alt and that letter choose on
-  Windows and Linux, such as `'&Kopieren'`. macOS hides it. Use one `&` in each label, and
-  never give two items in one menu the same letter. **A real `&` must be written `&&`**,
-  such as `'Suchen && Ersetzen'`. A single `&` turns the next letter into an access key and
-  the `&` disappears.
+  Windows and Linux, such as `'&Kopieren'`. macOS hides it. Use at most one `&` in a label,
+  where English has one, and never give two items in one menu the same letter. **A real `&`
+  must be written `&&`**, such as `'Suchen && Ersetzen'`. A single `&` turns the next letter
+  into an access key and the `&` disappears.
 - **Names that hold what a control shows.** A screen reader name must contain the words on
   screen, so voice control can find it. For example, the tab badge Aktualisiert is in the
-  tab's name "notes.md, aktualisiert". The tests for this run in each language listed in
-  `Tab.test.ts`, `Outline.test.ts`, `StatusBar.test.ts`, `LintList.test.ts`,
-  `Toolbar.test.ts` and `SpellingSection.test.ts`. Add your tag to them.
+  tab's name "notes.md, aktualisiert". These tests check it: `Tab.test.ts`,
+  `Outline.test.ts`, `DocPane.test.ts`, `names.test.ts`, `StatusBar.test.ts`,
+  `LintList.test.ts`, `Toolbar.test.ts`, `SpellingSection.test.ts` and your copy of
+  `de.test.ts`. In the first eight, add your tag to the list of languages. Where a test
+  lists the words each language shows, such as the tab badges in `Tab.test.ts`, add your
+  language's words too.
 
 ### Run the checks
 

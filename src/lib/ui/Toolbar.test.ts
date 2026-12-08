@@ -110,7 +110,13 @@ describe.each(['en', 'de'])("Toolbar: each name holds the words shown, in '%s'",
     const glyphs = buttons.filter((b) => /^\p{L}$/u.test(b.textContent!.trim()));
 
     expect(glyphs.map((b) => b.textContent!.trim())).toEqual(['B', 'I', 'H']);
-    for (const b of glyphs) expect(b.getAttribute('aria-label')!.toLowerCase()).toContain(b.textContent!.trim().toLowerCase());
+    // English names hold the letter inside a word; German ones give it as a word of its own (Ruling 96).
+    for (const b of glyphs) {
+      const name = b.getAttribute('aria-label')!.toLowerCase();
+      const letter = b.textContent!.trim().toLowerCase();
+      if (tag === 'en') expect(name).toContain(letter);
+      else expect(name.split(/[^\p{L}]+/u)).toContain(letter);
+    }
   });
 
   it('names each mode button by the word it shows', () => {

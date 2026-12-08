@@ -16,6 +16,7 @@ import { t } from '../i18n/index.svelte';
 import { rejectionText } from '../i18n/uiError';
 import type { Workspace } from '../layout/workspace';
 import { requireWorkspace } from './open';
+import { isMac } from './platform';
 import { saveWindowSession } from './session';
 import { docWindowLabels } from './windows';
 
@@ -365,15 +366,17 @@ async function askWindow(label: string, round: string, purpose: QuitPurpose): Pr
   }
 }
 
-// AppKit gives a button titled Cancel the Escape key and leaves Return unbound, so Return
-// does nothing and Escape keeps the app running (Ruling 235). A translated Cancel is checked
-// in the German run (Ruling 32).
-const notRespondingOptions = (anyway: string) =>
-  ({
+// On Windows and Linux, Escape and closing the prompt answer with the cancel button, so Cancel
+// goes there (Ruling 110). AppKit instead binds keys by title: Cancel first leaves Return
+// unbound in English and on Cancel in German, so Return never quits (Ruling 235).
+function notRespondingOptions(anyway: string) {
+  const cancel = t('dialog.cancel');
+  return {
     title: 'Lintel',
     kind: 'warning',
-    buttons: { ok: t('dialog.cancel'), cancel: anyway },
-  }) as const;
+    buttons: isMac() ? { ok: cancel, cancel: anyway } : { ok: anyway, cancel },
+  } as const;
+}
 
 // Listens before the request goes out, so a quick answer cannot be missed.
 async function waitForAnswer(
