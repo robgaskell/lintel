@@ -5,7 +5,11 @@ import ts from 'typescript';
 import { parse } from 'svelte/compiler';
 import { afterEach, describe, expect, it } from 'vitest';
 
-// Spec item 3: English a user sees lives only in the catalog (Rulings 87 to 90).
+// Spec item 3 (Rulings 87 to 90, 100). Fails on English in these places only: Svelte text; the
+// attributes below, in markup, setAttribute() or as object keys; a component's label and text props;
+// text:, title: and message: fields; message(), ask(), confirm(), announce() and setTitle(); the DOM
+// properties below; new *Error() and thrown or rejected constants. It does not see {@html},
+// innerHTML, returned strings or a helper's arguments.
 
 const ATTRIBUTES = new Set(['aria-label', 'title', 'placeholder', 'alt', 'aria-valuetext', 'aria-description', 'aria-roledescription']);
 // The same attributes set from code, and the text a node shows.
@@ -13,6 +17,10 @@ const PROPERTIES = new Set(['title', 'ariaLabel', 'placeholder', 'alt', 'ariaVal
 // Menu item text, and a dialog's title and message.
 const FIELDS = new Set(['text', 'title', 'message']);
 const DIALOGS = new Set(['message', 'ask', 'confirm']);
+// A live-region announcement, and a window's or a pane's title.
+const SHOWN_CALLS = new Set(['announce', 'setTitle']);
+// Component props shown as text, besides the attributes above (Ruling 100).
+const COMPONENT_PROPS = new Set(['label', 'text']);
 // The product name is never translated (Ruling 27), so it may stand alone as a dialog title or menu text.
 const PRODUCT_NAME = 'Lintel';
 
@@ -108,29 +116,34 @@ function scanScript(file: string, source: string, firstLine: number): Finding[] 
 function visitScript(sf: ts.SourceFile, report: Report): void {
   const constants = stringConstants(sf);
   const rejecters = rejecterNames(sf);
-  const english = (node: ts.Node, where: string, texts: string[]) => {
+  // Shown text counts from one word; an error's text only when it reads as English.
+  const shownText = (node: ts.Node, where: string, texts: string[]) => {
+    for (const text of texts) if (hasWords(text)) report(node, where, text);
+  };
+  const errorText = (node: ts.Node, where: string, texts: string[]) => {
     for (const text of texts) if (readsAsEnglish(text)) report(node, where, text);
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAssignment(node) && FIELDS.has(propertyName(node.name))) {
-      const name = propertyName(node.name);
+    const key = ts.isPropertyAssignment(node) ? propertyName(node.name) : '';
+    if (ts.isPropertyAssignment(node) && (FIELDS.has(key) || ATTRIBUTES.has(key))) {
       const texts = shown(node.initializer);
-      english(node, `${name}:`, name === 'message' ? texts : texts.filter((text) => text !== PRODUCT_NAME));
+      shownText(node, `${key}:`, key === 'text' || key === 'title' ? texts.filter((text) => text !== PRODUCT_NAME) : texts);
     }
     if (ts.isCallExpression(node)) {
       const callee = calleeName(node.expression);
       const [first, second] = node.arguments;
-      if (ts.isIdentifier(node.expression) && DIALOGS.has(callee) && first) english(node, `${callee}()`, shown(first));
-      if (callee === 'setAttribute' && first && second && ATTRIBUTES.has(shown(first)[0] ?? '')) english(node, `setAttribute(${shown(first)[0]})`, shown(second));
-      if (rejecters.has(callee) && first) english(node, `${callee}()`, shown(first, constants));
+      if (ts.isIdentifier(node.expression) && DIALOGS.has(callee) && first) shownText(node, `${callee}()`, shown(first));
+      if (SHOWN_CALLS.has(callee) && first) shownText(node, `${callee}()`, shown(first));
+      if (callee === 'setAttribute' && first && second && ATTRIBUTES.has(shown(first)[0] ?? '')) shownText(node, `setAttribute(${shown(first)[0]})`, shown(second));
+      if (rejecters.has(callee) && first) errorText(node, `${callee}()`, shown(first, constants));
     }
     if (ts.isNewExpression(node) && /Error$/.test(node.expression.getText(sf)) && node.arguments?.[0]) {
-      english(node, `new ${node.expression.getText(sf)}()`, shown(node.arguments[0], constants));
+      errorText(node, `new ${node.expression.getText(sf)}()`, shown(node.arguments[0], constants));
     }
-    if (ts.isThrowStatement(node) && !ts.isNewExpression(node.expression)) english(node, 'throw', shown(node.expression, constants));
+    if (ts.isThrowStatement(node) && !ts.isNewExpression(node.expression)) errorText(node, 'throw', shown(node.expression, constants));
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left)) {
       const name = node.left.name.text;
-      if (PROPERTIES.has(name)) english(node, `.${name} =`, shown(node.right));
+      if (PROPERTIES.has(name)) shownText(node, `.${name} =`, shown(node.right));
     }
     ts.forEachChild(node, visit);
   };
@@ -219,7 +232,7 @@ function scanSvelte(file: string, source: string): Finding[] {
   }
   const text = (node: SvelteNode, where: string, value: string) => {
     const leading = value.length - value.trimStart().length;
-    if (readsAsEnglish(value.trim())) found.push({ file, line: lineOf(node.start + leading), where, text: value.trim() });
+    if (hasWords(value)) found.push({ file, line: lineOf(node.start + leading), where, text: value.trim() });
   };
   // An expression's own checks, and with `where`, the text it shows there.
   const expression = (node: SvelteNode, where?: string) => {
@@ -233,15 +246,18 @@ function scanSvelte(file: string, source: string): Finding[] {
     visitScript(sf, report);
     const top = sf.statements[0];
     if (where && !statement && top && ts.isExpressionStatement(top)) {
-      for (const value of shown(top.expression)) if (readsAsEnglish(value)) found.push({ file, line: lineOf(node.start), where, text: value });
+      for (const value of shown(top.expression)) if (hasWords(value)) found.push({ file, line: lineOf(node.start), where, text: value });
     }
   };
-  const visit = (node: SvelteNode): void => {
+  // `onComponent`: the node is one of a component's attributes, so its props count too.
+  const visit = (node: SvelteNode, onComponent = false): void => {
     if (!MARKUP.test(node.type)) return expression(node);
     if (node.type === 'Text') return text(node, 'text', node.data as string);
     if (node.type === 'ExpressionTag') return expression(node.expression as SvelteNode, 'text');
-    if (node.type === 'Attribute') {
-      const listed = ATTRIBUTES.has((node.name as string).toLowerCase());
+    // A style directive's value is CSS, such as `${width}px`, never text.
+    if (node.type === 'Attribute' || node.type === 'StyleDirective') {
+      const name = (node.name as string).toLowerCase();
+      const listed = node.type === 'Attribute' && (ATTRIBUTES.has(name) || (onComponent && COMPONENT_PROPS.has(name)));
       for (const part of Array.isArray(node.value) ? node.value : [node.value]) {
         if (!part || typeof part !== 'object') continue;
         const value = part as SvelteNode;
@@ -250,14 +266,21 @@ function scanSvelte(file: string, source: string): Finding[] {
       }
       return;
     }
+    const component = node.type === 'Component' || node.type === 'SvelteComponent';
     for (const value of Object.values(node)) {
       for (const child of Array.isArray(value) ? value : [value]) {
-        if (child && typeof child === 'object' && typeof (child as SvelteNode).type === 'string') visit(child as SvelteNode);
+        if (child && typeof child === 'object' && typeof (child as SvelteNode).type === 'string') visit(child as SvelteNode, component);
       }
     }
   };
   visit(ast.fragment as unknown as SvelteNode);
   return found;
+}
+
+// Any run of two letters, such as "OK" or "open"; a lone letter such as the B button's passes,
+// and so does a colour such as '#ECECEA' (Rulings 88 and 100).
+function hasWords(text: string): boolean {
+  return /\p{L}{2,}/u.test(text.replace(/#[0-9a-f]{3,8}\b/gi, ''));
 }
 
 // Two words, or one capitalised word, as src/lib/spell/strings.test.ts reads it.
@@ -303,10 +326,11 @@ describe('the no-inline-strings scan (spec item 3)', () => {
     ]);
   });
 
-  it('reads \\r\\n files as \\n, so the lines still count right', () => {
-    const dir = plant({ 'Crlf.svelte': '<script lang="ts">\r\n  let a = 1;\r\n</script>\r\n\r\n<p>{a}</p>\r\n<span>Hello there</span>\r\n' });
+  // Exceptions match by text, so a Windows checkout must find the same text as a Mac one.
+  it('reads \\r\\n files as \\n, so the text and lines match', () => {
+    const dir = plant({ 'Crlf.svelte': '<script lang="ts">\r\n  let a = 1;\r\n</script>\r\n\r\n<p>{a}</p>\r\n<span>Hello\r\nthere</span>\r\n' });
 
-    expect(scan(readTree(dir)).map((f) => [f.line, f.text])).toEqual([[6, 'Hello there']]);
+    expect(scan(readTree(dir)).map((f) => [f.line, f.text])).toEqual([[6, 'Hello\nthere']]);
   });
 
   it('skips a planted test file', () => {
@@ -404,6 +428,106 @@ describe('the no-inline-strings scan (spec item 3)', () => {
 
   it('flags the product name as a dialog message', () => {
     expect(scan([['src/a.ts', "await message('Lintel');"]]).map((f) => f.text)).toEqual(['Lintel']);
+    expect(scan([['src/a.ts', "const box = { message: 'Lintel' };"]]).map((f) => `${f.where} ${f.text}`)).toEqual(['message: Lintel']);
+  });
+
+  it('reads a style directive as CSS, not text', () => {
+    const source = '<div style:width="{w}px" style:left={on ? `${l}px` : null} title="x">y</div>';
+
+    expect(scan([['src/A.svelte', source]])).toEqual([]);
+  });
+
+  it('finds ask() and confirm() messages', () => {
+    const source = ["await ask('Delete it?');", "await confirm('Quit now?');"].join('\n');
+
+    expect(scan([['src/a.ts', source]]).map((f) => `${f.where} ${f.text}`)).toEqual(['ask() Delete it?', 'confirm() Quit now?']);
+  });
+
+  it('finds text set through each DOM property', () => {
+    const names = ['title', 'ariaLabel', 'placeholder', 'alt', 'ariaValueText', 'ariaDescription', 'ariaRoleDescription', 'textContent', 'innerText'];
+    const source = names.map((name) => `el.${name} = 'Some words';`).join('\n');
+
+    expect(scan([['src/a.ts', source]]).map((f) => f.where)).toEqual(names.map((name) => `.${name} =`));
+  });
+
+  it("scans a component's script blocks", () => {
+    const source = [
+      '<script module lang="ts">',
+      "  export const item = { text: 'Do it' };",
+      '</script>',
+      '<script lang="ts">',
+      "  await message('Saved it');",
+      '</script>',
+      '<p>{a}</p>',
+    ].join('\n');
+
+    expect(scan([['src/A.svelte', source]]).map((f) => `${f.line} ${f.where} ${f.text}`)).toEqual(['2 text: Do it', '5 message() Saved it']);
+  });
+
+  it('finds announcements, window titles and attributes given as object keys (Ruling 100)', () => {
+    const source = [
+      "announce('Saved the file');",
+      "void win.setTitle('Lintel Settings');",
+      "api.setTitle('Untitled document');",
+      "const a = { 'aria-label': 'Close me', title: 'Shut it', placeholder: 'Type here', alt: 'A chart' };",
+      "const b = { 'aria-valuetext': 'Half way', 'aria-description': 'Long story', 'aria-roledescription': 'Slide deck' };",
+    ].join('\n');
+
+    expect(scan([['src/a.ts', source]]).map((f) => `${f.line} ${f.where} ${f.text}`)).toEqual([
+      '1 announce() Saved the file',
+      '2 setTitle() Lintel Settings',
+      '3 setTitle() Untitled document',
+      '4 aria-label: Close me',
+      '4 title: Shut it',
+      '4 placeholder: Type here',
+      '4 alt: A chart',
+      '5 aria-valuetext: Half way',
+      '5 aria-description: Long story',
+      '5 aria-roledescription: Slide deck',
+    ]);
+  });
+
+  it("finds a component's label, text, title and placeholder props (Ruling 100)", () => {
+    const source = [
+      '<Notice text="Something went wrong" label="Update details" />',
+      "<Notice text={'Something broke'} label={'More details'} title=\"Shut it\" placeholder={'Type here'} />",
+    ].join('\n');
+
+    expect(scan([['src/A.svelte', source]]).map((f) => `${f.line} ${f.where} ${f.text}`)).toEqual([
+      '1 text Something went wrong',
+      '1 label Update details',
+      '2 text Something broke',
+      '2 label More details',
+      '2 title Shut it',
+      '2 placeholder Type here',
+    ]);
+  });
+
+  it('flags short text in the strong places, but lets a lone letter pass (Ruling 100)', () => {
+    const markup = [
+      '<span>OK</span>',
+      '<span>open</span>',
+      '<span>{n} problems</span>',
+      '<span>{`${n} problems`}</span>',
+      '<button aria-label="Save">B</button>',
+      '<button title={on ? \'on\' : \'I\'}>I</button>',
+    ].join('\n');
+    const script = ["const item = { text: 'words' };", "await message('OK', { title: 'Oh' });", "el.title = 'go';"].join('\n');
+
+    expect(scan([['src/A.svelte', markup]]).map((f) => `${f.line} ${f.where} ${f.text}`)).toEqual([
+      '1 text OK',
+      '2 text open',
+      '3 text problems',
+      '4 text ${…} problems',
+      '5 aria-label Save',
+      '6 title on',
+    ]);
+    expect(scan([['src/a.ts', script]]).map((f) => `${f.line} ${f.where} ${f.text}`)).toEqual([
+      '1 text: words',
+      '2 message() OK',
+      '2 title: Oh',
+      '3 .title = go',
+    ]);
   });
 
   it('skips tests, their helpers, the catalog, test-only modules and generated files', () => {
@@ -439,10 +563,25 @@ describe('the tree (spec item 3)', () => {
   const files = readTree('src');
   const found = scan(files);
 
-  it('reads the app’s source files', () => {
+  it('scans the app’s source files, in every folder that holds a component', () => {
+    const scanned = files.filter(([file, source]) => !skipped(file, source)).map(([file]) => file);
+    const folderOf = (file: string) => file.slice(0, file.lastIndexOf('/'));
+    const componentFolders = new Set(files.map(([file]) => file).filter((file) => file.endsWith('.svelte')).map(folderOf));
+
     // 114 when written; a scan that read nothing must fail.
-    expect(files.filter(([file, source]) => !skipped(file, source)).length).toBeGreaterThan(100);
-    expect(files.map(([file]) => file)).toEqual(expect.arrayContaining(['src/App.svelte', 'src/lib/os/menu.ts', 'src/settings/SettingsApp.svelte']));
+    expect(scanned.length).toBeGreaterThan(100);
+    expect(scanned).toEqual(expect.arrayContaining(['src/App.svelte', 'src/lib/os/menu.ts', 'src/settings/SettingsApp.svelte']));
+    expect(componentFolders).toContain('src/settings');
+    for (const folder of componentFolders) expect(scanned.some((file) => folderOf(file) === folder), folder).toBe(true);
+  });
+
+  it('excuses an exception only in its own file, and only its own text', () => {
+    const listed = EXCEPTIONS[0]!;
+    const elsewhere = EXCEPTIONS.find((e) => e.file !== listed.file)!.file;
+
+    expect(excepted({ file: listed.file, line: 1, where: 'throw', text: listed.text })).toBe(true);
+    expect(excepted({ file: listed.file, line: 1, where: 'throw', text: 'Some other words' })).toBe(false);
+    expect(excepted({ file: elsewhere, line: 1, where: 'throw', text: listed.text })).toBe(false);
   });
 
   it('has no English outside the catalog but the listed exceptions', () => {
