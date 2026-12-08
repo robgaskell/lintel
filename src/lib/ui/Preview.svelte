@@ -12,7 +12,7 @@
   import { message } from '@tauri-apps/plugin-dialog';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
-  import { ImageLoader } from '../render/imageLoader';
+  import { ImageLoader, ImageStopped } from '../render/imageLoader';
   import { renderMathIn } from '../render/mathDraw';
   import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
   import { inMarkedBlock, markScrollables, wrapTables } from '../render/scrollables';
@@ -345,9 +345,14 @@
     img.removeAttribute('src');
     const loading = loader.load(key).then(
       (uri) => (img.src = uri),
-      (err) => img.isConnected && img.replaceWith(altBox(img, rejectionText(err))),
+      (err) => img.isConnected && img.replaceWith(altBox(img, loadFailure(err))),
     );
     if (print) imagesLoading.push(loading);
+  }
+
+  function loadFailure(err: unknown): string {
+    if (!(err instanceof ImageStopped)) return rejectionText(err);
+    return t(err.why === 'dropped' ? 'preview.imageDropped' : 'preview.imageCleared');
   }
 
   // The reason shows under the alt text and is the description: a title would reach neither

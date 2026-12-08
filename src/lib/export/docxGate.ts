@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.svelte';
 import { keepsLink } from './exportLinks';
 
 // Fields that only number or point within the file. Any other field stops the export.
@@ -10,8 +11,17 @@ const PART_PATH = /^[\w.~-]+(\/[\w.~-]+)*$/;
 // Elements that make Word take in content, read a data source or resolve links from elsewhere.
 const OUTSIDE_ELEMENTS = new Set(['altChunk', 'mailMerge', 'odso', 'udl', 'HyperlinkBase']);
 
-export const OUTSIDE_CONTENT =
-  'This document would make Word load something from outside the file, so Lintel did not export it.';
+/** Why the gate stopped an export: content from outside, or `part`, which it could not check. */
+export class WordGateError extends Error {
+  constructor(readonly part: string | null = null) {
+    super();
+  }
+
+  // Read when shown, not when thrown, so it follows a change of language (Ruling 87).
+  override get message(): string {
+    return this.part === null ? t('export.wordOutsideContent') : t('export.wordNotChecked', { name: this.part });
+  }
+}
 
 /**
  * The last check before a .docx is written (Rulings 335, 339, 340). For packages remark-docx and
@@ -53,7 +63,7 @@ function removeUnsafeHyperlinks(rels: Document): Set<string> {
     const inside = PART_PATH.test(target) && !target.split('/').includes('..');
     const external = rel.getAttribute('TargetMode')?.trim().toLowerCase() === 'external' || !inside;
     if (!external) continue;
-    if (!rel.getAttribute('Type')?.endsWith('/hyperlink')) throw new Error(OUTSIDE_CONTENT);
+    if (!rel.getAttribute('Type')?.endsWith('/hyperlink')) throw new WordGateError();
     if (keepsLink(target)) continue;
     const id = rel.getAttribute('Id');
     if (id) removed.add(id);
@@ -78,12 +88,12 @@ function checkPart(part: Document) {
   // Fields whose instruction is still being read; a field inside one could build its address.
   const open: { instruction: string; done: boolean }[] = [];
   for (const el of part.getElementsByTagNameNS('*', '*')) {
-    if (OUTSIDE_ELEMENTS.has(el.localName)) throw new Error(OUTSIDE_CONTENT);
-    if ([...el.attributes].some((attr) => attr.localName === 'href' || attr.localName === 'src')) throw new Error(OUTSIDE_CONTENT);
+    if (OUTSIDE_ELEMENTS.has(el.localName)) throw new WordGateError();
+    if ([...el.attributes].some((attr) => attr.localName === 'href' || attr.localName === 'src')) throw new WordGateError();
     const top = open.at(-1);
     switch (el.localName) {
       case 'fldSimple':
-        if (top && !top.done) throw new Error(OUTSIDE_CONTENT);
+        if (top && !top.done) throw new WordGateError();
         checkField(attribute(el, 'instr'));
         break;
       case 'instrText':
@@ -94,14 +104,14 @@ function checkPart(part: Document) {
       case 'fldChar': {
         const type = attribute(el, 'fldCharType').trim().toLowerCase();
         if (type === 'begin') {
-          if (top && !top.done) throw new Error(OUTSIDE_CONTENT);
+          if (top && !top.done) throw new WordGateError();
           open.push({ instruction: '', done: false });
         } else if (type === 'separate') {
           if (top) top.done = true;
         } else if (type === 'end') {
           if (top) checkField(open.pop()!.instruction);
         } else {
-          throw new Error(OUTSIDE_CONTENT);
+          throw new WordGateError();
         }
       }
     }
@@ -114,9 +124,9 @@ function checkField(instruction: string) {
   const words = [...instruction.matchAll(FIELD_TOKEN)].map(([word, quoted]) => quoted ?? word);
   if (words.length === 0) return;
   const name = words[0]!.toUpperCase();
-  if (!SAFE_FIELDS.has(name)) throw new Error(OUTSIDE_CONTENT);
+  if (!SAFE_FIELDS.has(name)) throw new WordGateError();
   if (name === 'HYPERLINK' && words.slice(1).some((word) => !FIELD_SWITCH.test(word) && !keepsLink(word))) {
-    throw new Error(OUTSIDE_CONTENT);
+    throw new WordGateError();
   }
 }
 
@@ -143,7 +153,7 @@ function checkPartNames(names: string[], read: (name: string) => Document) {
     if (/\.(xml|rels)$/i.test(name)) continue;
     const extension = /\.([^./]*)$/.exec(name)?.[1] ?? '';
     const type = byName.get(`/${name}`.toLowerCase()) ?? byExtension.get(extension.toLowerCase()) ?? '';
-    if (/[/+]xml$/i.test(type.trim())) throw cannotCheck(name);
+    if (/[/+]xml$/i.test(type.trim())) throw new WordGateError(name);
   }
 }
 
@@ -155,12 +165,8 @@ function contentTypes(types: Document, tag: string, key: string): Map<string, st
 
 function parseXml(text: string, name: string): Document {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length > 0) throw cannotCheck(name);
+  if (doc.getElementsByTagName('parsererror').length > 0) throw new WordGateError(name);
   return doc;
-}
-
-function cannotCheck(name: string): Error {
-  return new Error(`The Word file could not be checked (${name}).`);
 }
 
 // WebKit's and Chromium's XMLSerializer write a declaration and jsdom's does not; Word expects one.

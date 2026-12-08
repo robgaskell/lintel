@@ -424,6 +424,8 @@ export const en = {
   'export.saveFirstForImages': 'Save the document first to embed its local images.',
   'export.fileOpenInLintel': 'That file is open in Lintel. Choose another name.',
   'export.wordNotMade': 'The Word file could not be made.',
+  'export.wordOutsideContent': 'This document would make Word load something from outside the file, so Lintel did not export it.',
+  'export.wordNotChecked': 'The Word file could not be checked ({name}).',
   // Each names the PDF option of that OS's print dialog (Ruling 295).
   'export.pdfHint.macos': 'In the print dialog, choose PDF > Save as PDF.',
   'export.pdfHint.windows': 'In the print dialog, choose Microsoft Print to PDF.',
@@ -535,6 +537,8 @@ export const en = {
   'preview.remoteImagesBlocked': 'Remote images are blocked to protect your privacy.',
   'preview.saveForRelativeImages': 'Save the document to show relative images.',
   'preview.imagePathNotSupported': 'This image path is not supported.',
+  'preview.imageDropped': 'Dropped to save memory. Reopen the document to load it again.',
+  'preview.imageCleared': 'The document no longer needs this image.',
 
   // CodeMirror's own words, one per phrase it asks for (Ruling 49). Plain strings: CodeMirror
   // puts a number in for `$`, so no {name} or plural forms here.

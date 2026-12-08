@@ -201,6 +201,37 @@ describe('Preview images', () => {
     expect(shownParts(boxes[0]!)).toEqual(['pic', 'Erst sichern.']);
     expect(boxes[1]!.getAttribute('aria-label')).toBe('Bild');
   });
+
+  // What a real loader rejects with when it stops without reading.
+  async function stopped(why: 'dropped' | 'cleared'): Promise<unknown> {
+    if (why === 'dropped') {
+      const loader = new ImageLoader(async () => 'data:,too big', 1, 4, { readOnce: true });
+      await loader.load('a');
+      return loader.load('a').catch((err: unknown) => err);
+    }
+    const loader = new ImageLoader(() => new Promise<string>(() => {}), 50, 1);
+    void loader.load('a');
+    const waiting = loader.load('b').catch((err: unknown) => err);
+    loader.clear();
+    return waiting;
+  }
+
+  it.each([
+    ['dropped', 'preview.imageDropped', 'Dropped to save memory. Reopen the document to load it again.'],
+    ['cleared', 'preview.imageCleared', 'The document no longer needs this image.'],
+  ] as const)('says why a %s image stopped loading, in the UI language (Ruling 87)', async (why, key, english) => {
+    const load = vi.spyOn(ImageLoader.prototype, 'load').mockRejectedValue(await stopped(why));
+    onTestFinished(() => load.mockRestore());
+    registerLanguage({ tag: 'xx', nativeName: 'xx', messages: { [key]: 'Angehalten.' } as Record<string, string> });
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = show('![pic](a.png)\n');
+    await vi.waitFor(() => expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', english]));
+
+    setUiLanguage('xx');
+    flushSync();
+
+    await vi.waitFor(() => expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', 'Angehalten.']));
+  });
 });
 
 describe('Preview images for screen readers (spec item 9)', () => {

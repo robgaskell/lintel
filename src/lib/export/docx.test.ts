@@ -3,14 +3,16 @@ import { inflateRawSync } from 'node:zlib';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { createDoc, docs, opening, type DocState } from '../docs/store.svelte';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { uiErrorText } from '../i18n/uiError';
 import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeBinaryFile } from '../ipc';
 import { renderMarkdown } from '../render/markdown';
 import { renderMermaidToSvg } from '../render/mermaid';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { buildDocx, exportDocx } from './docx';
-import { gateDocx, OUTSIDE_CONTENT } from './docxGate';
+import { gateDocx, WordGateError } from './docxGate';
 import { imageToPng, svgToPng } from './svgToPng';
 
+const OUTSIDE_CONTENT = 'This document would make Word load something from outside the file, so Lintel did not export it.';
 // A real 1x1 PNG, so the image size reader accepts it.
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const PNG = Uint8Array.from(atob(PNG_BASE64), (c) => c.charCodeAt(0));
@@ -599,7 +601,7 @@ describe('the output gate (Ruling 335)', () => {
 
   it('stops exportDocx before anything is written', async () => {
     vi.mocked(save).mockResolvedValue('/out/doc.docx');
-    vi.mocked(gateDocx).mockRejectedValueOnce(new Error(OUTSIDE_CONTENT));
+    vi.mocked(gateDocx).mockRejectedValueOnce(new WordGateError());
     await expect(exportDocx(doc('Text.\n'))).rejects.toThrow(OUTSIDE_CONTENT);
     expect(writeBinaryFile).not.toHaveBeenCalled();
   });
@@ -1061,6 +1063,32 @@ describe('Word export in the UI language', () => {
     onTestFinished(() => void (remarkDocxFake.noBytes = false));
 
     await expect(buildDocx(doc('# Title\n'))).rejects.toThrow('Keine Word-Datei.');
+  });
+
+  it("words the gate's refusals when shown, in the UI language then (Ruling 87)", async () => {
+    setUiLanguage('en');
+    const outsideFiles = await built('Text.\n');
+    edit(outsideFiles, 'word/document.xml', (xml) =>
+      xml.replace('<w:body>', '<w:body><w:p><w:r><w:instrText> INCLUDEPICTURE "https://evil.example/x.png" </w:instrText></w:r></w:p>'),
+    );
+    const outside = await realGate(zipSync(outsideFiles)).catch((err: unknown) => err);
+    const unreadableFiles = await built('Text.\n');
+    unreadableFiles['word/extra.dat'] = strToU8('<?xml version="1.0"?><x/>');
+    edit(unreadableFiles, '[Content_Types].xml', (xml) => xml.replace('</Types>', '<Default Extension="dat" ContentType="text/xml"/></Types>'));
+    const unchecked = await realGate(zipSync(unreadableFiles)).catch((err: unknown) => err);
+
+    expect(uiErrorText(outside)).toBe('This document would make Word load something from outside the file, so Lintel did not export it.');
+    expect(uiErrorText(unchecked)).toBe('The Word file could not be checked (word/extra.dat).');
+
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: { 'export.wordOutsideContent': 'Nicht exportiert.', 'export.wordNotChecked': 'Nicht geprüft ({name}).' } as Record<string, string>,
+    });
+    setUiLanguage('de-x-fixture');
+
+    expect(uiErrorText(outside)).toBe('Nicht exportiert.');
+    expect(uiErrorText(unchecked)).toBe('Nicht geprüft (word/extra.dat).');
   });
 
   it('refuses a file open in Lintel in the UI language', async () => {

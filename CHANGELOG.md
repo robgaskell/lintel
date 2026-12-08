@@ -45,6 +45,7 @@ Each version's section becomes the notes of its GitHub release. See
 - The close buttons of Find in the editor and in Read, and of the remote-images banner, are now at least 24 by 24 px, so they are easier to hit. The status bar's lint warnings count, Fix all and update buttons are at least 24 px tall.
 - Long messages in the lint list, and the remote-images banner's text, now wrap onto more lines instead of being cut off. A lint message shows in full, so you no longer need to hover to see it.
 - Counts of 1,000 or more now show a thousands separator, such as 1,234 words.
+- For maintainers: a test now fails if English a user can see is written in the code instead of the translation catalog.
 
 ### Fixed
 

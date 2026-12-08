@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DROPPED, ImageLoader } from './imageLoader';
+import { ImageLoader, ImageStopped } from './imageLoader';
 
 type Pending = { path: string; resolve: (uri: string) => void; reject: (err: unknown) => void };
 
@@ -155,7 +155,7 @@ describe('ImageLoader', () => {
     await loader.load('https://x.test/b.png');
 
     expect(loader.cached('https://x.test/a.png')).toBeUndefined();
-    await expect(loader.load('https://x.test/a.png')).rejects.toBe(DROPPED);
+    await expect(loader.load('https://x.test/a.png')).rejects.toEqual(new ImageStopped('dropped'));
     expect(read).toHaveBeenCalledTimes(2);
 
     loader.clear();
