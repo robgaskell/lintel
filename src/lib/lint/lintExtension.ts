@@ -25,8 +25,11 @@ import {
   type TooltipView,
 } from '@codemirror/view';
 import { message } from '@tauri-apps/plugin-dialog';
+import { t } from '../i18n/index.svelte';
+import { uiErrorText } from '../i18n/uiError';
 import type { LintIssue } from './lint';
 import { disableRule } from './ruleSettings';
+import { issueMessage } from './ruleText';
 
 export const LINT_DELAY_MS = 400;
 /** Larger documents are not linted, so typing in them stays quick (Ruling 268). */
@@ -102,7 +105,13 @@ export function lintSource(
     onIssues(issues);
     return issues.map((issue) => {
       sourceOf.set(issue, source);
-      const diagnostic: Diagnostic = { from: issue.from, to: issue.to, severity: 'warning', message: issue.message };
+      // Built on each lint; a Language change lints again (followLintSettings).
+      const diagnostic: Diagnostic = {
+        from: issue.from,
+        to: issue.to,
+        severity: 'warning',
+        message: issueMessage(issue),
+      };
       issueOf.set(diagnostic, issue);
       return diagnostic;
     });
@@ -323,7 +332,7 @@ function openCard(view: EditorView, mayLint: boolean): void {
     close();
     view.focus();
   });
-  const card = keyboardCardView(view, dom, 'Lint issues at the cursor', isOpen, close);
+  const card = keyboardCardView(view, dom, t('lint.card.label'), isOpen, close);
   view.dispatch({ effects: [setKeyboardCard.of(tooltip), closeHoverTooltips], scrollIntoView: true });
   // The card is placed on the next measure, so focusing must not scroll.
   (card.dom.querySelector<HTMLElement>('.cm-lintCard-fix') ?? card.dom).focus({ preventScroll: true });
@@ -507,10 +516,10 @@ export function cardActions(view: EditorView): CardActions {
     fix: (issue) => loaded?.fixOne(view, issue),
     turnOff: (issue) => {
       disableRule(issue.alias).catch((err) =>
-        message(`Could not turn off ${issue.rule}: ${err instanceof Error ? err.message : err}`, {
-          title: 'Lintel',
-          kind: 'error',
-        }),
+        message(
+          t('lint.card.turnOffFailed', { rule: issue.rule, error: uiErrorText(err) }),
+          { title: 'Lintel', kind: 'error' },
+        ),
       );
     },
   };
@@ -527,12 +536,14 @@ export function renderLintCard(issues: LintIssue[], actions: CardActions, source
     const row = element('div', 'cm-lintCard-issue');
     row.append(
       element('strong', 'cm-lintCard-rule', `${issue.rule} ${issue.alias}`),
-      element('p', 'cm-lintCard-message', issue.message),
-      element('p', 'cm-lintCard-source', source === null ? 'Rule from Lintel settings' : `Rule set by ${source}`),
+      element('p', 'cm-lintCard-message', issueMessage(issue)),
+      element('p', 'cm-lintCard-source', source === null ? t('lint.card.fromSettings') : t('lint.card.setBy', { source })),
     );
     const buttons = element('div', 'cm-lintCard-actions');
-    if (issue.fixable) buttons.append(button('Fix', 'cm-lintCard-fix', () => actions.fix(issue)));
-    if (source === null) buttons.append(button('Turn off this rule', 'cm-lintCard-off', () => actions.turnOff(issue)));
+    if (issue.fixable) buttons.append(button(t('lint.card.fix'), 'cm-lintCard-fix', () => actions.fix(issue)));
+    if (source === null) {
+      buttons.append(button(t('lint.card.turnOff'), 'cm-lintCard-off', () => actions.turnOff(issue)));
+    }
     if (buttons.childElementCount > 0) row.append(buttons);
     card.append(row);
   }

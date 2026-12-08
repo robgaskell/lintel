@@ -5,17 +5,42 @@ import { parse as parseYaml } from 'yaml';
 import { docs, setDocHooks, watchFailed, type DocState } from '../docs/store.svelte';
 import { viewFor } from '../editor/views';
 import { findLintConfig, unwatchPath, watchPath, type LintConfigError, type LintConfigResult } from '../ipc';
+import { t } from '../i18n/index.svelte';
+import { isUiError, rejectionText } from '../i18n/uiError';
+import type { Messages } from '../i18n/types';
 import { settings } from '../settings/settings.svelte';
 import { relint } from './lintExtension';
 
 /** The names find_lint_config looks for, in its order. */
 export const CONFIG_NAMES = ['.markdownlint.json', '.markdownlint.jsonc', '.markdownlint.yaml', '.markdownlint.yml'];
 
+/**
+ * Status bar text, kept as a catalog key and values so it follows the UI language. A plain
+ * string is a parser's own words, shown as they are.
+ */
+export type ConfigText =
+  | string
+  | { key: Extract<keyof Messages, `lint.config.${string}`>; values?: Record<string, string | number> };
+
+export function configText(text: ConfigText): string;
+export function configText(text: ConfigText | null): string | null;
+export function configText(text: ConfigText | null): string | null {
+  if (text === null || typeof text === 'string') return text;
+  return t(text.key, text.values);
+}
+
 export interface ParsedLintConfig {
   config: object | null;
-  error: string | null;
+  error: ConfigText | null;
   /** Something the file asks for that Lintel ignores. */
-  note: string | null;
+  note: ConfigText | null;
+}
+
+// Thrown while reading a file, with the text to show.
+class ConfigProblem extends Error {
+  constructor(readonly text: ConfigText) {
+    super(configText(text));
+  }
 }
 
 /**
@@ -29,13 +54,15 @@ export function parseLintConfig(r: LintConfigResult): ParsedLintConfig {
   try {
     value = withoutProto(r.format === 'yaml' ? parseYaml(text) : parseJson(text));
   } catch (err) {
-    return { config: null, error: err instanceof Error ? err.message : String(err), note: null };
+    const error = err instanceof ConfigProblem ? err.text : err instanceof Error ? err.message : String(err);
+    return { config: null, error, note: null };
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { config: null, error: 'Expected a set of rules, such as MD013: false.', note: null };
+    return { config: null, error: { key: 'lint.config.notRules' }, note: null };
   }
   const { extends: followed, ...rest } = value as Record<string, unknown>;
-  const note = followed == null ? null : `${baseName(r.path)}: extends is not followed`;
+  const note: ConfigText | null =
+    followed == null ? null : { key: 'lint.config.extendsNotFollowed', values: { name: baseName(r.path) } };
   return { config: rest, error: null, note };
 }
 
@@ -45,7 +72,7 @@ export function parseLintConfig(r: LintConfigResult): ParsedLintConfig {
  */
 function withoutProto(value: unknown, parents: object[] = []): unknown {
   if (typeof value !== 'object' || value === null) return value;
-  if (parents.includes(value)) throw new Error('The file refers to itself in a loop.');
+  if (parents.includes(value)) throw new ConfigProblem({ key: 'lint.config.loop' });
   const inside = [...parents, value];
   if (Array.isArray(value)) return value.map((item) => withoutProto(item, inside));
   const copy: Record<string, unknown> = {};
@@ -62,7 +89,9 @@ function parseJson(text: string): unknown {
   const { error, offset } = errors[0];
   // "CommaExpected" reads as "Comma expected".
   const what = printParseErrorCode(error).replace(/(?<=.)([A-Z])/g, (c) => ` ${c.toLowerCase()}`);
-  throw new Error(`${what} on line ${text.slice(0, offset).split('\n').length}.`);
+  // A string: a line number is a position, so it gets no digit grouping (Ruling 34).
+  const line = String(text.slice(0, offset).split('\n').length);
+  throw new ConfigProblem({ key: 'lint.config.jsonError', values: { problem: what, line } });
 }
 
 interface CachedConfig extends ParsedLintConfig {
@@ -72,7 +101,15 @@ interface CachedConfig extends ParsedLintConfig {
 
 interface Failure {
   name: string | null;
-  message: string;
+  /** As find_lint_config rejected, put in words when shown (Ruling 73). */
+  error: unknown;
+}
+
+/** A rejection of find_lint_config, whatever it held. */
+interface FindFailure {
+  path: string | null;
+  error: unknown;
+  timedOut: boolean;
 }
 
 // By config path. Reactive, so the status bar follows a config that breaks or mends.
@@ -122,12 +159,12 @@ export function configStatus(doc: DocState | undefined): { text: string; details
   if (!doc || !settings.lint.enabled) return null;
   const failure = failures.get(doc.id);
   if (failure) {
-    const text = failure.name === null ? 'Lint config error' : `Lint config error: ${failure.name}`;
-    return { text, details: failure.message };
+    const text = failure.name === null ? t('lint.config.error') : t('lint.config.errorIn', { name: failure.name });
+    return { text, details: rejectionText(failure.error) };
   }
   const file = doc.lintConfigPath ? cache.get(doc.lintConfigPath) : undefined;
-  if (file?.error) return { text: `Lint config error: ${file.name}`, details: file.error };
-  if (file?.note) return { text: file.note, details: null };
+  if (file?.error) return { text: t('lint.config.errorIn', { name: file.name }), details: configText(file.error) };
+  if (file?.note) return { text: configText(file.note), details: null };
   return null;
 }
 
@@ -141,7 +178,7 @@ export async function refreshConfig(doc: DocState, view?: EditorView): Promise<v
   latest.set(doc.id, refresh);
   const path = doc.path;
   let found: LintConfigResult | null = null;
-  let failure: LintConfigError | null = null;
+  let failure: FindFailure | null = null;
   if (path !== null) {
     try {
       found = await findLintConfig(path);
@@ -164,7 +201,7 @@ export async function refreshConfig(doc: DocState, view?: EditorView): Promise<v
     }
     watchOnly(doc.id, next);
   } else {
-    failures.set(doc.id, { name: failure.path === null ? null : baseName(failure.path), message: failure.message });
+    failures.set(doc.id, { name: failure.path === null ? null : baseName(failure.path), error: failure.error });
     doc.lintConfigPath = null;
     // Settings rules apply. The old config and the failing file stay watched, so a repair
     // to either is heard (Rulings 298, 310). The failing file's hash is unknown.
@@ -172,7 +209,7 @@ export async function refreshConfig(doc: DocState, view?: EditorView): Promise<v
     if (failure.path !== null && !kept.has(failure.path)) kept.set(failure.path, '');
     watchOnly(doc.id, kept);
   }
-  const key = found ? `${found.path}\n${found.hash}` : `none\n${failure?.path}\n${failure?.message}`;
+  const key = found ? `${found.path}\n${found.hash}` : `none\n${failure?.path}\n${errorIdentity(failure?.error)}`;
   if (linted.get(doc.id) === key) return;
   linted.set(doc.id, key);
   const target = view ?? viewFor(doc.id);
@@ -252,12 +289,18 @@ function stopTrailingFocusRefresh(): void {
   trailingFocusRefresh = null;
 }
 
-function asFindError(err: unknown): LintConfigError {
-  if (typeof err === 'object' && err !== null && typeof (err as LintConfigError).message === 'string') {
-    const { path = null, message, timedOut = false } = err as Partial<LintConfigError> & { message: string };
-    return { path, message, timedOut };
+function asFindError(err: unknown): FindFailure {
+  const found = typeof err === 'object' && err !== null ? (err as Partial<Omit<LintConfigError, 'message'>> & { message?: unknown }) : null;
+  // A UiError from Rust, or the message string an Error or other object carries.
+  if (found && (isUiError(found.message) || typeof found.message === 'string')) {
+    return { path: found.path ?? null, error: found.message, timedOut: found.timedOut ?? false };
   }
-  return { path: null, message: String(err), timedOut: false };
+  return { path: null, error: err, timedOut: false };
+}
+
+// The same in every language, so a language switch never counts as a new failure.
+function errorIdentity(err: unknown): string {
+  return isUiError(err) ? JSON.stringify([err.code, err.args]) : rejectionText(err);
 }
 
 /** Lintel wrote `path`: a config in use is read again; a new one may now apply. */

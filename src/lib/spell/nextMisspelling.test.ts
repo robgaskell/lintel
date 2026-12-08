@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { editorExtensions } from '../editor/setup';
 import { nextMisspelling, setSpellNoticeShower } from './nextMisspelling';
 import { findNextMisspelling, spellExtension, type SpellConfig } from './spellExtension';
-import { spellStrings } from './strings';
+import { t } from '../i18n/index.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
 vi.mock('./spellExtension', async (importOriginal) => {
@@ -74,11 +74,11 @@ describe('nextMisspelling', () => {
 
     expect(await nextMisspelling(v)).toBe(true);
     expect(v.state.selection.main).toMatchObject({ from: 0, to: 3 });
-    expect(cardText()).toContain(spellStrings.cardMessage('teh'));
+    expect(cardText()).toContain(t('spell.cardMessage', { word: 'teh' }));
 
     expect(await nextMisspelling(v)).toBe(true);
     expect(v.state.selection.main).toMatchObject({ from: 8, to: 13 });
-    expect(cardText()).toContain(spellStrings.cardMessage('wrold'));
+    expect(cardText()).toContain(t('spell.cardMessage', { word: 'wrold' }));
 
     expect(await nextMisspelling(v)).toBe(true);
     expect(selected(v)).toBe('teh');
@@ -113,7 +113,7 @@ describe('nextMisspelling', () => {
 
     expect(await nextMisspelling(v)).toBe(true);
     expect(v.state.selection.main).toMatchObject({ from: doc.indexOf('zebar'), to: doc.indexOf('zebar') + 5 });
-    expect(cardText()).toContain(spellStrings.cardMessage('zebar'));
+    expect(cardText()).toContain(t('spell.cardMessage', { word: 'zebar' }));
   });
 
   it('leaves the cursor and says so when nothing is misspelt', async () => {
@@ -122,8 +122,8 @@ describe('nextMisspelling', () => {
     expect(await nextMisspelling(v)).toBe(false);
     expect(v.state.selection.main).toMatchObject({ from: 4, to: 4 });
     expect(cardText()).toBeNull();
-    expect(notices).toEqual([spellStrings.noMoreMisspellings]);
-    expect(spellStrings.noMoreMisspellings).toBe('No more misspelt words');
+    expect(notices).toEqual([t('spell.noMoreMisspellings')]);
+    expect(t('spell.noMoreMisspellings')).toBe('No more misspelt words');
   });
 
   it('says spelling is off rather than that nothing is misspelt (Ruling 89)', async () => {
@@ -132,15 +132,15 @@ describe('nextMisspelling', () => {
 
     expect(await nextMisspelling(v)).toBe(false);
     expect(v.state.selection.main.head).toBe(4);
-    expect(notices).toEqual([spellStrings.spellingOff]);
-    expect(spellStrings.spellingOff).toBe('Spelling is off');
+    expect(notices).toEqual([t('spell.spellingOff')]);
+    expect(t('spell.spellingOff')).toBe('Spelling is off');
   });
 
   it('says spelling is off in an editor without spelling', async () => {
     view = new EditorView({ doc: 'teh cat', parent: document.body });
 
     expect(await nextMisspelling(view)).toBe(false);
-    expect(notices).toEqual([spellStrings.spellingOff]);
+    expect(notices).toEqual([t('spell.spellingOff')]);
   });
 
   it.each([
@@ -154,8 +154,8 @@ describe('nextMisspelling', () => {
 
     expect(await nextMisspelling(v)).toBe(false);
     expect(v.state.selection.main.head).toBe(4);
-    expect(notices).toEqual([spellStrings[key]]);
-    expect(spellStrings[key]).toMatch(/^[A-Z].*[a-z]$/);
+    expect(notices).toEqual([t(`spell.${key}`)]);
+    expect(t(`spell.${key}`)).toMatch(/^[A-Z].*[a-z]$/);
   });
 
   it('searches from the end of the selection', async () => {

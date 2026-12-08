@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { emit } from '@tauri-apps/api/event';
@@ -8,6 +9,9 @@ import { SPELLING_WORDS_CHANGED, spellRemoveWord, spellWords } from '../lib/ipc'
 import { loadSettings, settings, updateSettings } from '../lib/settings/settings.svelte';
 import { announced } from '../lib/ui/announce';
 import SpellingSection from './SpellingSection.svelte';
+import { en } from '../lib/i18n/en';
+import { registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
+import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 // The real updateSettings and words-changed event on in-memory fakes; the two word commands
 // are stubbed, as the core fake has only update_settings (Ruling 107).
@@ -87,6 +91,22 @@ describe('SpellingSection: switch and language (spec items 5 and 11)', () => {
     expect(store().data.get('spelling')).toEqual({ enabled: true, language: 'en-US' });
   });
 
+  it('relabels the language list when the UI language changes (Ruling 15)', () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = render(SpellingSection);
+
+    setUiLanguage('en-XA');
+    flushSync();
+
+    const list = getByRole('combobox', { name: '⟦Language~~~~⟧' });
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      '⟦Automatic~~~~⟧',
+      '⟦English (UK)~~~~~⟧',
+      '⟦English (US)~~~~~⟧',
+    ]);
+  });
+
   it('shows the saved language', async () => {
     store().data.set('version', 1);
     store().data.set('spelling', { enabled: false, language: 'en-GB' });
@@ -109,6 +129,25 @@ describe('SpellingSection: your words (spec item 10)', () => {
     expect(rows.map((row) => row.querySelector('.word')!.textContent)).toEqual(['colour', 'Lintel', 'organise']);
     expect(removeButton(view, 'Lintel').textContent!.trim()).toBe('Remove');
     expect(within(list).getAllByRole('button')).toHaveLength(3);
+  });
+
+  // WCAG 2.5.3, matched without case (Ruling 42).
+  it.each(['en', 'de'])("names each Remove button with the word it shows and the saved word, in '%s'", async (tag) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    saved.words = ['colour', 'Lintel'];
+    const view = render(SpellingSection);
+
+    const buttons = await vi.waitFor(() => {
+      const found = [...view.container.querySelectorAll<HTMLButtonElement>('.words .remove')];
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    buttons.forEach((button, i) => {
+      const name = button.getAttribute('aria-label')!.toLowerCase();
+      expect(name).toContain(button.textContent!.trim().toLowerCase());
+      expect(name).toContain(saved.words[i]!.toLowerCase());
+    });
   });
 
   it('says so when there are no saved words', async () => {

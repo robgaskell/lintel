@@ -1,6 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import katex from 'katex';
 import { readSource } from '../../test/source';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { pseudoLocalize } from '../i18n/pseudo';
 import { visibleText } from '../../test/visibleText';
 import { renderMarkdown } from './markdown';
 import { renderMathIn } from './mathDraw';
@@ -242,6 +245,59 @@ describe('renderMathIn: nesting (Ruling 32)', () => {
 
     expect(box.querySelectorAll('.katex')).toHaveLength(1);
     expect(box.querySelectorAll('.math-error')).toHaveLength(1);
+  });
+});
+
+// Lintel's own reasons are in the UI language, even for a formula drawn before in another;
+// KaTeX's own messages stay as KaTeX gives them (spec non-goal, Ruling 50).
+describe('renderMathIn: errors in the UI language', () => {
+  const REFUSED = [
+    `${'x'.repeat(4001)}`,
+    '\\def\\a{b} \\a',
+    '\\rule{1000em}{1000em}',
+    `${'{'.repeat(45)}x${'}'.repeat(45)}`,
+  ];
+  const errors = (box: HTMLElement) => [...box.querySelectorAll('.math-error strong')].map((el) => el.textContent);
+  const display = (formulas: string[]) => formulas.map((f) => `$$\n${f}\n$$\n`).join('\n');
+
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+  });
+
+  it("wraps each of Lintel's reasons in en-XA, though each was drawn in English first", () => {
+    const english = preview(display(REFUSED));
+    renderMathIn(english);
+    expect(errors(english).every((text) => !text!.startsWith('⟦'))).toBe(true);
+
+    setUiLanguage('en-XA');
+    const box = preview(display(REFUSED) + '\nInline $\\def\\b{c}$.\n');
+    renderMathIn(box);
+
+    expect(errors(box)).toHaveLength(4);
+    for (const text of errors(box)) expect(text).toMatch(/^⟦.+⟧$/);
+    const inline = box.querySelector<HTMLElement>('.math-inline-error')!;
+    expect(inline.title).toMatch(/^⟦Lintel does not run macro definitions \(\\def\)\.~+⟧$/);
+    expect(inline.querySelector('.sr-only')!.textContent).toBe(inline.title);
+  });
+
+  it("leaves KaTeX's own message as KaTeX gives it in en-XA", () => {
+    setUiLanguage('en-XA');
+    const box = preview('$$\n\\frac{1}{\n$$\n');
+
+    renderMathIn(box);
+
+    expect(errors(box)[0]).toMatch(/^KaTeX parse error: /);
+  });
+
+  it('groups the digits of a length the way the UI language does', () => {
+    registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: {} });
+    setUiLanguage('de-x-fixture');
+    const box = preview(display([REFUSED[0]!]));
+
+    renderMathIn(box);
+
+    expect(errors(box)).toEqual(['This formula is too long to draw: 4.001 characters. The limit is 4.000.']);
   });
 });
 

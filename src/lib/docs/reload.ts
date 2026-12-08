@@ -19,6 +19,8 @@ import { handleConfigFileEvent } from '../lint/config';
 import type { Workspace } from '../layout/workspace';
 import { docs, findByPath, hasUnsavedEdits, type DocState } from './store.svelte';
 import { detectLineEnding, toBuffer, type LineEnding } from './text';
+import { t } from '../i18n/index.svelte';
+import { hasCatalogText, isUiError, rejectionText, uiErrorText } from '../i18n/uiError';
 
 let showNotice: (text: string) => void = () => {};
 let reloadOffShown = false;
@@ -34,7 +36,13 @@ export function reportLiveReloadOff(err: unknown): void {
   console.error('Live reload is off:', err);
   if (reloadOffShown) return;
   reloadOffShown = true;
-  showNotice(`Live reload is off: ${err instanceof Error ? err.message : String(err)}`);
+  showNotice(liveReloadOffText(err));
+}
+
+// Rust's causes are whole sentences in the catalog (Ruling 73); anything else is the reason.
+function liveReloadOffText(err: unknown): string {
+  const whole = isUiError(err) && err.code.startsWith('watch.') && hasCatalogText(err);
+  return whole ? uiErrorText(err) : t('notice.liveReloadOff', { reason: uiErrorText(err) });
 }
 
 // Until a workspace is followed, only the active tab counts as shown.
@@ -89,7 +97,7 @@ async function reloadFromDisk(doc: DocState, path: string): Promise<'done' | 'st
   }
   showDiskVersion(doc, toBuffer(read.text), detectLineEnding(read.text), read.hash);
   doc.external = isShown(doc.id) ? 'none' : 'updated';
-  showNotice(`${doc.title} reloaded from disk`);
+  showNotice(t('notice.reloaded', { title: doc.title }));
   return 'done';
 }
 
@@ -133,7 +141,7 @@ export async function loadDisk(id: string): Promise<void> {
   try {
     read = await readTextFile(doc.path);
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     return;
   }
   if (docs.get(id) !== doc || doc.external !== 'conflict') return;
@@ -180,7 +188,7 @@ export function listenForFileEvents(label: string): { ready: Promise<void>; stop
       },
       options,
     ),
-    listen<WatchFailedEvent>(WATCH_FAILED, ({ payload }) => reportLiveReloadOff(payload.message), options),
+    listen<WatchFailedEvent>(WATCH_FAILED, ({ payload }) => reportLiveReloadOff(payload), options),
   ]);
   return {
     // Settles either way: without the listeners, docs still open but never reload.

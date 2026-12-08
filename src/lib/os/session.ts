@@ -10,6 +10,7 @@ import type { Workspace } from '../layout/workspace';
 import { SETTINGS_LABEL } from '../../settings/settingsWindow';
 import { largeFileNotices, requireWorkspace } from './open';
 import { createAppWindow, docWindowLabels, setRestoring } from './windows';
+import { plural } from '../i18n/index.svelte';
 
 /**
  * Persisted in session.json. The store holds key "version" (= 1) and one key per window,
@@ -70,9 +71,7 @@ export function toWindowSession(
 
 /** "1 file from last session was not found", for the status bar (Ruling 212). */
 export function missingNotice(count: number): string {
-  return count === 1
-    ? '1 file from last session was not found'
-    : `${count} files from last session were not found`;
+  return plural('notice.missingFromSession', count);
 }
 
 let pending: ReturnType<typeof setTimeout> | undefined;

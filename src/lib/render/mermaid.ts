@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import type { Mermaid } from 'mermaid';
-import { a11yStrings } from '../a11y/strings';
+import { t, uiLanguage } from '../i18n/index.svelte';
 
 export type DiagramTheme = 'light' | 'dark';
 
@@ -12,7 +12,7 @@ type Labels = 'html' | 'svg';
 /**
  * Replaces each `pre.mermaid-src` in `container` with its diagram, or with an error box.
  * Known diagrams go in before this returns, so a re-render never flashes (Ruling 100).
- * Diagrams already drawn in another theme are drawn again. Each call makes the previous
+ * Diagrams already drawn in another theme or language are drawn again. Each call makes the previous
  * call's renders for this container stale (Ruling 115). Resolves to how many it placed.
  */
 export async function renderMermaidIn(container: HTMLElement, theme: DiagramTheme): Promise<number> {
@@ -30,7 +30,7 @@ export async function renderMermaidIn(container: HTMLElement, theme: DiagramThem
     const drawn = drawnFrom.get(el);
     if (!drawn) continue;
     diagrams += 1;
-    if (drawn.theme !== theme) blocks.push({ el, source: drawn.source });
+    if (drawn.theme !== theme || drawn.language !== uiLanguage.tag) blocks.push({ el, source: drawn.source });
   }
   capacity = Math.max(MIN_CACHED, diagrams + 16);
   const placed = await Promise.all(blocks.map(({ el, source }) => place(el, source, theme, request)));
@@ -62,22 +62,22 @@ function isCurrent(request: Request): boolean {
   return request === null || generations.get(request.container) === request.generation;
 }
 
-// Which source and theme each wrapper shows. Raw HTML cannot add entries, so a forged
+// Which source, theme and language each wrapper shows. Raw HTML cannot add entries, so a forged
 // `mermaid-diagram` element is never treated as ours.
-const drawnFrom = new WeakMap<HTMLElement, { source: string; theme: DiagramTheme }>();
+const drawnFrom = new WeakMap<HTMLElement, { source: string; theme: DiagramTheme; language: string }>();
 
 async function place(el: HTMLElement, source: string, theme: DiagramTheme, request: Request): Promise<boolean> {
   let outcome: Outcome | null;
   try {
     outcome = cached(source, theme, 'html') ?? (await outcomeFor(source, theme, 'html', request));
   } catch (err) {
-    outcome = { error: `Diagrams could not load: ${String(err)}` }; // not cached, so the next render retries
+    outcome = { error: t('render.diagramsNotLoaded', { error: String(err) }) }; // not cached, so the next render retries
   }
   if (outcome === null || !el.isConnected || !isCurrent(request)) return false;
   const fenceLine = el.dataset.sourceLine;
   const wrapper = 'svg' in outcome ? diagramBox(outcome.svg, source) : errorBox(locateError(outcome.error, source, fenceLine));
   if (fenceLine !== undefined) wrapper.dataset.sourceLine = fenceLine;
-  drawnFrom.set(wrapper, { source, theme });
+  drawnFrom.set(wrapper, { source, theme, language: uiLanguage.tag });
   el.replaceWith(wrapper);
   return true;
 }
@@ -91,7 +91,7 @@ function diagramBox(svg: string, source: string): HTMLElement {
   box.className = 'mermaid-diagram';
   const { title, description } = accessibleText(source);
   box.setAttribute('role', 'img');
-  box.setAttribute('aria-label', title || a11yStrings.diagram);
+  box.setAttribute('aria-label', title || t('a11y.diagram'));
   const template = document.createElement('template');
   template.innerHTML = svg; // already sanitised by renderOne
   const drawing = template.content.querySelector('svg');

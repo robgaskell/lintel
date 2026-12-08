@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import type { Heading } from '../render/markdown';
 import Outline from './Outline.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 const headings: Heading[] = [
   { level: 1, text: 'Release checklist', id: 'h-release-checklist', line: 1 },
@@ -30,6 +31,30 @@ describe('Outline', () => {
     const view = render(Outline, { headings: goals, activeLine: 3, onPick: vi.fn() });
 
     expect(within(view.container).getByRole('link', { name: 'Goals, heading level 2' }).textContent).toBe('Goals');
+  });
+
+  // WCAG 2.5.3, matched without case (Ruling 42).
+  it.each([
+    ['en', 'Outline'],
+    ['de', 'Gliederung'],
+    ['xx', 'Überblick'],
+  ])("names the outline and each row with the words they show, in '%s'", (tag, shown) => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: { 'outline.title': 'Überblick', 'a11y.outlineRow': '{text} (Ebene {level})' } as Record<string, string>,
+    });
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const view = render(Outline, { headings, activeLine: 1, onPick: vi.fn(), onCollapse: vi.fn() });
+    const nav = view.container.querySelector('nav')!;
+    const label = nav.querySelector('.label')!.textContent!.trim();
+
+    expect(label).toBe(shown);
+    expect(nav.getAttribute('aria-label')!.toLowerCase()).toContain(label.toLowerCase());
+    for (const row of within(nav).getAllByRole('link')) {
+      expect(row.getAttribute('aria-label')!.toLowerCase()).toContain(row.textContent!.toLowerCase());
+    }
   });
 
   // Ruling 169: a title on every row made a screen reader read the heading twice.

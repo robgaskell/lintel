@@ -2,21 +2,25 @@
   import { onMount, tick } from 'svelte';
   import { onSpellingWordsChanged, SPELL_LANGS, spellRemoveWord, spellWords } from '../lib/ipc';
   import { settings, type Settings } from '../lib/settings/settings.svelte';
-  import { spellStrings } from '../lib/spell/strings';
   import { save } from './save.svelte';
   import { announce } from '../lib/ui/announce';
+  import { t } from '../lib/i18n/index.svelte';
+  import { langName } from '../lib/spell/langLabels';
 
   type Language = Settings['spelling']['language'];
 
-  const languages: { value: Language; label: string }[] = [
-    { value: 'auto', label: spellStrings.langAutomatic },
-    ...SPELL_LANGS.map((lang) => ({ value: lang, label: spellStrings.langName(lang) })),
-  ];
+  const languages: { value: Language; label: string }[] = $derived([
+    { value: 'auto', label: t('spell.langAutomatic') },
+    ...SPELL_LANGS.map((lang) => ({ value: lang, label: langName(lang) })),
+  ]);
 
   let words = $state<string[] | null>(null);
   let loadFailed = $state(false);
-  let removeProblem = $state('');
-  const problem = $derived(loadFailed ? spellStrings.wordsNotLoaded : removeProblem);
+  // The word, not the message, so the message follows a change of language (Ruling 63).
+  let notRemoved = $state<string | null>(null);
+  const problem = $derived(
+    loadFailed ? t('spell.wordsNotLoaded') : notRemoved === null ? '' : t('spell.wordNotRemoved', { word: notRemoved }),
+  );
   $effect(() => {
     if (problem) announce(problem, 'assertive');
   });
@@ -33,7 +37,7 @@
       if (ask !== asked) return;
       words = fetched;
       loadFailed = false;
-      removeProblem = '';
+      notRemoved = null;
     } catch {
       if (ask === asked) loadFailed = true;
     }
@@ -49,14 +53,14 @@
       () => false,
     );
     if (removed) {
-      removeProblem = '';
+      notRemoved = null;
       words = (words ?? []).filter((w) => w !== word);
       await tick();
       // The next word's button, else the previous one, else the message (Ruling 109).
       const buttons = list?.querySelectorAll<HTMLButtonElement>('.remove') ?? [];
       (buttons[Math.min(index, buttons.length - 1)] ?? empty)?.focus();
     } else {
-      removeProblem = spellStrings.wordNotRemoved(word);
+      notRemoved = word;
     }
     removing = false;
   }
@@ -94,13 +98,13 @@
       checked={settings.spelling.enabled}
       onchange={(e) => save({ spelling: { enabled: e.currentTarget.checked } })}
     />
-    {spellStrings.checkSpelling}
+    {t('spell.checkSpelling')}
   </label>
-  <p class="hint" id="spell-check-hint">{spellStrings.checkSpellingHint}</p>
+  <p class="hint" id="spell-check-hint">{t('spell.checkSpellingHint')}</p>
 </div>
 
 <div class="field">
-  <label class="field-label" for="spell-language">{spellStrings.languageLabel}</label>
+  <label class="field-label" for="spell-language">{t('spell.languageLabel')}</label>
   <select
     id="spell-language"
     aria-describedby="spell-language-hint"
@@ -111,12 +115,12 @@
       <option value={language.value}>{language.label}</option>
     {/each}
   </select>
-  <p class="hint" id="spell-language-hint">{spellStrings.languageHint}</p>
+  <p class="hint" id="spell-language-hint">{t('spell.languageHint')}</p>
 </div>
 
 <div class="field">
-  <h3 class="field-label" id="spell-words-label">{spellStrings.wordsLabel}</h3>
-  <p class="hint" id="spell-words-hint">{spellStrings.wordsHint}</p>
+  <h3 class="field-label" id="spell-words-label">{t('spell.wordsLabel')}</h3>
+  <p class="hint" id="spell-words-hint">{t('spell.wordsHint')}</p>
   {#if problem}
     <p class="problem">{problem}</p>
   {/if}
@@ -128,15 +132,15 @@
           <button
             type="button"
             class="remove"
-            aria-label={spellStrings.removeLabel(word)}
+            aria-label={t('spell.removeLabel', { word })}
             onkeydown={ignoreRepeat}
-            onclick={(e) => remove(e, word, index)}>{spellStrings.remove}</button
+            onclick={(e) => remove(e, word, index)}>{t('spell.remove')}</button
           >
         </li>
       {/each}
     </ul>
   {:else if words}
-    <p class="hint" tabindex="-1" bind:this={empty}>{spellStrings.noWords}</p>
+    <p class="hint" tabindex="-1" bind:this={empty}>{t('spell.noWords')}</p>
   {/if}
 </div>
 

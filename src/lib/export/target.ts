@@ -1,5 +1,6 @@
 import { message } from '@tauri-apps/plugin-dialog';
 import { findByPath, normalizedOrAsGiven, opening } from '../docs/store.svelte';
+import { t } from '../i18n/index.svelte';
 import { claimPath, releasePath } from '../ipc';
 
 /**
@@ -12,7 +13,7 @@ export async function writeUnlessOpen<T extends object>(path: string, write: () 
   const openHere = findByPath(chosen) !== undefined || opening.has(chosen);
   const result = openHere ? null : await whileClaimed(chosen, write);
   if (result === null) {
-    await message('That file is open in Lintel. Choose another name.', { title: 'Lintel', kind: 'error' });
+    await message(t('export.fileOpenInLintel'), { title: 'Lintel', kind: 'error' });
   }
   return result;
 }

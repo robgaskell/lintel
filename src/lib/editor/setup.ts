@@ -22,6 +22,8 @@ import {
 import { search, searchKeymap, searchPanelOpen } from '@codemirror/search';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
+import { t } from '../i18n/index.svelte';
+import type { Messages } from '../i18n/types';
 import { isUnhandledEscape } from '../os/escapeKey';
 import { settings, type Settings } from '../settings/settings.svelte';
 import { editorFont } from '../theme/theme';
@@ -39,6 +41,37 @@ export const fontCompartment = new Compartment();
 export function fontTheme(s: Pick<Settings, 'editorFont' | 'fontSize'>): Extension {
   const { family, size } = editorFont(s);
   return EditorView.theme({ '.cm-scroller': { fontFamily: family, fontSize: size } });
+}
+
+/** Holds CodeMirror's words in the UI language; views.ts swaps them when it changes. */
+export const phrasesCompartment = new Compartment();
+
+// Each phrase CodeMirror asks for in Lintel's editor: search, Go to line, view and commands.
+const PHRASES: Record<string, keyof Messages> = {
+  Find: 'cm.findField',
+  Replace: 'cm.replaceField',
+  next: 'cm.next',
+  previous: 'cm.previous',
+  all: 'cm.all',
+  'match case': 'cm.matchCase',
+  regexp: 'cm.regexp',
+  'by word': 'cm.wholeWord',
+  replace: 'cm.replace',
+  'replace all': 'cm.replaceAll',
+  close: 'cm.close',
+  'current match': 'cm.currentMatch',
+  'on line': 'cm.onLine',
+  'replaced match on line $': 'cm.replacedMatchOnLine',
+  'replaced $ matches': 'cm.replacedMatches',
+  'Go to line': 'cm.goToLine',
+  go: 'cm.go',
+  'Control character': 'cm.controlCharacter',
+  'Selection deleted': 'cm.selectionDeleted',
+};
+
+export function phrasesExtension(): Extension {
+  const words = Object.entries(PHRASES).map(([phrase, key]) => [phrase, t(key)]);
+  return EditorState.phrases.of(Object.fromEntries(words));
 }
 
 /** Locks the editor while an update installs (Rulings 349, 353). */
@@ -210,7 +243,7 @@ export function editorExtensions(onChange?: (text: string) => void): Extension[]
     Prec.high(keymap.of(formattingKeymap)),
     search(),
     keymap.of(searchKeymap),
-    EditorState.phrases.of({ 'by word': 'whole word' }),
+    phrasesCompartment.of(phrasesExtension()),
     lineNumbers(),
     highlightActiveLine(),
     highlightActiveLineGutter(),

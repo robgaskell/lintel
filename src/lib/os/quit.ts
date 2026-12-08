@@ -12,8 +12,11 @@ import {
   savesSettled,
 } from '../docs/store.svelte';
 import { handoffStatus } from '../ipc';
+import { t } from '../i18n/index.svelte';
+import { rejectionText } from '../i18n/uiError';
 import type { Workspace } from '../layout/workspace';
 import { requireWorkspace } from './open';
+import { isMac } from './platform';
 import { saveWindowSession } from './session';
 import { docWindowLabels } from './windows';
 
@@ -51,14 +54,6 @@ export interface QuitProgressEvent {
   prompting: boolean;
 }
 
-export const NOT_RESPONDING =
-  'A Lintel window is not responding. Quit anyway? Unsaved changes in it may be lost.';
-const QUIT_ANYWAY = 'Quit Anyway';
-export const NOT_RESPONDING_UPDATE =
-  'A Lintel window is not responding. Install the update anyway? Unsaved changes in it may be lost.';
-const INSTALL_ANYWAY = 'Install Anyway';
-export const HANDOFF_STUCK =
-  'Lintel could not finish moving a document between windows, so it did not quit.';
 const REPLY_TIMEOUT_MS = 5000;
 // Rust saves geometry on exit too; saved here, while the windows exist, maximised is current.
 const GEOMETRY = StateFlags.POSITION | StateFlags.MAXIMIZED;
@@ -122,7 +117,7 @@ async function runStep(then: () => Promise<unknown>): Promise<QuitOutcome> {
     await then();
     return 'proceed';
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     return 'cancelled';
   }
 }
@@ -163,7 +158,7 @@ async function runQuit(
     await saveWindowState(GEOMETRY).catch((err) => console.error('Could not save window positions:', err));
     return (await runStep(then)) === 'proceed' ? 'proceed' : 'failed';
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     return 'cancelled';
   } finally {
     await announceRound(self, false);
@@ -205,7 +200,7 @@ async function handoffsQuiet(): Promise<boolean> {
   const giveUp = Date.now() + HANDOFF_WAIT_MS;
   while ((await handoffStatus(0)).pending > 0) {
     if (Date.now() >= giveUp) {
-      await message(HANDOFF_STUCK, { title: 'Lintel', kind: 'error' });
+      await message(t('dialog.handoffStuck'), { title: 'Lintel', kind: 'error' });
       return false;
     }
     await new Promise((resolve) => setTimeout(resolve, HANDOFF_POLL_MS));
@@ -311,7 +306,7 @@ async function replyToQuit(label: string, requestId: string, round: string): Pro
   try {
     answer = await answerQuit(label, round);
   } catch (err) {
-    await message(String(err), { title: 'Lintel', kind: 'error' });
+    await message(rejectionText(err), { title: 'Lintel', kind: 'error' });
   } finally {
     answeringFor.delete(requestId);
     if (answeringFor.size === 0) {
@@ -359,7 +354,9 @@ async function askWindow(label: string, round: string, purpose: QuitPurpose): Pr
     const result = await answer.result;
     if (result === 'silent') {
       const [question, anyway] =
-        purpose === 'update' ? [NOT_RESPONDING_UPDATE, INSTALL_ANYWAY] : [NOT_RESPONDING, QUIT_ANYWAY];
+        purpose === 'update'
+          ? [t('dialog.notRespondingUpdate'), t('dialog.installAnyway')]
+          : [t('dialog.notResponding'), t('dialog.quitAnyway')];
       const choice = await message(question, notRespondingOptions(anyway));
       return { ok: choice === anyway, asked: false, abandoned: true };
     }
@@ -369,14 +366,17 @@ async function askWindow(label: string, round: string, purpose: QuitPurpose): Pr
   }
 }
 
-// AppKit gives a button titled Cancel the Escape key and leaves Return unbound, so Return
-// does nothing and Escape keeps the app running (Ruling 235).
-const notRespondingOptions = (anyway: string) =>
-  ({
+// Windows and Linux: Escape and closing the prompt pick the cancel slot, so Cancel goes there.
+// macOS binds keys by button title, not slot. With Cancel as the first button, Return does
+// nothing in English and presses Abbrechen in German. Either way, Return never quits.
+function notRespondingOptions(anyway: string) {
+  const cancel = t('dialog.cancel');
+  return {
     title: 'Lintel',
     kind: 'warning',
-    buttons: { ok: 'Cancel', cancel: anyway },
-  }) as const;
+    buttons: isMac() ? { ok: cancel, cancel: anyway } : { ok: anyway, cancel },
+  } as const;
+}
 
 // Listens before the request goes out, so a quick answer cannot be missed.
 async function waitForAnswer(

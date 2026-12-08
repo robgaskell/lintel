@@ -4,6 +4,7 @@ import { appDataDir, join } from '@tauri-apps/api/path';
 import { load, type Store } from '@tauri-apps/plugin-store';
 import type { ViewMode } from '../docs/store.svelte';
 import { SPELL_LANGS, writeTextFile, type SpellLang } from '../ipc';
+import { t } from '../i18n/index.svelte';
 import { normaliseRules } from '../lint/ruleNames';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
@@ -32,6 +33,7 @@ export interface Settings {
   remoteImages: RemoteImagesChoice;
   showToolbar: boolean; // false also hides each pane's formatting buttons
   spelling: { enabled: boolean; language: 'auto' | SpellLang };
+  ui: { language: 'auto' | string }; // a BCP 47 tag; one Lintel lacks works as 'auto'
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
@@ -63,6 +65,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = deepFreeze({
   remoteImages: 'ask',
   showToolbar: true,
   spelling: { enabled: true, language: 'auto' },
+  ui: { language: 'auto' },
 } satisfies Settings);
 
 const FILE = 'settings.json';
@@ -115,6 +118,14 @@ export function loadSettings(): Promise<Settings> {
   });
 }
 
+/** Why a save was refused after a failed load. */
+export class NotLoadedError extends Error {
+  // Read when shown, not when thrown, so it follows a change of language.
+  override get message(): string {
+    return t('settings.notLoadedNotSaved');
+  }
+}
+
 /**
  * Saves the patched keys to settings.json, then tells every window. Rust's
  * `update_settings` merges each patch into the stored value under one lock, so changes
@@ -124,9 +135,7 @@ export function loadSettings(): Promise<Settings> {
 export function updateSettings(patch: SettingsPatch): Promise<void> {
   return oneAtATime(async () => {
     if (loadFailed) {
-      throw new Error(
-        'Settings could not be loaded, so this change was not saved. Restart Lintel to try again.',
-      );
+      throw new NotLoadedError();
     }
     let written = await write(patch);
     const repairs = repairsFor(new Map(Object.entries(written.entries)));
@@ -326,7 +335,21 @@ const READERS: { [K in Exclude<keyof Settings, 'version'>]: Reader<Settings[K]> 
       language: oneOf(['auto', ...SPELL_LANGS] as const)(value.language) ?? language,
     };
   },
+  // Keeps a tag Lintel lacks and any key it does not know: a repair is written back, so
+  // dropping either would erase what a newer Lintel saved (Ruling 14).
+  ui: (value) => (isRecord(value) ? { ...value, language: readLanguageTag(value.language) } : undefined),
 };
+
+// 'auto', or a well-formed BCP 47 tag as stored; anything else reads as 'auto'.
+function readLanguageTag(value: unknown): string {
+  if (typeof value !== 'string' || value === 'auto') return 'auto';
+  try {
+    Intl.getCanonicalLocales(value); // throws on a malformed tag
+    return value;
+  } catch {
+    return 'auto';
+  }
+}
 
 function oneOf<T extends string>(allowed: readonly T[]): Reader<T> {
   return (value) => (allowed.includes(value as T) ? (value as T) : undefined);

@@ -4,7 +4,6 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { OS_ACTION, OS_ACTION_RESULT, type OsActionEvent } from '../lib/ipc';
 import { resetFakes, updateState } from '../test/fakes';
 import { readSource } from '../test/source';
-import { spellStrings } from '../lib/spell/strings';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
@@ -19,6 +18,9 @@ import SettingsApp, { sections } from './SettingsApp.svelte';
 import { announced } from '../lib/ui/announce';
 import { followUpdatesInSettings } from '../lib/os/updater';
 import { flushSync } from 'svelte';
+import { registerLanguage, setUiLanguage, t, uiLanguage } from '../lib/i18n/index.svelte';
+import { en } from '../lib/i18n/en';
+import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 const order = vi.hoisted(() => [] as string[]);
 const load = vi.hoisted(() => ({ finish: (_err?: unknown) => {} }));
@@ -53,7 +55,7 @@ vi.mock('../lib/theme/theme', async (importOriginal) => ({
   }),
 }));
 vi.mock('@tauri-apps/api/event', () => import('../test/fakes').then((f) => f.eventModule));
-const win = vi.hoisted(() => ({ destroy: vi.fn(async () => {}) }));
+const win = vi.hoisted(() => ({ destroy: vi.fn(async () => {}), setTitle: vi.fn(async (_title: string) => {}) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => win }));
 vi.mock('../lib/os/platform', () => ({ isMac: vi.fn(() => true) }));
 vi.mock('../lib/os/updater', () => ({
@@ -114,9 +116,9 @@ describe('SettingsApp', () => {
     ]);
   });
 
-  it('takes the Spelling label from spellStrings (Ruling 106)', () => {
-    expect(sections.find((s) => s.id === 'spelling')?.label).toBe(spellStrings.settingsSection);
-    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/label: spellStrings\.settingsSection/);
+  it('takes the Spelling label from the catalog (Ruling 106)', () => {
+    expect(sections.find((s) => s.id === 'spelling')?.label).toBe(t('spell.settingsSection'));
+    expect(readSource('src/settings/SettingsApp.svelte')).toMatch(/section\('spelling', 'spell\.settingsSection'/);
   });
 
   // Ruling 359: the section's own warning colour must beat the shared hint grey.
@@ -124,7 +126,12 @@ describe('SettingsApp', () => {
     history.replaceState(null, '', '/?view=settings&section=updates');
     const { container } = render(SettingsApp);
     const onState = vi.mocked(followUpdatesInSettings).mock.calls.at(-1)![0];
-    onState(updateState({ status: 'error', error: 'Could not check for updates: offline' }));
+    onState(
+      updateState({
+        status: 'error',
+        error: { code: 'updater.checkFailed', args: { reason: 'offline' }, message: 'Could not check for updates: offline' },
+      }),
+    );
     flushSync();
 
     // Stand-ins for the theme's --muted and --lint-warning, so the two can be told apart.
@@ -143,7 +150,8 @@ describe('SettingsApp', () => {
     history.replaceState(null, '', '/?view=settings&section=files');
     void listen(OS_ACTION, ({ payload }) => {
       const { action, requestId } = payload as OsActionEvent;
-      void emit(OS_ACTION_RESULT, { requestId, ok: false, message: `${action} broke` });
+      const text = `${action} broke`;
+      void emit(OS_ACTION_RESULT, { requestId, ok: false, code: 'uiError.plain', args: { text }, message: text });
     });
     const { container, getByRole, getByText } = render(SettingsApp);
     load.finish();
@@ -381,5 +389,67 @@ describe('SettingsApp', () => {
     await fireEvent.keyDown(window, { key: 'w', ctrlKey: true });
 
     expect(win.destroy).not.toHaveBeenCalled();
+  });
+});
+
+describe('SettingsApp UI language (spec items 4 and 5)', () => {
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    settings.ui.language = 'auto';
+  });
+
+  afterEach(() => {
+    settings.ui.language = 'auto';
+    setUiLanguage('en');
+  });
+
+  it('follows a language saved in any window, relabelling in place', async () => {
+    const { container, getByRole } = render(SettingsApp);
+    load.finish();
+    await vi.waitFor(() => expect(controls(container)).toBe(false));
+    const field = getByRole('combobox', { name: 'Language' });
+    const spelling = getByRole('button', { name: 'Spelling' });
+    const changed = vi.mocked(onSettingsChanged).mock.calls[0][0];
+
+    changed({ ...structuredClone(DEFAULT_SETTINGS), ui: { language: 'en-XA' } } as Settings);
+    flushSync();
+
+    expect(getByRole('combobox', { name: '⟦Language~~~~⟧' })).toBe(field);
+    expect(getByRole('button', { name: '⟦Spelling~~~~⟧' })).toBe(spelling);
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it('uses the stored language once settings load, not before', async () => {
+    settings.ui.language = 'en-XA';
+    render(SettingsApp);
+    expect(uiLanguage.tag).toBe('en');
+
+    load.finish();
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
+  });
+
+  it("follows the system's languages before settings load", () => {
+    Object.defineProperty(navigator, 'languages', { value: ['en-XA', 'en-US'], configurable: true });
+    onTestFinished(() => {
+      delete (navigator as { languages?: unknown }).languages;
+    });
+
+    render(SettingsApp);
+
+    expect(uiLanguage.tag).toBe('en-XA');
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it("follows the system's languages after a failed load", async () => {
+    Object.defineProperty(navigator, 'languages', { value: ['en-XA', 'en-US'], configurable: true });
+    onTestFinished(() => {
+      delete (navigator as { languages?: unknown }).languages;
+    });
+    render(SettingsApp);
+
+    load.finish(new Error('unreadable'));
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
   });
 });

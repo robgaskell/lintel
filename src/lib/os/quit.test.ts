@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { emitTo } from '@tauri-apps/api/event';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { exit } from '@tauri-apps/plugin-process';
@@ -6,10 +6,7 @@ import { saveWindowState } from '@tauri-apps/plugin-window-state';
 import { createDoc, docs, isDirty, saveDoc, trackHandoff, untitledCounter } from '../docs/store.svelte';
 import { writeTextFile } from '../ipc';
 import {
-  HANDOFF_STUCK,
   listenForQuitRequests,
-  NOT_RESPONDING,
-  NOT_RESPONDING_UPDATE,
   QUIT_PROGRESS,
   QUIT_REPLY,
   QUIT_REQUEST,
@@ -20,6 +17,10 @@ import {
 } from './quit';
 import { forgetWindowSession, saveWindowSession } from './session';
 import { docWindowLabels } from './windows';
+import { isMac } from './platform';
+import { registerLanguage, setUiLanguage, t } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 // Events reach a listener when either side names no window, or both name the same one.
 const bus = vi.hoisted(() => {
@@ -93,6 +94,10 @@ vi.mock('./session', () => ({
   forgetWindowSession: vi.fn(async () => {}),
 }));
 vi.mock('./windows', () => ({ docWindowLabels: vi.fn(async () => ['main']) }));
+vi.mock('./platform', async (original) => ({
+  ...(await original<typeof import('./platform')>()),
+  isMac: vi.fn(() => false),
+}));
 vi.mock('./open', () => ({
   requireWorkspace: () => ({ docIdsInOrder: () => [], activateDoc: () => {} }),
 }));
@@ -101,6 +106,10 @@ const messageDialog = vi.mocked(message);
 const exitApp = vi.mocked(exit);
 const writeFile = vi.mocked(writeTextFile);
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const NOT_RESPONDING = 'A Lintel window is not responding. Quit anyway? Unsaved changes in it may be lost.';
+const NOT_RESPONDING_UPDATE =
+  'A Lintel window is not responding. Install the update anyway? Unsaved changes in it may be lost.';
+const HANDOFF_STUCK = 'Lintel could not finish moving a document between windows, so it did not quit.';
 
 function dirtyDoc(path: string) {
   const doc = createDoc({ path, raw: '', hash: '', mode: 'split' });
@@ -236,8 +245,8 @@ describe('quitApp across windows (Ruling 211)', () => {
 
     expect(messageDialog).toHaveBeenCalledWith(
       NOT_RESPONDING,
-      // Cancel first, so it is the default button and Return keeps the app (Ruling 219).
-      expect.objectContaining({ buttons: { ok: 'Cancel', cancel: 'Quit Anyway' } }),
+      // Off macOS, Escape and closing answer with the cancel button (Ruling 110).
+      expect.objectContaining({ buttons: { ok: 'Quit Anyway', cancel: 'Cancel' } }),
     );
     expect(exitApp).toHaveBeenCalledWith(0);
   });
@@ -302,7 +311,9 @@ describe('quitApp across windows (Ruling 211)', () => {
     expect(exitApp).not.toHaveBeenCalled();
   });
 
-  it('quits from the not-responding alert only on Quit Anyway; Return and Escape keep the app (Ruling 235)', async () => {
+  it('quits from the macOS not-responding alert only on Quit Anyway; Return and Escape keep the app (Ruling 235)', async () => {
+    vi.mocked(isMac).mockReturnValue(true);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(false));
     vi.useFakeTimers();
     vi.mocked(docWindowLabels).mockResolvedValue(['main', 'w-1']);
     // Escape or closing the alert answers its Cancel button, or nothing at all.
@@ -324,6 +335,56 @@ describe('quitApp across windows (Ruling 211)', () => {
     await vi.advanceTimersByTimeAsync(5100);
     await quitting;
     expect(exitApp).toHaveBeenCalledTimes(1);
+  });
+});
+
+type Os = 'macos' | 'windows' | 'linux';
+type Key = 'escape' | 'close' | 'return';
+
+// The label plugin-dialog 2.8.4 on rfd 0.17.2 returns for a key, or null when the key does nothing.
+// Windows and Linux: Escape and closing give rfd's Cancel, which plugin-dialog turns into the
+// cancel label; Return presses the first button. macOS: AppKit gives Escape to a button titled
+// "Cancel", and Return to the first button unless that one is titled "Cancel".
+function dialogAnswer(os: Os, key: Key, buttons: { ok: string; cancel: string }): string | null {
+  if (os !== 'macos') return key === 'return' ? buttons.ok : buttons.cancel;
+  if (key === 'escape') return [buttons.ok, buttons.cancel].find((label) => label === 'Cancel') ?? null;
+  if (key === 'return') return buttons.ok === 'Cancel' ? null : buttons.ok;
+  return null;
+}
+
+describe('the not-responding prompt on each OS (Ruling 110)', () => {
+  afterEach(() => {
+    setUiLanguage('en');
+    vi.mocked(isMac).mockReturnValue(false);
+  });
+
+  // An NSAlert has no close button. On Windows and Linux, Return presses the first button,
+  // and plugin-dialog cannot make that Cancel as well as the button Escape reaches.
+  const KEYS: Record<Os, Key[]> = { macos: ['escape', 'return'], windows: ['escape', 'close'], linux: ['escape', 'close'] };
+  const cases = (['macos', 'windows', 'linux'] as const).flatMap((os) =>
+    (['en', 'de'] as const).flatMap((tag) => (['quit', 'update'] as const).map((purpose) => [os, tag, purpose] as const)),
+  );
+
+  it.each(cases)('%s, %s, %s: Escape and closing never quit or install anyway', async (os, tag, purpose) => {
+    vi.mocked(isMac).mockReturnValue(os === 'macos');
+    setUiLanguage(tag);
+    vi.useFakeTimers();
+    vi.mocked(docWindowLabels).mockResolvedValue(['main', 'w-1']);
+    const install = vi.fn(async () => {});
+
+    for (const key of KEYS[os]) {
+      messageDialog.mockReset();
+      // A key that does nothing leaves the prompt open; the user then clicks Cancel.
+      messageDialog.mockImplementation(async (_text, options) =>
+        (dialogAnswer(os, key, (options as { buttons: { ok: string; cancel: string } }).buttons) ?? t('dialog.cancel')) as never,
+      );
+      const round = purpose === 'quit' ? quitApp() : runQuitRounds(undefined, install, 'update');
+      await vi.advanceTimersByTimeAsync(5100);
+      await round;
+
+      expect(messageDialog, key).toHaveBeenCalledOnce();
+      expect(purpose === 'quit' ? exitApp : install, key).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -618,12 +679,17 @@ describe('quitApp', () => {
   it('stays open when the save chosen at the prompt fails', async () => {
     dirtyDoc('/a.md');
     messageDialog.mockResolvedValueOnce('Save').mockResolvedValue('Ok');
-    writeFile.mockRejectedValue(new Error('disk full'));
+    // As write_text_file rejects (files.rs).
+    writeFile.mockRejectedValue({
+      code: 'files.notSaved',
+      args: { path: '/a.md', reason: 'disk full' },
+      message: 'Could not save /a.md: disk full',
+    });
 
     await quitApp();
 
     expect(exitApp).not.toHaveBeenCalled();
-    expect(String(messageDialog.mock.calls.at(-1)?.[0])).toContain('disk full');
+    expect(messageDialog.mock.calls.at(-1)?.[0]).toBe('Could not save /a.md: disk full');
   });
 
   it('waits for a save already running before asking', async () => {
@@ -798,9 +864,10 @@ describe('runQuitRounds for an update (Ruling 343)', () => {
     expect(exitApp).not.toHaveBeenCalled();
   });
 
+  // install_update rejects with a UiError; the catalog words it, not Rust's message.
   it('says why a failed install failed, and quits nothing', async () => {
     const install = vi.fn(async () => {
-      throw 'No update is ready to install.';
+      throw { code: 'updater.notReady', args: {}, message: 'Rust English' };
     });
 
     expect(await runQuitRounds(undefined, install)).toBe('cancelled');
@@ -850,7 +917,7 @@ describe('runQuitRounds for an update (Ruling 343)', () => {
     expect(await updating).toBe('proceed');
     expect(messageDialog).toHaveBeenCalledWith(
       NOT_RESPONDING_UPDATE,
-      expect.objectContaining({ buttons: { ok: 'Cancel', cancel: 'Install Anyway' } }),
+      expect.objectContaining({ buttons: { ok: 'Install Anyway', cancel: 'Cancel' } }),
     );
     expect(install).toHaveBeenCalledOnce();
   });
@@ -860,5 +927,56 @@ describe('runQuitRounds for an update (Ruling 343)', () => {
 
     expect(exitApp).toHaveBeenCalledOnce();
     expect(exitApp).toHaveBeenCalledWith(0);
+  });
+});
+
+describe('quit dialogs in en-XA', () => {
+  const WRAPPED = /^⟦[^]*⟧$/u;
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+  });
+  afterEach(() => setUiLanguage('en'));
+
+  type Buttons = { ok: string; cancel: string };
+  // Answers with the button that is not Cancel, whatever the language calls it.
+  const chooseAnyway = () =>
+    messageDialog.mockImplementation(async (_text, options) => {
+      const { buttons } = options as { buttons: Buttons };
+      return Object.values(buttons).find((label) => label !== t('dialog.cancel')) as never;
+    });
+
+  const install = vi.fn(async () => {});
+
+  it.each([
+    ['quit', () => quitApp(), () => exitApp],
+    ['update', () => runQuitRounds(undefined, install, 'update'), () => install],
+  ] as const)('asks about a silent window, and acts on its anyway button, in the language in use (%s)', async (_, run, step) => {
+    vi.useFakeTimers();
+    vi.mocked(docWindowLabels).mockResolvedValue(['main', 'w-1']);
+    install.mockClear();
+    chooseAnyway();
+
+    const round = run();
+    await vi.advanceTimersByTimeAsync(5000);
+    await round;
+
+    const [text, options] = messageDialog.mock.calls[0] as [string, { title: string; buttons: Buttons }];
+    expect(text).toMatch(WRAPPED);
+    expect(options.title).toBe('Lintel');
+    expect(options.buttons.ok).toMatch(WRAPPED);
+    expect(options.buttons.cancel).toMatch(WRAPPED);
+    expect(step()).toHaveBeenCalledOnce();
+  });
+
+  it('says a stuck hand-over stopped the quit in the language in use', async () => {
+    vi.useFakeTimers();
+    status.current = { pending: 1, completed: 0, adopters: [] };
+
+    const quitting = quitApp();
+    await vi.advanceTimersByTimeAsync(70_000);
+    await quitting;
+
+    expect(String(messageDialog.mock.calls[0][0])).toMatch(WRAPPED);
   });
 });

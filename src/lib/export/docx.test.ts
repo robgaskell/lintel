@@ -1,15 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { inflateRawSync } from 'node:zlib';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { createDoc, docs, opening, type DocState } from '../docs/store.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { uiErrorText } from '../i18n/uiError';
 import { claimPath, fetchRemoteImage, readImageAsDataUri, releasePath, writeBinaryFile } from '../ipc';
 import { renderMarkdown } from '../render/markdown';
 import { renderMermaidToSvg } from '../render/mermaid';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { buildDocx, exportDocx } from './docx';
-import { gateDocx, OUTSIDE_CONTENT } from './docxGate';
+import { gateDocx, WordGateError } from './docxGate';
 import { imageToPng, svgToPng } from './svgToPng';
 
+const OUTSIDE_CONTENT = 'This document would make Word load something from outside the file, so Lintel did not export it.';
 // A real 1x1 PNG, so the image size reader accepts it.
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const PNG = Uint8Array.from(atob(PNG_BASE64), (c) => c.charCodeAt(0));
@@ -42,6 +45,17 @@ vi.mock('./docxGate', async (importOriginal) => {
   return { ...real, gateDocx: vi.fn(real.gateDocx) };
 });
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(async () => {}), save: vi.fn() }));
+// The real plugin; a test can make it give no bytes, to reach "could not be made".
+const remarkDocxFake = vi.hoisted(() => ({ noBytes: false }));
+vi.mock('remark-docx', async (importOriginal) => {
+  const real = await importOriginal<typeof import('remark-docx')>();
+  function plugin(this: { compiler: unknown }, ...args: unknown[]) {
+    const transform = (real.default as (...a: unknown[]) => unknown).apply(this, args);
+    if (remarkDocxFake.noBytes) this.compiler = () => 'not bytes';
+    return transform;
+  }
+  return { ...real, default: plugin };
+});
 
 const fetchSpy = vi.fn(async () => new Response(PNG));
 
@@ -587,7 +601,7 @@ describe('the output gate (Ruling 335)', () => {
 
   it('stops exportDocx before anything is written', async () => {
     vi.mocked(save).mockResolvedValue('/out/doc.docx');
-    vi.mocked(gateDocx).mockRejectedValueOnce(new Error(OUTSIDE_CONTENT));
+    vi.mocked(gateDocx).mockRejectedValueOnce(new WordGateError());
     await expect(exportDocx(doc('Text.\n'))).rejects.toThrow(OUTSIDE_CONTENT);
     expect(writeBinaryFile).not.toHaveBeenCalled();
   });
@@ -1003,5 +1017,85 @@ describe('exportDocx', () => {
       kind: 'info',
     });
     expect(vi.mocked(writeBinaryFile).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(message).mock.invocationCallOrder[0]!);
+  });
+});
+
+// What Lintel writes into the file and its dialogs is in the UI language at export time (Rulings 50, 53).
+describe('Word export in the UI language', () => {
+  beforeEach(() => {
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: {
+        'a11y.diagram': 'Schaubild',
+        'export.filterWord': 'Word-Dokument',
+        'export.saveFirstForImages': 'Erst sichern.',
+        'export.title.word': 'Als Word',
+        'export.fileOpenInLintel': 'Schon offen.',
+      } as Record<string, string>,
+    });
+    setUiLanguage('de-x-fixture');
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(save).mockResolvedValue('/out/doc.docx');
+  });
+
+  it("names a diagram's picture in the UI language", async () => {
+    const xml = (await parts('```mermaid\ngraph TD; A-->B\n```\n')).get('word/document.xml')!;
+
+    expect(xml).toContain('descr="Schaubild"');
+    expect(xml).not.toContain('Diagram');
+  });
+
+  it('names the file type and says why images were left out in the UI language', async () => {
+    await exportDocx(doc('![Rel](img/a.png)\n', null, 'Untitled-1'));
+
+    expect(vi.mocked(save).mock.calls[0]![0]!.filters).toEqual([{ name: 'Word-Dokument', extensions: ['docx'] }]);
+    expect(message).toHaveBeenCalledWith('Erst sichern.', { title: 'Als Word', kind: 'info' });
+  });
+
+  it('says the Word file could not be made in the UI language (Ruling 65)', async () => {
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: { 'export.wordNotMade': 'Keine Word-Datei.' } as Record<string, string>,
+    });
+    remarkDocxFake.noBytes = true;
+    onTestFinished(() => void (remarkDocxFake.noBytes = false));
+
+    await expect(buildDocx(doc('# Title\n'))).rejects.toThrow('Keine Word-Datei.');
+  });
+
+  it("words the gate's refusals when shown, in the UI language then (Ruling 87)", async () => {
+    setUiLanguage('en');
+    const outsideFiles = await built('Text.\n');
+    edit(outsideFiles, 'word/document.xml', (xml) =>
+      xml.replace('<w:body>', '<w:body><w:p><w:r><w:instrText> INCLUDEPICTURE "https://evil.example/x.png" </w:instrText></w:r></w:p>'),
+    );
+    const outside = await realGate(zipSync(outsideFiles)).catch((err: unknown) => err);
+    const unreadableFiles = await built('Text.\n');
+    unreadableFiles['word/extra.dat'] = strToU8('<?xml version="1.0"?><x/>');
+    edit(unreadableFiles, '[Content_Types].xml', (xml) => xml.replace('</Types>', '<Default Extension="dat" ContentType="text/xml"/></Types>'));
+    const unchecked = await realGate(zipSync(unreadableFiles)).catch((err: unknown) => err);
+
+    expect(uiErrorText(outside)).toBe('This document would make Word load something from outside the file, so Lintel did not export it.');
+    expect(uiErrorText(unchecked)).toBe('The Word file could not be checked (word/extra.dat).');
+
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: { 'export.wordOutsideContent': 'Nicht exportiert.', 'export.wordNotChecked': 'Nicht geprüft ({name}).' } as Record<string, string>,
+    });
+    setUiLanguage('de-x-fixture');
+
+    expect(uiErrorText(outside)).toBe('Nicht exportiert.');
+    expect(uiErrorText(unchecked)).toBe('Nicht geprüft (word/extra.dat).');
+  });
+
+  it('refuses a file open in Lintel in the UI language', async () => {
+    opening.add('/out/doc.docx');
+
+    await exportDocx(doc('# Title\n'));
+
+    expect(message).toHaveBeenCalledWith('Schon offen.', { title: 'Lintel', kind: 'error' });
   });
 });

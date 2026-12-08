@@ -19,6 +19,7 @@ import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 import {
   configSource,
   configStatus,
+  configText,
   configWritten,
   currentConfig,
   followDocConfigs,
@@ -30,6 +31,9 @@ import {
   refreshConfigsOnFocus,
 } from './config';
 import { relint } from './lintExtension';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
@@ -97,6 +101,10 @@ afterEach(async () => {
   await settled();
 });
 
+// As find_lint_config rejects (lint_config.rs FindError).
+const notRead = { code: 'lintConfig.notRead', args: { reason: 'gone' }, message: 'Could not read the file: gone' };
+const notUtf8 = { code: 'lintConfig.notUtf8', args: {}, message: 'Lintel reads lint config files in UTF-8 only.' };
+
 describe('parseLintConfig', () => {
   it('accepts JSONC with comments and trailing commas', () => {
     const text = '{\n  // lists use asterisks\n  "MD004": { "style": "asterisk" },\n  /* off */ "MD013": false,\n}';
@@ -110,7 +118,7 @@ describe('parseLintConfig', () => {
   it('returns an error naming the line for invalid JSON', () => {
     const parsed = parseLintConfig(result('{\n  "MD013": false\n  "MD004": true\n}'));
     expect(parsed.config).toBeNull();
-    expect(parsed.error).toBe('Comma expected on line 3.');
+    expect(configText(parsed.error)).toBe('Comma expected on line 3.');
   });
 
   it('parses YAML MD013: false', () => {
@@ -118,10 +126,17 @@ describe('parseLintConfig', () => {
     expect(parsed).toEqual({ config: { MD013: false }, error: null, note: null });
   });
 
+  // A line number is a position, so it gets no digit grouping (Ruling 34).
+  it('names a line past 999 as before, with no digit grouping', () => {
+    const parsed = parseLintConfig(result(`{\n${'\n'.repeat(1232)}  "MD013": false\n  "MD004": true\n}`));
+
+    expect(configText(parsed.error)).toBe('Comma expected on line 1235.');
+  });
+
   it('returns the YAML error for invalid YAML', () => {
     const parsed = parseLintConfig(result('MD013: [false\n', '/r/.markdownlint.yml', 'yaml'));
     expect(parsed.config).toBeNull();
-    expect(parsed.error).toMatch(/flow sequence/i);
+    expect(configText(parsed.error)).toMatch(/flow sequence/i);
   });
 
   it('strips a UTF-8 byte order mark', () => {
@@ -136,11 +151,11 @@ describe('parseLintConfig', () => {
     ['a YAML string', 'just text', 'yaml'],
     ['a YAML list', '- MD013\n', 'yaml'],
   ] as const)('refuses %s, which holds no rules', (_, text, format) => {
-    expect(parseLintConfig(result(text, '/r/c', format))).toEqual({
-      config: null,
-      error: 'Expected a set of rules, such as MD013: false.',
-      note: null,
-    });
+    const parsed = parseLintConfig(result(text, '/r/c', format));
+
+    expect(parsed.config).toBeNull();
+    expect(configText(parsed.error)).toBe('Expected a set of rules, such as MD013: false.');
+    expect(parsed.note).toBeNull();
   });
 
   it('drops extends: null without a note (Ruling 299)', () => {
@@ -163,7 +178,9 @@ describe('parseLintConfig', () => {
   it('reports a config that loops back on itself as an error (Ruling 310)', () => {
     const parsed = parseLintConfig(result('MD004: &rules\n  again: *rules\n', '/r/.markdownlint.yaml', 'yaml'));
 
-    expect(parsed).toEqual({ config: null, error: 'The file refers to itself in a loop.', note: null });
+    expect(parsed.config).toBeNull();
+    expect(configText(parsed.error)).toBe('The file refers to itself in a loop.');
+    expect(parsed.note).toBeNull();
   });
 
   it('keeps a YAML alias used twice, which is no loop', () => {
@@ -174,11 +191,9 @@ describe('parseLintConfig', () => {
 
   it('drops extends, with a note, since it could read any file', () => {
     const parsed = parseLintConfig(result('{ "extends": "../../base.json", "MD013": false }'));
-    expect(parsed).toEqual({
-      config: { MD013: false },
-      error: null,
-      note: '.markdownlint.json: extends is not followed',
-    });
+    expect(parsed.config).toEqual({ MD013: false });
+    expect(parsed.error).toBeNull();
+    expect(configText(parsed.note)).toBe('.markdownlint.json: extends is not followed');
   });
 });
 
@@ -346,11 +361,106 @@ describe('currentConfig and refreshConfig', () => {
     });
   });
 
+  describe('in the UI language (M2.1, Ruling 23)', () => {
+    // Only a different failure lints again; the same one in another language does not.
+    it('lints again for a new failure, not for a language switch', async () => {
+      const doc = open();
+      editorFor(doc);
+      const failWith = (message: object) =>
+        vi.mocked(findLintConfig).mockRejectedValue({ path: '/repo/.markdownlint.yaml', message, timedOut: false });
+      failWith(notUtf8);
+      await refreshConfig(doc);
+      vi.mocked(relint).mockClear();
+
+      setUiLanguage('en-XA');
+      await refreshConfig(doc);
+      expect(relint).not.toHaveBeenCalled();
+
+      failWith(notRead);
+      await refreshConfig(doc);
+      expect(relint).toHaveBeenCalledOnce();
+    });
+
+    // Ruling 73: kept as Rust sent it and put in words when shown.
+    it("wraps the search's error once the language changes", async () => {
+      const doc = open();
+      vi.mocked(findLintConfig).mockRejectedValue({ path: '/repo/.markdownlint.yaml', message: notUtf8, timedOut: false });
+      await refreshConfig(doc);
+      expect(configStatus(doc)?.details).toBe('Lintel reads lint config files in UTF-8 only.');
+
+      setUiLanguage('en-XA');
+
+      expect(configStatus(doc)?.details).toMatch(/^⟦Lintel reads lint config files in UTF-8 only\.~+⟧$/u);
+    });
+
+    beforeEach(() => registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) }));
+    afterEach(() => setUiLanguage('en'));
+
+    it('wraps the error with a file name, and its JSON wording, once the language changes', async () => {
+      const doc = open();
+      vi.mocked(findLintConfig).mockResolvedValue(result('{ "MD013": }'));
+      await refreshConfig(doc);
+      expect(configStatus(doc)?.text).toBe('Lint config error: .markdownlint.json');
+
+      setUiLanguage('en-XA');
+
+      expect(configStatus(doc)).toEqual({
+        text: expect.stringMatching(/^⟦Lint config error: \.markdownlint\.json~+⟧$/u),
+        details: expect.stringMatching(/^⟦Value expected on line 1\.~+⟧$/u),
+      });
+    });
+
+    it("wraps the error without a file name; the search's own reason stays as Rust gave it", async () => {
+      setUiLanguage('en-XA');
+      const doc = open();
+      vi.mocked(findLintConfig).mockRejectedValue('/repo/.markdownlint.json is not UTF-8 text.');
+
+      await refreshConfig(doc);
+
+      expect(configStatus(doc)).toEqual({
+        text: expect.stringMatching(/^⟦Lint config error~+⟧$/u),
+        details: '/repo/.markdownlint.json is not UTF-8 text.',
+      });
+    });
+
+    // Each file is read in English first, so text fixed when it was read fails here.
+    it('wraps the extends note, the loop error and the no-rules error once the language changes', async () => {
+      const read = async (n: number, text: string, path: string, format: LintConfigResult['format']) => {
+        const doc = open(`/repo/docs/${n}.md`);
+        vi.mocked(findLintConfig).mockResolvedValue(result(text, path, format));
+        await refreshConfig(doc);
+        return doc;
+      };
+      const extendsDoc = await read(1, '{ "extends": "base.json" }', REPO, 'json');
+      const loopDoc = await read(2, 'a: &x\n  b: *x\n', '/repo/a/.markdownlint.yaml', 'yaml');
+      const noRulesDoc = await read(3, '[1]', '/repo/b/.markdownlint.json', 'json');
+      expect(configStatus(extendsDoc)?.text).toBe('.markdownlint.json: extends is not followed');
+
+      setUiLanguage('en-XA');
+
+      expect(configStatus(extendsDoc)?.text).toMatch(/^⟦\.markdownlint\.json: extends is not followed~+⟧$/u);
+      expect(configStatus(loopDoc)?.details).toMatch(/^⟦The file refers to itself in a loop\.~+⟧$/u);
+      expect(configStatus(noRulesDoc)?.details).toMatch(/^⟦Expected a set of rules, such as MD013: false\.~+⟧$/u);
+    });
+  });
+
+  // As at 0.2.4: a rejection with a message string shows that message (critic M3.1 F6).
+  it('shows the message of an Error or of an object that has one', async () => {
+    const doc = open();
+    vi.mocked(findLintConfig).mockRejectedValueOnce(new Error('no invoke'));
+    await refreshConfig(doc);
+    expect(configStatus(doc)?.details).toBe('no invoke');
+
+    vi.mocked(findLintConfig).mockRejectedValueOnce({ message: 'plain object' });
+    await refreshConfig(doc);
+    expect(configStatus(doc)?.details).toBe('plain object');
+  });
+
   it('names the config file the search could not read (Ruling 299)', async () => {
     const doc = open();
     vi.mocked(findLintConfig).mockRejectedValue({
       path: '/repo/.markdownlint.yaml',
-      message: 'Lintel reads lint config files in UTF-8 only.',
+      message: notUtf8,
       timedOut: false,
     });
 
@@ -364,7 +474,7 @@ describe('currentConfig and refreshConfig', () => {
 
   it('clears the error once the config reads again (Ruling 298)', async () => {
     const doc = open();
-    vi.mocked(findLintConfig).mockRejectedValueOnce({ path: REPO, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValueOnce({ path: REPO, message: notRead, timedOut: false });
     await refreshConfig(doc);
     vi.mocked(findLintConfig).mockResolvedValue(result('{ "MD004": false }'));
 
@@ -380,7 +490,7 @@ describe('currentConfig and refreshConfig', () => {
     vi.mocked(findLintConfig).mockResolvedValueOnce(result('{ "MD004": false }'));
     await refreshConfig(doc);
     vi.mocked(relint).mockClear();
-    vi.mocked(findLintConfig).mockRejectedValue({ path: null, message: 'took too long', timedOut: true });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: null, message: { code: 'lintConfig.timedOut', args: {}, message: 'took too long' }, timedOut: true });
 
     await refreshConfig(doc);
 
@@ -611,7 +721,7 @@ describe('watching config files', () => {
     const doc = open();
     await settled();
 
-    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: notRead, timedOut: false });
     handleConfigFileEvent(REPO);
     await settled();
     expect(currentConfig(doc)).toEqual({ MD013: false });
@@ -693,7 +803,7 @@ describe('watching config files', () => {
     const doc = open();
     await settled();
 
-    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: notRead, timedOut: false });
     handleConfigFileEvent(REPO);
     await settled();
     expect(watchPath).toHaveBeenCalledWith(near, '');
@@ -709,7 +819,7 @@ describe('watching config files', () => {
 
   it('watches a config that is broken when the doc opens, so its repair is heard (Ruling 310)', async () => {
     stop = followDocConfigs();
-    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: REPO, message: notRead, timedOut: false });
     const doc = open();
     await settled();
     expect(watchPath).toHaveBeenCalledWith(REPO, '');
@@ -789,7 +899,7 @@ describe('watching config files', () => {
   it('lets go of the failing file once the doc moves to another config or closes', async () => {
     stop = followDocConfigs();
     const near = '/repo/docs/.markdownlint.yaml';
-    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: 'Could not read the file', timedOut: false });
+    vi.mocked(findLintConfig).mockRejectedValue({ path: near, message: notRead, timedOut: false });
     const doc = open();
     await settled();
 

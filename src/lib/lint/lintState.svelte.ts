@@ -49,6 +49,7 @@ const linted = new Map<string, { views: number; shared: SharedLint }>();
 /**
  * Lints every editor again now, then after each change to the lint settings in any
  * window, as the linter itself only reacts to edits (Ruling 268). Returns a stop function.
+ * A Language change counts too: CodeMirror keeps each problem's text from the last lint.
  */
 export function followLintSettings(): () => void {
   let last = lintKey(settings);
@@ -62,5 +63,5 @@ export function followLintSettings(): () => void {
 }
 
 function lintKey(s: Settings): string {
-  return JSON.stringify(s.lint);
+  return JSON.stringify([s.lint, s.ui.language]);
 }

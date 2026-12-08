@@ -38,7 +38,6 @@
   import { toggleTask } from '../editor/tasks';
   import { goTo, registerFind, registerPane, registerView, takePendingGoTo, viewPlace } from '../editor/views';
   import { editorName, previewName } from '../a11y/names';
-  import { a11yStrings } from '../a11y/strings';
   import { announce, setPaneShown, withdraw } from '../ui/announce';
   import { announceWhile } from '../ui/announceWhile.svelte';
   import { attachLint } from '../lint/lintState.svelte';
@@ -50,6 +49,7 @@
   import { createScrollLock, renderDelayMs } from '../render/scrollSync';
   import { textSource, type DocState, type ViewMode } from '../docs/store.svelte';
   import { outline, outlineSources } from './outline.svelte';
+  import { t } from '../i18n/index.svelte';
 
   // `panelId` names this view's tab; `doc.id` names the document it shows.
   let { doc, panelId }: { doc: DocState; panelId: string } = $props();
@@ -81,7 +81,7 @@
   // Known only once the observer reports a size: a background tab's pane mounts out of the page.
   let paneShown = $state(false);
   setPaneShown(() => paneShown);
-  announceWhile(() => (largeFile ? a11yStrings.largeFilePreviewOffIn(doc.title) : null));
+  announceWhile(() => (largeFile ? t('a11y.largeFilePreviewOffIn', { title: doc.title }) : null));
   // Not when the error has focus, as entering Read gives it: focus reads it already (Ruling 68).
   let errorEl = $state<HTMLParagraphElement>();
   let spokenError: string | null = null;
@@ -91,7 +91,7 @@
   }
   $effect(() => {
     if (!renderError || !paneShown || !errorEl || document.activeElement === errorEl) return;
-    spokenError = a11yStrings.renderErrorIn(doc.title, renderError);
+    spokenError = t('a11y.renderErrorIn', { title: doc.title, error: renderError });
     announce(spokenError, 'assertive');
     return unsayError;
   });
@@ -434,7 +434,7 @@
         <ConflictBanner fileName={doc.title} onKeep={() => keepMine(doc.id)} onLoad={() => loadDisk(doc.id)} />
       {/if}
       {#if largeFile}
-        <div class="notice">{a11yStrings.largeFilePreviewOff}</div>
+        <div class="notice">{t('a11y.largeFilePreviewOff')}</div>
       {/if}
       <div class="doc-row">
         <!-- Inert in Read, so keys never edit a hidden document. -->

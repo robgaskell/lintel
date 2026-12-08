@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { get } from 'svelte/store';
 import { cleanup, render } from '@testing-library/svelte';
+import { message } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
 import { ImageLoader } from '../render/imageLoader';
@@ -18,6 +19,7 @@ import { shownParts, visibleText } from '../../test/visibleText';
 import katex from 'katex';
 import { announced } from './announce';
 import Preview from './Preview.svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../ipc', () => ({
   readImageAsDataUri: vi.fn(),
@@ -146,7 +148,11 @@ describe('Preview images', () => {
   });
 
   it('shows the alt text with the reason when an image cannot be read', async () => {
-    readImage.mockRejectedValue('Lintel shows png, jpg, jpeg, gif, webp and svg images only.');
+    readImage.mockRejectedValue({
+      code: 'files.notAnImage',
+      args: {},
+      message: 'Lintel shows png, jpg, jpeg, gif, webp and svg images only.',
+    });
     const { container, getByRole } = show('![notes](a.bmp)\n');
 
     await vi.waitFor(() => expect(shownParts(container.querySelector('.image-alt'))).toEqual(['notes', 'Lintel shows png, jpg, jpeg, gif, webp and svg images only.']));
@@ -175,6 +181,56 @@ describe('Preview images', () => {
 
     expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', 'Save the document to show relative images.']);
     expect(readImage).not.toHaveBeenCalled();
+  });
+
+  // Built at patch time, so a language change must patch again (Ruling 38).
+  it("says why in the UI language, and again in a new one, as is an image's fallback name", () => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: { 'preview.saveForRelativeImages': 'Erst sichern.', 'preview.image': 'Bild' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = show('![pic](a.png)\n\n![](b.png)\n', null);
+    expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', 'Save the document to show relative images.']);
+
+    setUiLanguage('xx');
+    flushSync();
+
+    const boxes = container.querySelectorAll('.image-alt');
+    expect(shownParts(boxes[0]!)).toEqual(['pic', 'Erst sichern.']);
+    expect(boxes[1]!.getAttribute('aria-label')).toBe('Bild');
+  });
+
+  // What a real loader rejects with when it stops without reading.
+  async function stopped(why: 'dropped' | 'cleared'): Promise<unknown> {
+    if (why === 'dropped') {
+      const loader = new ImageLoader(async () => 'data:,too big', 1, 4, { readOnce: true });
+      await loader.load('a');
+      return loader.load('a').catch((err: unknown) => err);
+    }
+    const loader = new ImageLoader(() => new Promise<string>(() => {}), 50, 1);
+    void loader.load('a');
+    const waiting = loader.load('b').catch((err: unknown) => err);
+    loader.clear();
+    return waiting;
+  }
+
+  it.each([
+    ['dropped', 'preview.imageDropped', 'Dropped to save memory. Reopen the document to load it again.'],
+    ['cleared', 'preview.imageCleared', 'The document no longer needs this image.'],
+  ] as const)('says why a %s image stopped loading, in the UI language (Ruling 87)', async (why, key, english) => {
+    const load = vi.spyOn(ImageLoader.prototype, 'load').mockRejectedValue(await stopped(why));
+    onTestFinished(() => load.mockRestore());
+    registerLanguage({ tag: 'xx', nativeName: 'xx', messages: { [key]: 'Angehalten.' } as Record<string, string> });
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = show('![pic](a.png)\n');
+    await vi.waitFor(() => expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', english]));
+
+    setUiLanguage('xx');
+    flushSync();
+
+    await vi.waitFor(() => expect(shownParts(container.querySelector('.image-alt'))).toEqual(['pic', 'Angehalten.']));
   });
 });
 
@@ -308,6 +364,23 @@ describe('Preview remote images (spec: Remote images)', () => {
     await vi.waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(chartUri));
   });
 
+  // As update_settings rejects when the store cannot save.
+  it('says why Always load could not be saved, in words from the catalog', async () => {
+    vi.mocked(updateSettings).mockRejectedValueOnce({
+      code: 'settings.notSaved',
+      args: { reason: 'disk full' },
+      message: 'Rust English',
+    });
+    const { container } = show(CHART);
+
+    click(button(container, 'Always load'));
+    flushSync();
+
+    await vi.waitFor(() =>
+      expect(vi.mocked(message)).toHaveBeenCalledWith('Could not save settings: disk full', { title: 'Lintel', kind: 'error' }),
+    );
+  });
+
   it('closing the banner keeps the image blocked', () => {
     const { container } = show(CHART);
 
@@ -356,7 +429,7 @@ describe('Preview remote images (spec: Remote images)', () => {
 
   it('shows the alt text with the reason when a fetch fails', async () => {
     settings.remoteImages = 'load';
-    fetchRemote.mockRejectedValue('Not an image file.');
+    fetchRemote.mockRejectedValue({ code: 'files.notImageFile', args: {}, message: 'Not an image file.' });
     const { container } = show(CHART);
 
     await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toBe('Not an image file.'));
@@ -376,6 +449,31 @@ describe('Preview remote images (spec: Remote images)', () => {
       await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toContain('404'));
     }
 
+    expect(fetchRemote).toHaveBeenCalledTimes(1);
+  });
+
+  // Ruling 73: the failure is kept as Rust sent it, so a later render says it in a new language.
+  it('says why a fetch failed in the language in use when the doc renders again', async () => {
+    registerLanguage({
+      tag: 'en-x-fixture',
+      nativeName: 'Fixture',
+      messages: { 'errors.remote.serverAnswered': 'Fixture: {status}' },
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    settings.remoteImages = 'load';
+    fetchRemote.mockRejectedValue({
+      code: 'remote.serverAnswered',
+      args: { status: '404 Not Found' },
+      message: 'The server answered 404 Not Found.',
+    });
+    const { container, rerender } = show(CHART);
+    await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toBe('The server answered 404 Not Found.'));
+
+    setUiLanguage('en-x-fixture');
+    void rerender({ result: renderMarkdown(`Again.\n\n${CHART}`) });
+    flushSync();
+
+    await vi.waitFor(() => expect(reasonOf(container.querySelector('.image-alt'))).toBe('Fixture: 404 Not Found'));
     expect(fetchRemote).toHaveBeenCalledTimes(1);
   });
 
@@ -652,6 +750,28 @@ describe('Preview diagrams', () => {
     expect(wrapper.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
   });
 
+  // A language change patches again, so both come back in the new language (Rulings 38, 50).
+  it('names a diagram and says why a formula is not drawn in the UI language, and again in a new one', async () => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: { 'a11y.diagram': 'Schaubild', 'render.math.tooDeep': 'Zu tief.' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    const deep = `${'{'.repeat(45)}x${'}'.repeat(45)}`;
+    const { container, getByRole } = show(`${diagram('Named')}\n$$\n${deep}\n$$\n\nInline $${deep}$.\n`);
+    await vi.waitFor(() => expect(getByRole('img', { name: 'Diagram' })).toBeTruthy());
+    expect(container.querySelector('.math-error strong')!.textContent).toBe('This formula is nested too deeply to draw.');
+
+    setUiLanguage('xx');
+    flushSync();
+
+    await vi.waitFor(() => expect(getByRole('img', { name: 'Schaubild' })).toBeTruthy());
+    expect(container.querySelector('.math-error strong')!.textContent).toBe('Zu tief.');
+    const inline = container.querySelector<HTMLElement>('.math-inline-error')!;
+    expect([inline.title, inline.querySelector('.sr-only')!.textContent]).toEqual(['Zu tief.', 'Zu tief.']);
+  });
+
   it('is named "Diagram" without accTitle (spec item 9)', async () => {
     const { container, getByRole } = show(diagram('Plain'));
     await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
@@ -689,6 +809,20 @@ describe('Preview wide content (spec item 9)', () => {
     expect(second).not.toBe(first);
     expect(second.getAttribute('tabindex')).toBe('0');
     expect(container.querySelector('.content')!.contains(second)).toBe(true);
+  });
+
+  // Ruling 10: marked once, so the names must follow a language change.
+  it('names a wide table and code block in the UI language, and again in a new one', () => {
+    registerLanguage({ tag: 'xx', nativeName: 'xx', messages: { 'a11y.table': 'Tabelle', 'a11y.code': 'Quelltext' } as Record<string, string> });
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = show(TABLE + '\n```\ncode\n```\n');
+    expect(getByRole('region', { name: 'Table' })).toBeTruthy();
+
+    setUiLanguage('xx');
+    flushSync();
+
+    expect(getByRole('region', { name: 'Tabelle' })).toBeTruthy();
+    expect(getByRole('region', { name: 'Quelltext' })).toBeTruthy();
   });
 
   it('marks a wide diagram drawn after the patch, which stays an image named by its accTitle (Ruling 142)', async () => {
@@ -920,6 +1054,20 @@ describe('Preview find (v0.2.1 M1.3)', () => {
     const marks = [...container.querySelectorAll('mark.lintel-find')];
     return marks.findIndex((m) => m.classList.contains('current'));
   };
+
+  // Both are counts, so both are grouped (Ruling 56); an empty fixture `de-x-fixture` groups with dots.
+  it('groups both numbers of the match count in the UI language', () => {
+    registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: {} });
+    setUiLanguage('de-x-fixture');
+    onTestFinished(() => setUiLanguage('en'));
+    const view = show(`${'t '.repeat(1234)}\n`);
+    const { count, type, key } = openFind(view);
+
+    type('t');
+    expect(count()).toBe('1 of 1.234');
+    key('Enter', { shiftKey: true });
+    expect(count()).toBe('1.234 of 1.234');
+  });
 
   it('opens a find bar with its field focused', () => {
     const view = show('Text.\n');

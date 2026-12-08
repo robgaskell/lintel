@@ -20,7 +20,7 @@ import {
   spellingSuggestions,
   type Misspelling,
 } from '../spell/spellExtension';
-import { spellStrings } from '../spell/strings';
+import { t } from '../i18n/index.svelte';
 
 /**
  * Alt+Enter: one card for the misspelt word and any lint issues at the cursor, or the lint
@@ -74,7 +74,7 @@ function openSpellingCard(view: EditorView, word: Misspelling, issues: LintIssue
   const dom = issues.length > 0 ? lintCardFor(view, issues, done) : element('div', 'cm-lintCard');
   const { row, showSuggestions } = spellingRow(view, word, done);
   dom.prepend(row);
-  const label = issues.length > 0 ? spellStrings.cardLabelWithLint : spellStrings.cardLabel;
+  const label = issues.length > 0 ? t('spell.cardLabelWithLint') : t('spell.cardLabel');
   const card = keyboardCardView(view, dom, label, isOpen, close);
   if (lintIsBehind(view)) {
     lateLint.set(tooltip, () => {
@@ -83,7 +83,7 @@ function openSpellingCard(view: EditorView, word: Misspelling, issues: LintIssue
       const late = lintIssuesAt(view, head);
       if (late.length === 0) return;
       dom.append(...lintCardFor(view, late, done).children);
-      dom.setAttribute('aria-label', spellStrings.cardLabelWithLint);
+      dom.setAttribute('aria-label', t('spell.cardLabelWithLint'));
       describeByMessages(dom);
     });
   }
@@ -108,23 +108,23 @@ function spellingRow(
   const row = element('div', 'cm-lintCard-issue');
   const actions = element('div', 'cm-lintCard-actions');
   actions.append(
-    button(spellStrings.addToDictionary, 'cm-spellCard-add', () => {
+    button(t('spell.addToDictionary'), 'cm-spellCard-add', () => {
       void addToDictionary(view.state, at.word);
       done();
     }),
-    button(spellStrings.ignore, 'cm-spellCard-ignore', () => {
+    button(t('spell.ignore'), 'cm-spellCard-ignore', () => {
       ignoreWord(view.state, at.word);
       done();
     }),
   );
   row.append(
-    element('strong', 'cm-lintCard-rule cm-spellCard-rule', spellStrings.cardHeading),
-    element('p', 'cm-lintCard-message', spellStrings.cardMessage(at.word)),
+    element('strong', 'cm-lintCard-rule cm-spellCard-rule', t('spell.cardHeading')),
+    element('p', 'cm-lintCard-message', t('spell.cardMessage', { word: at.word })),
     actions,
   );
   const showSuggestions = (suggestions: string[]): HTMLButtonElement | null => {
     if (suggestions.length === 0) {
-      actions.before(element('p', 'cm-lintCard-source', spellStrings.noSuggestions));
+      actions.before(element('p', 'cm-lintCard-source', t('spell.noSuggestions')));
       return null;
     }
     // A locked document takes no edits, so its suggestions are greyed out (Ruling 72).
@@ -134,7 +134,7 @@ function spellingRow(
         replaceMisspelling(view, at, suggestion);
         done();
       });
-      el.setAttribute('aria-label', spellStrings.replaceWith(suggestion));
+      el.setAttribute('aria-label', t('spell.replaceWith', { suggestion }));
       el.disabled = locked;
       return el;
     });

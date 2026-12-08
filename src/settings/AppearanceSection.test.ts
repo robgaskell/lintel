@@ -1,9 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { resetFakes } from '../test/fakes';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { DEFAULT_SETTINGS, settings, updateSettings } from '../lib/settings/settings.svelte';
 import { cssRule, readSource } from '../test/source';
 import AppearanceSection from './AppearanceSection.svelte';
+import { en } from '../lib/i18n/en';
+import { languages, registerLanguage, setUiLanguage } from '../lib/i18n/index.svelte';
+import { pseudoLocalize } from '../lib/i18n/pseudo';
 
 // The real updateSettings on in-memory fakes, watched, so nested patches merge as they do live.
 vi.mock('@tauri-apps/plugin-store', () => import('../test/fakes').then((f) => f.storeModule));
@@ -132,6 +136,62 @@ describe('AppearanceSection', () => {
     await fireEvent.change(editor, { target: { value: "'JetBrains Mono', monospace" } });
     await settle();
     expect(updateSettings).toHaveBeenLastCalledWith({ editorFont: "'JetBrains Mono', monospace" });
+  });
+
+  it('offers Match system and each language by its own name, and saves the one chosen', async () => {
+    const { getByRole } = render(AppearanceSection);
+    const language = getByRole('combobox', { name: 'Language' }) as HTMLSelectElement;
+
+    // Other tests here may register languages; English is always listed first.
+    expect([...language.options].map((o) => [o.value, o.text, o.lang])).toEqual([
+      ['auto', 'Match system', ''],
+      ['en', 'English', 'en'],
+      ...languages().slice(1).map((l) => [l.tag, l.nativeName, l.tag]),
+    ]);
+    expect(language.value).toBe('auto');
+
+    await fireEvent.change(language, { target: { value: 'en' } });
+
+    await settle();
+    expect(updateSettings).toHaveBeenLastCalledWith({ ui: { language: 'en' } });
+    expect(settings.ui).toEqual({ language: 'en' });
+    expect(language.value).toBe('en');
+  });
+
+  // A screen reader reads "Deutsch" with German rules only if the option says so (Ruling 26).
+  it('lists German as Deutsch, marked as German', () => {
+    const { getByRole } = render(AppearanceSection);
+    const deutsch = getByRole('option', { name: 'Deutsch' }) as HTMLOptionElement;
+
+    expect(deutsch.value).toBe('de');
+    expect(deutsch.text).toBe('Deutsch');
+    expect(deutsch.getAttribute('lang')).toBe('de');
+  });
+
+  // A tag Lintel lacks works as Match system (Ruling 14), so it shows as that.
+  it('shows Match system for a stored language Lintel lacks', () => {
+    settings.ui.language = 'xx';
+    const { getByRole } = render(AppearanceSection);
+
+    expect((getByRole('combobox', { name: 'Language' }) as HTMLSelectElement).value).toBe('auto');
+  });
+
+  it('relabels the Language field when the UI language changes, keeping the same control', () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = render(AppearanceSection);
+    const language = getByRole('combobox', { name: 'Language' });
+
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(getByRole('combobox', { name: '⟦Language~~~~⟧' })).toBe(language);
+    expect([...(language as HTMLSelectElement).options].map((o) => o.text)).toEqual([
+      '⟦Match system~~~~~⟧',
+      'English',
+      'Deutsch',
+      'XA',
+    ]);
   });
 
   it('keeps a stored font that is not in the list selected', () => {

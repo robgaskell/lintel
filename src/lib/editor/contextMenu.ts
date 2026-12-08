@@ -12,17 +12,20 @@ import {
   spellingSuggestions,
   type Misspelling,
 } from '../spell/spellExtension';
-import { spellStrings } from '../spell/strings';
 import { insertLink, toggleBold, toggleItalic } from './commands';
 import { runHistoryCommand } from './setup';
+import { t, uiLanguage } from '../i18n/index.svelte';
 
 type MenuEntry = MenuItemOptions | PredefinedMenuItemOptions;
 type Command = (view: EditorView) => boolean;
 type SpellingMenu = { menu: Menu; stopFollowing: () => void };
 
 // Tauri routes menu clicks through one app-wide map keyed by item id, so per-editor
-// menus with the same ids would steal each other's clicks. One menu serves every editor.
+// menus with the same ids would steal each other's clicks. One menu serves every editor
+// in this window; its ids carry WINDOW_PART, so another window's menu cannot take them (Ruling 65).
 let menu: Promise<Menu> | null = null;
+let menuLanguage = '';
+let menuClosed: Promise<unknown> = Promise.resolve();
 let target: EditorView | null = null;
 
 // The menu built for the last right-click on a misspelt word. It is closed when the next is
@@ -32,7 +35,7 @@ let spellingMenu: SpellingMenu | null = null;
 // is dropped, so at most one shows and the latest always gets its menu (Rulings 81, 82).
 let rightClicks = 0;
 let closesOnUnload = false;
-// Spelling menu ids are app-wide too, so they carry this window's own random part.
+// Menu ids are app-wide, so each carries this window's own random part.
 const WINDOW_PART = Math.random().toString(36).slice(2, 10);
 // The engine answers in a few ms; a stuck one must not hold the menu back (Ruling 75).
 const SUGGEST_LIMIT_MS = 800;
@@ -88,10 +91,18 @@ async function showSharedMenu(released: Promise<boolean>): Promise<void> {
 }
 
 function sharedMenu(): Promise<Menu> {
-  menu ??= Menu.new({ items: usualItems('', onTarget) }).catch((err) => {
-    menu = null; // let the next right-click try again
-    throw err;
-  });
+  if (menu && menuLanguage !== uiLanguage.tag) {
+    // Closed before the new one is built: closing drops the click handlers of its ids, which the new one reuses.
+    menuClosed = menu.then((old) => old.close()).catch((err) => console.error('Could not close the editor menu', err));
+    menu = null;
+  }
+  menuLanguage = uiLanguage.tag;
+  menu ??= menuClosed
+    .then(() => Menu.new({ items: usualItems(`editor-${WINDOW_PART}-`, onTarget) }))
+    .catch((err) => {
+      menu = null; // let the next right-click try again
+      throw err;
+    });
   return menu;
 }
 
@@ -152,7 +163,7 @@ async function buildSpellingMenu(
   const locked = view.state.readOnly;
   const offered: MenuEntry[] =
     suggestions?.length === 0
-      ? [{ id: `${id}none`, text: spellStrings.noSuggestions, enabled: false }]
+      ? [{ id: `${id}none`, text: t('spell.noSuggestions'), enabled: false }]
       : (suggestions ?? []).map((suggestion, i) => ({
           id: `${id}suggestion-${i}`,
           text: suggestion,
@@ -162,14 +173,14 @@ async function buildSpellingMenu(
   try {
     const menu = await Menu.new({
       items: [
-        { id: `${id}heading`, text: spellStrings.menuHeading(at.word), enabled: false },
+        { id: `${id}heading`, text: t('spell.menuHeading', { word: at.word }), enabled: false },
         ...offered,
         {
           id: `${id}add`,
-          text: spellStrings.addToDictionary,
+          text: t('spell.addToDictionary'),
           action: onWord((word) => void addToDictionary(view.state, word.word)),
         },
-        { id: `${id}ignore`, text: spellStrings.ignore, action: onWord((word) => ignoreWord(view.state, word.word)) },
+        { id: `${id}ignore`, text: t('spell.ignore'), action: onWord((word) => ignoreWord(view.state, word.word)) },
         { item: 'Separator' },
         ...usualItems(id, onView),
       ],
@@ -198,17 +209,17 @@ function closeOnUnload(): void {
 function usualItems(idPrefix: string, run: (command: Command) => void): MenuEntry[] {
   return [
     // The document's history: a native Undo item would not reach it on every OS.
-    { id: `${idPrefix}undo`, text: 'Undo', action: () => run((view) => runHistoryCommand(view, undo)) },
-    { id: `${idPrefix}redo`, text: 'Redo', action: () => run((view) => runHistoryCommand(view, redo)) },
+    { id: `${idPrefix}undo`, text: t('contextMenu.undo'), action: () => run((view) => runHistoryCommand(view, undo)) },
+    { id: `${idPrefix}redo`, text: t('contextMenu.redo'), action: () => run((view) => runHistoryCommand(view, redo)) },
     { item: 'Separator' },
-    { item: 'Cut' },
-    { item: 'Copy' },
-    { item: 'Paste' },
-    { item: 'SelectAll' },
+    { item: 'Cut', text: t('contextMenu.cut') },
+    { item: 'Copy', text: t('contextMenu.copy') },
+    { item: 'Paste', text: t('contextMenu.paste') },
+    { item: 'SelectAll', text: t('contextMenu.selectAll') },
     { item: 'Separator' },
-    { id: `${idPrefix}bold`, text: 'Bold', action: () => run(toggleBold) },
-    { id: `${idPrefix}italic`, text: 'Italic', action: () => run(toggleItalic) },
-    { id: `${idPrefix}link`, text: 'Link', action: () => run(insertLink) },
+    { id: `${idPrefix}bold`, text: t('contextMenu.bold'), action: () => run(toggleBold) },
+    { id: `${idPrefix}italic`, text: t('contextMenu.italic'), action: () => run(toggleItalic) },
+    { id: `${idPrefix}link`, text: t('contextMenu.link'), action: () => run(insertLink) },
   ];
 }
 

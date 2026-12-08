@@ -10,6 +10,10 @@ import { openDocInNewWindow } from '../os/windows';
 import { viewPanelId } from '../editor/views';
 import { activeTabState, runTabAction, showTabMenu, tabItemEnabled, tabMenuItems } from './tabMenu';
 import { Workspace } from './workspace';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
+import type { Translation } from '../i18n/types';
 
 type FakeItem = {
   id?: string;
@@ -192,6 +196,90 @@ describe('tabMenuItems', () => {
     expect(native.items.get(idOf('Split Right'))?.enabled).toBe(true);
     expect(native.items.get(idOf('Split Down'))?.enabled).toBe(true);
     expect(native.items.get(idOf('Close'))?.enabled).toBe(true);
+  });
+});
+
+describe('the tab menu in en-XA', () => {
+  const WRAPPED = /^⟦[^]*⟧$/u;
+  beforeEach(() => registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) }));
+  afterEach(() => setUiLanguage('en'));
+
+  it.each(['macos', 'windows', 'linux'] as const)('takes every label from the catalog on %s, pinned or too large too', (platform) => {
+    setUiLanguage('en-XA');
+    const plain = fileDoc('a.md');
+    const pinnedLarge = untitled();
+    pinnedLarge.pinned = true;
+    pinnedLarge.text = 'é'.repeat(5_000_001);
+
+    const labels = [plain, pinnedLarge].flatMap((doc) => tabMenuItems(doc, platform).map((item) => item.label));
+
+    expect(labels).toHaveLength(24);
+    expect(labels.filter((label) => !WRAPPED.test(label))).toEqual([]);
+  });
+
+  it.each(['macos', 'windows', 'linux'] as const)('takes every label from its own menu.tab keys on %s (Ruling 41)', (platform) => {
+    const tabKeys = Object.keys(en).filter((key) => key.startsWith('menu.tab.'));
+    registerLanguage({
+      tag: 'en-XB',
+      nativeName: 'XB',
+      messages: Object.fromEntries(tabKeys.map((key) => [key, `<${key}>`])) as Translation,
+    });
+    setUiLanguage('en-XB');
+    const plain = fileDoc('a.md');
+    const pinnedLarge = untitled();
+    pinnedLarge.pinned = true;
+    pinnedLarge.text = 'é'.repeat(5_000_001);
+
+    const labels = [plain, pinnedLarge].flatMap((doc) => tabMenuItems(doc, platform).map((item) => item.label));
+
+    expect(labels.filter((label) => !label.startsWith('<menu.tab.'))).toEqual([]);
+  });
+
+  const pseudo = (english: string) => `⟦${english}${'~'.repeat(Math.ceil(english.length * 0.4))}⟧`;
+
+  it.each([
+    ['en', 'The new window did not start.'],
+    ['en-XA', pseudo('The new window did not start.')],
+  ])('shows just the sentence when a move from the menu fails, in %s (Ruling 47)', async (tag, sentence) => {
+    setUiLanguage(tag);
+    const a = fileDoc('a.md');
+    open(a);
+    // As windows.ts rejects: the bare sentence, like Rust's errors.
+    vi.mocked(openDocInNewWindow).mockRejectedValueOnce(sentence);
+
+    await showTabMenu(a.id);
+    choose(idOf(tag === 'en' ? 'Open in New Window' : pseudo('Open in New Window')));
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    expect(messageDialog.mock.calls[0]).toEqual([sentence, { title: 'Lintel', kind: 'error' }]);
+  });
+
+  it('relabels the shared menu in the language in use each time it opens', async () => {
+    const a = fileDoc('a.md');
+    open(a);
+    await showTabMenu(a.id);
+    const close = idOf('Close');
+
+    setUiLanguage('en-XA');
+    await showTabMenu(a.id);
+
+    expect(native.items.get(close)?.text).toBe('⟦Close~~⟧');
+  });
+
+  it('says the menu could not open in the language in use', async () => {
+    setUiLanguage('en-XA');
+    const a = fileDoc('a.md');
+    open(a);
+    vi.mocked(popupMenu).mockRejectedValueOnce(new Error('popup refused'));
+
+    host
+      .querySelector(`.lintel-tab[data-doc-id="${a.id}"]`)!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    const text = String(messageDialog.mock.calls[0][0]);
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('popup refused');
   });
 });
 

@@ -8,16 +8,24 @@
     restartFromSettings,
     type UpdateState,
   } from '../lib/os/updater';
+  import { t, uiLanguage } from '../lib/i18n/index.svelte';
+  import { rejectionText, uiErrorText } from '../lib/i18n/uiError';
   import { settings } from '../lib/settings/settings.svelte';
   import { save } from './save.svelte';
   import { SECTION_HEADING_ID } from './settingsWindow';
 
   const CHECK_GIVE_UP_MS = 10_000;
 
+  // Kinds and values, not text, so a message on screen follows a change of language (Ruling 63).
+  // `error` is the bridge's own text when a request cannot reach Rust (Ruling 74).
+  type AskError =
+    | { key: 'settings.updates.noWindow' }
+    | { key: 'settings.updates.checkFailed' | 'settings.updates.restartFailed'; error: string };
+
   let update = $state<UpdateState | null>(null);
-  let askError = $state('');
-  // Shown instead of the last result until the state next changes.
-  let note = $state('');
+  let askError = $state<AskError | null>(null);
+  // The ready version, shown instead of the last result until the state next changes.
+  let note = $state<{ version: string | null } | null>(null);
   const busy = $derived(
     update?.status === 'checking' || update?.status === 'downloading' || update?.status === 'installing',
   );
@@ -36,12 +44,12 @@
     const stopUpdates = followUpdatesInSettings((state) => {
       const restartHadFocus = restartButton !== undefined && document.activeElement === restartButton;
       update = state;
-      note = '';
+      note = null;
       stopCheckSending();
       void keepRestartFocus(restartHadFocus);
     });
     const stopRounds = followQuitRounds((running) => (roundRunning = running));
-    const stopRefusals = followRestartRefusals(() => (askError = 'Open a document window, then try again.'));
+    const stopRefusals = followRestartRefusals(() => (askError = { key: 'settings.updates.noWindow' }));
     return () => {
       clearTimeout(checkGiveUp);
       stopUpdates();
@@ -53,10 +61,10 @@
   // aria-disabled, not disabled, keeps focus on a busy button, so clicks are ignored here.
   async function checkNow() {
     if (busy || checkSending) return;
-    askError = '';
+    askError = null;
     // A downloaded update is not checked again (Ruling 349).
     if (update?.status === 'ready') {
-      note = readyText(update.version);
+      note = { version: update.version };
       return;
     }
     checkSending = true;
@@ -64,7 +72,7 @@
     try {
       await checkForUpdates();
     } catch (err) {
-      askError = `Could not check for updates: ${err}`;
+      askError = { key: 'settings.updates.checkFailed', error: rejectionText(err) };
       stopCheckSending();
     }
   }
@@ -92,41 +100,57 @@
   // A document window runs the quit prompts, then Rust installs (spec item 4b).
   async function restartNow() {
     if (roundRunning) return;
-    askError = '';
+    askError = null;
     try {
       await restartFromSettings();
     } catch (err) {
-      askError = `Could not restart Lintel: ${err}`;
+      askError = { key: 'settings.updates.restartFailed', error: rejectionText(err) };
     }
   }
 
+  function shownResult(): string {
+    if (askError) return t(askError.key, 'error' in askError ? { error: askError.error } : {});
+    if (note) return readyText(note.version);
+    return update ? lastResult(update) : '';
+  }
+
+  // A version is a name, so it is passed as a string and never grouped.
   function readyText(version: string | null): string {
-    return `Lintel ${version} is ready to install.`;
+    return t('settings.updates.ready', { version: String(version) });
   }
 
   function lastResult(state: UpdateState): string {
+    const version = String(state.version);
     switch (state.status) {
       case 'checking':
-        return 'Checking for updates…';
+        return t('settings.updates.checking');
       case 'downloading':
-        return `Downloading Lintel ${state.version}…`;
+        return t('settings.updates.downloading', { version });
       case 'ready':
         return readyText(state.version);
       case 'installing':
-        return `Installing Lintel ${state.version}…`;
+        return t('settings.updates.installing', { version });
       case 'error':
-        return state.error ?? 'The last check failed.';
+        return state.error ? uiErrorText(state.error) : t('settings.updates.lastFailed');
       case 'none':
         return state.lastChecked === null
-          ? 'Not checked yet.'
-          : `Lintel is up to date. Last checked ${new Date(state.lastChecked).toLocaleString()}.`;
+          ? t('settings.updates.notChecked')
+          : t('settings.updates.upToDate', { date: checkedAt(state.lastChecked) });
     }
+  }
+
+  // In the UI language (Ruling 61). The system's own format when it speaks that language too,
+  // so an English UI on a UK system still shows 08/12/2026.
+  function checkedAt(time: number): string {
+    const system = Intl.DateTimeFormat().resolvedOptions().locale;
+    const same = new Intl.Locale(system).language === new Intl.Locale(uiLanguage.tag).language;
+    return new Date(time).toLocaleString(same ? system : uiLanguage.tag);
   }
 </script>
 
 <div class="field">
-  <span class="field-label">Version</span>
-  <span>{update ? `Lintel ${update.appVersion}` : ''}</span>
+  <span class="field-label">{t('settings.updates.versionLabel')}</span>
+  <span>{update ? t('settings.updates.version', { version: update.appVersion }) : ''}</span>
 </div>
 
 <div class="field">
@@ -138,15 +162,15 @@
       checked={settings.updates.autoCheck}
       onchange={(e) => save({ updates: { autoCheck: e.currentTarget.checked } })}
     />
-    Check for updates automatically
+    {t('settings.updates.autoCheck')}
   </label>
-  <span class="hint" id="auto-check-hint">Lintel checks GitHub once a day and downloads an update in the background.</span>
+  <span class="hint" id="auto-check-hint">{t('settings.updates.autoCheckHint')}</span>
 </div>
 
 <div class="field">
   <div>
     <button type="button" class="choice banner-button" aria-disabled={busy || checkSending} aria-describedby="update-result" onclick={checkNow}>
-      Check now
+      {t('settings.updates.checkNow')}
     </button>
     {#if update?.status === 'ready'}
       <button
@@ -155,11 +179,11 @@
         aria-disabled={roundRunning}
         bind:this={restartButton}
         aria-describedby="update-result"
-        onclick={restartNow}>Restart now</button
+        onclick={restartNow}>{t('settings.updates.restartNow')}</button
       >
     {/if}
   </div>
-  <p id="update-result" class="hint result" class:failed={update?.status === 'error' || askError !== ''} role="status">{askError || note || (update ? lastResult(update) : '')}</p>
+  <p id="update-result" class="hint result" class:failed={update?.status === 'error' || askError !== null} role="status">{shownResult()}</p>
 </div>
 
 <style>

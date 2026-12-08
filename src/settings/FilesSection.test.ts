@@ -134,6 +134,9 @@ describe('FilesSection: Recent files to show (Ruling 143)', () => {
 
 type Answer = Omit<OsActionResultEvent, 'requestId'>;
 
+// Rust's words with no code of Lintel's around them, as UiError::plain sends them.
+const plain = (text: string) => ({ code: 'uiError.plain', args: { text }, message: text });
+
 // Stands in for Rust's os-action listener (Ruling 245); null leaves a request unanswered.
 function rustAnswers(answer: (action: OsActionEvent['action']) => Answer | null) {
   const asked: OsActionEvent[] = [];
@@ -169,9 +172,15 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
     }
   });
 
+  // Rust's message is not shown: the catalog words the code (Ruling 78).
   it('Install command-line tool asks Rust by event and shows the path it reports', async () => {
     const installed = 'Installed the lintel command at /Users/me/.local/bin/lintel. Add ~/.local/bin to your PATH.';
-    const asked = rustAnswers(() => ({ ok: true, message: installed }));
+    const asked = rustAnswers(() => ({
+      ok: true,
+      code: 'os.cliInstalledAddToPath',
+      args: { path: '/Users/me/.local/bin/lintel', folder: '~/.local/bin' },
+      message: 'Rust English',
+    }));
     const view = render(FilesSection);
 
     await fireEvent.click(button(view, 'Install command-line tool'));
@@ -183,7 +192,7 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
 
   it('shows why an install was refused', async () => {
     const refused = 'A different `lintel` already exists at /Users/me/.local/bin/lintel, so it was not replaced.';
-    rustAnswers(() => ({ ok: false, message: refused }));
+    rustAnswers(() => ({ ok: false, code: 'os.cliNotReplaced', args: { path: '/Users/me/.local/bin/lintel' }, message: 'Rust English' }));
     const view = render(FilesSection);
 
     await fireEvent.click(button(view, 'Install command-line tool'));
@@ -207,7 +216,7 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
     await settle();
     expect(asked).toHaveLength(1);
 
-    answer = { ok: true, message: 'Installed.' };
+    answer = { ok: true, ...plain('Installed.') };
     await eventModule.emit(OS_ACTION_RESULT, { requestId: asked[0].requestId, ...answer });
     await vi.waitFor(() => expect(install.getAttribute('aria-disabled')).not.toBe('true'));
     expect(view.getByText('Installed.')).toBeTruthy();
@@ -228,7 +237,7 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
     await settle();
     expect(asked).toHaveLength(1);
 
-    await eventModule.emit(OS_ACTION_RESULT, { requestId: asked[0].requestId, ok: true, message: '' });
+    await eventModule.emit(OS_ACTION_RESULT, { requestId: asked[0].requestId, ok: true, ...plain('') });
     await vi.waitFor(() => expect(makeDefault.getAttribute('aria-disabled')).not.toBe('true'));
   });
 
@@ -238,8 +247,8 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
 
     await fireEvent.click(button(view, 'Install command-line tool'));
     await vi.waitFor(() => expect(asked).toHaveLength(1));
-    await eventModule.emit(OS_ACTION_RESULT, { requestId: 'someone-else', ok: true, message: 'Not mine.' });
-    await eventModule.emit(OS_ACTION_RESULT, { requestId: asked[0].requestId, ok: true, message: 'Mine.' });
+    await eventModule.emit(OS_ACTION_RESULT, { requestId: 'someone-else', ok: true, ...plain('Not mine.') });
+    await eventModule.emit(OS_ACTION_RESULT, { requestId: asked[0].requestId, ok: true, ...plain('Mine.') });
 
     await vi.waitFor(() => expect(view.getByText('Mine.')).toBeTruthy());
     expect(view.queryByText('Not mine.')).toBeNull();
@@ -263,7 +272,7 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
   });
 
   it('Make Lintel the default asks Rust and says it is done', async () => {
-    const asked = rustAnswers(() => ({ ok: true, message: '' }));
+    const asked = rustAnswers(() => ({ ok: true, ...plain('') }));
     const view = render(FilesSection);
 
     await fireEvent.click(button(view, 'Make Lintel the default'));
@@ -274,7 +283,7 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
 
   it('on Windows, says where to choose Lintel, since apps may not set the default', async () => {
     vi.mocked(currentPlatform).mockReturnValue('windows');
-    rustAnswers(() => ({ ok: true, message: '' }));
+    rustAnswers(() => ({ ok: true, ...plain('') }));
     const view = render(FilesSection);
 
     await fireEvent.click(button(view, 'Make Lintel the default'));
@@ -286,12 +295,21 @@ describe('FilesSection: command-line tool and default app (M5.2)', () => {
 
   it('shows why Make Lintel the default failed', async () => {
     const failed = 'macOS could not make Lintel the default (error -50).';
-    rustAnswers(() => ({ ok: false, message: failed }));
+    rustAnswers(() => ({ ok: false, code: 'os.launchServicesFailed', args: { status: '-50' }, message: 'Rust English' }));
     const view = render(FilesSection);
 
     await fireEvent.click(button(view, 'Make Lintel the default'));
 
     await vi.waitFor(() => expect(view.getByText(failed).classList.contains('failed')).toBe(true));
     expect(view.queryByText('Lintel is now the default for Markdown files.')).toBeNull();
+  });
+
+  it("shows Rust's English for a code this catalog lacks", async () => {
+    rustAnswers(() => ({ ok: false, code: 'os.fromTheFuture', args: {}, message: 'A newer Rust said this.' }));
+    const view = render(FilesSection);
+
+    await fireEvent.click(button(view, 'Install command-line tool'));
+
+    await vi.waitFor(() => expect(view.getByText('A newer Rust said this.').classList.contains('failed')).toBe(true));
   });
 });

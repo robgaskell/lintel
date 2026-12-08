@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
 import { listen } from '@tauri-apps/api/event';
@@ -25,8 +25,20 @@ import {
   setWorkspace,
 } from './open';
 import type { Workspace } from '../layout/workspace';
+
+const WRAPPED = /^⟦[^]*⟧$/u;
+function inLanguage(tag: string, messages: Translation): void {
+  registerLanguage({ tag, nativeName: tag, messages });
+  setUiLanguage(tag);
+  onTestFinished(() => setUiLanguage('en'));
+}
+const inPseudoLanguage = () => inLanguage('en-XA', pseudoLocalize(en));
 import { currentPlatform } from './platform';
 import { recordRecent } from './recent';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
+import type { Translation } from '../i18n/types';
 
 type Handler = (e: { payload: unknown }) => void;
 
@@ -376,14 +388,50 @@ describe('openPaths with path spellings', () => {
     expect([...docs.values()].map((d) => d.path)).toEqual(['/good.md']);
   });
 
-  it('names the path only once in the error text', async () => {
-    read.mockRejectedValue('Could not read /x.md: Permission denied');
+  it('adds the path to an error that lacks it in the language in use', async () => {
+    inPseudoLanguage();
+    read.mockRejectedValue('Permission denied');
 
     await openPaths(['/x.md']);
 
     const text = String(messageDialog.mock.calls[0][0]);
-    expect(text.split('/x.md').length - 1).toBe(1);
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('/x.md');
     expect(text).toContain('Permission denied');
+  });
+
+  // Ruling 71: whether Rust's error names the path comes from its args.
+  it('names the path only once in the error text', async () => {
+    read.mockRejectedValue({
+      code: 'files.notRead',
+      args: { path: '/x.md', reason: 'Permission denied' },
+      message: 'Could not read /x.md: Permission denied',
+    });
+
+    await openPaths(['/x.md']);
+
+    expect(messageDialog.mock.calls[0][0]).toBe('Could not read /x.md: Permission denied');
+  });
+
+  it("adds the path to Rust's error when its args lack one", async () => {
+    read.mockRejectedValue({ code: 'files.notUtf8', args: {}, message: 'Lintel opens UTF-8 text files only.' });
+
+    await openPaths(['/x.md']);
+
+    expect(messageDialog.mock.calls[0][0]).toBe('Could not open /x.md: Lintel opens UTF-8 text files only.');
+  });
+
+  it("shows Rust's error in the language in use, naming the path once", async () => {
+    inPseudoLanguage();
+    normalize.mockRejectedValue({
+      code: 'files.notOpened',
+      args: { path: '/x.md', reason: 'No such file or directory (os error 2)' },
+      message: 'Could not open /x.md: No such file or directory (os error 2)',
+    });
+
+    await openPaths(['/x.md']);
+
+    expect(messageDialog.mock.calls[0][0]).toMatch(/^⟦Could not open \/x\.md: No such file or directory \(os error 2\)~+⟧$/u);
   });
 
   it('creates one doc when two calls open the same path at once', async () => {
@@ -476,11 +524,13 @@ describe('openPaths from outside Lintel (Ruling 238)', () => {
 
   it('names every file that failed in one notice, with the reasons, and shows no dialog', async () => {
     normalize.mockImplementation(async (path) => {
-      if (path === '/y/missing.md') throw 'Could not open /y/missing.md: No such file';
+      if (path === '/y/missing.md') {
+        throw { code: 'files.notOpened', args: { path, reason: 'No such file' }, message: 'm' };
+      }
       return path;
     });
     read.mockImplementation(async (path) => {
-      if (path === '/x/bad.bin') throw 'Lintel opens UTF-8 text files only.';
+      if (path === '/x/bad.bin') throw { code: 'files.notUtf8', args: {}, message: 'm' };
       return { text: 'ok', hash: 'h' };
     });
 
@@ -503,6 +553,18 @@ describe('openPaths from outside Lintel (Ruling 238)', () => {
     normalize.mockRejectedValueOnce('Could not open notes.md: the folder it was given from could not be read.');
     await openPaths(['notes.md'], { fromOutside: true });
     expect(shown.mock.calls[0][0].text).toBe('Could not open 1 file: notes.md');
+  });
+
+  it("counts the files with the language's plural forms: one for 1 file, other for 3", async () => {
+    inLanguage('en-XB', {
+      'notice.couldNotOpenFiles': { one: 'one: {n} — {names}', other: 'other: {n} — {names}' },
+    } as Translation);
+    normalize.mockRejectedValue('No such file');
+
+    await openPaths(['/x/a.md'], { fromOutside: true });
+    await openPaths(['/x/a.md', '/x/b.md', '/x/c.md'], { fromOutside: true });
+
+    expect(shown.mock.calls.map(([notice]) => notice.text)).toEqual(['one: 1 — a.md', 'other: 3 — a.md, b.md, c.md']);
   });
 
   it('reports ready again when asked, and opens the files kept meanwhile (Ruling 242)', async () => {
@@ -568,6 +630,20 @@ describe('listenForDrops (Ruling 232)', () => {
       title: 'Lintel',
       kind: 'info',
     });
+  });
+
+  it('says how much of a bigger drop it used in the language in use', async () => {
+    inPseudoLanguage();
+    const paths = Array.from({ length: MAX_DROPPED_FILES + 5 }, (_, i) => `/f${i}.md`);
+    listenForDrops();
+    await vi.waitFor(() => expect(fake.drop).not.toBeNull());
+
+    drop({ type: 'drop', paths, position: { x: 0, y: 0 } });
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    const text = String(messageDialog.mock.calls[0][0]);
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('105');
   });
 
   it('does nothing while files are only dragged over the window', async () => {
@@ -759,6 +835,21 @@ describe('image drops (spec item 3; Ruling 44)', () => {
     await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
     expectRefused();
     expect(docs.size).toBe(0);
+  });
+
+  it('says why it took no image in the language in use', async () => {
+    inPseudoLanguage();
+    setActiveDocSource({ activePanelId: () => null });
+    under = document.body;
+
+    await dropFiles(['/private/tmp/n/p.png']);
+
+    await vi.waitFor(() => expect(messageDialog).toHaveBeenCalled());
+    const text = String(messageDialog.mock.calls[0][0]);
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('/private/tmp/n/p.png');
+    // The reason is its own catalog entry, wrapped too.
+    expect(text).toContain('⟦Lintel opens UTF-8 text files only.~');
   });
 
   it.each([

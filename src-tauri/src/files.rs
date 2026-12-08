@@ -3,7 +3,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::hash_map::RandomState;
 use std::collections::VecDeque;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
@@ -13,16 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{Runtime, State, Window};
 
+use crate::ui_error::UiError;
 use crate::watch::Watcher;
 
-const NOT_UTF8: &str = "Lintel opens UTF-8 text files only.";
-const READ_ONLY: &str = "This file is read-only.";
-const NOT_AN_IMAGE: &str = "Lintel shows png, jpg, jpeg, gif, webp and svg images only.";
 // 1 MB = 1,000,000 bytes, as for the large-file guard.
 pub(crate) const MAX_IMAGE_BYTES: usize = 10_000_000;
-const NETWORK_PATH: &str = "Lintel does not load images from network paths.";
-pub(crate) const NOT_IMAGE_FILE: &str = "Not an image file.";
-const TOO_MANY_LINKS: &str = "Too many links to follow.";
 // A stalled disk or mount must not hold a worker that Save also needs (Ruling 95).
 const IMAGE_BUDGET: Duration = Duration::from_secs(2);
 
@@ -34,33 +29,67 @@ pub struct ReadResult {
 
 // Async so file I/O runs off the main thread.
 #[tauri::command]
-pub async fn read_text_file(path: String) -> Result<ReadResult, String> {
-    let bytes = fs::read(&path).map_err(|e| format!("Could not read {path}: {e}"))?;
+pub async fn read_text_file(path: String) -> Result<ReadResult, UiError> {
+    let bytes = fs::read(&path).map_err(|e| not_read(&path, e))?;
     // NUL-interleaved UTF-16 is valid UTF-8 byte for byte, but it is not text.
     if bytes.contains(&0) {
-        return Err(NOT_UTF8.to_owned());
+        return Err(not_utf8());
     }
     let hash = sha256_hex(&bytes);
-    let text = String::from_utf8(bytes).map_err(|_| NOT_UTF8.to_owned())?;
+    let text = String::from_utf8(bytes).map_err(|_| not_utf8())?;
     Ok(ReadResult { text, hash })
+}
+
+fn not_read(path: &str, e: impl fmt::Display) -> UiError {
+    UiError::new(
+        "files.notRead",
+        "Could not read {path}: {reason}",
+        [("path", path.to_owned()), ("reason", e.to_string())],
+    )
+}
+
+fn not_utf8() -> UiError {
+    UiError::new("files.notUtf8", "Lintel opens UTF-8 text files only.", [])
 }
 
 /// The canonical spelling of an existing file's path, so one file never opens in two tabs.
 /// On macOS this also gives the name's letter case as stored, so case-only spellings meet
 /// (Ruling 296); Windows is still to be checked.
 #[tauri::command]
-pub async fn normalize_path(path: String) -> Result<String, String> {
+pub async fn normalize_path(path: String) -> Result<String, UiError> {
     // Only argv gives relative paths, and only when its folder could not be read (Ruling 242);
     // Lintel's own folder would be the wrong one to resolve them against.
     if Path::new(&path).is_relative() {
-        return Err(format!(
-            "Could not open {path}: the folder it was given from could not be read."
-        ));
+        return Err(relative_path(&path));
     }
-    let real = canonical(Path::new(&path)).map_err(|e| format!("Could not open {path}: {e}"))?;
+    let real = canonical(Path::new(&path)).map_err(|e| not_opened(&path, e))?;
     real.into_os_string()
         .into_string()
-        .map_err(|_| format!("Could not open {path}: the path is not valid Unicode."))
+        .map_err(|_| not_unicode(&path))
+}
+
+fn relative_path(path: &str) -> UiError {
+    UiError::new(
+        "files.relativePath",
+        "Could not open {path}: the folder it was given from could not be read.",
+        [("path", path.to_owned())],
+    )
+}
+
+fn not_opened(path: &str, e: impl fmt::Display) -> UiError {
+    UiError::new(
+        "files.notOpened",
+        "Could not open {path}: {reason}",
+        [("path", path.to_owned()), ("reason", e.to_string())],
+    )
+}
+
+fn not_unicode(path: &str) -> UiError {
+    UiError::new(
+        "files.notUnicode",
+        "Could not open {path}: the path is not valid Unicode.",
+        [("path", path.to_owned())],
+    )
 }
 
 /// `fs::canonicalize` without the `\\?\` prefix Windows adds.
@@ -138,16 +167,24 @@ fn strip_verbatim_prefix(path: &str) -> String {
 /// A local image as a `data:` URI, so the preview never needs a file scope on the webview.
 /// Refuses network paths, other types, content that is not that type, and files over 10 MB.
 #[tauri::command]
-pub async fn read_image_as_data_uri(path: String) -> Result<String, String> {
+pub async fn read_image_as_data_uri(path: String) -> Result<String, UiError> {
     tauri::async_runtime::spawn_blocking(move || read_within(path, IMAGE_BUDGET, read_image))
         .await
-        .map_err(|e| format!("Could not read the image: {e}"))?
+        .map_err(image_not_read)?
+}
+
+fn image_not_read(e: impl fmt::Display) -> UiError {
+    UiError::new(
+        "files.imageNotRead",
+        "Could not read the image: {reason}",
+        [("reason", e.to_string())],
+    )
 }
 
 /// Runs `read` on its own thread; past `budget` it is left to finish on its own.
-fn read_within<F>(path: String, budget: Duration, read: F) -> Result<String, String>
+fn read_within<F>(path: String, budget: Duration, read: F) -> Result<String, UiError>
 where
-    F: FnOnce(&str) -> Result<String, String> + Send + 'static,
+    F: FnOnce(&str) -> Result<String, UiError> + Send + 'static,
 {
     let (send, answer) = mpsc::channel();
     let shown = path.clone();
@@ -156,25 +193,41 @@ where
     });
     match answer.recv_timeout(budget) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(format!("Timed out reading {shown}.")),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(format!("Could not read {shown}.")),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(read_timed_out(&shown)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(read_stopped(&shown)),
     }
 }
 
-fn read_image(path: &str) -> Result<String, String> {
+fn read_timed_out(path: &str) -> UiError {
+    UiError::new(
+        "files.readTimedOut",
+        "Timed out reading {path}.",
+        [("path", path.to_owned())],
+    )
+}
+
+fn read_stopped(path: &str) -> UiError {
+    UiError::new(
+        "files.readStopped",
+        "Could not read {path}.",
+        [("path", path.to_owned())],
+    )
+}
+
+fn read_image(path: &str) -> Result<String, UiError> {
     // Opening a UNC path on Windows connects to that host and can leak the user's hash (Ruling 94).
     if is_network_path(path) {
-        return Err(NETWORK_PATH.to_owned());
+        return Err(network_path());
     }
     if let Some(why) = link_walk_refusal(Path::new(path), &RealLinks) {
-        return Err(why.to_owned());
+        return Err(why);
     }
-    let kind = image_kind(Path::new(path)).ok_or_else(|| NOT_AN_IMAGE.to_owned())?;
-    let fail = |e: io::Error| format!("Could not read {path}: {e}");
+    let kind = image_kind(Path::new(path)).ok_or_else(not_an_image)?;
+    let fail = |e: io::Error| not_read(path, e);
     // A mapped drive canonicalises to its share, so it is refused too (Rulings 104, 116).
     let real = fs::canonicalize(path).map_err(fail)?;
     if resolves_to_network_path(&real.to_string_lossy()) {
-        return Err(NETWORK_PATH.to_owned());
+        return Err(network_path());
     }
     let mut bytes = Vec::new();
     // Reading one byte past the limit catches a file that grows after a size check would.
@@ -184,13 +237,46 @@ fn read_image(path: &str) -> Result<String, String> {
         .read_to_end(&mut bytes)
         .map_err(fail)?;
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(format!("{path} is larger than 10 MB, so it is not shown."));
+        return Err(image_too_big(path));
     }
     // A symlinked "logo.png" may point at a key file; only real images pass (Ruling 96).
     if !kind.matches(&bytes) {
-        return Err(NOT_IMAGE_FILE.to_owned());
+        return Err(not_image_file());
     }
     Ok(kind.data_uri(&bytes))
+}
+
+fn network_path() -> UiError {
+    UiError::new(
+        "files.networkPath",
+        "Lintel does not load images from network paths.",
+        [],
+    )
+}
+
+fn too_many_links() -> UiError {
+    UiError::new("files.tooManyLinks", "Too many links to follow.", [])
+}
+
+fn not_an_image() -> UiError {
+    UiError::new(
+        "files.notAnImage",
+        "Lintel shows png, jpg, jpeg, gif, webp and svg images only.",
+        [],
+    )
+}
+
+fn image_too_big(path: &str) -> UiError {
+    UiError::new(
+        "files.imageTooBig",
+        "{path} is larger than 10 MB, so it is not shown.",
+        [("path", path.to_owned())],
+    )
+}
+
+/// Also remote.rs's answer to bytes that are no image.
+pub(crate) fn not_image_file() -> UiError {
+    UiError::new("files.notImageFile", "Not an image file.", [])
 }
 
 /// What the walk needs from the filesystem; tests supply a fake.
@@ -216,7 +302,7 @@ impl Links for RealLinks {
 /// network prefix before following it. So no step opens a path through a link to a share,
 /// which on Windows would connect to that host (Ruling 116). A chain of more than 40 links
 /// is refused too, since its end was never checked (Rulings 118, 126).
-fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<&'static str> {
+fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<UiError> {
     let mut resolved = PathBuf::new();
     let mut rest: VecDeque<PathBuf> = path.components().map(|c| PathBuf::from(c.as_os_str())).collect();
     let mut hops = 0;
@@ -237,11 +323,11 @@ fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<&'static str> {
             continue;
         };
         if resolves_to_network_path(&target.to_string_lossy()) {
-            return Some(NETWORK_PATH);
+            return Some(network_path());
         }
         hops += 1;
         if hops > 40 {
-            return Some(TOO_MANY_LINKS);
+            return Some(too_many_links());
         }
         resolved.pop();
         if target.has_root() {
@@ -383,24 +469,31 @@ pub async fn write_text_file<R: Runtime>(
     path: String,
     text: String,
     expected_hash: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, UiError> {
     watcher.saving(window.label(), &path, || {
         write_text_unless_changed(&path, &text, expected_hash.as_deref())
     })
 }
 
-/// The save's error when another program changed the file; the front end matches it.
-pub const CHANGED_ON_DISK: &str = "The file changed on disk since Lintel last read it.";
+/// The save's error when another program changed the file. The front end matches its code
+/// to ask before replacing the file.
+pub(crate) fn changed_on_disk() -> UiError {
+    UiError::new(
+        "files.changedOnDisk",
+        "The file changed on disk since Lintel last read it.",
+        [],
+    )
+}
 
 /// A missing file has nothing to lose, and an unreadable one is left for the write to report.
 pub(crate) fn write_text_unless_changed(
     path: &str,
     text: &str,
     expected_hash: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, UiError> {
     if let (Some(expected), Ok(bytes)) = (expected_hash, fs::read(path)) {
         if sha256_hex(&bytes) != expected {
-            return Err(CHANGED_ON_DISK.to_owned());
+            return Err(changed_on_disk());
         }
     }
     write_text(path, text)
@@ -408,20 +501,20 @@ pub(crate) fn write_text_unless_changed(
 
 /// Writes an export such as a .docx, sent as base64 (Ruling 314).
 #[tauri::command]
-pub async fn write_binary_file(path: String, base64: String) -> Result<(), String> {
+pub async fn write_binary_file(path: String, base64: String) -> Result<(), UiError> {
     let bytes = BASE64_STANDARD
         .decode(base64.as_bytes())
-        .map_err(|e| format!("Could not save {path}: {e}"))?;
+        .map_err(|e| not_saved(&path, e))?;
     write_bytes(&path, &bytes)
 }
 
-pub(crate) fn write_text(path: &str, text: &str) -> Result<String, String> {
+pub(crate) fn write_text(path: &str, text: &str) -> Result<String, UiError> {
     write_bytes(path, text.as_bytes())?;
     Ok(sha256_hex(text.as_bytes()))
 }
 
-fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
-    let fail = |e: io::Error| format!("Could not save {path}: {e}");
+fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), UiError> {
+    let fail = |e: io::Error| not_saved(path, e);
     let target = resolve_symlinks(Path::new(path)).map_err(fail)?;
     let existing = match fs::metadata(&target) {
         Ok(meta) => Some(meta.permissions()),
@@ -429,9 +522,21 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
         Err(e) => return Err(fail(e)),
     };
     if existing.as_ref().is_some_and(Permissions::readonly) {
-        return Err(READ_ONLY.to_owned());
+        return Err(read_only());
     }
     write_atomic(&target, bytes, existing).map_err(fail)
+}
+
+fn not_saved(path: &str, e: impl fmt::Display) -> UiError {
+    UiError::new(
+        "files.notSaved",
+        "Could not save {path}: {reason}",
+        [("path", path.to_owned()), ("reason", e.to_string())],
+    )
+}
+
+fn read_only() -> UiError {
+    UiError::new("files.readOnly", "This file is read-only.", [])
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -517,6 +622,7 @@ fn random_u64() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -570,7 +676,7 @@ mod tests {
 
         let result = write_text_unless_changed(&file, "mine", Some(&sha256_hex(b"base")));
 
-        assert_eq!(result, Err(CHANGED_ON_DISK.to_owned()));
+        assert_eq!(result, Err(changed_on_disk()));
         assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
         fs::remove_dir_all(dir).unwrap();
     }
@@ -616,7 +722,7 @@ mod tests {
 
         let err = block_on(read_text_file(path_str(&file))).unwrap_err();
 
-        assert_eq!(err, "Lintel opens UTF-8 text files only.");
+        assert_eq!(err.message, "Lintel opens UTF-8 text files only.");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -655,7 +761,7 @@ mod tests {
         assert!(Path::new("Cargo.toml").exists(), "tests run in src-tauri");
         let err = block_on(normalize_path("Cargo.toml".to_owned())).unwrap_err();
         assert_eq!(
-            err,
+            err.message,
             "Could not open Cargo.toml: the folder it was given from could not be read."
         );
     }
@@ -667,7 +773,8 @@ mod tests {
 
         let err = block_on(normalize_path(missing.clone())).unwrap_err();
 
-        assert!(err.contains(&missing), "{err}");
+        assert!(err.message.contains(&missing), "{err}");
+        assert_eq!(err.args["path"], missing);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -725,7 +832,7 @@ mod tests {
 
         let err = block_on(read_text_file(path_str(&file))).unwrap_err();
 
-        assert_eq!(err, "Lintel opens UTF-8 text files only.");
+        assert_eq!(err.message, "Lintel opens UTF-8 text files only.");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -740,7 +847,7 @@ mod tests {
 
         let err = write_text(&path_str(&file), "new").unwrap_err();
 
-        assert_eq!(err, "This file is read-only.");
+        assert_eq!(err.message, "This file is read-only.");
         assert_eq!(fs::read_to_string(&file).unwrap(), "old");
         assert_eq!(file_names(&dir), vec!["locked.md"]);
         // Windows will not delete a read-only file.
@@ -780,7 +887,7 @@ mod tests {
         let err = block_on(write_binary_file(path_str(&file), "not base64!".to_owned()))
             .unwrap_err();
 
-        assert!(err.contains("out.docx"), "{err}");
+        assert!(err.message.contains("out.docx"), "{err}");
         assert!(file_names(&dir).is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -797,7 +904,7 @@ mod tests {
         let err = block_on(write_binary_file(path_str(&file), BASE64_STANDARD.encode("new")))
             .unwrap_err();
 
-        assert_eq!(err, "This file is read-only.");
+        assert_eq!(err.message, "This file is read-only.");
         assert_eq!(fs::read_to_string(&file).unwrap(), "old");
         #[cfg(windows)]
         {
@@ -982,7 +1089,7 @@ mod tests {
     const WEBP: &[u8] = b"RIFF\x24\x00\x00\x00WEBPVP8 ";
     const SVG: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
 
-    fn read_image(path: &Path) -> Result<String, String> {
+    fn read_image(path: &Path) -> Result<String, UiError> {
         block_on(read_image_as_data_uri(path_str(path)))
     }
 
@@ -1024,7 +1131,7 @@ mod tests {
         for name in ["a.bmp", "notes.md", "README", "pic.png.exe"] {
             let file = dir.join(name);
             fs::write(&file, PNG).unwrap();
-            assert_eq!(read_image(&file).unwrap_err(), NOT_AN_IMAGE, "{name}");
+            assert_eq!(read_image(&file).unwrap_err(), not_an_image(), "{name}");
         }
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1039,8 +1146,8 @@ mod tests {
 
         let err = read_image(&file).unwrap_err();
 
-        assert!(err.contains("larger than 10 MB"), "{err}");
-        assert!(err.contains("big.png"), "{err}");
+        assert!(err.message.contains("larger than 10 MB"), "{err}");
+        assert!(err.message.contains("big.png"), "{err}");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1063,7 +1170,7 @@ mod tests {
 
         let err = read_image(&file).unwrap_err();
 
-        assert!(err.starts_with(&format!("Could not read {}", path_str(&file))), "{err}");
+        assert!(err.message.starts_with(&format!("Could not read {}", path_str(&file))), "{err}");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1080,7 +1187,7 @@ mod tests {
         ];
         for path in paths {
             let err = block_on(read_image_as_data_uri(path.to_owned())).unwrap_err();
-            assert_eq!(err, NETWORK_PATH, "{path}");
+            assert_eq!(err, network_path(), "{path}");
         }
     }
 
@@ -1110,7 +1217,7 @@ mod tests {
         for (name, bytes) in cases {
             let file = dir.join(name);
             fs::write(&file, bytes).unwrap();
-            assert_eq!(read_image(&file).unwrap_err(), NOT_IMAGE_FILE, "{name}");
+            assert_eq!(read_image(&file).unwrap_err(), not_image_file(), "{name}");
         }
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1125,8 +1232,8 @@ mod tests {
         let chained = dir.join("logo.png");
         std::os::unix::fs::symlink(&direct, &chained).unwrap();
 
-        assert_eq!(read_image(&direct).unwrap_err(), NETWORK_PATH);
-        assert_eq!(read_image(&chained).unwrap_err(), NETWORK_PATH);
+        assert_eq!(read_image(&direct).unwrap_err(), network_path());
+        assert_eq!(read_image(&chained).unwrap_err(), network_path());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1168,7 +1275,7 @@ mod tests {
     fn walk_refuses_a_folder_link_to_a_share_before_following_it() {
         let links = FakeLinks::new(&[("/docs/assets", "//evil.example/share")]);
 
-        assert_eq!(link_walk_refusal(Path::new("/docs/assets/pics/a.png"), &links), Some(NETWORK_PATH));
+        assert_eq!(link_walk_refusal(Path::new("/docs/assets/pics/a.png"), &links), Some(network_path()));
         let asked = links.asked.borrow();
         assert_eq!(asked.last().unwrap(), Path::new("/docs/assets"));
         assert!(!asked.iter().any(|p| p.starts_with("/docs/assets/pics")));
@@ -1178,7 +1285,7 @@ mod tests {
     fn walk_follows_relative_links_and_dot_dot() {
         let links = FakeLinks::new(&[("/docs/img", "../pics"), ("/pics", r"\\evil.example\share")]);
 
-        assert_eq!(link_walk_refusal(Path::new("/docs/img/a.png"), &links), Some(NETWORK_PATH));
+        assert_eq!(link_walk_refusal(Path::new("/docs/img/a.png"), &links), Some(network_path()));
     }
 
     #[test]
@@ -1194,7 +1301,7 @@ mod tests {
     fn walk_refuses_a_link_loop() {
         let links = FakeLinks::new(&[("/a", "/b"), ("/b", "/a")]);
 
-        assert_eq!(link_walk_refusal(Path::new("/a/x.png"), &links), Some(TOO_MANY_LINKS));
+        assert_eq!(link_walk_refusal(Path::new("/a/x.png"), &links), Some(too_many_links()));
     }
 
     #[test]
@@ -1204,7 +1311,7 @@ mod tests {
         chain.push(("/l45", "//evil.example/share"));
         let links = FakeLinks::new(&chain);
 
-        assert_eq!(link_walk_refusal(Path::new("/l0/a.png"), &links), Some(TOO_MANY_LINKS));
+        assert_eq!(link_walk_refusal(Path::new("/l0/a.png"), &links), Some(too_many_links()));
     }
 
     #[cfg(unix)]
@@ -1214,7 +1321,7 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("b"), dir.join("a")).unwrap();
         std::os::unix::fs::symlink(dir.join("a"), dir.join("b")).unwrap();
 
-        assert_eq!(read_image(&dir.join("a").join("x.png")).unwrap_err(), TOO_MANY_LINKS);
+        assert_eq!(read_image(&dir.join("a").join("x.png")).unwrap_err(), too_many_links());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1242,7 +1349,10 @@ mod tests {
         let assets = dir.join("assets");
         std::os::unix::fs::symlink("//evil.example/share", &assets).unwrap();
 
-        assert_eq!(read_image(&assets.join("a.png")).unwrap_err(), NETWORK_PATH);
+        assert_eq!(
+            read_image(&assets.join("a.png")).unwrap_err(),
+            network_path()
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1262,7 +1372,7 @@ mod tests {
         let logo = dir.join("logo.png");
         std::os::unix::fs::symlink(&secret, &logo).unwrap();
 
-        assert_eq!(read_image(&logo).unwrap_err(), NOT_IMAGE_FILE);
+        assert_eq!(read_image(&logo).unwrap_err(), not_image_file());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1288,7 +1398,7 @@ mod tests {
         })
         .unwrap_err();
 
-        assert_eq!(err, "Timed out reading /slow.png.");
+        assert_eq!(err.message, "Timed out reading /slow.png.");
         assert!(started.elapsed() < Duration::from_millis(600));
     }
 
@@ -1296,5 +1406,94 @@ mod tests {
     fn image_read_within_budget_returns_the_result() {
         let got = read_within("/a.png".to_owned(), Duration::from_secs(1), |p| Ok(p.to_owned()));
         assert_eq!(got.unwrap(), "/a.png");
+    }
+
+    // Spec item 7: each error keeps today's English as its message (Ruling 69).
+    #[test]
+    fn errors_serialise_with_their_code_args_and_english() {
+        let reason = "No such file or directory (os error 2)";
+        let cases = [
+            (
+                not_read("/a.md", reason),
+                json!({"code": "files.notRead", "args": {"path": "/a.md", "reason": reason},
+                    "message": "Could not read /a.md: No such file or directory (os error 2)"}),
+            ),
+            (
+                not_utf8(),
+                json!({"code": "files.notUtf8", "args": {},
+                    "message": "Lintel opens UTF-8 text files only."}),
+            ),
+            (
+                relative_path("a.md"),
+                json!({"code": "files.relativePath", "args": {"path": "a.md"},
+                    "message": "Could not open a.md: the folder it was given from could not be read."}),
+            ),
+            (
+                not_opened("/a.md", reason),
+                json!({"code": "files.notOpened", "args": {"path": "/a.md", "reason": reason},
+                    "message": "Could not open /a.md: No such file or directory (os error 2)"}),
+            ),
+            (
+                not_unicode("/a.md"),
+                json!({"code": "files.notUnicode", "args": {"path": "/a.md"},
+                    "message": "Could not open /a.md: the path is not valid Unicode."}),
+            ),
+            (
+                image_not_read("task 7 panicked"),
+                json!({"code": "files.imageNotRead", "args": {"reason": "task 7 panicked"},
+                    "message": "Could not read the image: task 7 panicked"}),
+            ),
+            (
+                read_timed_out("/a.png"),
+                json!({"code": "files.readTimedOut", "args": {"path": "/a.png"},
+                    "message": "Timed out reading /a.png."}),
+            ),
+            (
+                read_stopped("/a.png"),
+                json!({"code": "files.readStopped", "args": {"path": "/a.png"},
+                    "message": "Could not read /a.png."}),
+            ),
+            (
+                network_path(),
+                json!({"code": "files.networkPath", "args": {},
+                    "message": "Lintel does not load images from network paths."}),
+            ),
+            (
+                too_many_links(),
+                json!({"code": "files.tooManyLinks", "args": {},
+                    "message": "Too many links to follow."}),
+            ),
+            (
+                not_an_image(),
+                json!({"code": "files.notAnImage", "args": {},
+                    "message": "Lintel shows png, jpg, jpeg, gif, webp and svg images only."}),
+            ),
+            (
+                image_too_big("/big.png"),
+                json!({"code": "files.imageTooBig", "args": {"path": "/big.png"},
+                    "message": "/big.png is larger than 10 MB, so it is not shown."}),
+            ),
+            (
+                not_image_file(),
+                json!({"code": "files.notImageFile", "args": {}, "message": "Not an image file."}),
+            ),
+            (
+                changed_on_disk(),
+                json!({"code": "files.changedOnDisk", "args": {},
+                    "message": "The file changed on disk since Lintel last read it."}),
+            ),
+            (
+                not_saved("/a.md", reason),
+                json!({"code": "files.notSaved", "args": {"path": "/a.md", "reason": reason},
+                    "message": "Could not save /a.md: No such file or directory (os error 2)"}),
+            ),
+            (
+                read_only(),
+                json!({"code": "files.readOnly", "args": {}, "message": "This file is read-only."}),
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(serde_json::to_value(&err).unwrap(), expected);
+        }
     }
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { within } from '@testing-library/svelte';
 
 // Real mermaid cannot lay out under jsdom (no getBBox), so the module is mocked.
@@ -400,6 +400,70 @@ describe('renderMermaidIn', () => {
     await Promise.all([light, dark]);
 
     expect(container.querySelector('svg')?.textContent).toBe('dark:graph TD; A');
+  });
+});
+
+describe('renderMermaidIn in the UI language (Rulings 38, 50)', () => {
+  const FIXTURE = { 'a11y.diagram': 'Schaubild', 'render.diagramsNotLoaded': 'Keine Diagramme: {error}' } as Record<string, string>;
+  // Each test has a fresh mermaid module, so it reads a fresh i18n module too.
+  let i18n: typeof import('../i18n/index.svelte');
+  beforeEach(async () => {
+    i18n = await import('../i18n/index.svelte');
+    i18n.registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: FIXTURE });
+  });
+  afterEach(() => i18n.setUiLanguage('en'));
+
+  it('places a drawn diagram again in a new language, from the cache', async () => {
+    const container = page('graph TD; A');
+    await renderMermaidIn(container, 'light');
+    expect(within(container).getByRole('img', { name: 'Diagram' })).toBeTruthy();
+
+    i18n.setUiLanguage('de-x-fixture');
+
+    expect(await renderMermaidIn(container, 'light')).toBe(1);
+    expect(within(container).getByRole('img', { name: 'Schaubild' })).toBeTruthy();
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+  });
+
+  it('places nothing again on a second render in the same language (Ruling 65)', async () => {
+    i18n.setUiLanguage('de-x-fixture');
+    const container = page('graph TD; A');
+    await renderMermaidIn(container, 'light');
+
+    expect(await renderMermaidIn(container, 'light')).toBe(0);
+  });
+
+  it("leaves mermaid's own message as mermaid gives it in en-XA", async () => {
+    const { en } = await import('../i18n/en');
+    const { pseudoLocalize } = await import('../i18n/pseudo');
+    i18n.registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    i18n.setUiLanguage('en-XA');
+    mermaid.render.mockRejectedValueOnce(new Error('Unknown diagram type'));
+    const container = page('nonsense');
+
+    await renderMermaidIn(container, 'light');
+
+    expect(container.querySelector('.mermaid-error')?.textContent).toBe('Unknown diagram type');
+  });
+
+  it('says diagrams could not load in the UI language', async () => {
+    vi.resetModules();
+    vi.doMock('mermaid', () => {
+      throw new Error('chunk missing');
+    });
+    const fresh = await import('./mermaid');
+    const freshI18n = await import('../i18n/index.svelte');
+    freshI18n.registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: FIXTURE });
+    freshI18n.setUiLanguage('de-x-fixture');
+    const container = page('graph TD; A');
+
+    try {
+      await fresh.renderMermaidIn(container, 'light');
+    } finally {
+      vi.doMock('mermaid', () => ({ default: mermaid }));
+      freshI18n.setUiLanguage('en');
+    }
+    expect(container.querySelector('.mermaid-error strong')?.textContent).toMatch(/^Keine Diagramme: Error: /);
   });
 });
 

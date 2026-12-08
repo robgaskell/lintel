@@ -1,11 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { a11yStrings } from '../a11y/strings';
   import { readingMinutes } from '../docs/stats';
   import { SPELL_LANGS, type SpellLang } from '../ipc';
   import type { ResolvedSpellLang } from '../spell/language';
-  import { spellStrings } from '../spell/strings';
   import NoticeDetails, { detailsContain, NOTICE_DETAILS_ID } from './NoticeDetails.svelte';
+  import { plural, t } from '../i18n/index.svelte';
+  import { langName, langUnknown, pickerLabel, pickerLabelUnknown } from '../spell/langLabels';
 
   let {
     line,
@@ -47,9 +47,8 @@
     locked?: boolean; // editors are read-only while an update installs
   } = $props();
 
-  const SAVE_LABEL = { saved: 'Saved', unsaved: 'Unsaved', untitled: 'Not saved yet' } as const;
-
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  // Keys, read in the markup, so a language change relabels the bar (Ruling 43).
+  const SAVE_LABEL = { saved: 'status.saved', unsaved: 'status.unsaved', untitled: 'status.untitled' } as const;
 
   const LINT_CONFIG_DETAILS = 'lint-config-details';
   let footer = $state<HTMLElement>();
@@ -63,15 +62,15 @@
     spellLang === null
       ? ''
       : spellLang.unknownDocLang === null
-        ? spellStrings.langName(spellLang.lang)
-        : spellStrings.langUnknown(spellLang.lang, spellLang.unknownDocLang),
+        ? langName(spellLang.lang)
+        : langUnknown(spellLang.lang, spellLang.unknownDocLang),
   );
   const langLabel = $derived(
     spellLang === null
       ? ''
       : spellLang.unknownDocLang === null
-        ? spellStrings.pickerLabel(spellLang.lang)
-        : spellStrings.pickerLabelUnknown(spellLang.lang, spellLang.unknownDocLang),
+        ? pickerLabel(spellLang.lang)
+        : pickerLabelUnknown(spellLang.lang, spellLang.unknownDocLang),
   );
   const langChoices = $derived(
     spellLang === null
@@ -79,10 +78,10 @@
       : [
           ...SPELL_LANGS.map((lang) => ({
             lang,
-            label: spellStrings.langName(lang),
+            label: langName(lang),
             checked: spellLang.source === 'document' && spellLang.lang === lang,
           })),
-          { lang: null, label: spellStrings.useAppDefault, checked: spellLang.source === 'app' },
+          { lang: null, label: t('spell.useAppDefault'), checked: spellLang.source === 'app' },
         ],
   );
 
@@ -159,7 +158,7 @@
 </script>
 
 <!-- F6 focuses the bar itself when it holds no control (Ruling 2). -->
-<footer class="status-bar" tabindex="-1" aria-label={a11yStrings.statusBar} bind:this={footer}>
+<footer class="status-bar" tabindex="-1" aria-label={t('a11y.statusBar')} bind:this={footer}>
   <!-- The count comes first: the facts change width with the mode, and would move it. -->
   <span class="group left">
     {#if lintCount !== null}
@@ -170,13 +169,13 @@
           class="link lint"
           aria-expanded={lintListOpen}
           aria-controls={lintListOpen ? 'lint-list' : undefined}
-          onclick={onLintList}>{plural(lintCount, 'lint warning', 'lint warnings')}</button
+          onclick={onLintList}>{plural('status.lintWarnings', lintCount)}</button
         >
       {:else}
-        <span class="lint">{plural(lintCount, 'lint warning', 'lint warnings')}</span>
+        <span class="lint">{plural('status.lintWarnings', lintCount)}</span>
       {/if}
       {#if lintFixable && onFixAll}
-        <button type="button" class="link" onclick={onFixAll}>Fix all</button>
+        <button type="button" class="link" onclick={onFixAll}>{t('status.fixAll')}</button>
       {/if}
     {/if}
     {#if lintConfigStatus}
@@ -189,15 +188,15 @@
     {/if}
     <span class="facts">
       {#if reading}
-        <span>{plural(words, 'word', 'words')}</span>
+        <span>{plural('status.words', words)}</span>
         <span aria-hidden="true">·</span>
-        <span>{readingMinutes(words)} min read</span>
+        <span>{plural('status.readingTime', readingMinutes(words))}</span>
       {:else}
-        <span>Ln {line}, Col {col}</span>
+        <span>{t('status.position', { line: String(line), col: String(col) })}</span>
         <span aria-hidden="true">·</span>
-        <span>{plural(words, 'word', 'words')}</span>
+        <span>{plural('status.words', words)}</span>
         <span aria-hidden="true">·</span>
-        <span>{SAVE_LABEL[saveState]}</span>
+        <span>{t(SAVE_LABEL[saveState])}</span>
       {/if}
     </span>
   </span>
@@ -206,7 +205,7 @@
       <!-- App's live region reads it out (Ruling 91). -->
       <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
     {:else}
-      <span class="notice-text">Markdown · UTF-8</span>
+      <span class="notice-text">{t('status.fileType')}</span>
     {/if}
     {#if spellLang && onSpellLang}
       <button
@@ -223,7 +222,7 @@
       >
     {/if}
     {#if update === 'ready'}
-      <button type="button" class="link update" onclick={onUpdate}>Update ready: restart</button>
+      <button type="button" class="link update" onclick={onUpdate}>{t('status.updateReady')}</button>
     {/if}
   </span>
   {#if langOpen}
@@ -231,7 +230,7 @@
       id="spell-lang-list"
       class="lang-list"
       role="menu"
-      aria-label={spellStrings.pickerListLabel}
+      aria-label={t('spell.pickerListLabel')}
       tabindex="-1"
       style:right="{langRight}px"
       bind:this={langList}

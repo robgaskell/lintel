@@ -2,7 +2,7 @@ import { readonly, writable } from 'svelte/store';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { setWindowAppearance } from '../ipc';
-import { pairNames } from './strings';
+import { t } from '../i18n/index.svelte';
 import {
   DEFAULT_SETTINGS,
   isFontFamily,
@@ -45,22 +45,34 @@ export const UNDERLINE_COLOURS: Readonly<Record<ResolvedTheme, { lint: string; s
   dark: Object.freeze({ lint: '#F0B37E', spell: '#FFB3C1' }),
 });
 
+/** A checked colour pair's stable id; its sentence is the catalog's `theme.pair.<id>`. */
+export type PairId =
+  | 'textOnBackground'
+  | 'textOnChrome'
+  | 'linkOnBackground'
+  | 'textOnCodeBackground'
+  | 'accentOnBackground'
+  | 'accentOnChrome'
+  | 'backgroundOnAccent'
+  | 'lintUnderlineOnBackground'
+  | 'spellingUnderlineOnBackground';
+
 export interface ContrastProblem {
-  pair: string;
+  pair: PairId;
   /** Rounded down to one decimal, so a failing ratio never equals the one it needs (Ruling 74). */
   ratio: number;
   needed: 3 | 4.5;
 }
 
 export interface ContrastPair {
-  pair: string;
+  pair: PairId;
   fore: string;
   back: string;
   needed: 3 | 4.5;
 }
 
 interface CheckedPair {
-  pair: string;
+  pair: PairId;
   fore: string;
   back: string;
   needed: 3 | 4.5;
@@ -71,15 +83,15 @@ interface CheckedPair {
 // variables. Chrome counts as the background and text it is mixed from, and the underline
 // colours are fixed, so only the background feeds them (Rulings 73, 86).
 const CHECKED_PAIRS: readonly CheckedPair[] = [
-  { pair: pairNames.textOnBackground, fore: '--text', back: '--bg', needed: 4.5, inputs: ['text', 'background'] },
-  { pair: pairNames.textOnChrome, fore: '--text', back: '--chrome', needed: 4.5, inputs: ['text', 'background'] },
-  { pair: pairNames.linkOnBackground, fore: '--link', back: '--bg', needed: 4.5, inputs: ['link', 'background'] },
-  { pair: pairNames.textOnCodeBackground, fore: '--text', back: '--code-bg', needed: 4.5, inputs: ['text', 'codeBackground'] },
-  { pair: pairNames.accentOnBackground, fore: '--accent', back: '--bg', needed: 3, inputs: ['accent', 'background'] },
-  { pair: pairNames.accentOnChrome, fore: '--accent', back: '--chrome', needed: 3, inputs: ['accent', 'background', 'text'] },
-  { pair: pairNames.backgroundOnAccent, fore: '--bg', back: '--accent', needed: 4.5, inputs: ['background', 'accent'] },
-  { pair: pairNames.lintUnderlineOnBackground, fore: '--lint-warning', back: '--bg', needed: 3, inputs: ['background'] },
-  { pair: pairNames.spellingUnderlineOnBackground, fore: '--spell-error', back: '--bg', needed: 3, inputs: ['background'] },
+  { pair: 'textOnBackground', fore: '--text', back: '--bg', needed: 4.5, inputs: ['text', 'background'] },
+  { pair: 'textOnChrome', fore: '--text', back: '--chrome', needed: 4.5, inputs: ['text', 'background'] },
+  { pair: 'linkOnBackground', fore: '--link', back: '--bg', needed: 4.5, inputs: ['link', 'background'] },
+  { pair: 'textOnCodeBackground', fore: '--text', back: '--code-bg', needed: 4.5, inputs: ['text', 'codeBackground'] },
+  { pair: 'accentOnBackground', fore: '--accent', back: '--bg', needed: 3, inputs: ['accent', 'background'] },
+  { pair: 'accentOnChrome', fore: '--accent', back: '--chrome', needed: 3, inputs: ['accent', 'background', 'text'] },
+  { pair: 'backgroundOnAccent', fore: '--bg', back: '--accent', needed: 4.5, inputs: ['background', 'accent'] },
+  { pair: 'lintUnderlineOnBackground', fore: '--lint-warning', back: '--bg', needed: 3, inputs: ['background'] },
+  { pair: 'spellingUnderlineOnBackground', fore: '--spell-error', back: '--bg', needed: 3, inputs: ['background'] },
 ];
 
 /** The palette fields that feed each checked pair, by pair name. */
@@ -97,6 +109,11 @@ export function contrastPairs(p: Palette, theme: ResolvedTheme): ContrastPair[] 
     '--spell-error': underline.spell,
   };
   return CHECKED_PAIRS.map(({ pair, fore, back, needed }) => ({ pair, fore: colours[fore], back: colours[back], needed }));
+}
+
+/** The plain sentence for a problem, without the ratio (Ruling 87). */
+export function problemSentence(problem: ContrastProblem): string {
+  return t(`theme.pair.${problem.pair}`);
 }
 
 /** The checked pairs that fall short in palette `p`. Saving is still allowed (spec item 7). */

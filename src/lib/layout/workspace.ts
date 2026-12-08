@@ -22,6 +22,7 @@ import {
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docIdOfPanel, nextViewPanelId, viewPanelId } from '../editor/views';
 import { resolvedTheme, type ResolvedTheme } from '../theme/theme';
+import { t } from '../i18n/index.svelte';
 import DocPane, { PANE_MOVED, readFocusTarget } from './DocPane.svelte';
 import Tab from './Tab.svelte';
 import { attachTabMenu, tabPanelId } from './tabMenu';
@@ -103,6 +104,12 @@ export class Workspace {
       defaultTabComponent: COMPONENT,
       createComponent: () => this.createPane(),
       createTabComponent: () => this.createTab(),
+      // dockview reads these at each announcement, so they follow a language change. Lintel
+      // floats, pops out and maximizes nothing, and draws its own tabs, so only these two show.
+      messages: {
+        panelOpened: (title) => t('a11y.tabOpened', { title }),
+        panelClosed: (title) => t('a11y.tabClosed', { title }),
+      },
     });
     this.focusListener = this.api.onDidActivePanelChange((e) => {
       if (!e.panel) return;
@@ -394,6 +401,11 @@ export class Workspace {
   refreshTab(panelId: string): void {
     const doc = docs.get(docIdOfPanel(panelId));
     if (doc) this.api.getPanel(panelId)?.api.setTitle(doc.title);
+  }
+
+  /** After a language change: dockview names a closed tab from its stored title. */
+  refreshTabs(): void {
+    for (const panel of this.api.panels) this.refreshTab(panel.id);
   }
 
   dispose(): void {

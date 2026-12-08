@@ -2,15 +2,9 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { cssRule, readSource } from '../../test/source';
 import type { SpellLang } from '../ipc';
-import { spellStrings } from '../spell/strings';
 import StatusBar from './StatusBar.svelte';
-
-// Set by one test to show the words come from spellStrings; empty, the real strings show.
-const stringOverrides = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.mock('../spell/strings', async (importOriginal) => {
-  const { spellStrings } = await importOriginal<typeof import('../spell/strings')>();
-  return { spellStrings: new Proxy(spellStrings, { get: (target, key: string) => stringOverrides[key] ?? target[key as keyof typeof target] }) };
-});
+import { registerLanguage, setUiLanguage, t } from '../i18n/index.svelte';
+import { langUnknown, pickerLabel, pickerLabelUnknown } from '../spell/langLabels';
 
 type Props = {
   line: number;
@@ -318,7 +312,7 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     const onSpellLang = vi.fn();
     const view = bar({ spellLang: uk, onSpellLang, ...overrides });
     onTestFinished(() => view.unmount());
-    const button = () => view.getByRole('button', { name: spellStrings.pickerLabel('en-GB') }) as HTMLButtonElement;
+    const button = () => view.getByRole('button', { name: pickerLabel('en-GB') }) as HTMLButtonElement;
     const items = () => view.queryAllByRole('menuitemradio');
     return { ...view, onSpellLang, button, items };
   }
@@ -334,13 +328,34 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
 
   it('says when the front matter lang is not understood', () => {
     const { getByRole } = bar({ spellLang: { lang: 'en-GB', source: 'app', unknownDocLang: 'de' }, onSpellLang: () => {} });
-    const shown = spellStrings.langUnknown('en-GB', 'de');
+    const shown = langUnknown('en-GB', 'de');
 
-    expect(getByRole('button', { name: spellStrings.pickerLabelUnknown('en-GB', 'de') }).textContent).toBe(shown);
+    expect(getByRole('button', { name: pickerLabelUnknown('en-GB', 'de') }).textContent).toBe(shown);
     expect(shown).toBe('English (UK), as “de” is not understood');
     // WCAG 2.5.3: the name holds the words shown.
-    expect(spellStrings.pickerLabelUnknown('en-GB', 'de')).toBe('Spelling language: English (UK), as “de” is not understood');
-    expect(spellStrings.pickerLabelUnknown('en-US', 'de')).toBe('Spelling language: English (US), as “de” is not understood');
+    expect(pickerLabelUnknown('en-GB', 'de')).toBe('Spelling language: English (UK), as “de” is not understood');
+    expect(pickerLabelUnknown('en-US', 'de')).toBe('Spelling language: English (US), as “de” is not understood');
+  });
+
+  // WCAG 2.5.3, matched without case (Ruling 42).
+  it.each(['en', 'de'])("names the picker with the words it shows, in '%s'", (tag) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const cases = [
+      uk,
+      usDoc,
+      { lang: 'en-GB', source: 'app', unknownDocLang: 'fr' } as const,
+      { lang: 'en-US', source: 'document', unknownDocLang: 'fr' } as const,
+    ];
+
+    for (const spellLang of cases) {
+      const view = bar({ spellLang, onSpellLang: () => {} });
+      const button = view.container.querySelector<HTMLButtonElement>('.spell-lang')!;
+
+      expect(button.textContent!.trim()).not.toBe('');
+      expect(button.getAttribute('aria-label')!.toLowerCase()).toContain(button.textContent!.trim().toLowerCase());
+      view.unmount();
+    }
   });
 
   it('shows no picker without a language or a handler', () => {
@@ -358,7 +373,7 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
 
     expect(open.getAttribute('aria-expanded')).toBe('true');
     expect(open.getAttribute('aria-controls')).toBe('spell-lang-list');
-    expect(getByRole('menu', { name: spellStrings.pickerListLabel }).id).toBe('spell-lang-list');
+    expect(getByRole('menu', { name: t('spell.pickerListLabel') }).id).toBe('spell-lang-list');
     expect(items().map((item) => item.textContent)).toEqual(['English (UK)', 'English (US)', 'Use the app default']);
     expect(items().map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
     expect(document.activeElement).toBe(items()[1]);
@@ -389,8 +404,8 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
   it('changes nothing when the item already checked is chosen, and closes', async () => {
     const fr = { lang: 'en-GB', source: 'app', unknownDocLang: 'fr' } as const;
     for (const [spellLang, index, name] of [
-      [fr, 2, spellStrings.pickerLabelUnknown('en-GB', 'fr')],
-      [usDoc, 1, spellStrings.pickerLabel('en-US')],
+      [fr, 2, pickerLabelUnknown('en-GB', 'fr')],
+      [usDoc, 1, pickerLabel('en-US')],
     ] as const) {
       const { items, onSpellLang, getByRole, unmount } = picker({ spellLang });
       const open = getByRole('button', { name });
@@ -456,26 +471,44 @@ describe('StatusBar: the spelling language picker (spec item 7)', () => {
     expect(items()).toHaveLength(0);
   });
 
-  it('takes every word it shows from spellStrings (spec item 15, Ruling 99)', async () => {
-    Object.assign(stringOverrides, {
-      langName: (lang: string) => `name-${lang}`,
-      langUnknown: (lang: string, code: string) => `unknown-${lang}-${code}`,
-      pickerLabel: (lang: string) => `label-${lang}`,
-      pickerLabelUnknown: (lang: string, code: string) => `label-unknown-${lang}-${code}`,
-      pickerListLabel: 'list-label',
-      useAppDefault: 'app-default',
+  it('takes every word it shows from the catalog (spec item 15, Ruling 99)', async () => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: {
+        'spell.langNameUK': 'name-uk',
+        'spell.langNameUS': 'name-us',
+        'spell.langUnknownUS': 'unknown-us-{code}',
+        'spell.pickerLabelUK': 'label-uk',
+        'spell.pickerLabelUnknownUS': 'label-unknown-us-{code}',
+        'spell.pickerListLabel': 'list-label',
+        'spell.useAppDefault': 'app-default',
+      },
     });
-    onTestFinished(() => {
-      for (const key of Object.keys(stringOverrides)) delete stringOverrides[key];
-    });
+    setUiLanguage('xx');
+    onTestFinished(() => setUiLanguage('en'));
     const { getByRole, getAllByRole, rerender } = bar({ spellLang: uk, onSpellLang: () => {} });
 
-    expect(getByRole('button', { name: 'label-en-GB' }).textContent).toBe('name-en-GB');
-    await fireEvent.click(getByRole('button', { name: 'label-en-GB' }));
+    expect(getByRole('button', { name: 'label-uk' }).textContent).toBe('name-uk');
+    await fireEvent.click(getByRole('button', { name: 'label-uk' }));
     expect(getByRole('menu', { name: 'list-label' })).toBeTruthy();
-    expect(getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['name-en-GB', 'name-en-US', 'app-default']);
-    await rerender({ spellLang: { lang: 'en-US', source: 'app', unknownDocLang: 'xx' } });
-    expect(getByRole('button', { name: 'label-unknown-en-US-xx' }).textContent).toBe('unknown-en-US-xx');
+    expect(getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['name-uk', 'name-us', 'app-default']);
+    await rerender({ spellLang: { lang: 'en-US', source: 'app', unknownDocLang: 'zz' } });
+    expect(getByRole('button', { name: 'label-unknown-us-zz' }).textContent).toBe('unknown-us-zz');
+  });
+
+  // An empty fixture `de-x-fixture`, a tag that never ships, shows English words with German digit grouping.
+  it('groups counts in the UI language, but never the line and column (Ruling 34)', async () => {
+    registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: {} });
+    setUiLanguage('de-x-fixture');
+    onTestFinished(() => setUiLanguage('en'));
+    const { text, rerender } = bar({ line: 1234, col: 5678, words: 1234, lintCount: 1234, lintFixable: false, onLintList: vi.fn() });
+
+    expect(text()).toContain('1.234 lint warnings');
+    expect(text()).toContain('Ln 1234, Col 5678 · 1.234 words');
+
+    await rerender({ reading: true, words: 250_000 });
+    expect(text()).toContain('250.000 words · 1.250 min read');
   });
 });
 

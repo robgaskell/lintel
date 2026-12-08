@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { LintIssue } from '../lint/lint';
+  import { issueMessage } from '../lint/ruleText';
+  import { plural, t } from '../i18n/index.svelte';
 
   const MAX_ROWS = 500;
 
@@ -24,8 +26,6 @@
   const sorted = $derived([...issues].sort((a, b) => a.line - b.line || a.from - b.from));
   const rows = $derived(sorted.slice(0, MAX_ROWS));
   const fixable = $derived(issues.filter((issue) => issue.fixable).length);
-
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   // After a Fix, every row points at the old text until the next result, so no fix would apply (Ruling 26).
   let fixedIn = $state.raw<LintIssue[] | null>(null);
@@ -144,7 +144,7 @@
   id="lint-list"
   class="lint-list"
   role="dialog"
-  aria-label="Lint warnings"
+  aria-label={t('lintList.label')}
   tabindex="-1"
   bind:this={panel}
   onfocusin={onFocusIn}
@@ -153,14 +153,14 @@
 >
   <div class="header">
     {#if issues.length === 0}
-      <span>No lint warnings</span>
+      <span>{t('lintList.none')}</span>
     {:else}
-      <span>{plural(issues.length, 'warning', 'warnings')}, {fixable} fixable</span>
+      <span>{plural('lintList.summary', issues.length, { fixable })}</span>
       {#if fixable > 0}
-        <button type="button" class="fix" aria-disabled={waiting} onclick={fixAll}>Fix all</button>
+        <button type="button" class="fix" aria-disabled={waiting} onclick={fixAll}>{t('lintList.fixAll')}</button>
       {/if}
     {/if}
-    <button type="button" class="close" aria-label="Close" title="Close" onclick={() => onClose()}>×</button>
+    <button type="button" class="close" aria-label={t('lintList.close')} title={t('lintList.close')} onclick={() => onClose()}>×</button>
   </div>
   {#if rows.length > 0}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -170,25 +170,25 @@
           <button type="button" class="go" tabindex={i === stop ? 0 : -1}
             aria-current={issue === jumped ? 'true' : undefined}
             onclick={() => goTo(issue)}>
-            <span class="line">Ln {issue.line}</span>
+            <span class="line">{t('lintList.line', { line: String(issue.line) })}</span>
             <span class="rule">{issue.rule} {issue.alias}</span>
-            <span class="message">{issue.message}</span>
+            <span class="message">{issueMessage(issue)}</span>
           </button>
           {#if issue.fixable}
             <button
               type="button"
               class="fix"
               tabindex={i === stop ? 0 : -1}
-              aria-label="Fix {issue.rule} on line {issue.line}"
+              aria-label={t('lintList.fixLabel', { rule: issue.rule, line: String(issue.line) })}
               aria-disabled={waiting}
-              onclick={() => fix(issue)}>Fix</button
+              onclick={() => fix(issue)}>{t('lintList.fix')}</button
             >
           {/if}
         </li>
       {/each}
     </ul>
     {#if issues.length > MAX_ROWS}
-      <p class="more">and {issues.length - MAX_ROWS} more</p>
+      <p class="more">{plural('lintList.more', issues.length - MAX_ROWS)}</p>
     {/if}
   {/if}
 </div>

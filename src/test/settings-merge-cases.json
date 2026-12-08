@@ -106,5 +106,21 @@
     },
     "after": { "version": 1, "lint": { "enabled": true, "rules": { "default": true } } },
     "changes": { "version": 1, "lint": { "enabled": true, "rules": { "default": true } } }
+  },
+  {
+    "name": "a ui patch is stored beside the other keys",
+    "stored": { "version": 1, "fontSize": 14 },
+    "patch": { "ui": { "language": "de" } },
+    "defaults": { "ui": { "language": "auto" } },
+    "after": { "version": 1, "fontSize": 14, "ui": { "language": "de" } },
+    "changes": { "version": 1, "ui": { "language": "de" } }
+  },
+  {
+    "name": "a patch to another key keeps the stored ui",
+    "stored": { "version": 1, "ui": { "language": "de" } },
+    "patch": { "fontSize": 18 },
+    "defaults": { "fontSize": 16 },
+    "after": { "version": 1, "ui": { "language": "de" }, "fontSize": 18 },
+    "changes": { "version": 1, "fontSize": 18 }
   }
 ]

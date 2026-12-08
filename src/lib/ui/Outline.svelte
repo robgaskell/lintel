@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { Heading } from '../render/markdown';
+  import { plural, t } from '../i18n/index.svelte';
 
   const MAX_ROWS = 5000;
 
@@ -22,7 +23,6 @@
 </script>
 
 <script lang="ts">
-  import { a11yStrings } from '../a11y/strings';
 
   let {
     headings,
@@ -123,17 +123,17 @@
   }
 </script>
 
-<nav class="outline" aria-label="Outline">
+<nav class="outline" aria-label={t('outline.title')}>
   <div class="label">
-    Outline
+    {t('outline.title')}
     {#if onCollapse}
-      <button type="button" class="collapse" aria-label="Collapse Outline" title="Collapse Outline" onclick={onCollapse}>
+      <button type="button" class="collapse" aria-label={t('outline.collapse')} title={t('outline.collapse')} onclick={onCollapse}>
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"></path></svg>
       </button>
     {/if}
   </div>
   {#if headings.length === 0}
-    <p class="empty">No headings</p>
+    <p class="empty">{t('outline.noHeadings')}</p>
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="rows" bind:this={list} onkeydown={onKeydown}>
@@ -146,7 +146,7 @@
           aria-current={row.active ? 'true' : undefined}
           tabindex={row.tabStop ? 0 : -1}
           data-index={i}
-          aria-label={a11yStrings.outlineRow(text, level)}
+          aria-label={t('a11y.outlineRow', { text: text, level: level })}
           style:padding-left="{8 + 12 * (level - 1)}px"
           onpointerenter={(event) => showCutOffText(event.currentTarget, text)}
           onpointerleave={(event) => event.currentTarget.removeAttribute('title')}
@@ -155,7 +155,7 @@
         >
       {/each}
       {#if headings.length > MAX_ROWS}
-        <p class="more">… {headings.length - MAX_ROWS} more headings</p>
+        <p class="more">{plural('outline.moreHeadings', headings.length - MAX_ROWS)}</p>
       {/if}
     </div>
   {/if}

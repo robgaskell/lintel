@@ -4,6 +4,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { EditorState, StateEffect, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { Menu } from '@tauri-apps/api/menu';
+import { t } from '../i18n/index.svelte';
 import type { SpellLang } from '../ipc';
 import type { SpellConfig } from '../spell/spellExtension';
 import { lockExtension } from './setup';
@@ -71,6 +72,12 @@ function click(id: string): void {
   tauri.channels.get(id)?.(id);
 }
 
+// The id of a shared menu item, which carries the window's own part (Ruling 65).
+function sharedId(name: string): string {
+  const items = vi.mocked(Menu.new).mock.calls.at(-1)![0]!.items as { id?: string }[];
+  return items.find((item) => item.id === name || (item.id?.startsWith('editor-') && item.id.endsWith(`-${name}`)))!.id!;
+}
+
 beforeEach(async () => {
   // The menu is app-wide, so each test needs a fresh module.
   vi.resetModules();
@@ -95,7 +102,7 @@ describe('editor context menu', () => {
     await rightClick(b);
     await rightClick(a);
     await rightClick(b);
-    click('bold');
+    click(sharedId('bold'));
 
     expect(b.state.doc.toString()).toBe('**beta**');
     expect(a.state.doc.toString()).toBe('alpha');
@@ -111,7 +118,7 @@ describe('editor context menu', () => {
     await rightClick(b);
     detachA();
     await rightClick(b);
-    click('italic');
+    click(sharedId('italic'));
 
     expect(b.state.doc.toString()).toBe('*beta*');
   });
@@ -122,9 +129,9 @@ describe('editor context menu', () => {
     attachEditorContextMenu(view);
 
     await rightClick(view);
-    click('undo');
+    click(sharedId('undo'));
     expect(view.state.doc.toString()).toBe('alpha');
-    click('redo');
+    click(sharedId('redo'));
     expect(view.state.doc.toString()).toBe('alpha!');
   });
 
@@ -140,9 +147,9 @@ describe('editor context menu', () => {
     one.dispatch({ changes: { from: 5, insert: '!' }, userEvent: 'input.type' });
 
     await rightClick(two);
-    click('undo');
+    click(sharedId('undo'));
     expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['alpha', 'alpha', 'alpha']);
-    click('redo');
+    click(sharedId('redo'));
     expect([one.state.doc.toString(), two.state.doc.toString(), doc.text]).toEqual(['alpha!', 'alpha!', 'alpha!']);
     [one, two].forEach(closeFollower);
   });
@@ -154,7 +161,7 @@ describe('editor context menu', () => {
 
     const items = vi.mocked(Menu.new).mock.calls[0][0]!.items as { text?: string; item?: string }[];
     const names = items.map((i) => i.text ?? i.item);
-    expect(names.slice(0, 4)).toEqual(['Undo', 'Redo', 'Separator', 'Cut']);
+    expect(names.slice(0, 4)).toEqual(['Undo', 'Redo', 'Separator', 'Cu&t']);
   });
 
   it('undoes nothing while the editor is locked for an update', async () => {
@@ -162,7 +169,7 @@ describe('editor context menu', () => {
     attachEditorContextMenu(view);
 
     await rightClick(view);
-    click('undo');
+    click(sharedId('undo'));
 
     expect(view.state.doc.toString()).toBe('alpha!');
   });
@@ -225,11 +232,121 @@ describe('editor context menu', () => {
   });
 });
 
+describe('editor context menus in two windows (Ruling 65)', () => {
+  it("runs an item in the window whose menu it is, though the other window's menu was built later", async () => {
+    const a = editor('alpha');
+    attachEditorContextMenu(a);
+    await rightClick(a);
+    const boldInA = sharedId('bold');
+
+    vi.resetModules(); // the second window's own copy of the module
+    const other = await import('./contextMenu');
+    const b = editor('beta');
+    other.attachEditorContextMenu(b);
+    b.contentDOM.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(2));
+
+    expect(sharedId('bold')).not.toBe(boldInA);
+    click(boldInA);
+    expect([a.state.doc.toString(), b.state.doc.toString()]).toEqual(['**alpha**', 'beta']);
+  });
+});
+
+describe('editor context menu language (Rulings 31, 52)', () => {
+  const FIXTURE = {
+    'contextMenu.undo': 'xx Undo',
+    'contextMenu.redo': 'xx Redo',
+    'contextMenu.cut': 'xx Cut',
+    'contextMenu.copy': 'xx Copy',
+    'contextMenu.paste': 'xx Paste',
+    'contextMenu.selectAll': 'xx Select All',
+    'contextMenu.bold': 'xx Bold',
+    'contextMenu.italic': 'xx Italic',
+    'contextMenu.link': 'xx Link',
+  } as Record<string, string>;
+  // contextMenu is a fresh module in each test, so it reads a fresh i18n module too.
+  let i18n: typeof import('../i18n/index.svelte');
+  beforeEach(async () => {
+    i18n = await import('../i18n/index.svelte');
+    i18n.registerLanguage({ tag: 'xx', nativeName: 'xx', messages: FIXTURE });
+  });
+  afterEach(() => i18n.setUiLanguage('en'));
+
+  const names = (call: number) =>
+    (vi.mocked(Menu.new).mock.calls[call]![0]!.items as { text?: string; item?: string }[]).map((i) => i.text ?? i.item);
+
+  it("gives the native clipboard items muda's own English, access keys included", async () => {
+    attachEditorContextMenu(editor('alpha'));
+
+    await rightClick(views[0]);
+
+    expect(names(0)).toEqual([
+      'Undo',
+      'Redo',
+      'Separator',
+      'Cu&t',
+      '&Copy',
+      '&Paste',
+      'Select &All',
+      'Separator',
+      'Bold',
+      'Italic',
+      'Link',
+    ]);
+  });
+
+  it('names every item in the UI language, the native ones too', async () => {
+    i18n.setUiLanguage('xx');
+    attachEditorContextMenu(editor('alpha'));
+
+    await rightClick(views[0]);
+
+    expect(names(0)).toEqual([
+      'xx Undo',
+      'xx Redo',
+      'Separator',
+      'xx Cut',
+      'xx Copy',
+      'xx Paste',
+      'xx Select All',
+      'Separator',
+      'xx Bold',
+      'xx Italic',
+      'xx Link',
+    ]);
+  });
+
+  it('builds the shared menu again after a language change, and its items still work', async () => {
+    const view = editor('alpha');
+    attachEditorContextMenu(view);
+    await rightClick(view);
+
+    // In Tauri, close and build are two IPC calls, so a slow close must still finish first.
+    const old = tauri.menus[0]!;
+    const closeNow = old.close.getMockImplementation() as () => Promise<void>;
+    old.close.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await closeNow();
+    });
+
+    i18n.setUiLanguage('xx');
+    view.contentDOM.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(2));
+
+    expect(Menu.new).toHaveBeenCalledTimes(2);
+    expect(names(1)[0]).toBe('xx Undo');
+    expect(tauri.menus[0]!.close).toHaveBeenCalled();
+    expect(tauri.popupMenu).toHaveBeenLastCalledWith(tauri.menus[1]!.rid);
+    // The old menu shares the new one's ids, so closing it after the build would unhook them.
+    click(sharedId('bold'));
+    expect(view.state.doc.toString()).toBe('**alpha**');
+  });
+});
+
 describe('spelling menu (spec item 8, Ruling 63)', () => {
   const WRONG = new Set(['teh', 'wrold', 'Lintel', "Lintel's", 'Lintel’s']);
-  const SHARED_IDS = ['undo', 'redo', 'bold', 'italic', 'link'];
+  const SHARED_NAMES = ['undo', 'redo', 'bold', 'italic', 'link'];
   let spell: typeof import('../spell/spellExtension');
-  let strings: (typeof import('../spell/strings'))['spellStrings'];
   let suggestions: Promise<string[]>;
   const config = {
     enabled: () => true,
@@ -244,7 +361,6 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
   beforeEach(async () => {
     spell = await import('../spell/spellExtension');
-    ({ spellStrings: strings } = await import('../spell/strings'));
     suggestions = Promise.resolve(['the', 'ten', 'tech']);
     for (const fn of [config.onError, config.suggest, config.addWord, config.ignore]) fn.mockClear();
     config.suggest.mockImplementation(() => suggestions);
@@ -285,20 +401,20 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     await rightClickAt(view, 3);
 
     expect(names()).toEqual([
-      strings.menuHeading('teh'),
+      t('spell.menuHeading', { word: 'teh' }),
       'the',
       'ten',
       'tech',
-      strings.addToDictionary,
-      strings.ignore,
+      t('spell.addToDictionary'),
+      t('spell.ignore'),
       'Separator',
       'Undo',
       'Redo',
       'Separator',
-      'Cut',
-      'Copy',
-      'Paste',
-      'SelectAll',
+      'Cu&t',
+      '&Copy',
+      '&Paste',
+      'Select &All',
       'Separator',
       'Bold',
       'Italic',
@@ -352,9 +468,9 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const view = await spelt('teh and wrold');
 
     await rightClickAt(view, 10);
-    click(itemNamed(strings.addToDictionary).id!);
+    click(itemNamed(t('spell.addToDictionary')).id!);
     await rightClickAt(view, 1);
-    click(itemNamed(strings.ignore).id!);
+    click(itemNamed(t('spell.ignore')).id!);
 
     expect(config.addWord).toHaveBeenCalledWith('wrold');
     expect(config.ignore).toHaveBeenCalledWith('teh');
@@ -364,6 +480,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const view = await spelt('teh beta');
 
     await rightClickAt(view, 6);
+    const shared = SHARED_NAMES.map(sharedId);
     await rightClickAt(view, 1);
     const first = items().flatMap((i) => (i.id ? [i.id] : []));
     await rightClickAt(view, 1);
@@ -371,8 +488,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     expect(first.length).toBe(items().filter((i) => !i.item).length);
     expect(new Set([...first, ...second]).size).toBe(first.length + second.length);
-    expect(first.filter((id) => SHARED_IDS.includes(id))).toEqual([]);
-    expect(SHARED_IDS.every((id) => tauri.channels.has(id))).toBe(true);
+    expect(first.filter((id) => shared.includes(id))).toEqual([]);
+    expect(shared.every((id) => tauri.channels.has(id))).toBe(true);
   });
 
   it('closes the last spelling menu when the next is built or the window unloads, never as it closes', async () => {
@@ -410,7 +527,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     expect(['the', 'ten', 'tech'].map((s) => itemNamed(s).enabled)).toEqual([false, false, false]);
     expect(view.state.doc.toString()).toBe('a teh b');
-    expect([strings.addToDictionary, strings.ignore].map((s) => itemNamed(s).enabled !== false)).toEqual([true, true]);
+    expect([t('spell.addToDictionary'), t('spell.ignore')].map((s) => itemNamed(s).enabled !== false)).toEqual([true, true]);
   });
 
   function deferredSuggestions(): (words: string[]) => void {
@@ -474,7 +591,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     expect(tauri.popupMenu).toHaveBeenCalledTimes(2);
     expect(names(0)[0]).toBe('Undo');
-    expect(names()[0]).toBe(strings.menuHeading('wrold'));
+    expect(names()[0]).toBe(t('spell.menuHeading', { word: 'wrold' }));
     expect(tauri.popupMenu).toHaveBeenLastCalledWith(tauri.menus.at(-1)!.rid);
     expect(Menu.new).toHaveBeenCalledTimes(2);
   });
@@ -512,7 +629,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     expect(tauri.popupMenu).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce(), { timeout: 1000 });
 
-    expect(names().slice(0, 4)).toEqual([strings.menuHeading('teh'), strings.addToDictionary, strings.ignore, 'Separator']);
+    expect(names().slice(0, 4)).toEqual([t('spell.menuHeading', { word: 'teh' }), t('spell.addToDictionary'), t('spell.ignore'), 'Separator']);
   });
 
   it('shows no menu when the text or the cursor changes while it waits for suggestions (Ruling 75)', async () => {
@@ -538,10 +655,10 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
       const view = await spelt(`a ${word} b`);
 
       await rightClickAt(view, 4);
-      expect(items()[0].text).toBe(strings.menuHeading(word));
-      click(itemNamed(strings.addToDictionary).id!);
+      expect(items()[0].text).toBe(t('spell.menuHeading', { word }));
+      click(itemNamed(t('spell.addToDictionary')).id!);
       await rightClickAt(view, 4);
-      click(itemNamed(strings.ignore).id!);
+      click(itemNamed(t('spell.ignore')).id!);
 
       expect(config.addWord).toHaveBeenCalledWith('Lintel');
       expect(config.ignore).toHaveBeenCalledWith('Lintel');
@@ -559,8 +676,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     await rightClickAt(view, 10);
     view.dispatch({ changes: { from: 11, insert: 'h' } });
     click(itemNamed('ten').id!);
-    click(itemNamed(strings.addToDictionary).id!);
-    click(itemNamed(strings.ignore).id!);
+    click(itemNamed(t('spell.addToDictionary')).id!);
+    click(itemNamed(t('spell.ignore')).id!);
 
     expect(view.state.doc.toString()).toBe('xx a the wrhold');
     expect(config.addWord).not.toHaveBeenCalled();
@@ -571,8 +688,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const view = await spelt('a teh b');
 
     await rightClickAt(view, 3);
-    click(itemNamed(strings.ignore).id!);
-    click(itemNamed(strings.addToDictionary).id!);
+    click(itemNamed(t('spell.ignore')).id!);
+    click(itemNamed(t('spell.addToDictionary')).id!);
 
     expect(config.ignore).toHaveBeenCalledWith('teh');
     expect(config.addWord).not.toHaveBeenCalled();
@@ -591,7 +708,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     const second = items().flatMap((i) => (i.id ? [i.id] : []));
 
     expect(first.filter((id) => second.includes(id))).toEqual([]);
-    click(itemNamed(strings.addToDictionary, 0).id!);
+    click(itemNamed(t('spell.addToDictionary'), 0).id!);
     expect(config.addWord).toHaveBeenCalledWith('teh');
   });
 
@@ -611,7 +728,7 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
       view.contentDOM.dispatchEvent(event());
       await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledTimes(i + 1));
 
-      expect(names()[0]).toBe(strings.menuHeading('teh'));
+      expect(names()[0]).toBe(t('spell.menuHeading', { word: 'teh' }));
     }
   });
 
@@ -633,8 +750,8 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
 
     await rightClickAt(view, 3);
 
-    expect(names().slice(0, 4)).toEqual([strings.menuHeading('teh'), strings.noSuggestions, strings.addToDictionary, strings.ignore]);
-    expect(itemNamed(strings.noSuggestions).enabled).toBe(false);
+    expect(names().slice(0, 4)).toEqual([t('spell.menuHeading', { word: 'teh' }), t('spell.noSuggestions'), t('spell.addToDictionary'), t('spell.ignore')]);
+    expect(itemNamed(t('spell.noSuggestions')).enabled).toBe(false);
     expect(config.onError).toHaveBeenCalledOnce();
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();

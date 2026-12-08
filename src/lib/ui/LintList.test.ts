@@ -1,10 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { fixOne, lintText, type LintIssue } from '../lint/lint';
 import { cssRule, readSource } from '../../test/source';
 import LintList from './LintList.svelte';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 // markdownlint reports by rule, then line: lines 5, 9, 3, 8, 9. Only MD001 has no fix.
 const TEXT = '# Title\n\nTrailing \n\n### Skipped\n\n- one\n- two\n* three\n';
@@ -53,6 +57,46 @@ describe('LintList (spec item 9a)', () => {
     expect(rows().map((_, i) => fix(i) !== null)).toEqual([true, false, true, true, true]);
     // Sorted on a copy: Fix all hands markdownlint the stored order (Ruling 23).
     expect(issues.map((issue) => issue.line)).toEqual([5, 9, 3, 8, 9]);
+  });
+
+  it("shows each row's description in the UI language, as it changes (M2.1)", () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const { field } = list(lintText('#T\n', CONFIG).filter((issue) => issue.rule === 'MD018'));
+    expect(field('message')).toEqual(['No space after hash on atx style heading']);
+
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(field('message')).toEqual([expect.stringMatching(/^⟦No space after hash on atx style heading~+⟧$/u)]);
+  });
+
+  // An empty fixture `de-x-fixture`, a tag that never ships: English words, German grouping (Ruling 34).
+  it('groups the counts in the UI language, but never a line number', () => {
+    registerLanguage({ tag: 'de-x-fixture', nativeName: 'de-x-fixture', messages: {} });
+    setUiLanguage('de-x-fixture');
+    onTestFinished(() => setUiLanguage('en'));
+    const [one] = lintText('# T\n\nTrailing \n', CONFIG);
+    const issues = Array.from({ length: 1234 }, (_, i) => ({ ...one!, line: 1001 + i }));
+    const { getByText, field, fix } = list(issues);
+
+    expect(getByText('1.234 warnings, 1.234 fixable')).toBeTruthy();
+    expect(field('line')[0]).toBe('Ln 1001');
+    expect(fix(0)!.getAttribute('aria-label')).toBe('Fix MD009 on line 1001');
+    expect(getByText('and 734 more')).toBeTruthy();
+  });
+
+  // WCAG 2.5.3, matched without case (Ruling 42).
+  it.each(['en', 'de'])("names each Fix button with the word it shows, in '%s'", (tag) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const { rows, fix } = list(lintText(TEXT, CONFIG));
+    const buttons = rows().flatMap((_, i) => fix(i) ?? []);
+
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) {
+      expect(button.getAttribute('aria-label')!.toLowerCase()).toContain(button.textContent!.trim().toLowerCase());
+    }
   });
 
   it('says "warning" for one, and has no Fix all when nothing is fixable', () => {

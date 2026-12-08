@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   claimPath,
   normalizePath,
@@ -11,6 +11,9 @@ import {
 } from '../ipc';
 import { message, save } from '@tauri-apps/plugin-dialog';
 import { recordRecent } from '../os/recent';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 import {
   adoptDoc,
   CHANGED_ON_DISK,
@@ -56,6 +59,12 @@ const write = vi.mocked(writeTextFile);
 const normalize = vi.mocked(normalizePath);
 const saveDialog = vi.mocked(save);
 const messageDialog = vi.mocked(message);
+// As write_text_file rejects when the file changed since Lintel read it (Ruling 70).
+const changedOnDisk = {
+  code: 'files.changedOnDisk',
+  args: {},
+  message: 'The file changed on disk since Lintel last read it.',
+};
 
 beforeEach(() => {
   docs.clear();
@@ -299,7 +308,7 @@ describe('saving over a newer version on disk (Ruling 357)', () => {
   it('asks when the file changed on disk unnoticed, and Cancel leaves it', async () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
     doc.text = 'mine\n';
-    write.mockRejectedValue(CHANGED_ON_DISK);
+    write.mockRejectedValue(changedOnDisk);
     messageDialog.mockResolvedValue('Cancel');
 
     expect(await saveDoc(doc.id)).toBe(false);
@@ -313,7 +322,7 @@ describe('saving over a newer version on disk (Ruling 357)', () => {
   it('writes over a file changed unnoticed on Replace', async () => {
     const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
     doc.text = 'mine\n';
-    write.mockRejectedValueOnce(CHANGED_ON_DISK).mockResolvedValueOnce('h-mine');
+    write.mockRejectedValueOnce(changedOnDisk).mockResolvedValueOnce('h-mine');
     messageDialog.mockResolvedValue('Replace');
 
     expect(await saveDoc(doc.id)).toBe(true);
@@ -335,9 +344,27 @@ describe('saving over a newer version on disk (Ruling 357)', () => {
     expect(doc.external).toBe('conflict');
   });
 
-  it('matches the error Rust sends (files.rs CHANGED_ON_DISK)', () => {
-    const rust = readFileSync('src-tauri/src/files.rs', 'utf8');
-    expect(rust).toContain(`pub const CHANGED_ON_DISK: &str = "${CHANGED_ON_DISK}";`);
+  // Ruling 70: matched by its code, so a translated message still asks.
+  it('matches the code of the error Rust sends (files.rs changed_on_disk)', () => {
+    const rust = readFileSync('src-tauri/src/files.rs', 'utf8').replace(/\r\n/g, '\n');
+    expect(rust).toMatch(new RegExp(`fn changed_on_disk\\(\\) -> UiError \\{\\s*UiError::new\\(\\s*"${CHANGED_ON_DISK}"`));
+  });
+
+  it('shows any other save error in the UI language', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    onTestFinished(() => setUiLanguage('en'));
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    doc.text = 'mine\n';
+    write.mockRejectedValue({ code: 'files.readOnly', args: {}, message: 'This file is read-only.' });
+    messageDialog.mockResolvedValueOnce(pseudoLocalize(en)['dialog.save'] as string);
+
+    expect(await closeDocWithPrompt(doc.id)).toBe(false);
+
+    expect(messageDialog).toHaveBeenLastCalledWith(expect.stringMatching(/^⟦This file is read-only\.~+⟧$/), {
+      title: 'Lintel',
+      kind: 'error',
+    });
   });
 });
 
@@ -384,6 +411,15 @@ describe('closeDocWithPrompt', () => {
     expect(await closeDocWithPrompt(doc.id)).toBe(false);
     expect(docs.has(doc.id)).toBe(true);
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it('asks about unsaved changes in words of their own, not the deleted-file question', async () => {
+    const doc = dirtyDoc();
+    messageDialog.mockResolvedValue('Cancel');
+
+    await closeDocWithPrompt(doc.id);
+
+    expect(messageDialog.mock.calls[0][0]).toBe('Do you want to save the changes you made to "a.md"?');
   });
 
   it('offers Save, Don\'t Save and Cancel, naming the doc', async () => {
@@ -856,6 +892,7 @@ describe('adoptDoc (Ruling 186)', () => {
     const state = {
       id: 'moved-1',
       path: '/notes/a.md',
+      name: { kind: 'file' as const, file: 'a.md' },
       title: 'a.md',
       text: 'edited',
       savedText: 'saved',
@@ -1037,5 +1074,106 @@ describe('a watch that fails (Ruling 265)', () => {
 
     await vi.waitFor(() => expect(report).toHaveBeenCalledWith('Could not watch /notes: too many open files'));
     setWatchFailureReporter(() => {});
+  });
+});
+
+describe('an untitled title after a language change (Ruling 45)', () => {
+  it('follows the language, and Save As offers it as the name', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const doc = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    expect(doc.title).toBe('Untitled-1');
+
+    setUiLanguage('en-XA');
+
+    expect(doc.title).toMatch(/^⟦Untitled-1~+⟧$/u);
+    saveDialog.mockResolvedValue(null);
+    await saveDocAs(doc.id);
+    expect(saveDialog.mock.calls[0][0]?.defaultPath).toBe(`${doc.title}.md`);
+  });
+});
+
+describe('store dialogs and titles in en-XA', () => {
+  const WRAPPED = /^⟦[^]*⟧$/u;
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+  });
+  afterEach(() => setUiLanguage('en'));
+
+  type Options = { title: string; buttons?: Record<string, string> };
+  const lastDialog = () => messageDialog.mock.lastCall as [string, Options];
+  // Answers with the button under `key`, whatever the language calls it.
+  const choose = (key: string) =>
+    messageDialog.mockImplementation(async (_text, options) => (options as Options).buttons![key] as never);
+
+  it('names an untitled doc in the language in use, with its number ungrouped', () => {
+    untitledCounter.n = 1233;
+    const doc = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+
+    expect(doc.title).toMatch(WRAPPED);
+    expect(doc.title).toContain('1234');
+  });
+
+  it('asks before replacing a newer file, and writes on the translated Replace', async () => {
+    const doc = createDoc({ path: '/notes/plan.md', raw: 'base\n', hash: 'h', mode: 'split' });
+    doc.text = 'mine\n';
+    doc.external = 'conflict';
+    write.mockResolvedValue('h2');
+    choose('ok');
+
+    expect(await saveDoc(doc.id)).toBe(true);
+
+    const [text, options] = lastDialog();
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('plan.md');
+    expect(options.title).toBe('Lintel');
+    expect(Object.values(options.buttons!).filter((b) => !WRAPPED.test(b))).toEqual([]);
+  });
+
+  it.each([
+    ['unsaved edits', (doc: DocState) => void (doc.text = 'b\n')],
+    ['a deleted file', (doc: DocState) => void (doc.external = 'deleted')],
+  ])('asks about closing a doc with %s, and acts on the translated buttons', async (_, dirty) => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h', mode: 'split' });
+    dirty(doc);
+    choose('no');
+
+    expect(await closeDocWithPrompt(doc.id)).toBe(true);
+
+    const [text, options] = lastDialog();
+    expect(text).toMatch(WRAPPED);
+    expect(text).toContain('a.md');
+    expect(Object.values(options.buttons!).filter((b) => !WRAPPED.test(b))).toEqual([]);
+    expect(docs.has(doc.id)).toBe(false);
+  });
+
+  it('saves from the close prompt on the translated Save', async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h', mode: 'split' });
+    doc.text = 'b\n';
+    write.mockResolvedValue('h2');
+    choose('yes');
+
+    expect(await closeDocWithPrompt(doc.id)).toBe(true);
+
+    expect(write).toHaveBeenCalledWith('/notes/a.md', 'b\n', 'h');
+  });
+
+  it('names the Save As filter and refuses a taken name in the language in use', async () => {
+    createDoc({ path: '/notes/a.md', raw: 'a', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/notes/b.md', raw: 'b', hash: 'h', mode: 'edit' });
+    saveDialog.mockResolvedValueOnce('/notes/a.md').mockResolvedValueOnce('/notes/c.md');
+    vi.mocked(claimPath).mockResolvedValueOnce('w-1');
+
+    expect(await saveDocAs(b.id)).toBe(false);
+    const inTab = lastDialog()[0];
+    expect(await saveDocAs(b.id)).toBe(false);
+    const inWindow = lastDialog()[0];
+
+    const filters = saveDialog.mock.calls[0][0]!.filters!;
+    expect(filters.map((f) => f.name).filter((name) => !WRAPPED.test(name))).toEqual([]);
+    expect([inTab, inWindow].filter((text) => !WRAPPED.test(text))).toEqual([]);
+    expect(inTab).toContain('a.md');
+    expect(inWindow).toContain('c.md');
   });
 });

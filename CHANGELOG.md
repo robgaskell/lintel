@@ -29,6 +29,9 @@ Each version's section becomes the notes of its GitHub release. See
 - A window with no tabs now has a heading "Lintel" that screen readers find and that does not show on screen.
 - The formatting toolbar's buttons now show their shortcut in the tooltip, such as "Bold (⌘B)" ("Bold (Ctrl+B)" on Windows and Linux), as the window toolbar does. Screen readers read it after the button's name.
 - The known issues page now has an Accessibility section: what this release does not fix yet, and what comes later.
+- Settings > Appearance > Language chooses the language of menus and labels. "Match system" follows your computer's language. English and German so far.
+- Lintel's menus, labels, dialogs and messages are available in German.
+- The known issues page now lists what stays in English when you choose German, and CONTRIBUTING.md explains how to add a language.
 
 ### Changed
 
@@ -43,6 +46,8 @@ Each version's section becomes the notes of its GitHub release. See
 - The custom colours editor in Settings now says in plain words which colours are hard to tell apart, such as "The accent colour is too faint on the page." It checks the accent and the lint and spelling underlines as well as text, links and code, and screen readers read the list when it changes. It replaces the "Low contrast: hard to read" note. You can still save any colours.
 - The close buttons of Find in the editor and in Read, and of the remote-images banner, are now at least 24 by 24 px, so they are easier to hit. The status bar's lint warnings count, Fix all and update buttons are at least 24 px tall.
 - Long messages in the lint list, and the remote-images banner's text, now wrap onto more lines instead of being cut off. A lint message shows in full, so you no longer need to hover to see it.
+- Counts of 1,000 or more now show a thousands separator, such as 1,234 words.
+- For maintainers: a test now fails if English is written in the code, instead of the translation catalog, in page text, labels, titles, menu items, dialogs, announcements or errors. The top of src/lib/i18n/noInlineStrings.test.ts lists exactly which places it checks.
 
 ### Fixed
 
@@ -58,6 +63,7 @@ Each version's section becomes the notes of its GitHub release. See
 - In the lint and spelling cards, Space now presses the button that has focus, as Enter does. Before, it did nothing.
 - Pressing Next Misspelling again while a spelling card has focus now leaves focus in the new card. Before, focus went back to the text, so Enter typed a new line instead of choosing a suggestion.
 - On macOS, a lint or spelling card near the edge of a split group is no longer cut off at that edge. It happened after the document had been in a background tab or in Read. A card opened with the mouse also shows over a group whose editor has focus.
+- On Windows and Linux, when a window stops responding while you quit or install an update, pressing Escape or closing the prompt now cancels. Before, it quit or installed anyway, and unsaved changes in that window could be lost. Quit Anyway and Install Anyway now come first in that prompt, so on Windows Enter presses them. On Linux, Enter may do the same, as docs/known-issues.md says.
 
 ## [0.2.4] - 2026-12-06
 

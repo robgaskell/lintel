@@ -12,6 +12,7 @@
 <script lang="ts">
   import { tabName } from '../a11y/names';
   import { isDirty, type DocState } from '../docs/store.svelte';
+  import { t } from '../i18n/index.svelte';
 
   let {
     doc,
@@ -47,20 +48,20 @@
 
 <div bind:this={root} class="lintel-tab" class:is-dirty={dirty} data-panel-id={panelId} data-doc-id={doc.id} title={doc.path ?? doc.title}>
   {#if doc.pinned}
-    <svg class="pin" aria-label="Pinned" role="img" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <svg class="pin" aria-label={t('tab.pinned')} role="img" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 17v5" /><path d="M9 10.76V6h6v4.76l2 3.24H7z" /><path d="M8 3h8" />
     </svg>
   {/if}
   <span class="name">{doc.title}</span>
   {#if doc.external === 'updated'}
-    <span class="badge updated">Updated</span>
+    <span class="badge updated">{t('tab.updated')}</span>
   {:else if doc.external === 'deleted'}
-    <span class="badge deleted">Deleted on disk</span>
+    <span class="badge deleted">{t('tab.deletedOnDisk')}</span>
   {:else if doc.external === 'conflict'}
-    <span class="badge conflict">Changed on disk</span>
+    <span class="badge conflict">{t('tab.changedOnDisk')}</span>
   {/if}
   {#if dirty}
-    <span class="dirty" role="img" aria-label="Unsaved changes"></span>
+    <span class="dirty" role="img" aria-label={t('tab.unsaved')}></span>
   {/if}
   {#if !doc.pinned}
     <!-- Not a button: WebKit sends an accessibility press on the tab to a native control

@@ -24,6 +24,8 @@ import { resolvedTheme } from '../theme/theme';
 import { largeFileNotices, requireWorkspace, revealAnswered } from './open';
 import { ignoredWordsOf, ignoreWordInDoc } from '../spell/spellState.svelte';
 import { isMac } from './platform';
+import { t } from '../i18n/index.svelte';
+import { rejectionText } from '../i18n/uiError';
 
 /** Sent by a document window once its Workspace is mounted and it listens for adoption. */
 export const WINDOW_READY = 'lintel://window-ready';
@@ -41,10 +43,8 @@ export const REVEAL_ANSWER = 'lintel://reveal-answer';
 /** Docs larger than this stay in their window: an event carries the whole buffer (Ruling 187). */
 export const MOVE_LIMIT_BYTES = 10_000_000;
 
-/** Shown when a dragged-out doc is too big to send (Rulings 187, 196). */
-export const TOO_LARGE_TO_MOVE = 'This document is too large to move to another window.';
-
-const REFUSED = new Error('The other window is closing.');
+// Thrown and caught inside a hand-over, never shown; matched by identity.
+const REFUSED = Symbol('refused');
 
 // Each step of a hand-over that takes longer counts as failed, and the doc stays put.
 const STEP_TIMEOUT_MS = 10_000;
@@ -191,7 +191,7 @@ export function listenForDragOut(ws: Pick<Workspace, 'onDragOutside'>): () => vo
     const moving = dropOutside(panelId, screen);
     // Counted from the drop, as the window lookup comes before the move starts (Ruling 216).
     trackHandoff(moving);
-    moving.catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
+    moving.catch((err) => message(rejectionText(err), { title: 'Lintel', kind: 'error' }));
   });
 }
 
@@ -210,7 +210,8 @@ async function dropOutside(panelId: string, screen: ScreenPoint): Promise<void> 
   const doc = docs.get(docId);
   if (!doc) return;
   if (tooLargeToMove(doc)) {
-    await message(TOO_LARGE_TO_MOVE, { title: 'Lintel', kind: 'info' });
+    // Rulings 187, 196.
+    await message(t('dialog.tooLargeToMove'), { title: 'Lintel', kind: 'info' });
     return;
   }
   const given = await dropPoint(screen);
@@ -352,7 +353,7 @@ async function handOver(win: WebviewWindow | null, label: string, moving: Moving
     taken = await waitFor<DocAdoptedEvent>(
       DOC_ADOPTED,
       answers,
-      win === null ? 'The other window did not take the document.' : undefined,
+      win === null ? t('dialog.otherWindowDidNotTake') : undefined,
     );
     refused = await waitFor<DocAdoptedEvent>(DOC_REFUSED, answers, null);
     handoff = await transferPath(path, label);
@@ -402,7 +403,7 @@ function movedBack(moving: MovingDoc): MovingDoc {
   const { doc } = moving;
   return {
     ...moving,
-    doc: { ...doc, path: null, title: `${doc.title} (moved back)`, savedText: '' },
+    doc: { ...doc, path: null, name: { kind: 'movedBack', from: doc.name }, savedText: '' },
   };
 }
 
@@ -573,15 +574,16 @@ function listenHere<T>(
 }
 
 // Listens before the step that causes the event, so a quick answer cannot be missed. A null
-// message waits with no time limit.
+// message waits with no time limit. It fails with the bare message, as Rust's errors do, so a
+// dialog shows no English "Error: " before it.
 async function waitFor<T>(
   event: string,
   matches: (payload: T) => boolean,
-  timeoutMessage: string | null = 'The new window did not start.',
+  timeoutMessage: string | null = t('dialog.newWindowDidNotStart'),
 ): Promise<{ promise: Promise<void>; stop: () => void }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done: () => void = () => {};
-  let fail: (err: Error) => void = () => {};
+  let fail: (reason: string) => void = () => {};
   const promise = new Promise<void>((resolve, reject) => {
     done = resolve;
     fail = reject;
@@ -593,7 +595,7 @@ async function waitFor<T>(
     clearTimeout(timer);
     unlisten();
   };
-  if (timeoutMessage !== null) timer = setTimeout(() => fail(new Error(timeoutMessage)), STEP_TIMEOUT_MS);
+  if (timeoutMessage !== null) timer = setTimeout(() => fail(timeoutMessage), STEP_TIMEOUT_MS);
   void promise.then(stop, stop);
   return { promise, stop };
 }

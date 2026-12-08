@@ -9,6 +9,8 @@ import { docIdOfPanel } from '../editor/views';
 import { untilButtonsReleased } from '../os/buttonRelease';
 import { currentPlatform, type Platform } from '../os/platform';
 import { openDocInNewWindow, tooLargeToMove } from '../os/windows';
+import { t } from '../i18n/index.svelte';
+import { rejectionText } from '../i18n/uiError';
 import type { Workspace } from './workspace';
 
 export interface TabMenuItem {
@@ -56,19 +58,40 @@ export interface TabsBeside {
   right: boolean;
 }
 
-export const REVEAL_LABEL: Record<Platform, string> = {
-  macos: 'Reveal in Finder',
-  windows: 'Show in Explorer',
-  linux: 'Show in Folder',
-};
+/** The Window menu's tab items, or the tab's own menu: each has its own keys (Ruling 41). */
+export type TabItemsIn = 'windowMenu' | 'tabMenu';
 
-export function pinLabel(pinned: boolean): string {
-  return pinned ? 'Unpin Tab' : 'Pin Tab';
+const LABELS = {
+  windowMenu: {
+    pin: 'menu.pinTab',
+    unpin: 'menu.unpinTab',
+    newWindow: 'menu.openInNewWindow',
+    newWindowTooLarge: 'menu.openInNewWindowTooLarge',
+    macos: 'menu.revealMacos',
+    windows: 'menu.revealWindows',
+    linux: 'menu.revealLinux',
+  },
+  tabMenu: {
+    pin: 'menu.tab.pin',
+    unpin: 'menu.tab.unpin',
+    newWindow: 'menu.tab.openInNewWindow',
+    newWindowTooLarge: 'menu.tab.openInNewWindowTooLarge',
+    macos: 'menu.tab.revealMacos',
+    windows: 'menu.tab.revealWindows',
+    linux: 'menu.tab.revealLinux',
+  },
+} as const;
+
+export function revealLabel(platform: Platform, menu: TabItemsIn): string {
+  return t(LABELS[menu][platform]);
 }
 
-// Native menus show no tooltips, so the label gives the reason (Ruling 196).
-export function newWindowLabel(tooLarge: boolean): string {
-  return tooLarge ? 'Open in New Window (too large)' : 'Open in New Window';
+export function pinLabel(pinned: boolean, menu: TabItemsIn): string {
+  return t(pinned ? LABELS[menu].unpin : LABELS[menu].pin);
+}
+
+export function newWindowLabel(tooLarge: boolean, menu: TabItemsIn): string {
+  return t(tooLarge ? LABELS[menu].newWindowTooLarge : LABELS[menu].newWindow);
 }
 
 /** Whether a tab item is on. Both menus use this, so they always agree (Ruling 82). */
@@ -107,19 +130,19 @@ export function tabMenuItems(
   };
   const item = (id: TabMenuId, label: string): TabMenuItem => ({ id, label, enabled: tabItemEnabled(id, facts) });
   return [
-    item('tab-close', 'Close'),
-    item('tab-close-others', 'Close Others'),
-    item('tab-close-left', 'Close Tabs to the Left'),
-    item('tab-close-right', 'Close Tabs to the Right'),
-    item('tab-close-all', 'Close All'),
-    item('tab-copy-contents', 'Copy Contents'),
-    item('tab-copy-path', 'Copy Path'),
+    item('tab-close', t('menu.tab.close')),
+    item('tab-close-others', t('menu.tab.closeOthers')),
+    item('tab-close-left', t('menu.tab.closeToLeft')),
+    item('tab-close-right', t('menu.tab.closeToRight')),
+    item('tab-close-all', t('menu.tab.closeAll')),
+    item('tab-copy-contents', t('menu.tab.copyContents')),
+    item('tab-copy-path', t('menu.tab.copyPath')),
     // On for a lone tab too: Split opens a second view of the doc (spec item 11).
-    item('tab-split-right', 'Split Right'),
-    item('tab-split-down', 'Split Down'),
-    item('tab-new-window', newWindowLabel(facts.tooLarge)),
-    item('tab-pin', pinLabel(doc.pinned)),
-    item('tab-reveal', REVEAL_LABEL[platform]),
+    item('tab-split-right', t('menu.tab.splitRight')),
+    item('tab-split-down', t('menu.tab.splitDown')),
+    item('tab-new-window', newWindowLabel(facts.tooLarge, 'tabMenu')),
+    item('tab-pin', pinLabel(doc.pinned, 'tabMenu')),
+    item('tab-reveal', revealLabel(platform, 'tabMenu')),
   ];
 }
 
@@ -176,7 +199,7 @@ export function attachTabMenu(el: HTMLElement, workspace: TabActions): () => voi
     if (!id) return;
     event.preventDefault();
     showTabMenu(id, untilButtonsReleased(event)).catch((err) =>
-      message(`The tab menu could not open: ${err}`, { title: 'Lintel', kind: 'error' }),
+      message(t('dialog.tabMenuFailed', { error: rejectionText(err) }), { title: 'Lintel', kind: 'error' }),
     );
   };
   el.addEventListener('contextmenu', onContextMenu);
@@ -263,7 +286,7 @@ function runAction(id: string): void {
   const target = tabs;
   Promise.resolve()
     .then(() => runTabAction(id, target, doc, panelId))
-    .catch((err) => message(String(err), { title: 'Lintel', kind: 'error' }));
+    .catch((err) => message(rejectionText(err), { title: 'Lintel', kind: 'error' }));
 }
 
 function isTabMenuId(id: string): id is TabMenuId {

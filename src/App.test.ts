@@ -6,7 +6,7 @@ import { Text } from '@codemirror/state';
 import { openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import { cursors, type Cursor } from './lib/docs/cursor.svelte';
 import { listenForFileEvents, reportLiveReloadOff, setReloadNoticeShower } from './lib/docs/reload';
-import { createDoc, docs, setWatchFailureReporter, type ViewMode } from './lib/docs/store.svelte';
+import { createDoc, docs, setWatchFailureReporter, untitledCounter, type ViewMode } from './lib/docs/store.svelte';
 import { registerView, setEditorsLocked, setPendingGoTo, takePendingGoTo, viewPanelId } from './lib/editor/views';
 import { undo } from '@codemirror/commands';
 import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
@@ -19,7 +19,15 @@ import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import type { Workspace } from './lib/layout/workspace';
-import { menuShortcuts, setOutlineChecked, setSplitEnabled, setTabMenuState, takeAppMenu } from './lib/os/menu';
+import {
+  menuShortcuts,
+  relabelAppMenu,
+  setOutlineChecked,
+  setSplitEnabled,
+  setTabMenuState,
+  syncAppMenu,
+  takeAppMenu,
+} from './lib/os/menu';
 import { listenMenuKeys } from './lib/os/menuKeys';
 import { keepUnhandledEscape } from './lib/os/escapeKey';
 import { currentPlatform } from './lib/os/platform';
@@ -38,11 +46,18 @@ import { focusArea } from './lib/os/areas';
 import { applyTheme } from './lib/theme/theme';
 import { nextMisspelling } from './lib/spell/nextMisspelling';
 import { nextLintProblem } from './lib/lint/nextLintProblem';
-import { lintStrings } from './lib/lint/strings';
 import { spellExtension } from './lib/spell/spellExtension';
-import { spellStrings } from './lib/spell/strings';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App.svelte';
+import { registerLanguage, setUiLanguage, t, uiLanguage } from './lib/i18n/index.svelte';
+import { en } from './lib/i18n/en';
+import { pseudoLocalize } from './lib/i18n/pseudo';
+import { langUnknown } from './lib/spell/langLabels';
+
+// The real settings module drops a change no newer than one it heard, and it is never reset
+// here, so every test's settings-changed event takes the next number, in any test order.
+let settingsRevision = 0;
+const nextSettingsRevision = () => ++settingsRevision;
 
 // App's one live region for notices, apart from the text shown (Ruling 91).
 const live = (container: HTMLElement) => container.querySelector<HTMLElement>('.announcer[role="status"]');
@@ -84,6 +99,7 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
     }
     isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
     panelIdsToSide = () => [];
+    refreshTabs() {}
     dispose() {}
   }
   return {
@@ -122,6 +138,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), s
 vi.mock('./lib/os/menu', () => ({
   menuShortcuts: vi.fn(() => []),
   syncAppMenu: vi.fn(() => () => {}),
+  relabelAppMenu: vi.fn(),
   setOutlineChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
   setTabMenuState: vi.fn(async () => {}),
@@ -381,14 +398,29 @@ describe('App window title (spec item 2)', () => {
     expect(lastTitle()).toBe('todo.md — Lintel');
   });
 
+  it("renames an untitled tab's window title when the language changes (Ruling 45)", async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    onTestFinished(() => setUiLanguage('en'));
+    const a = createDoc({ path: null, raw: 'one', hash: '', mode: 'edit' });
+    fake.active = a.id;
+    render(App);
+    const n = a.title.replace('Untitled-', '');
+    await vi.waitFor(() => expect(lastTitle()).toBe(`Untitled-${n} — Lintel`));
+
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(lastTitle()).toContain(`⟦Untitled-${n}~`);
+  });
+
   it('follows the tab title after Save As', async () => {
     const a = createDoc({ path: null, raw: 'one', hash: '', mode: 'edit' });
     fake.active = a.id;
     render(App);
     await vi.waitFor(() => expect(lastTitle()).toBe(`${a.title} — Lintel`));
 
-    // runSaveAs ends by setting the title from the new path.
-    a.title = 'saved.md';
+    // runSaveAs ends by naming the doc after the new path.
+    a.name = { kind: 'file', file: 'saved.md' };
     flushSync();
     expect(lastTitle()).toBe('saved.md — Lintel');
   });
@@ -449,9 +481,10 @@ describe('App lint count (M6.1)', () => {
     expect(statusText(container)).not.toContain('lint');
   });
 
+  // A registered stand-in needs scrollSnapshot too: App relabels every editor's phrases at start.
   it("fixes the active doc's issues in its own editor, linting again if they are stale", async () => {
     const a = createDoc({ path: '/a.md', raw: 'x', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+    const view = { dispatch: vi.fn(), scrollSnapshot: vi.fn() } as unknown as Parameters<typeof registerView>[2];
     const stop = registerView(a.id, a.id, view);
     fake.active = a.id;
     const { getByRole } = render(App);
@@ -469,7 +502,7 @@ describe('App lint count (M6.1)', () => {
   it("lints a stale Fix all again with the doc's config file (Ruling 282)", async () => {
     vi.mocked(findLintConfig).mockResolvedValue(repoConfig('{ "MD004": { "style": "asterisk" } }'));
     const a = createDoc({ path: '/repo/a.md', raw: 'x', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn() } as unknown as Parameters<typeof registerView>[2];
+    const view = { dispatch: vi.fn(), scrollSnapshot: vi.fn() } as unknown as Parameters<typeof registerView>[2];
     const stop = registerView(a.id, a.id, view);
     fake.active = a.id;
     const { getByRole } = render(App);
@@ -653,6 +686,7 @@ describe('App update ready (Ruling 343)', () => {
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
     const view = {
       dispatch: vi.fn(),
+      scrollSnapshot: vi.fn(),
       focus: vi.fn(),
       scrollDOM: document.createElement('div'),
       state: { doc: { length: 3 }, facet: () => [] },
@@ -1441,13 +1475,11 @@ describe('App window toolbar (v0.2 items 5, 6)', () => {
     const { container } = render(App);
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
     await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
-    let revision = 1_000_000 + Date.now();
-
-    await eventModule.emit('lintel://settings-changed', { revision: ++revision, changes: { showToolbar: false } });
+    await eventModule.emit('lintel://settings-changed', { revision: nextSettingsRevision(), changes: { showToolbar: false } });
     await vi.waitFor(() => expect(toolbar(container)).toBeNull());
     expect(settings.showToolbar).toBe(false);
 
-    await eventModule.emit('lintel://settings-changed', { revision: ++revision, changes: { showToolbar: true } });
+    await eventModule.emit('lintel://settings-changed', { revision: nextSettingsRevision(), changes: { showToolbar: true } });
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
   });
 });
@@ -1476,6 +1508,178 @@ describe('App theme (Ruling 128)', () => {
     await vi.waitFor(() => expect(root.dataset.theme).toBe('dark'));
     expect(root.style.getPropertyValue('--bg')).toBe('#181817');
     expect(root.style.getPropertyValue('--size-edit')).toBe('18px');
+  });
+});
+
+describe('App UI language (spec items 4 and 5)', () => {
+  const xa = pseudoLocalize(en);
+
+  beforeEach(() => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: xa });
+    // An earlier test may leave a load that never ends.
+    vi.mocked(loadSettings).mockImplementation(async () => settings);
+  });
+  afterEach(() => setUiLanguage('en'));
+
+  async function realSettingsEvents() {
+    const actual = await vi.importActual<typeof import('./lib/settings/settings.svelte')>('./lib/settings/settings.svelte');
+    vi.mocked(onSettingsChanged).mockImplementation(actual.onSettingsChanged);
+    onTestFinished(() => {
+      vi.mocked(onSettingsChanged).mockImplementation(() => () => {});
+    });
+    return actual;
+  }
+
+  const chooseLanguage = (language: string) =>
+    eventModule.emit('lintel://settings-changed', { revision: nextSettingsRevision(), changes: { ui: { language } } });
+
+  it("relabels an open doc's editor in place when the language changes in any window", async () => {
+    await realSettingsEvents();
+    fake.realWorkspace = true;
+    const { getByRole } = render(App);
+    await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
+    const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
+    (fake.workspace as Workspace).openDoc(a);
+    const editor = await vi.waitFor(() => getByRole('textbox', { name: 'a.md, Markdown source' }));
+    const pseudoName = (xa['a11y.editorName'] as string).replace('{title}', 'a.md');
+
+    // Emitted until heard: App subscribes once its settings load.
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(getByRole('textbox', { name: pseudoName })).toBe(editor);
+    });
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it("relabels an open editor's search panel when the language changes in any window (Ruling 49)", async () => {
+    await realSettingsEvents();
+    fake.realWorkspace = true;
+    const { getByRole } = render(App);
+    await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
+    const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
+    (fake.workspace as Workspace).openDoc(a);
+    const editor = await vi.waitFor(() => getByRole('textbox', { name: 'a.md, Markdown source' }));
+    const view = EditorView.findFromDOM(editor.closest<HTMLElement>('.cm-editor')!)!;
+    openSearchPanel(view);
+    const nextButton = () => view.dom.querySelector('.cm-search button[name=next]')?.textContent;
+    expect(nextButton()).toBe('next');
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(nextButton()).toBe(xa['cm.next']);
+    });
+  });
+
+  it('asks the menu bar to relabel in the new language when it changes in any window (Ruling 30)', async () => {
+    await realSettingsEvents();
+    const heardIn: string[] = [];
+    vi.mocked(relabelAppMenu).mockImplementation(() => void heardIn.push(uiLanguage.tag));
+    onTestFinished(() => void vi.mocked(relabelAppMenu).mockReset());
+    render(App);
+    await vi.waitFor(() => expect(syncAppMenu).toHaveBeenCalled());
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(heardIn).toContain('en-XA');
+    });
+  });
+
+  // dockview speaks its own stored copy of the title, not the live one.
+  it('names each closed Untitled tab, in every group, in the new language after a switch', async () => {
+    await realSettingsEvents();
+    fake.realWorkspace = true;
+    render(App);
+    await vi.waitFor(() => expect(onSettingsChanged).toHaveBeenCalled());
+    untitledCounter.n = 0;
+    const untitled = () => createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    const [a, b, c] = [untitled(), untitled(), untitled()];
+    const ws = fake.workspace as Workspace;
+    ws.openDoc(a);
+    ws.openDoc(b);
+    // In a second group, and active, so a refresh of only one group or tab misses some.
+    ws.openDoc(c, { referenceId: ws.panelIdsInOrder()[0], direction: 'right' });
+    expect(ws.groupCount()).toBe(2);
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('de');
+      expect(uiLanguage.tag).toBe('de');
+    });
+    flushSync();
+
+    const heard: (string | null | undefined)[] = [];
+    for (const doc of [a, b, c]) {
+      await ws.closeDoc(doc.id);
+      heard.push(document.querySelector('.dv-live-region[aria-live="polite"]')?.textContent);
+    }
+    expect(heard).toEqual(['Unbenannt-1 geschlossen', 'Unbenannt-2 geschlossen', 'Unbenannt-3 geschlossen']);
+  });
+
+  it('uses the stored language once settings load, not before', async () => {
+    let finishLoad = () => {};
+    vi.mocked(loadSettings).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishLoad = () => {
+            settings.ui.language = 'en-XA';
+            resolve(settings);
+          };
+        }),
+    );
+    render(App);
+    expect(uiLanguage.tag).toBe('en');
+
+    finishLoad();
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
+    expect(document.documentElement.lang).toBe('en-XA');
+  });
+
+  it('hears a language change saved while its settings load', async () => {
+    await realSettingsEvents();
+    let finishLoad = () => {};
+    vi.mocked(loadSettings).mockImplementationOnce(() => new Promise((resolve) => (finishLoad = () => resolve(settings))));
+    render(App);
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(uiLanguage.tag).toBe('en-XA');
+    });
+    finishLoad();
+    // The load's own apply must not undo the change heard while loading.
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBeDefined());
+
+    expect(uiLanguage.tag).toBe('en-XA');
+  });
+
+  it("follows the system's languages, not just the first, even after a failed load", async () => {
+    Object.defineProperty(navigator, 'languages', { value: ['fr-FR', 'en-XA'], configurable: true });
+    onTestFinished(() => {
+      delete (navigator as { languages?: unknown }).languages;
+    });
+    vi.mocked(loadSettings).mockRejectedValueOnce(new Error('unreadable'));
+
+    render(App);
+
+    await vi.waitFor(() => expect(uiLanguage.tag).toBe('en-XA'));
+  });
+
+  it('stops following the language once the window closes', async () => {
+    const actual = await realSettingsEvents();
+    const { unmount } = render(App);
+    await vi.waitFor(async () => {
+      await chooseLanguage('en-XA');
+      expect(uiLanguage.tag).toBe('en-XA');
+    });
+    unmount();
+    const heard = vi.fn();
+    onTestFinished(actual.onSettingsChanged(heard));
+
+    await vi.waitFor(async () => {
+      await chooseLanguage('en');
+      expect(heard).toHaveBeenCalled();
+    });
+
+    expect(uiLanguage.tag).toBe('en-XA');
   });
 });
 
@@ -1765,6 +1969,7 @@ describe('App lint list (spec item 9a, Ruling 23)', () => {
   const standInView = () =>
     ({
       dispatch: vi.fn(),
+      scrollSnapshot: vi.fn(),
       focus: vi.fn(),
       scrollDOM: document.createElement('div'),
       state: { doc: { length: TEXT.length }, facet: () => [] },
@@ -2436,7 +2641,7 @@ describe('App spelling language picker (M2.3, spec item 7)', () => {
   it('follows the system language for Automatic, and says so for a lang it does not know', () => {
     const { picker } = app('---\nlang: de\n---\n');
 
-    expect(picker().textContent).toBe(spellStrings.langUnknown(navigator.language === 'en-US' ? 'en-US' : 'en-GB', 'de'));
+    expect(picker().textContent).toBe(langUnknown(navigator.language === 'en-US' ? 'en-US' : 'en-GB', 'de'));
   });
 
   it('works in Read, where the editor stays behind the preview (Ruling 100)', async () => {
@@ -2480,7 +2685,7 @@ describe('App spelling language picker (M2.3, spec item 7)', () => {
     await fireEvent.click(getByRole('menuitemradio', { name: 'English (US)' }));
 
     expect(a.text).toBe(raw);
-    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings.langNotChanged);
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(t('spell.langNotChanged'));
   });
 });
 
@@ -2510,8 +2715,8 @@ describe('App Next Misspelling (M2.2)', () => {
     expect(await nextMisspelling(view)).toBe(false);
     flushSync();
 
-    expect(container.querySelector('footer .notice-text')?.textContent).toBe(spellStrings[key]);
-    await vi.waitFor(() => expect(live(container)?.textContent).toBe(spellStrings[key]));
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(t(`spell.${key}`));
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(t(`spell.${key}`)));
   });
 });
 
@@ -2527,8 +2732,8 @@ describe('App Next Lint Problem (M3.2)', () => {
     expect(await nextLintProblem(view)).toBe(false);
     flushSync();
 
-    expect(container.querySelector('footer .notice-text')?.textContent).toBe(lintStrings.lintOff);
-    await vi.waitFor(() => expect(live(container)?.textContent).toBe(lintStrings.lintOff));
+    expect(container.querySelector('footer .notice-text')?.textContent).toBe(t('lint.lintOff'));
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe(t('lint.lintOff')));
   });
 });
 
@@ -2626,7 +2831,12 @@ describe('App notices stay until a key, an edit or Escape (spec item 5)', () => 
   function app() {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
-    const view = { dispatch: vi.fn(), focus: vi.fn(), state: { doc: { length: 3 }, facet: () => [] } } as unknown as EditorView;
+    const view = {
+      dispatch: vi.fn(),
+      scrollSnapshot: vi.fn(),
+      focus: vi.fn(),
+      state: { doc: { length: 3 }, facet: () => [] },
+    } as unknown as EditorView;
     onTestFinished(registerView(a.id, a.id, view));
     fake.active = a.id;
     const rendered = render(App);
@@ -2849,7 +3059,7 @@ describe('App notices: an Escape another control takes keeps the notice (Ruling 
 
   it('keeps it when Escape closes the lint list, from in the list', async () => {
     const { a, getByRole, shown } = app();
-    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, description: 'Trailing spaces', detail: null, fixable: false, raw: null };
     (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
     flushSync();
     await fireEvent.click(getByRole('button', { name: '1 lint warning' }));
@@ -2863,7 +3073,7 @@ describe('App notices: an Escape another control takes keeps the notice (Ruling 
 
   it('keeps it when a window-level Escape closes the lint list (Ruling 58)', async () => {
     const { a, getByRole, shown } = app();
-    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, message: 'Trailing spaces', fixable: false, raw: null };
+    const issue: LintIssue = { rule: 'MD009', alias: 'no-trailing-spaces', line: 1, from: 0, to: 1, description: 'Trailing spaces', detail: null, fixable: false, raw: null };
     (lintIssues as Map<string, LintIssue[] | null>).set(a.id, [issue]);
     flushSync();
     await fireEvent.click(getByRole('button', { name: '1 lint warning' }));

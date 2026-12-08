@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { setTopLine, takeStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, untitledCounter } from '../docs/store.svelte';
@@ -6,6 +6,8 @@ import { claimPath, pathsExist, readTextFile } from '../ipc';
 import { outline } from '../layout/outline.svelte';
 import { viewPanelId } from '../editor/views';
 import { Workspace } from '../layout/workspace';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import type { Translation } from '../i18n/types';
 import { calls, eventModule, fakeStore, resetFakes } from '../../test/fakes';
 import { largeFileNotices } from './open';
 import { setWorkspace } from './open';
@@ -430,6 +432,18 @@ describe('missingNotice', () => {
   it('counts the files in words (Ruling 212)', () => {
     expect(missingNotice(1)).toBe('1 file from last session was not found');
     expect(missingNotice(3)).toBe('3 files from last session were not found');
+  });
+
+  it("uses the language's plural forms: one for 1 file, other for 3", () => {
+    registerLanguage({
+      tag: 'en-XB',
+      nativeName: 'XB',
+      messages: { 'notice.missingFromSession': { one: 'one: {n}', other: 'other: {n}' } } as Translation,
+    });
+    setUiLanguage('en-XB');
+    onTestFinished(() => setUiLanguage('en'));
+
+    expect([missingNotice(1), missingNotice(3)]).toEqual(['one: 1', 'other: 3']);
   });
 });
 

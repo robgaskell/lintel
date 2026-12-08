@@ -13,10 +13,10 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::files;
+use crate::ui_error::UiError;
 
 // 1 MB = 1,000,000 bytes, as for the large-file guard (Ruling 357).
 const MAX_CONFIG_BYTES: u64 = 1_000_000;
-const TOO_LARGE: &str = "Lintel does not read lint config files over 1 MB.";
 
 /// Checked in this order in each folder. `.cjs` and `.mjs` configs are code, so never read.
 const CONFIG_FILES: [(&str, &str); 4] = [
@@ -40,7 +40,7 @@ pub struct LintConfigResult {
 pub struct FindError {
     /// The config file that could not be read, when the search found one.
     pub path: Option<String>,
-    pub message: String,
+    pub message: UiError,
     /// The search ran out of time; the window then keeps the config it has (Ruling 298).
     pub timed_out: bool,
 }
@@ -49,7 +49,11 @@ impl FindError {
     fn timed_out() -> Self {
         Self {
             path: None,
-            message: "Looking for a lint config took too long.".to_owned(),
+            message: UiError::new(
+                "lintConfig.timedOut",
+                "Looking for a lint config took too long.",
+                [],
+            ),
             timed_out: true,
         }
     }
@@ -57,7 +61,11 @@ impl FindError {
     fn crashed() -> Self {
         Self {
             path: None,
-            message: "Looking for a lint config failed unexpectedly.".to_owned(),
+            message: UiError::new(
+                "lintConfig.crashed",
+                "Looking for a lint config failed unexpectedly.",
+                [],
+            ),
             timed_out: false,
         }
     }
@@ -176,7 +184,7 @@ fn read(path: &Path, format: &'static str) -> Result<LintConfigResult, FindError
     // As normalize_path spells it, links resolved, so its watch and a save in Lintel agree.
     let path = files::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     let shown = path.to_string_lossy().into_owned();
-    let fail = |message: String| FindError {
+    let fail = |message: UiError| FindError {
         path: Some(shown.clone()),
         message,
         timed_out: false,
@@ -184,19 +192,42 @@ fn read(path: &Path, format: &'static str) -> Result<LintConfigResult, FindError
     let mut bytes = Vec::new();
     fs::File::open(&path)
         .and_then(|file| file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|e| fail(format!("Could not read the file: {e}")))?;
+        .map_err(|e| fail(not_read(e)))?;
     if bytes.len() as u64 > MAX_CONFIG_BYTES {
-        return Err(fail(TOO_LARGE.to_owned()));
+        return Err(fail(too_large()));
     }
     let hash = files::sha256_hex(&bytes);
-    let text = String::from_utf8(bytes)
-        .map_err(|_| fail("Lintel reads lint config files in UTF-8 only.".to_owned()))?;
+    let text = String::from_utf8(bytes).map_err(|_| fail(not_utf8()))?;
     Ok(LintConfigResult {
         path: shown,
         format,
         text,
         hash,
     })
+}
+
+fn not_read(e: std::io::Error) -> UiError {
+    UiError::new(
+        "lintConfig.notRead",
+        "Could not read the file: {reason}",
+        [("reason", e.to_string())],
+    )
+}
+
+fn too_large() -> UiError {
+    UiError::new(
+        "lintConfig.tooLarge",
+        "Lintel does not read lint config files over 1 MB.",
+        [],
+    )
+}
+
+fn not_utf8() -> UiError {
+    UiError::new(
+        "lintConfig.notUtf8",
+        "Lintel reads lint config files in UTF-8 only.",
+        [],
+    )
 }
 
 #[cfg(test)]
@@ -387,7 +418,7 @@ mod tests {
             err,
             FindError {
                 path: Some(path_str(config)),
-                message: "Lintel does not read lint config files over 1 MB.".to_owned(),
+                message: too_large(),
                 timed_out: false,
             }
         );
@@ -406,7 +437,7 @@ mod tests {
             err,
             FindError {
                 path: Some(path_str(config)),
-                message: "Lintel reads lint config files in UTF-8 only.".to_owned(),
+                message: not_utf8(),
                 timed_out: false,
             }
         );
@@ -533,9 +564,44 @@ mod tests {
             value,
             serde_json::json!({
                 "path": null,
-                "message": "Looking for a lint config took too long.",
+                "message": {
+                    "code": "lintConfig.timedOut",
+                    "args": {},
+                    "message": "Looking for a lint config took too long.",
+                },
                 "timedOut": true,
             })
         );
+    }
+
+    // Spec item 7: each error keeps today's English as its message (Ruling 69).
+    #[test]
+    fn errors_serialise_with_their_code_args_and_english() {
+        let gone = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        let cases = [
+            (
+                FindError::crashed().message,
+                serde_json::json!({"code": "lintConfig.crashed", "args": {},
+                    "message": "Looking for a lint config failed unexpectedly."}),
+            ),
+            (
+                not_read(gone),
+                serde_json::json!({"code": "lintConfig.notRead", "args": {"reason": "gone"},
+                    "message": "Could not read the file: gone"}),
+            ),
+            (
+                too_large(),
+                serde_json::json!({"code": "lintConfig.tooLarge", "args": {},
+                    "message": "Lintel does not read lint config files over 1 MB."}),
+            ),
+            (
+                not_utf8(),
+                serde_json::json!({"code": "lintConfig.notUtf8", "args": {},
+                    "message": "Lintel reads lint config files in UTF-8 only."}),
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(serde_json::to_value(&err).unwrap(), expected);
+        }
     }
 }

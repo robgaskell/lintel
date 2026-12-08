@@ -1,5 +1,7 @@
-export const DROPPED = 'Dropped to save memory. Reopen the document to load it again.';
-const CLEARED = 'The document no longer needs this image.';
+/** Why a load stopped without reading. Preview words it when shown (Ruling 87). */
+export class ImageStopped {
+  constructor(readonly why: 'dropped' | 'cleared') {}
+}
 
 /**
  * One document's images as data URIs. Reads are shared per key and limited in number;
@@ -12,7 +14,7 @@ export class ImageLoader {
   private readonly loads = new Map<string, Promise<string>>();
   private readonly failures = new Map<string, unknown>();
   private readonly dropped = new Set<string>();
-  private readonly waiting: { go: () => void; stop: (why: string) => void }[] = [];
+  private readonly waiting: { go: () => void; stop: (why: ImageStopped) => void }[] = [];
   private running = 0;
   private generation = 0;
   private readonly readOnce: boolean;
@@ -41,7 +43,7 @@ export class ImageLoader {
     const known = this.cached(key);
     if (known !== undefined) return Promise.resolve(known);
     if (this.failures.has(key)) return Promise.reject(this.failures.get(key));
-    if (this.dropped.has(key)) return Promise.reject(DROPPED);
+    if (this.dropped.has(key)) return Promise.reject(new ImageStopped('dropped'));
     const running = this.loads.get(key);
     if (running) return running;
     const generation = this.generation;
@@ -71,7 +73,7 @@ export class ImageLoader {
     this.loads.clear();
     this.failures.clear();
     this.dropped.clear();
-    for (const waiter of this.waiting.splice(0)) waiter.stop(CLEARED);
+    for (const waiter of this.waiting.splice(0)) waiter.stop(new ImageStopped('cleared'));
   }
 
   private keep(key: string, uri: string) {

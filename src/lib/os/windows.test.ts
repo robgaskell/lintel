@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { PhysicalPosition, PhysicalSize } from '@tauri-apps/api/dpi';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { message } from '@tauri-apps/plugin-dialog';
@@ -33,6 +33,9 @@ import { applyTheme } from '../theme/theme';
 import { largeFileNotices, openPaths, setWorkspace } from './open';
 import { ignoredWordsOf, ignoreWordInDoc } from '../spell/spellState.svelte';
 import { Workspace } from '../layout/workspace';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 import {
   ADOPT_DOC,
   createAppWindow,
@@ -45,7 +48,6 @@ import {
   openDocInNewWindow,
   openDocInWindow,
   refuseAdoptions,
-  TOO_LARGE_TO_MOVE,
   REVEAL_ANSWER,
   REVEAL_DOC,
   setRestoring,
@@ -180,6 +182,13 @@ function placeThisWindow(x = 100, y = 50) {
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const WRAPPED = /^⟦[^]*⟧$/u;
+function inPseudoLanguage(): void {
+  registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+  setUiLanguage('en-XA');
+  onTestFinished(() => setUiLanguage('en'));
+}
 
 // Rust names this window under the point and gives the point back, as off macOS.
 function found(label: string | null): void {
@@ -502,6 +511,27 @@ describe('openDocInNewWindow', () => {
     const back = docs.get(doc.id)!;
     expect(back).toMatchObject({ path: null, title: 'a.md (moved back)', text: '# a\n' });
     expect(isDirty(back)).toBe(true);
+  });
+
+  it('names the unsaved copy it brings back in the language in use, after a switch too', async () => {
+    const doc = fileDoc();
+    vi.mocked(emitTo).mockRejectedValueOnce(new Error('gone'));
+    vi.mocked(claimPath).mockResolvedValueOnce('w-3');
+    await expect(openDocInNewWindow(doc.id)).rejects.toThrow('gone');
+    const back = docs.get(doc.id)!;
+    expect(back.title).toBe('a.md (moved back)');
+
+    inPseudoLanguage();
+
+    expect(back.title).toMatch(/^⟦a\.md \(moved back\)~+⟧$/u);
+  });
+
+  it("sends an untitled doc's name as its number, so the other window names it in its language", async () => {
+    const doc = createDoc({ path: null, raw: 'x', hash: '', mode: 'split' });
+
+    await openDocInNewWindow(doc.id);
+
+    expect(adoptEvent().doc.name).toEqual({ kind: 'untitled', n: 1 });
   });
 
   it('leaves the doc in the new window when it took it just as time ran out (Ruling 213)', async () => {
@@ -976,10 +1006,48 @@ describe('listenForDragOut (M5.2)', () => {
     dragOut(doc.id, { x: 200, y: 100 });
     await handoffsSettled();
 
-    expect(message).toHaveBeenCalledWith(TOO_LARGE_TO_MOVE, { title: 'Lintel', kind: 'info' });
+    expect(message).toHaveBeenCalledWith('This document is too large to move to another window.', {
+      title: 'Lintel',
+      kind: 'info',
+    });
     expect(windowAt).not.toHaveBeenCalled();
     expect(fake.created).toHaveLength(0);
     expect(docs.has(doc.id)).toBe(true);
+  });
+
+  const pseudo = (english: string) => `⟦${english}${'~'.repeat(Math.ceil(english.length * 0.4))}⟧`;
+
+  it.each([
+    ['en', null, 'The new window did not start.'],
+    ['en', 'w-1', 'The other window did not take the document.'],
+    ['en-XA', null, pseudo('The new window did not start.')],
+    ['en-XA', 'w-1', pseudo('The other window did not take the document.')],
+  ])('shows just the sentence when the move times out, in %s, to window %s (Ruling 45)', async (tag, label, shown) => {
+    if (tag === 'en-XA') inPseudoLanguage();
+    vi.useFakeTimers();
+    try {
+      fake.acknowledge = false;
+      const doc = fileDoc();
+      found(label);
+
+      dragOut(doc.id, { x: 1500, y: 300 });
+      await vi.advanceTimersByTimeAsync(10_100);
+
+      expect(vi.mocked(message).mock.lastCall).toEqual([shown, { title: 'Lintel', kind: 'error' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says a doc is too large to move in the language in use', async () => {
+    inPseudoLanguage();
+    const doc = fileDoc();
+    doc.text = 'x'.repeat(10_000_001);
+
+    dragOut(doc.id, { x: 200, y: 100 });
+    await handoffsSettled();
+
+    expect(vi.mocked(message).mock.lastCall).toEqual([expect.stringMatching(WRAPPED), { title: 'Lintel', kind: 'info' }]);
   });
 
   it('counts as a hand-over from the drop, so a close meanwhile waits (Ruling 216)', async () => {
@@ -1169,6 +1237,7 @@ describe('listenForAdoption', () => {
     doc: {
       id: 'moved-1',
       path: '/notes/a.md',
+      name: { kind: 'file', file: 'a.md' },
       title: 'a.md',
       text: 'edited',
       savedText: 'saved',

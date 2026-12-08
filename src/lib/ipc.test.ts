@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -7,6 +7,7 @@ import {
   claimPath,
   FILE_CHANGED,
   FILE_REMOVED,
+  NoAnswerError,
   onSpellingWordsChanged,
   popupMenu,
   spellAddWord,
@@ -19,11 +20,28 @@ import {
   windowAt,
   writeTextFile,
 } from './ipc';
+import { en } from './i18n/en';
+import { registerLanguage, setUiLanguage } from './i18n/index.svelte';
+import { pseudoLocalize } from './i18n/pseudo';
+import { uiErrorText } from './i18n/uiError';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn(async () => () => {}) }));
 
 beforeEach(() => vi.clearAllMocks());
+
+// Critic M3.2 finding 3: any caller that words it with uiErrorText gets text, never a blank.
+describe('NoAnswerError', () => {
+  it('words itself from the catalog when shown, in the UI language then', () => {
+    const err = new NoAnswerError();
+    expect(uiErrorText(err)).toBe('Lintel did not answer. Try again.');
+
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    onTestFinished(() => setUiLanguage('en'));
+    expect(uiErrorText(err)).toMatch(/^⟦Lintel did not answer\. Try again\.~+⟧$/);
+  });
+});
 
 describe('claimPath', () => {
   it('lets Rust reveal the doc in its owner by default', async () => {

@@ -4,7 +4,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { message } from '@tauri-apps/plugin-dialog';
   import { windowTitle } from './lib/a11y/names';
-  import { a11yStrings } from './lib/a11y/strings';
+  import { noticeWithDetails } from './lib/a11y/notice';
   import { cursorOf } from './lib/docs/cursor.svelte';
   import {
     followWorkspace,
@@ -20,6 +20,7 @@
     docIdOfPanel,
     followEditorFont,
     goTo,
+    relabelEditors,
     setActiveDocSource,
     setEditorsLocked,
     setPendingGoTo,
@@ -37,6 +38,7 @@
   import { Workspace } from './lib/layout/workspace';
   import {
     menuShortcuts,
+    relabelAppMenu,
     setOutlineChecked,
     setSplitEnabled,
     setTabMenuState,
@@ -71,12 +73,12 @@
   import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeByLength, tooLargeToMove } from './lib/os/windows';
   import { renderDelayMs } from './lib/render/scrollSync';
   import { loadSettings, settings } from './lib/settings/settings.svelte';
+  import { applyUiLanguage, followUiLanguage } from './lib/settings/uiLanguage';
   import type { SpellLang } from './lib/ipc';
   import { setDocumentLang } from './lib/spell/frontMatterLang';
   import { docLangOf, resolveSpellLang } from './lib/spell/language';
   import { setSpellNoticeShower } from './lib/spell/nextMisspelling';
   import { setLintNoticeShower } from './lib/lint/nextLintProblem';
-  import { spellStrings } from './lib/spell/strings';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import Announcer from './lib/ui/Announcer.svelte';
   import { announce, withdraw } from './lib/ui/announce';
@@ -86,6 +88,8 @@
   import StatusBar from './lib/ui/StatusBar.svelte';
   import UpdateBanner from './lib/ui/UpdateBanner.svelte';
   import WindowToolbar from './lib/ui/WindowToolbar.svelte';
+  import { t, uiLanguage } from './lib/i18n/index.svelte';
+  import { rejectionText } from './lib/i18n/uiError';
 
   const RECENT_SHOWN = 5;
   const NOTICE_MS = 10_000;
@@ -262,7 +266,7 @@
     notice = text;
     noticeDetails = details;
     noticeBase = active ? { id: active.id, text: textSource(active) } : null;
-    const spoken = details === null ? text : a11yStrings.noticeWithDetails(text, details);
+    const spoken = details === null ? text : noticeWithDetails(text, details);
     announce(spoken);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const count = () => {
@@ -317,7 +321,7 @@
   // Until the relaunch, or a failed install unlocks it (Ruling 349).
   const installing = $derived(update?.status === 'installing');
   $effect(() => {
-    if (installing) announce(a11yStrings.installingUpdate);
+    if (installing) announce(t('a11y.installingUpdate'));
   });
   $effect(() => setEditorsLocked(installing));
   // An inert .app loses its focus, so it goes back when the install ends with no relaunch (Ruling 39).
@@ -344,13 +348,13 @@
   function setSpellLang(lang: SpellLang | null) {
     const view = activeEditor();
     if (!view || installing) return;
-    if (!setDocumentLang(view, lang)) showNotice(spellStrings.langNotChanged);
+    if (!setDocumentLang(view, lang)) showNotice(t('spell.langNotChanged'));
   }
-  let workspaceForUpdate: Workspace | undefined;
+  let mountedWorkspace: Workspace | undefined;
   let restarting = $state(false);
   function restartForUpdate() {
     restarting = true;
-    void restartToUpdate(workspaceForUpdate).finally(() => (restarting = false));
+    void restartToUpdate(mountedWorkspace).finally(() => (restarting = false));
   }
   function dismissUpdateBar() {
     dismissUpdate().catch((err) => console.error('Could not hide the update bar:', err));
@@ -373,6 +377,15 @@
   }
   $effect(() => {
     if (docs.size === 0) loadRecent();
+  });
+  // The menu bar is native, so it is rebuilt to follow the language; menu.ts skips a build
+  // before settings load and for the language it already shows (Ruling 30). CodeMirror's
+  // phrases are editor state, so open editors are given the new ones too.
+  $effect(() => {
+    void uiLanguage.tag;
+    untrack(relabelAppMenu);
+    untrack(relabelEditors);
+    untrack(() => mountedWorkspace?.refreshTabs());
   });
 
   onMount(() => {
@@ -424,7 +437,7 @@
     });
     const stopQuit = listenForQuitRequests();
     const stopUpdateState = followUpdates((state) => (update = state));
-    workspaceForUpdate = workspace;
+    mountedWorkspace = workspace;
     const stopRestartRequests = listenForRestartRequests(label, restartForUpdate);
     const stopForgets = listenForForgets(label);
     const stopRecent = onRecentChanged(() => {
@@ -458,18 +471,20 @@
       closeLintList();
       return true;
     });
-    const showError = (err: unknown) => message(String(err), { title: 'Lintel', kind: 'error' });
+    const showError = (err: unknown) => message(rejectionText(err), { title: 'Lintel', kind: 'error' });
     let disposed = false;
     let stopMenu = () => {};
     let stopTheme = () => {};
     let stopEditorFont = () => {};
     let stopLint = () => {};
+    const stopLanguage = followUiLanguage();
     // Settings decide whether Open Recent shows; a failed load keeps the defaults. Until they
     // load, the theme is the one main.ts restored, so a forced theme never flashes (Ruling 150).
     loadSettings()
       .catch(showError)
       .then(() => {
         if (disposed) return;
+        applyUiLanguage(settings);
         stopTheme = followTheme(() => settings);
         stopEditorFont = followEditorFont();
         stopLint = followLintSettings();
@@ -536,6 +551,7 @@
       stopTheme();
       stopEditorFont();
       stopLint();
+      stopLanguage();
       stopConfigs();
       stopActive();
       stopUpdates();
@@ -619,18 +635,18 @@
     />
   {:else if notice || updateReady}
     <!-- With nothing restored there is no status bar, but the notice still shows (Ruling 235). -->
-    <footer class="notice-bar" tabindex="-1" aria-label={a11yStrings.statusBar}>
+    <footer class="notice-bar" tabindex="-1" aria-label={t('a11y.statusBar')}>
       {#if notice}
         <NoticeDetails text={notice} details={noticeDetails} id={NOTICE_DETAILS_ID} class="notice-text" />
       {/if}
       {#if updateReady}
-        <button type="button" class="update" onclick={restartForUpdate}>Update ready: restart</button>
+        <button type="button" class="update" onclick={restartForUpdate}>{t('status.updateReady')}</button>
       {/if}
     </footer>
   {/if}
 </div>
 {#if installing}
-  <div class="installing">{a11yStrings.installingUpdate}</div>
+  <div class="installing">{t('a11y.installingUpdate')}</div>
 {/if}
 <!-- Outside .app, so an install's inert never silences it. -->
 <Announcer />

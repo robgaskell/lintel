@@ -1,7 +1,9 @@
 <script lang="ts">
   import { LINT_RULES } from '../lib/lint/rules';
   import { ruleKey } from '../lib/lint/ruleNames';
+  import { ruleDescription } from '../lib/lint/ruleText';
   import { ruleIsOn, setRuleOn } from '../lib/lint/ruleSettings';
+  import { t } from '../lib/i18n/index.svelte';
   import { settings } from '../lib/settings/settings.svelte';
   import { save, track } from './save.svelte';
 </script>
@@ -15,13 +17,13 @@
       checked={settings.lint.enabled}
       onchange={(e) => save({ lint: { enabled: e.currentTarget.checked } })}
     />
-    Lint documents with markdownlint
+    {t('settings.lint.enabled')}
   </label>
 </div>
 
 <div class="field">
-  <h3 class="field-label" id="lint-rules-label">Rules</h3>
-  <p class="hint note" id="lint-folder-hint">Documents in a folder with a .markdownlint file use that file's rules instead.</p>
+  <h3 class="field-label" id="lint-rules-label">{t('settings.lint.rulesHeading')}</h3>
+  <p class="hint note" id="lint-folder-hint">{t('settings.lint.folderHint')}</p>
   <ul class="rules" aria-labelledby="lint-rules-label">
     {#each LINT_RULES as rule (rule.id)}
       <li>
@@ -35,7 +37,7 @@
           />
           <span class="rule-name">{rule.id} {ruleKey(rule)}</span>
         </label>
-        <span class="hint" id="rule-{rule.id}">{rule.description}</span>
+        <span class="hint" id="rule-{rule.id}">{ruleDescription(rule.id)}</span>
       </li>
     {/each}
   </ul>

@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { message } from '@tauri-apps/plugin-dialog';
 import type { DocState } from '../docs/store.svelte';
 import { createDoc } from '../docs/store.svelte';
 import { handleFileChanged } from '../docs/reload';
 import { fetchRemoteImage, readImageAsDataUri, readTextFile } from '../ipc';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { currentPlatform } from '../os/platform';
 import { DEFAULT_SETTINGS, settings, type Settings } from '../settings/settings.svelte';
 import { applyTheme } from '../theme/theme';
@@ -547,6 +548,55 @@ describe('printDoc', () => {
 
     expect(message).toHaveBeenCalledWith(hint, { title: 'Export as PDF', kind: 'info' });
     expect(vi.mocked(message).mock.invocationCallOrder[0]).toBeLessThan(print.mock.invocationCallOrder[0]);
+  });
+});
+
+// What Lintel prints and says is in the UI language at print time (Rulings 50, 53).
+describe('printDoc in the UI language', () => {
+  beforeEach(() => {
+    registerLanguage({
+      tag: 'de-x-fixture',
+      nativeName: 'de-x-fixture',
+      messages: {
+        'a11y.diagram': 'Schaubild',
+        'a11y.imageNotAvailable': 'Bild fehlt',
+        'render.math.tooDeep': 'Zu tief.',
+        'export.title.pdf': 'Als PDF',
+        'export.pdfHint.macos': 'PDF > Als PDF sichern.',
+        'export.pdfHint.windows': 'Microsoft Print to PDF wählen.',
+        'export.pdfHint.linux': 'In Datei drucken, dann PDF.',
+      } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+  });
+
+  it.each([
+    ['macos', 'PDF > Als PDF sichern.'],
+    ['windows', 'Microsoft Print to PDF wählen.'],
+    ['linux', 'In Datei drucken, dann PDF.'],
+  ] as const)('on %s, gives the PDF hint in the language in use', async (platform, hint) => {
+    vi.mocked(currentPlatform).mockReturnValue(platform);
+    setUiLanguage('de-x-fixture');
+
+    await printDoc(doc('# A\n'), { pdfHint: true });
+
+    expect(message).toHaveBeenCalledWith(hint, { title: 'Als PDF', kind: 'info' });
+  });
+
+  it("prints an image box's reason, a diagram's name and a formula's error in the language in use", async () => {
+    vi.mocked(readImageAsDataUri).mockRejectedValue('No such file');
+    const text = `![Plan](b.png)\n\n\`\`\`mermaid\ngraph TD; A-->B\n\`\`\`\n\n$$\n${'{'.repeat(45)}x${'}'.repeat(45)}\n$$\n`;
+    await printDoc(doc(text), { pdfHint: false });
+    endPrint();
+    expect(printed[0]!.root!.querySelector('.math-error strong')!.textContent).toBe('This formula is nested too deeply to draw.');
+
+    setUiLanguage('de-x-fixture');
+    await printDoc(doc(text), { pdfHint: false });
+
+    const root = printed[1]!.root!;
+    expect(shownParts(root.querySelector('.image-alt'))).toEqual(['Plan', 'Bild fehlt']);
+    expect(root.querySelector('.mermaid-diagram')!.getAttribute('aria-label')).toBe('Schaubild');
+    expect(root.querySelector('.math-error strong')!.textContent).toBe('Zu tief.');
   });
 });
 

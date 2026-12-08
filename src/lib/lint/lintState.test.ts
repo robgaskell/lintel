@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { eventModule, resetFakes } from '../../test/fakes';
 import { docs, type DocState } from '../docs/store.svelte';
 import { registerView } from '../editor/views';
-import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
+import { DEFAULT_SETTINGS, loadSettings, settings } from '../settings/settings.svelte';
 import type { LintIssue } from './lint';
 import { lintExtension, relint } from './lintExtension';
 import { attachLint, followLintSettings, lintIssues, settingsLintConfig } from './lintState.svelte';
@@ -153,5 +153,21 @@ describe('followLintSettings', () => {
     });
     await vi.waitFor(() => expect(relint).toHaveBeenCalledTimes(2));
     expect(vi.mocked(relint).mock.calls.map(([view]) => view)).toEqual([a, b]);
+  });
+
+  // CodeMirror keeps each problem's text from the last lint (Ruling 20).
+  it('lints every editor again after a Language change', async () => {
+    // Starts the revision count again, so this test's change raises it for no later test.
+    await loadSettings();
+    const a = editor();
+    cleanups.push(registerView('a', 'a', a));
+    cleanups.push(followLintSettings());
+    vi.mocked(relint).mockClear();
+    await Promise.resolve();
+
+    await eventModule.emit('lintel://settings-changed', { revision: 1, changes: { ui: { language: 'de' } } });
+
+    await vi.waitFor(() => expect(relint).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(relint).mock.calls[0][0]).toBe(a);
   });
 });

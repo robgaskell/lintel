@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { flushSync } from 'svelte';
 import { render } from '@testing-library/svelte';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { parseFrontMatter, type FrontMatterError } from '../render/frontMatter';
 import FrontMatterCard from './FrontMatterCard.svelte';
 
-function card(data: Record<string, unknown> | null, error: string | null = null) {
+function card(data: Record<string, unknown> | null, error: FrontMatterError | null = null) {
   return render(FrontMatterCard, { data, error }).container;
 }
 
@@ -16,8 +19,35 @@ describe('FrontMatterCard', () => {
     expect([...pills].map((p) => p.textContent)).toEqual(['Bash', 'Read']);
   });
 
+  // Lintel's own wording follows the language; the yaml library's stays as it gives it (F10).
+  it('says front matter must be a mapping in the UI language, and again in a new one', () => {
+    registerLanguage({
+      tag: 'xx',
+      nativeName: 'xx',
+      messages: { 'preview.frontMatterNotMapping': 'Kein Mapping.' } as Record<string, string>,
+    });
+    onTestFinished(() => setUiLanguage('en'));
+    const container = card(null, parseFrontMatter('- a\n- b').frontMatterError);
+    expect(container.querySelector('.fm-error')?.textContent).toBe('Front matter must be a YAML mapping (key: value lines).');
+
+    setUiLanguage('xx');
+    flushSync();
+
+    expect(container.querySelector('.fm-error')?.textContent).toBe('Kein Mapping.');
+  });
+
+  it("shows the yaml library's own message as it gives it in any language", () => {
+    registerLanguage({ tag: 'xx', nativeName: 'xx', messages: {} });
+    onTestFinished(() => setUiLanguage('en'));
+    setUiLanguage('xx');
+
+    const container = card(null, parseFrontMatter('a: 1\nb: [1,\n').frontMatterError);
+
+    expect(container.querySelector('.fm-error')?.textContent).toMatch(/at line 4, column 1$/);
+  });
+
   it('shows the YAML error as one line', () => {
-    const container = card(null, 'bad indent');
+    const container = card(null, { kind: 'yaml', message: 'bad indent' });
 
     expect(container.textContent).toContain('bad indent');
     expect(container.querySelector('.fm-error')?.textContent).toBe('bad indent');

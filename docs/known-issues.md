@@ -19,6 +19,13 @@ refuse a quit from the Dock, a log out or a shut down, and on macOS these end th
 part way. Wait for Lintel to relaunch first. If Lintel then does not open, download it
 again from the GitHub releases page.
 
+## Windows and Linux: Enter in the "not responding" prompt quits anyway
+
+If a Lintel window stops responding while you quit or install an update, Lintel asks
+whether to go on anyway. On Windows, Quit Anyway (or Install Anyway) is the first button,
+so Enter presses it. On Linux, Enter may do the same. Escape or closing the prompt cancels.
+Lintel cannot make both Enter and Escape cancel in this prompt, so Escape was chosen.
+
 ## Saving breaks hard links and drops Finder tags
 
 Lintel saves by writing a new file and moving it over the old one, so a failed save never
@@ -320,6 +327,43 @@ only way back.
 Lintel reads front matter only between two `---` lines. A block closed with `...`, as Pandoc
 allows, shows as text, and the status bar language picker will not change it. Close the
 block with `---` instead.
+
+## What stays in English
+
+Lintel's own menus, labels, dialogs and messages are in English and German. Choose the
+language in Settings > Appearance > Language. These stay in English, or follow your
+computer's language, whichever language you choose:
+
+- markdownlint's detail on a lint warning, the part in square brackets, such as
+  "[Expected: h2; Actual: h3]". The rule's description before it is translated.
+- Error messages from the maths and diagram libraries (KaTeX and Mermaid), and from the
+  front matter reader, such as "at line 2, column 5".
+- An error that comes from a library or from the system, after Lintel's own words. For
+  example, the reason a settings file could not be read, why an update check failed, or why
+  a file did not open.
+- Insert table writes `Column 1` and `Column 2` into your document.
+- Windows and Linux: dialogs the system draws, such as Open, Save and Print, follow your
+  computer's language.
+- macOS: the Open, Save and Print panels, the items in the Services submenu and the other
+  items macOS adds to Lintel's menus may stay in English, even on a Mac set to German. Lintel
+  does not yet tell macOS that it has a German version.
+- Windows and Linux: the shortcut beside a menu item is drawn by the system, so it may say
+  Ctrl and Shift while Lintel's tooltips say Strg and Umschalt.
+- macOS: in a German prompt, such as Save or Replace, Escape does nothing. It does not press
+  Abbrechen (Cancel). Cmd-D may not press Nicht speichern (Don't Save). macOS gives these
+  keys to buttons by their English names. Click the button instead. Escape never saves,
+  replaces or quits.
+- A status bar notice that is showing when you change the language keeps the old language
+  until it goes.
+- Spelling still uses English (UK) or English (US) dictionaries. There is no German
+  dictionary yet.
+- Lintel's logs, this documentation, the README, the changelog, the release notes and the
+  website.
+
+If your computer is set to Swiss German, Lintel uses its German. That German writes ß,
+which Swiss German does not use, and writes numbers as 1.234, not 1'234.
+
+Lintel has no other languages yet, and no right-to-left languages.
 
 ## Accessibility
 

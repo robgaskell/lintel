@@ -4,7 +4,6 @@ import { writeTextFile } from '../ipc';
 import articleCss from '../render/article.css?inline';
 import { classifyHref, classifyImageSrc, headingIdFor, resolveTarget, webImageUrl } from '../render/links';
 import { renderMarkdown, type Heading } from '../render/markdown';
-import { a11yStrings } from '../a11y/strings';
 import type { DiagramTheme } from '../render/mermaid';
 import { settings } from '../settings/settings.svelte';
 import hljsCss from '../theme/hljs.css?inline';
@@ -14,6 +13,7 @@ import pageCss from './html.css?inline';
 import { keepsLink } from './exportLinks';
 import { renderFrozen } from './print';
 import { exportName, withoutMarkdownExtension, writeUnlessOpen } from './target';
+import { t } from '../i18n/index.svelte';
 
 // The file loads nothing. stripRemote is the first guard and this CSP the second (Ruling 320).
 const CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
@@ -35,7 +35,7 @@ export async function buildStandaloneHtml(doc: ExportDoc, opts: { theme: 'light'
 export async function exportHtml(doc: DocState): Promise<void> {
   const path = await save({
     defaultPath: exportName(doc, 'html'),
-    filters: [{ name: 'HTML', extensions: ['html', 'htm'] }],
+    filters: [{ name: t('export.filterHtml'), extensions: ['html', 'htm'] }],
   });
   if (path === null) return;
   const built = await writeUnlessOpen(path, async () => {
@@ -44,7 +44,7 @@ export async function exportHtml(doc: DocState): Promise<void> {
     return result;
   });
   if (built?.unembedded) {
-    await message('Save the document first to embed its local images.', { title: 'Export as HTML', kind: 'info' });
+    await message(t('export.saveFirstForImages'), { title: t('export.title.html'), kind: 'info' });
   }
 }
 
@@ -69,7 +69,7 @@ async function build(doc: ExportDoc, theme: DiagramTheme): Promise<{ html: strin
   try {
     await renderFrozen(doc, host, { result: { ...result, html: template.innerHTML }, theme });
     // The alt box's own reason can name a local path, and the file is shared (Rulings 319, 129, 133).
-    for (const reason of host.querySelectorAll('.image-alt-reason')) reason.textContent = a11yStrings.imageNotAvailable;
+    for (const reason of host.querySelectorAll('.image-alt-reason')) reason.textContent = t('a11y.imageNotAvailable');
     return { html: page(withoutMarkdownExtension(doc.title), theme, host.innerHTML, maths), unembedded };
   } finally {
     host.remove();

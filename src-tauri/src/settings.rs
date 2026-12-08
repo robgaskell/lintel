@@ -9,6 +9,8 @@ use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Runtime, State};
 use tauri_plugin_store::StoreBuilder;
 
+use crate::ui_error::UiError;
+
 const FILE: &str = "settings.json";
 const CHANGED: &str = "lintel://settings-changed";
 
@@ -49,10 +51,11 @@ pub async fn update_settings<R: Runtime>(
     patch: Map<String, Value>,
     defaults: Map<String, Value>,
     replace: Option<Map<String, Value>>,
-) -> Result<Written, String> {
+) -> Result<Written, UiError> {
     let replace = parse_repairs(replace.unwrap_or_default())?;
     apply(&app, &lock, FILE, patch, &defaults, replace, |changed| {
-        app.emit(CHANGED, changed).map_err(|err| err.to_string())
+        app.emit(CHANGED, changed)
+            .map_err(|err| UiError::plain(err.to_string()))
     })
 }
 
@@ -74,15 +77,31 @@ fn auto_check_in(updates: Option<&Value>) -> bool {
         .unwrap_or(true)
 }
 
-fn parse_repairs(replace: Map<String, Value>) -> Result<Vec<(String, Repair)>, String> {
+fn parse_repairs(replace: Map<String, Value>) -> Result<Vec<(String, Repair)>, UiError> {
     replace
         .into_iter()
         .map(|(key, value)| {
             serde_json::from_value(value)
                 .map(|repair| (key.clone(), repair))
-                .map_err(|err| format!("Bad repair for {key}: {err}"))
+                .map_err(|err| bad_repair(&key, err))
         })
         .collect()
+}
+
+fn bad_repair(key: &str, err: impl std::fmt::Display) -> UiError {
+    UiError::new(
+        "settings.badRepair",
+        "Bad repair for {key}: {reason}",
+        [("key", key.to_owned()), ("reason", err.to_string())],
+    )
+}
+
+fn not_saved(err: impl std::fmt::Display) -> UiError {
+    UiError::new(
+        "settings.notSaved",
+        "Could not save settings: {reason}",
+        [("reason", err.to_string())],
+    )
 }
 
 fn apply<R: Runtime>(
@@ -92,14 +111,14 @@ fn apply<R: Runtime>(
     patch: Map<String, Value>,
     defaults: &Map<String, Value>,
     replace: Vec<(String, Repair)>,
-    notify: impl FnOnce(Changed) -> Result<(), String>,
-) -> Result<Written, String> {
+    notify: impl FnOnce(Changed) -> Result<(), UiError>,
+) -> Result<Written, UiError> {
     let mut revision = lock.0.lock().unwrap_or_else(PoisonError::into_inner);
     // The same instance the windows load, which they open with auto-save off too.
     let store = StoreBuilder::new(app, file.as_ref())
         .disable_auto_save()
         .build()
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| UiError::plain(err.to_string()))?;
     let mut changes = Map::new();
     let mut set = |key: String, value: Option<Value>| {
         match value {
@@ -124,9 +143,7 @@ fn apply<R: Runtime>(
     if !changes.is_empty() {
         store.set("version", 1);
         changes.insert("version".into(), Value::from(1));
-        store
-            .save()
-            .map_err(|err| format!("Could not save settings: {err}"))?;
+        store.save().map_err(not_saved)?;
         *revision += 1;
         // Inside the lock, so windows hear the changes in the order they were saved.
         notify(Changed {
@@ -259,7 +276,7 @@ mod tests {
         app: &AppHandle<MockRuntime>,
         file: &Path,
         patch: Value,
-    ) -> Result<Map<String, Value>, String> {
+    ) -> Result<Map<String, Value>, UiError> {
         let defaults = object(json!({ "lint": { "enabled": true, "rules": { "default": true } } }));
         apply(
             app,
@@ -268,7 +285,10 @@ mod tests {
             object(patch),
             &defaults,
             Vec::new(),
-            |changed| app.emit(CHANGED, changed).map_err(|err| err.to_string()),
+            |changed| {
+                app.emit(CHANGED, changed)
+                    .map_err(|err| UiError::plain(err.to_string()))
+            },
         )
         .map(|written| written.entries)
     }
@@ -287,6 +307,7 @@ mod tests {
     fn every_shared_merge_case() {
         let cases: Vec<Value> =
             serde_json::from_str(include_str!("../../src/test/settings-merge-cases.json")).unwrap();
+        assert!(!cases.is_empty(), "settings-merge-cases.json holds no cases");
         let app = app();
         for case in cases {
             let name = case["name"].as_str().unwrap();
@@ -473,5 +494,36 @@ mod tests {
         let all = update(app.handle(), &file, json!({})).unwrap();
         let rules = all["lint"]["rules"].as_object().unwrap();
         assert_eq!(rules.len(), 2 * EACH + 1, "a write was lost");
+    }
+
+    // Spec item 7: each error keeps today's English as its message (Ruling 69).
+    #[test]
+    fn errors_serialise_with_their_code_args_and_english() {
+        let cases = [
+            (
+                bad_repair("lint", "missing field `to`"),
+                serde_json::json!({"code": "settings.badRepair",
+                    "args": {"key": "lint", "reason": "missing field `to`"},
+                    "message": "Bad repair for lint: missing field `to`"}),
+            ),
+            (
+                not_saved("disk full"),
+                serde_json::json!({"code": "settings.notSaved", "args": {"reason": "disk full"},
+                    "message": "Could not save settings: disk full"}),
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(serde_json::to_value(&err).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_bad_repair_is_refused_with_its_key() {
+        let replace = Map::from_iter([("lint".to_owned(), serde_json::json!({ "from": 1 }))]);
+
+        let err = parse_repairs(replace).err().unwrap();
+
+        assert_eq!(err.code, "settings.badRepair");
+        assert_eq!(err.args["key"], "lint");
     }
 }

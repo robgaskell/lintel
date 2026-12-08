@@ -16,6 +16,9 @@ import { copyNotices } from '../ipc';
 import { settings, updateSettings } from '../settings/settings.svelte';
 import { runTabAction } from '../layout/tabMenu';
 import { focusArea } from './areas';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn() }));
 vi.mock('../docs/store.svelte', () => ({ docs: new Map(), saveDoc: vi.fn(), saveDocAs: vi.fn() }));
@@ -338,6 +341,19 @@ describe('makeMenuHandlers', () => {
     });
   });
 
+  it('names the Open filters in the language in use', async () => {
+    registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
+    setUiLanguage('en-XA');
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(isMac).mockReturnValueOnce(false);
+    vi.mocked(open).mockResolvedValue(null);
+    makeMenuHandlers(deps()).open();
+
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    const names = vi.mocked(open).mock.calls[0][0]!.filters!.map((filter) => filter.name);
+    expect(names).toEqual([expect.stringMatching(/^⟦Markdown~+⟧$/u), expect.stringMatching(/^⟦All files~+⟧$/u)]);
+  });
+
   it('sets the mode of the active doc only', async () => {
     const active = { id: 'doc-1', mode: 'split' } as DocState;
     const other = { id: 'doc-2', mode: 'split' } as DocState;
@@ -399,7 +415,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(d).toggleToolbar();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: Settings could not be loaded', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('Settings could not be loaded', { title: 'Lintel', kind: 'error' }),
     );
     expect(d.setToolbarChecked).toHaveBeenLastCalledWith(true);
     expect(settings.showToolbar).toBe(true);
@@ -436,7 +452,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).print();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: print is not allowed', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('print is not allowed', { title: 'Lintel', kind: 'error' }),
     );
   });
 
@@ -475,7 +491,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).exportHtml();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: This file is read-only.', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('This file is read-only.', { title: 'Lintel', kind: 'error' }),
     );
   });
 
@@ -500,7 +516,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).exportDocx();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: This file is read-only.', { title: 'Lintel', kind: 'error' }),
+      expect(message).toHaveBeenCalledWith('This file is read-only.', { title: 'Lintel', kind: 'error' }),
     );
   });
 
@@ -537,11 +553,15 @@ describe('makeMenuHandlers', () => {
 
     makeMenuHandlers(deps()).openGithub();
 
-    await vi.waitFor(() => expect(message).toHaveBeenCalledWith('Error: No browser.', { title: 'Lintel', kind: 'error' }));
+    await vi.waitFor(() => expect(message).toHaveBeenCalledWith('No browser.', { title: 'Lintel', kind: 'error' }));
   });
 
   it('opens nothing when the copy cannot be made, and says why', async () => {
-    vi.mocked(copyNotices).mockRejectedValueOnce('Could not open the third-party notices: disk full');
+    vi.mocked(copyNotices).mockRejectedValueOnce({
+      code: 'notices.notOpened',
+      args: { reason: 'disk full' },
+      message: 'Could not open the third-party notices: disk full',
+    });
 
     makeMenuHandlers(deps()).openNotices();
 
@@ -560,7 +580,7 @@ describe('makeMenuHandlers', () => {
     makeMenuHandlers(deps()).openNotices();
 
     await vi.waitFor(() =>
-      expect(message).toHaveBeenCalledWith('Error: No application knows how to open it.', {
+      expect(message).toHaveBeenCalledWith('No application knows how to open it.', {
         title: 'Lintel',
         kind: 'error',
       }),

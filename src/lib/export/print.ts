@@ -3,20 +3,20 @@ import { message } from '@tauri-apps/plugin-dialog';
 import type { DocState } from '../docs/store.svelte';
 import { currentPlatform, type Platform } from '../os/platform';
 import { renderMarkdown, type RenderResult } from '../render/markdown';
-import { a11yStrings } from '../a11y/strings';
 import { freshIds, type DiagramTheme } from '../render/mermaid';
 import { unmarkScrollables } from '../render/scrollables';
 import { settings } from '../settings/settings.svelte';
 import { cssVariables } from '../theme/theme';
 import Preview from '../ui/Preview.svelte';
 import './print.css';
+import { t } from '../i18n/index.svelte';
+import type { Messages } from '../i18n/types';
 
-// Each names the PDF option of that OS's print dialog (Ruling 295).
-const PDF_HINTS: Record<Platform, string> = {
-  macos: 'In the print dialog, choose PDF > Save as PDF.',
-  windows: 'In the print dialog, choose Microsoft Print to PDF.',
-  linux: 'In the print dialog, choose Print to File, then PDF.',
-};
+const PDF_HINTS = {
+  macos: 'export.pdfHint.macos',
+  windows: 'export.pdfHint.windows',
+  linux: 'export.pdfHint.linux',
+} as const satisfies Record<Platform, keyof Messages>;
 
 let shown: { docId: string; text: string; root: HTMLElement } | null = null;
 // Set from the print call until the next key, click or window focus after it returns, as
@@ -35,7 +35,7 @@ let fallback: { root: HTMLElement; preview: ReturnType<typeof mount> | null } | 
  * after print returns, since macOS returns before its dialog even opens (Rulings 294, 302).
  */
 export async function printDoc(doc: DocState, opts: { pdfHint: boolean }): Promise<void> {
-  if (opts.pdfHint) await message(PDF_HINTS[currentPlatform()], { title: 'Export as PDF', kind: 'info' });
+  if (opts.pdfHint) await message(t(PDF_HINTS[currentPlatform()]), { title: t('export.title.pdf'), kind: 'info' });
   endPrint();
   dropFallback();
   dropPrintRoot();
@@ -141,7 +141,7 @@ function printCopy(preview: HTMLElement): HTMLElement {
   // The screen's reason can name a local path (Ruling 133). Paper has no banner, so every
   // reason shows (Ruling 187).
   for (const reason of copy.querySelectorAll('.image-alt-reason')) {
-    reason.textContent = a11yStrings.imageNotAvailable;
+    reason.textContent = t('a11y.imageNotAvailable');
     reason.classList.remove('sr-only');
   }
   unmarkScrollables(copy);

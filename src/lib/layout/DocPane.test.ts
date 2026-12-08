@@ -29,6 +29,7 @@ import { lintExtension } from '../lint/lintExtension';
 import { lintIssues } from '../lint/lintState.svelte';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
 import { readSource } from '../../test/source';
+import { setUiLanguage } from '../i18n/index.svelte';
 import { contrastRatio, cssVariables } from '../theme/theme';
 import DocPane, { PANE_MOVED, readFocusTarget, shownPreview } from './DocPane.svelte';
 import { outline, outlineSources } from './outline.svelte';
@@ -1379,12 +1380,17 @@ describe('accessible names (spec item 1)', () => {
   const notes = (mode: ViewMode = 'split') =>
     createDoc({ path: '/notes/notes.md', raw: '# Notes\n', hash: 'h', mode });
 
-  it('names the editor and the preview after the file', async () => {
+  it.each([
+    ['en', 'notes.md, Markdown source', 'notes.md, preview'],
+    ['de', 'notes.md, Markdown-Quelltext', 'notes.md, Vorschau'],
+  ])("names the editor and the preview after the file, in '%s'", async (tag, editor, preview) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
     const doc = notes();
     const { getByRole, findByRole } = render(DocPane, { doc, panelId: doc.id });
 
-    expect(getByRole('textbox', { name: 'notes.md, Markdown source' })).toBeTruthy();
-    expect(await findByRole('region', { name: 'notes.md, preview' })).toBeTruthy();
+    expect(getByRole('textbox', { name: editor })).toBeTruthy();
+    expect(await findByRole('region', { name: preview })).toBeTruthy();
   });
 
   it('numbers the editors of a second and third view', () => {

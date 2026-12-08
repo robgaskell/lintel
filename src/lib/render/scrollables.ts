@@ -1,4 +1,4 @@
-import { a11yStrings } from '../a11y/strings';
+import { t } from '../i18n/index.svelte';
 
 // Which attributes markScrollables added, so it takes back only its own. A document cannot
 // write data- attributes (Ruling 87), so it cannot forge this one.
@@ -49,11 +49,11 @@ function scrollables(root: HTMLElement): [Element, Record<string, string>][] {
   const found: [Element, Record<string, string>][] = [];
   // A document can write this class too; around a table it gains nothing it could not write itself.
   for (const el of root.querySelectorAll('.table-scroll')) {
-    if (hasChild(el, 'table')) found.push([el, { tabindex: '0', role: 'region', 'aria-label': a11yStrings.table }]);
+    if (hasChild(el, 'table')) found.push([el, { tabindex: '0', role: 'region', 'aria-label': t('a11y.table') }]);
   }
   // Fenced and indented code only: a diagram's source and an error's detail are not code.
   for (const el of root.querySelectorAll('pre')) {
-    if (hasChild(el, 'code')) found.push([el, { tabindex: '0', role: 'region', 'aria-label': a11yStrings.code }]);
+    if (hasChild(el, 'code')) found.push([el, { tabindex: '0', role: 'region', 'aria-label': t('a11y.code') }]);
   }
   // Already an image with a name and description (M4.1); it needs only the tab stop.
   for (const el of root.querySelectorAll('.mermaid-diagram')) found.push([el, { tabindex: '0' }]);

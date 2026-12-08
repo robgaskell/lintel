@@ -1,25 +1,27 @@
 <script lang="ts">
   import type { ViewMode } from '../docs/store.svelte';
-  import { isMac } from '../os/platform';
+  import { t } from '../i18n/index.svelte';
+  import { shortcut } from './shortcut';
+  import { tip } from './tip';
 
   let { mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode) => void } = $props();
 
-  const modes: { value: ViewMode; label: string; key: string }[] = [
-    { value: 'edit', label: 'Edit', key: '1' },
-    { value: 'split', label: 'Split', key: '2' },
-    { value: 'read', label: 'Read', key: '3' },
-  ];
-  const mod = isMac() ? '⌘' : 'Ctrl+';
+  // Keys, read in the markup, so a language change relabels the buttons (Ruling 43).
+  const modes = [
+    { value: 'edit', label: 'toolbar.modeEdit', key: '1' },
+    { value: 'split', label: 'toolbar.modeSplit', key: '2' },
+    { value: 'read', label: 'toolbar.modeRead', key: '3' },
+  ] as const satisfies readonly { value: ViewMode; label: string; key: string }[];
 </script>
 
-<div class="mode-switch" role="group" aria-label="View mode">
+<div class="mode-switch" role="group" aria-label={t('toolbar.viewMode')}>
   {#each modes as m (m.value)}
     <button
       type="button"
       aria-pressed={mode === m.value}
-      title={`${m.label} (${mod}${m.key})`}
+      title={tip(t(m.label), shortcut(m.key))}
       onmousedown={(e) => e.preventDefault()}
-      onclick={() => onChange(m.value)}>{m.label}</button
+      onclick={() => onChange(m.value)}>{t(m.label)}</button
     >
   {/each}
 </div>
