@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { resetFakes, updateState } from '../../test/fakes';
@@ -6,7 +6,7 @@ import { LINT_RULES } from '../lint/rules';
 import { ruleKey } from '../lint/ruleNames';
 import type { UpdateState } from '../os/updater';
 import { currentPlatform } from '../os/platform';
-import { installCli, makeDefaultHandler } from '../ipc';
+import { installCli, makeDefaultHandler, spellRemoveWord, spellWords } from '../ipc';
 import { DEFAULT_SETTINGS, loadSettings, settings, updateSettings, type Settings } from '../settings/settings.svelte';
 import SettingsApp from '../../settings/SettingsApp.svelte';
 import { saveError } from '../../settings/save.svelte';
@@ -46,6 +46,7 @@ vi.mock('../os/platform', async (importOriginal) => ({
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
   spellWords: vi.fn(async () => [SAVED_WORD]),
+  spellRemoveWord: vi.fn(async () => {}),
   installCli: vi.fn(async () => RUST_INSTALLED),
   makeDefaultHandler: vi.fn(async () => {}),
 }));
@@ -154,6 +155,17 @@ function expectOnlyCatalog(root: HTMLElement): void {
   expect(leaks(root)).toEqual([]);
 }
 
+// Every message on screen follows a switch (Ruling 63); then back to en-XA, so the scan goes on.
+function expectFollowsSwitch(root: HTMLElement): void {
+  setUiLanguage('en');
+  flushSync();
+  const attributes = ATTRIBUTES.flatMap((kind) => [...root.querySelectorAll(`[${kind}]`)].map((el) => el.getAttribute(kind)!));
+  expect([root.textContent!, ...attributes].filter((text) => text.includes('⟦'))).toEqual([]);
+  setUiLanguage('en-XA');
+  flushSync();
+  expectOnlyCatalog(root);
+}
+
 const headings = (root: HTMLElement) =>
   [...root.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((h) => `${h.tagName} ${h.id}`);
 
@@ -197,6 +209,8 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     await fireEvent.click(container.querySelector('[aria-controls="palette-editor"]')!);
 
     expectOnlyCatalog(container);
+
+    expectFollowsSwitch(container);
     expect(container.querySelector('.problems li')).not.toBeNull();
     expect(headings(container)).toEqual([
       'H2 settings-section-heading',
@@ -228,6 +242,8 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
       if (id === 'spelling') await vi.waitFor(() => expect(container.querySelector('.hint + ul, ul li')).not.toBeNull());
 
       expectOnlyCatalog(container);
+
+      expectFollowsSwitch(container);
       expect(headings(container)).toEqual(['H2 settings-section-heading', heading]);
       unmount();
     }
@@ -236,6 +252,7 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
   it('shows Files and its outcomes only from the catalog, apart from what Rust says', async () => {
     const { container, getAllByRole } = await openSection('files');
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
     expect(headings(container)).toEqual(['H2 settings-section-heading']);
 
     const [install, makeDefault] = getAllByRole('button').filter((b) => b.closest('main'));
@@ -244,18 +261,23 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     await vi.waitFor(() => expect(container.querySelector('#default-outcome')!.textContent).not.toBe(''));
     expect(container.querySelector('#install-outcome')!.textContent).toBe(RUST_INSTALLED);
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
 
     vi.mocked(currentPlatform).mockReturnValue('windows');
     vi.mocked(installCli).mockRejectedValueOnce(new Error(RUST_FAILED));
     await fireEvent.click(install!);
     await fireEvent.click(makeDefault!);
     await vi.waitFor(() => expect(container.querySelector('#install-outcome')!.textContent).toBe(RUST_FAILED));
+    // The Windows sentence must be on screen for the scan to see it (Ruling 76).
+    await vi.waitFor(() => expect(container.querySelector('#default-outcome')!.textContent).toMatch(/Default apps/));
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
 
     vi.mocked(makeDefaultHandler).mockRejectedValueOnce(new Error(RUST_FAILED));
     await fireEvent.click(makeDefault!);
     await vi.waitFor(() => expect(container.querySelector('#default-outcome')!.textContent).toBe(RUST_FAILED));
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
   });
 
   it('shows the hint naming the File and Open Recent menus from the catalog', async () => {
@@ -264,6 +286,35 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     const hint = container.querySelector('#recent-limit-hint')!.textContent!;
     expect(hint).toContain('⟦File~~⟧');
     expect(hint).toContain('⟦Open Recent~~~~~⟧');
+  });
+
+  it("shows Spelling's two failures only from the catalog", async () => {
+    vi.mocked(spellWords).mockRejectedValueOnce(new Error(RUST_FAILED));
+    const unread = await openSection('spelling');
+    await vi.waitFor(() => expect(unread.container.querySelector('.problem')).not.toBeNull());
+    expectOnlyCatalog(unread.container);
+    expectFollowsSwitch(unread.container);
+    unread.unmount();
+
+    vi.mocked(spellRemoveWord).mockRejectedValueOnce(new Error(RUST_FAILED));
+    const { container } = await openSection('spelling');
+    await vi.waitFor(() => expect(container.querySelector('.remove')).not.toBeNull());
+    await fireEvent.click(container.querySelector('.remove')!);
+    await vi.waitFor(() => expect(container.querySelector('.problem')?.textContent).toContain(SAVED_WORD));
+    expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
+  });
+
+  it('names the menus in the hint without their access-key marks (Ruling 62)', async () => {
+    registerLanguage({
+      tag: 'en-x-access',
+      nativeName: 'Fixture keys',
+      messages: { 'menu.file': '&Fixture-file', 'menu.openRecent': 'Open &Recent && more' },
+    });
+    settings.ui.language = 'en-x-access';
+    const { container } = await openSection('files');
+
+    expect(container.querySelector('#recent-limit-hint')!.textContent).toBe('0 hides Fixture-file > Open Recent & more.');
   });
 
   it('shows Updates in every state only from the catalog, apart from what Rust says', async () => {
@@ -283,22 +334,26 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
       send(state);
       expect(container.querySelector('#update-result')!.textContent, JSON.stringify(state)).not.toBe('');
       expectOnlyCatalog(container);
+      expectFollowsSwitch(container);
     }
 
     const [checkNow, restartNow] = [...container.querySelectorAll('main button')] as HTMLButtonElement[];
     // Check now on a downloaded update says it is ready, without asking again.
     await fireEvent.click(checkNow!);
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
 
     rust.restart.mockRejectedValueOnce(RUST_FAILED);
     await fireEvent.click(restartNow!);
     await settle();
     expect(container.querySelector('#update-result')!.textContent).toContain(RUST_FAILED);
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
 
     rust.noWindow();
     flushSync();
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
 
     send({});
     rust.check.mockRejectedValueOnce(RUST_FAILED);
@@ -306,6 +361,7 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     await settle();
     expect(container.querySelector('#update-result')!.textContent).toContain(RUST_FAILED);
     expectOnlyCatalog(container);
+    expectFollowsSwitch(container);
   });
 
   it('shows a failed load and a failed save only from the catalog', async () => {
@@ -314,9 +370,11 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     const failed = render(SettingsApp);
     await vi.waitFor(() => expect(failed.container.querySelector('.error')?.textContent).toContain(RUST_FAILED));
     // With no settings, the window speaks the system's language; a switch relabels the message.
+    expect(win.setTitle.mock.calls).toEqual([['Settings']]);
     setUiLanguage('en-XA');
     flushSync();
     expectOnlyCatalog(failed.container);
+    expect(win.setTitle.mock.calls).toEqual([['Settings'], ['⟦Settings~~~~⟧']]);
     failed.unmount();
 
     load.fail = null;
@@ -325,16 +383,18 @@ describe('The Settings window in en-XA (spec item 3, Ruling 60)', () => {
     await fireEvent.click(view.container.querySelector('[aria-pressed="false"]')!);
     await vi.waitFor(() => expect(view.container.querySelector('.error')?.textContent).toContain(RUST_FAILED));
     expectOnlyCatalog(view.container);
+    expectFollowsSwitch(view.container);
   });
 
-  it('wraps the window title, and changes it with the language', async () => {
+  // The whole call list: an English title before the en-XA one would flash, or land last (Ruling 76).
+  it('names the window once the language is applied, then follows a switch', async () => {
     await openSection('appearance');
-    expect(win.setTitle).toHaveBeenLastCalledWith('⟦Settings~~~~⟧');
+    expect(win.setTitle.mock.calls).toEqual([['⟦Settings~~~~⟧']]);
 
     setUiLanguage('en');
     flushSync();
 
-    expect(win.setTitle).toHaveBeenLastCalledWith('Settings');
+    expect(win.setTitle.mock.calls).toEqual([['⟦Settings~~~~⟧'], ['Settings']]);
   });
 
   it('allows only what its exception list names', () => {
@@ -358,19 +418,35 @@ describe('Settings numbers and dates in the UI language', () => {
     expect(label?.textContent).toBe('Text size: ١٦ px');
   });
 
-  it('dates the last check in the UI language, and as the system does when it speaks English', async () => {
+  // The code reads the system locale from Intl; it is stubbed, so the host's own cannot decide.
+  it('dates the last check in the system format when the system speaks the UI language, else in the UI language', async () => {
     const checked = Date.UTC(2026, 11, 8, 9, 30);
+    const date = (tag: string) => new Date(checked).toLocaleString(tag);
+    const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+    let system = 'en-GB';
+    const spy = vi
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...real.call(this), locale: system };
+      });
+    onTestFinished(() => spy.mockRestore());
+    expect(date('en-GB')).not.toBe(date('en'));
+    expect(date('de-DE')).not.toBe(date('en'));
     settings.ui.language = 'en';
     const { container } = await openSection('updates');
-    send({ lastChecked: checked });
     const result = () => container.querySelector('#update-result')!.textContent;
-    expect(result()).toBe(`Lintel is up to date. Last checked ${new Date(checked).toLocaleString()}.`);
 
+    send({ lastChecked: checked });
+    expect(result()).toBe(`Lintel is up to date. Last checked ${date('en-GB')}.`);
+
+    system = 'de-DE';
+    send({ lastChecked: checked });
+    expect(result()).toBe(`Lintel is up to date. Last checked ${date('en')}.`);
+
+    system = 'en-GB';
     registerLanguage({ tag: 'ar-x-fixture', nativeName: 'Fixture', messages: {} });
     setUiLanguage('ar-x-fixture');
     flushSync();
-
-    expect(result()).toBe(`Lintel is up to date. Last checked ${new Date(checked).toLocaleString('ar-x-fixture')}.`);
-    expect(new Date(checked).toLocaleString('ar-x-fixture')).not.toBe(new Date(checked).toLocaleString());
+    expect(result()).toBe(`Lintel is up to date. Last checked ${date('ar-x-fixture')}.`);
   });
 });

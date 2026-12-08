@@ -56,8 +56,13 @@
   const Section = $derived(sections.find((s) => s.id === current)!.component);
   let heading = $state<HTMLHeadingElement>();
 
+  // Set once settings load (or fail to), so no title in the page's starting language flashes
+  // between the opener's and the saved one (Ruling 76).
+  let languageApplied = $state(false);
+
   // The opener names the window once; this keeps the name in the UI language (Ruling 59).
   $effect(() => {
+    if (!languageApplied) return;
     getCurrentWindow()
       .setTitle(t('settings.windowTitle'))
       .catch((err) => console.error('Could not set the Settings window title:', err));
@@ -77,10 +82,15 @@
       () => {
         if (disposed) return;
         applyUiLanguage(settings);
+        languageApplied = true;
         stopTheme = followTheme(withDefaultPalettes, { remember: false });
         ready = true;
       },
-      (err) => (loadFailure = String(err)),
+      (err) => {
+        loadFailure = String(err);
+        // The system's language, from followUiLanguage, stays.
+        languageApplied = true;
+      },
     );
     const stopSection = listen<string>(SECTION_EVENT, ({ payload }) => {
       const id = known(payload);
