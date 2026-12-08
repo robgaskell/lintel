@@ -29,7 +29,8 @@ Each version's section becomes the notes of its GitHub release. See
 - A window with no tabs now has a heading "Lintel" that screen readers find and that does not show on screen.
 - The formatting toolbar's buttons now show their shortcut in the tooltip, such as "Bold (⌘B)" ("Bold (Ctrl+B)" on Windows and Linux), as the window toolbar does. Screen readers read it after the button's name.
 - The known issues page now has an Accessibility section: what this release does not fix yet, and what comes later.
-- Settings > Appearance > Language chooses the language of menus and labels. "Match system" follows your computer's language. English is the only language so far.
+- Settings > Appearance > Language chooses the language of menus and labels. "Match system" follows your computer's language. English and German so far.
+- Lintel's menus, labels, dialogs and messages are available in German.
 
 ### Changed
 

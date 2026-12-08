@@ -158,6 +158,16 @@ describe('AppearanceSection', () => {
     expect(language.value).toBe('en');
   });
 
+  // A screen reader reads "Deutsch" with German rules only if the option says so (Ruling 26).
+  it('lists German as Deutsch, marked as German', () => {
+    const { getByRole } = render(AppearanceSection);
+    const deutsch = getByRole('option', { name: 'Deutsch' }) as HTMLOptionElement;
+
+    expect(deutsch.value).toBe('de');
+    expect(deutsch.text).toBe('Deutsch');
+    expect(deutsch.getAttribute('lang')).toBe('de');
+  });
+
   // A tag Lintel lacks works as Match system (Ruling 14), so it shows as that.
   it('shows Match system for a stored language Lintel lacks', () => {
     settings.ui.language = 'xx';
@@ -179,6 +189,7 @@ describe('AppearanceSection', () => {
     expect([...(language as HTMLSelectElement).options].map((o) => o.text)).toEqual([
       '⟦Match system~~~~~⟧',
       'English',
+      'Deutsch',
       'XA',
     ]);
   });

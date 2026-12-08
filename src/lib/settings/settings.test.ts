@@ -843,7 +843,7 @@ describe('UI language (spec item 4)', () => {
 
   // Ruling 14: a repair writes back to disk, so a tag Lintel lacks must survive a read.
   it('keeps a well-formed tag Lintel lacks, which then works as Match system', async () => {
-    registerLanguage({ tag: 'de', nativeName: 'Deutsch', messages: {} });
+    registerLanguage({ tag: 'xx-x-fixture', nativeName: 'xx-x-fixture', messages: {} });
     store().data.set('version', 1);
     store().data.set('ui', { language: 'xx' });
     const saves = store().saves;
@@ -852,7 +852,7 @@ describe('UI language (spec item 4)', () => {
 
     expect(loaded.ui).toEqual({ language: 'xx' });
     expect(store().saves).toBe(saves);
-    expect(resolveLanguage(loaded.ui.language, ['de-AT'])).toBe('de');
+    expect(resolveLanguage(loaded.ui.language, ['xx-x-fixture'])).toBe('xx-x-fixture');
     expect(resolveLanguage(loaded.ui.language, ['fr-FR'])).toBe('en');
   });
 

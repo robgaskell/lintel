@@ -1,8 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDoc, type DocState } from '../docs/store.svelte';
 import { viewNumberOfPanel, viewPanelId } from '../editor/views';
 import { editorName, previewName, tabName, windowTitle } from './names';
-import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../ipc', () => ({
   watchPath: vi.fn(async () => {}),
@@ -64,18 +63,20 @@ describe('tabName', () => {
     expect(tabName(doc('a.md', { external: 'conflict', text: 'edited' }))).toBe('a.md, unsaved changes, changed on disk');
   });
 
-  it('builds the name from catalog entries', () => {
-    registerLanguage({
-      tag: 'de',
-      nativeName: 'Deutsch',
-      messages: { 'a11y.tabPinned': 'angeheftet', 'a11y.tabUnsaved': 'nicht gespeichert' },
+  // A fresh registry, so the fixture language is gone after this test (Ruling 95).
+  it('builds the name from catalog entries', async () => {
+    vi.resetModules();
+    const i18n = await import('../i18n/index.svelte');
+    const names = await import('./names');
+    i18n.registerLanguage({
+      tag: 'xx-x-fixture',
+      nativeName: 'xx-x-fixture',
+      messages: { 'a11y.tabPinned': 'pinned-xx', 'a11y.tabUnsaved': 'unsaved-xx' },
     });
-    setUiLanguage('de');
-    try {
-      expect(tabName(doc('notes.md', { pinned: true, text: 'edited' }))).toBe('notes.md, angeheftet, nicht gespeichert');
-    } finally {
-      setUiLanguage('en');
-    }
+    i18n.setUiLanguage('xx-x-fixture');
+    onTestFinished(() => document.documentElement.setAttribute('lang', 'en'));
+
+    expect(names.tabName(doc('notes.md', { pinned: true, text: 'edited' }))).toBe('notes.md, pinned-xx, unsaved-xx');
   });
 
   // Ruling 152: the dot shows on a deleted doc, so the name says so too.

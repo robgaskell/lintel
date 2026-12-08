@@ -1,9 +1,13 @@
+import { de } from './de';
 import { en } from './en';
 import type { Entry, LanguageInfo, Messages, Plural } from './types';
 
 type Values = Record<string, string | number>;
 
-const registry = new Map<string, LanguageInfo>([['en', { tag: 'en', nativeName: 'English', messages: en }]]);
+const registry = new Map<string, LanguageInfo>([
+  ['en', { tag: 'en', nativeName: 'English', messages: en }],
+  ['de', de],
+]);
 
 const state = $state({ tag: 'en' });
 /** The UI language in use; 'en' when nothing matches. */
