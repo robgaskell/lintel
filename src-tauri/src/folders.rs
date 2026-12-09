@@ -536,9 +536,11 @@ fn extension_start(name: &str) -> Option<usize> {
 }
 
 const MAX_NAME_BYTES: usize = 255;
-const RESERVED_NAMES: [&str; 22] = [
+// Windows also reserves COM and LPT with a superscript 1 to 3.
+const RESERVED_NAMES: [&str; 28] = [
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "com9", "com¹", "com²", "com³", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
+    "lpt9", "lpt¹", "lpt²", "lpt³",
 ];
 
 /// The first rule of spec item 11 that `name` breaks, in the spec's order, on every OS so
@@ -572,7 +574,8 @@ pub(crate) fn name_problem(name: &str, kind: EntryKind) -> Option<UiError> {
             [],
         ));
     }
-    let stem = name.split('.').next().unwrap_or(name);
+    // Windows drops spaces before the first dot when it checks for a device name.
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
     if RESERVED_NAMES
         .iter()
         .any(|reserved| stem.eq_ignore_ascii_case(reserved))
@@ -604,10 +607,10 @@ pub(crate) fn name_problem(name: &str, kind: EntryKind) -> Option<UiError> {
     if final_name.len() > MAX_NAME_BYTES {
         return Some(UiError::new("names.tooLong", "The name is too long.", []));
     }
-    if name.starts_with('.') {
+    if name.starts_with('.') || name == "node_modules" {
         return Some(UiError::new(
             "names.hidden",
-            "A name cannot start with a dot, because Lintel hides those names.",
+            "Lintel hides names that start with a dot, and node_modules, so this name cannot be used.",
             [],
         ));
     }
@@ -1278,7 +1281,8 @@ mod tests {
             let name = case["name"].as_str().unwrap();
             let kind = match case["kind"].as_str().unwrap() {
                 "file" => EntryKind::File,
-                _ => EntryKind::Folder,
+                "folder" => EntryKind::Folder,
+                other => panic!("{name:?} has kind {other:?}"),
             };
             let want = case["problem"]
                 .as_str()

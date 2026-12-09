@@ -956,6 +956,18 @@ describe('folders made with New Folder (sidebar spec item 7)', () => {
     expect(tree.madeHere.has('/notes/aaa')).toBe(false);
   });
 
+  it('drops a made folder that a file has replaced', async () => {
+    await openNotes();
+    const tree = folderTree.current!;
+    tree.madeHere.add('/notes/aaa');
+    vi.mocked(classifyPaths).mockResolvedValueOnce(['file']);
+
+    await listChildren(null);
+
+    expect(findNode('/notes/aaa')).toBeNull();
+    expect(tree.madeHere.has('/notes/aaa')).toBe(false);
+  });
+
   it('asks the disk nothing when no made folder is missing from the listing', async () => {
     await openNotes();
     await listChildren(null);

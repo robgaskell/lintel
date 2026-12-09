@@ -27,6 +27,7 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
+  import { setFileActionNoticeShower } from './lib/files/fileActions';
   import { listenForFolderChanges } from './lib/files/folderEvents';
   import { clearSelection, folderTree, relistAll, revealPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
@@ -446,6 +447,7 @@
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
     setSpellNoticeShower((text) => showNotice(text));
     setLintNoticeShower((text) => showNotice(text));
+    setFileActionNoticeShower((text) => showNotice(text));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
     activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {

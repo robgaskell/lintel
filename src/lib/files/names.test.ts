@@ -25,6 +25,17 @@ describe('nameProblem and the shared name cases', () => {
   }
 });
 
+// A lone surrogate cannot cross to Rust as text, so the front end refuses it.
+describe('a lone surrogate', () => {
+  it.each(['a\ud800b', 'a\udfff', '\ud83d'])('is a bad character in %j', (name) => {
+    expect(nameProblem(name, 'folder', [], null, 'linux')).toBe('badChar');
+  });
+
+  it('leaves a whole emoji alone', () => {
+    expect(nameProblem('notes \u{1f600}', 'folder', [], null, 'linux')).toBeNull();
+  });
+});
+
 describe('withMarkdownExtension', () => {
   it('adds .md to a name with no extension', () => {
     expect(withMarkdownExtension('notes')).toBe('notes.md');
@@ -51,6 +62,11 @@ describe('the exists rule', () => {
   it('skips the entry being renamed, so a case-only rename is allowed', () => {
     expect(nameProblem('Notes.md', 'file', siblings, 'notes.md', 'macos')).toBeNull();
     expect(nameProblem('drafts.md', 'file', siblings, 'notes.md', 'macos')).toBeNull();
+  });
+
+  it('compares names in one Unicode form on macOS and Windows', () => {
+    expect(nameProblem('cafe\u0301', 'file', ['caf\u00e9.md'], null, 'macos')).toBe('exists');
+    expect(nameProblem('caf\u00e9', 'folder', ['cafe\u0301'], null, 'windows')).toBe('exists');
   });
 
   it('comes after every other rule', () => {

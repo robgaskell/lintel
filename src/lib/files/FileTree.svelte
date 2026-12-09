@@ -1,17 +1,18 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { docs, isDirty } from '../docs/store.svelte';
   import { t } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
   import { isAltGr } from '../os/menuKeys';
   import { openPaths } from '../os/open';
-  import { cancelNew, commitNew, newNameProblem } from './fileActions';
+  import { cancelNew, commitNew, fieldShown, newNameProblem } from './fileActions';
   import { RowFlags } from './rowFlags.svelte';
   import {
     folderName,
     listChildren,
     newField,
     reveals,
+    rowFocus,
     selectedPath,
     toggleFolder,
     visibleRows,
@@ -243,9 +244,29 @@
     const field = ownField(event);
     // The window losing focus blurs the field but leaves it focused for when it comes back.
     if (!field || field.busy || document.activeElement === input) return;
-    if (newNameProblem(input.value) === null) void commitNew(input.value);
+    // A blur from the field's removal, as Files hides, never makes anything (Ruling 99).
+    if (!fieldShown(field)) return;
+    if (newNameProblem(input.value) === null) void commitNew(input.value, 'blur');
     else cancelNew(event.relatedTarget === null);
   }
+
+  // Files no longer shows the field, so it is cancelled; it is not there when Files is back.
+  onDestroy(() => {
+    if (newField.current) cancelNew(false);
+  });
+
+  // The field adds one row before its folder's children (Ruling 99).
+  const fieldShift = (parent: TreeNode | null) => (fieldIn(parent) && (parent === null || parent.expanded) ? 1 : 0);
+  const fieldSetSize = (parent: TreeNode | null) => (shown.get(parent)?.[0]?.row.setSize ?? 0) + 1;
+
+  // Only requests made after mount: a tree shown again never takes focus.
+  let focusSeen = untrack(() => rowFocus.count);
+  $effect(() => {
+    if (rowFocus.count === focusSeen) return;
+    focusSeen = rowFocus.count;
+    const path = rowFocus.path;
+    void tick().then(() => document.getElementById(idAt(untrack(() => rowAt(path))))?.focus());
+  });
 
   function onErrorKey(event: KeyboardEvent, folder: TreeNode) {
     if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
@@ -254,10 +275,10 @@
   }
 </script>
 
-{#snippet nameField(level: number)}
+{#snippet nameField(level: number, parent: TreeNode | null)}
   {@const field = newField.current!}
   {@const label = t(field.kind === 'file' ? 'files.newFileField' : 'files.newFolderField')}
-  <li role="treeitem" class="new" aria-label={label} aria-level={level} aria-selected={false}>
+  <li role="treeitem" class="new" aria-label={label} aria-level={level} aria-setsize={fieldSetSize(parent)} aria-posinset={1} aria-selected={false}>
     <div class="row" style:padding-inline-start={indent(level)}>
       <span class="twisty" aria-hidden="true"></span>
       {#if field.kind === 'folder'}
@@ -277,7 +298,7 @@
         onblur={onFieldBlur}
       />
     </div>
-    <p class="problem" id="{uid}-new-problem" aria-live="polite" style:padding-inline-start={indent(level + 1)}>{field.problem ?? ''}</p>
+    <p class="problem" id="{uid}-new-problem" style:padding-inline-start={indent(level + 1)}>{field.problem ?? ''}</p>
   </li>
 {/snippet}
 
@@ -293,8 +314,8 @@
         tabindex={stops.has(key(row)) ? 0 : -1}
         aria-labelledby={dirty ? `${id}-unsaved` : `${id}-name`}
         aria-level={row.level}
-        aria-setsize={row.setSize}
-        aria-posinset={row.posInSet}
+        aria-setsize={row.setSize + fieldShift(row.parent)}
+        aria-posinset={row.posInSet + fieldShift(row.parent)}
         aria-expanded={folder ? row.node.expanded : undefined}
         aria-selected={selected.has(row.node.entry.path)}
       >
@@ -319,7 +340,7 @@
           <ul role="group">
             {#if row.node.expanded && fieldIn(row.node)}
               {#key newField.current}
-                {@render nameField(row.level + 1)}
+                {@render nameField(row.level + 1, row.node)}
               {/key}
             {/if}
             {@render branch(shown.get(row.node) ?? [])}
@@ -337,8 +358,8 @@
         aria-labelledby="{id}-name"
         aria-describedby="{id}-hint"
         aria-level={row.level}
-        aria-setsize={row.setSize}
-        aria-posinset={row.posInSet}
+        aria-setsize={row.setSize + fieldShift(row.parent)}
+        aria-posinset={row.posInSet + fieldShift(row.parent)}
         aria-selected={false}
         onkeydown={(event) => onErrorKey(event, folder)}
       >
@@ -356,8 +377,8 @@
         tabindex={stops.has(key(row)) ? 0 : -1}
         aria-disabled="true"
         aria-level={row.level}
-        aria-setsize={row.setSize}
-        aria-posinset={row.posInSet}
+        aria-setsize={row.setSize + fieldShift(row.parent)}
+        aria-posinset={row.posInSet + fieldShift(row.parent)}
         aria-selected={false}
       >
         <div class="row" style:padding-inline-start={indent(row.level)}>{t('files.moreNotShown')}</div>
@@ -378,7 +399,7 @@
 >
   {#if fieldIn(null)}
     {#key newField.current}
-      {@render nameField(1)}
+      {@render nameField(1, null)}
     {/key}
   {/if}
   {@render branch(shown.get(null) ?? [])}

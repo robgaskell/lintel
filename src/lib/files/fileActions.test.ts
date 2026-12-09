@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
+import { get } from 'svelte/store';
 import { fireEvent, render } from '@testing-library/svelte';
 import { setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
 import { classifyPaths, createFile, createFolder, listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
+import WindowSidebar from '../layout/WindowSidebar.svelte';
 import { openPaths } from '../os/open';
+import { announced } from '../ui/announce';
 import FilesPanel from './FilesPanel.svelte';
-import { commitNew, startNew } from './fileActions';
-import { findNode, folderTree, newField, selectedPath, setTreeRoot } from './tree.svelte';
+import { commitNew, setFileActionNoticeShower, startNew } from './fileActions';
+import { findNode, folderTree, newField, selectedPath, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
 vi.mock('../ipc', () => ({
@@ -24,6 +27,7 @@ vi.mock('../os/open', () => ({ openPaths: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: vi.fn(async () => '/home/me'), appDataDir: vi.fn(), join: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn(), open: vi.fn(async () => null) }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
 // The platform comes from the user agent; macOS ignores case in names.
 vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
 
@@ -34,6 +38,7 @@ const refusal = (code: string, args: Record<string, string>): UiError => ({ code
 
 let listings: Record<string, FolderListing>;
 let calls: string[];
+let notices: string[];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function showNotes() {
@@ -67,6 +72,9 @@ beforeEach(() => {
     [`${ROOT}/drafts`]: { entries: [file(`${ROOT}/drafts`, 'chapter.md')], truncated: false },
   };
   calls = [];
+  sidebar.visible = true;
+  sidebar.folded = false;
+  sidebar.mode = 'files';
   sidebar.folder = null;
   setTreeRoot(null);
   selectedPath.current = null;
@@ -88,6 +96,8 @@ beforeEach(() => {
   });
   vi.mocked(createFolder).mockReset();
   vi.mocked(createFolder).mockImplementation(async (dir, name) => `${dir}/${name}`);
+  notices = [];
+  setFileActionNoticeShower((text) => notices.push(text));
   vi.mocked(openPaths).mockReset();
   vi.mocked(openPaths).mockImplementation(async (paths) => {
     calls.push(`open ${paths.join(',')}`);
@@ -369,5 +379,287 @@ describe('the header buttons (sidebar spec item 11)', () => {
     flushSync();
     expect(getByRole('button', { name: 'New File' })).toHaveProperty('disabled', true);
     expect(getByRole('button', { name: 'Collapse All' })).toHaveProperty('disabled', false);
+  });
+});
+
+// An element outside the sidebar that takes focus, as the editor does.
+function outsideButton() {
+  const other = document.body.appendChild(document.createElement('button'));
+  onTestFinished(() => other.remove());
+  return other;
+}
+
+async function openField(view: { getByRole: (role: string, options: { name: string }) => HTMLElement }, kind: 'New File' | 'New Folder', name: string) {
+  await fireEvent.click(view.getByRole('button', { name: kind }));
+  flushSync();
+  await type(name);
+}
+
+// WebView2 may blur a focused element as it is removed; jsdom does not, so this does it.
+function blurOnRemoval() {
+  const remove = Element.prototype.remove;
+  let blurs = 0;
+  Element.prototype.remove = function (this: Element) {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && this.contains(active)) {
+      blurs++;
+      active.blur();
+    }
+    remove.call(this);
+  };
+  onTestFinished(() => {
+    Element.prototype.remove = remove;
+  });
+  return () => blurs;
+}
+
+describe('the field when Files stops showing it (Ruling 99 F1)', () => {
+  const triggers: [string, () => void, () => void][] = [
+    ['switching to Outline', () => (sidebar.mode = 'outline'), () => (sidebar.mode = 'files')],
+    ['folding the sidebar', () => (sidebar.folded = true), () => (sidebar.folded = false)],
+    ['hiding the sidebar', () => (sidebar.visible = false), () => (sidebar.visible = true)],
+  ];
+
+  it.each(triggers)('is cancelled on %s, never made, and not back when Files shows again', async (_, hide, show) => {
+    const view = render(WindowSidebar, { panelId: null });
+    sidebar.folder = ROOT;
+    await done();
+    await openField(view, 'New File', 'ideas');
+    const blurs = blurOnRemoval();
+
+    hide();
+    flushSync();
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(newField.current).toBeNull();
+    expect(createFile).not.toHaveBeenCalled();
+
+    const other = outsideButton();
+    other.focus();
+    show();
+    flushSync();
+    await done();
+
+    expect(field()).toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it.each([
+    ['a folder change', () => (sidebar.folder = '/home/me/other')],
+    ['Close Folder', () => (sidebar.folder = null)],
+  ])('is cancelled on %s and never made', async (_, change) => {
+    listings['/home/me/other'] = { entries: [file('/home/me/other', 'b.md')], truncated: false };
+    const view = render(WindowSidebar, { panelId: null });
+    sidebar.folder = ROOT;
+    await done();
+    await openField(view, 'New File', 'ideas');
+    const blurs = blurOnRemoval();
+
+    change();
+    flushSync();
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(newField.current).toBeNull();
+    expect(createFile).not.toHaveBeenCalled();
+    expect(field()).toBeNull();
+  });
+});
+
+describe('focus after a create (Ruling 99 F2, F3)', () => {
+  it('leaves focus where the user moved it after a blur makes a folder', async () => {
+    const view = await showNotes();
+    await openField(view, 'New Folder', 'later');
+    const other = outsideButton();
+
+    other.focus();
+    await done();
+
+    expect(createFolder).toHaveBeenCalledWith(ROOT, 'later');
+    expect(selectedPath.current).toBe(`${ROOT}/later`);
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('moves focus to nothing of its own after a blur makes a file', async () => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'later');
+    const other = outsideButton();
+
+    other.focus();
+    await done();
+
+    expect(openPaths).toHaveBeenCalledWith([`${ROOT}/later.md`]);
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('closes the field and shows the refusal in the status bar when a blur make is refused', async () => {
+    vi.mocked(createFolder).mockRejectedValueOnce(refusal('names.exists', { name: 'images' }));
+    const view = await showNotes();
+    await openField(view, 'New Folder', 'images');
+    const other = outsideButton();
+
+    other.focus();
+    await done();
+
+    expect(field()).toBeNull();
+    expect(notices).toEqual(['There is already an item called images here.']);
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('keeps the field open and focused, and reads out the reason, when an Enter make is refused', async () => {
+    vi.mocked(createFolder).mockRejectedValueOnce(refusal('names.exists', { name: 'images' }));
+    const view = await showNotes();
+    await openField(view, 'New Folder', 'images');
+
+    press(field()!, 'Enter');
+    await done();
+
+    expect(document.activeElement).toBe(field());
+    expect(document.getElementById(field()!.getAttribute('aria-describedby')!)?.textContent).toBe('There is already an item called images here.');
+    expect(notices).toEqual([]);
+    await vi.waitFor(() => expect(get(announced).polite).toBe('There is already an item called images here.'));
+  });
+});
+
+describe('the guards around the field (Ruling 99 F4, F7, F8)', () => {
+  it('ignores a blur that leaves the field focused, as when the window loses focus', async () => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'ideas');
+
+    await fireEvent.blur(field()!);
+    await done();
+
+    expect(field()).not.toBeNull();
+    expect(createFile).not.toHaveBeenCalled();
+  });
+
+  it('gives focus back to the button when a refused name loses focus to nothing', async () => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'notes.txt');
+
+    field()!.blur();
+    await done();
+
+    expect(document.activeElement).toBe(view.getByRole('button', { name: 'New File' }));
+  });
+
+  it('leaves focus where it went when a refused name loses focus to something', async () => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'notes.txt');
+    const other = outsideButton();
+
+    other.focus();
+    await done();
+
+    expect(field()).toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("closes the field when its folder is collapsed, and moves focus to the folder's row", async () => {
+    const { container } = await showNotes();
+    startNew('file', findNode(`${ROOT}/drafts`));
+    await done();
+    expect(document.activeElement).toBe(field());
+
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+
+    expect(newField.current).toBeNull();
+    expect(field()).toBeNull();
+    expect((document.activeElement as HTMLElement).querySelector(':scope > .row .name')?.textContent).toBe('drafts');
+    expect(container.contains(document.activeElement)).toBe(true);
+  });
+
+  it("closes the field on Collapse All, and moves focus to the top folder's row", async () => {
+    listings[`${ROOT}/drafts/old`] = { entries: [file(`${ROOT}/drafts/old`, 'a.md')], truncated: false };
+    listings[`${ROOT}/drafts`]!.entries.push(folder(`${ROOT}/drafts`, 'old'));
+    const view = await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    startNew('file', findNode(`${ROOT}/drafts/old`));
+    await done();
+    expect(document.activeElement).toBe(field());
+
+    await fireEvent.click(view.getByRole('button', { name: 'Collapse All' }));
+    await done();
+
+    expect(newField.current).toBeNull();
+    expect((document.activeElement as HTMLElement).querySelector(':scope > .row .name')?.textContent).toBe('drafts');
+  });
+
+  it('neither lists nor opens anything when the folder changes during a make', async () => {
+    let finish!: (path: string) => void;
+    vi.mocked(createFile).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    listings['/home/me/other'] = { entries: [file('/home/me/other', 'b.md')], truncated: false };
+    const view = await showNotes();
+    await openField(view, 'New File', 'ideas');
+    press(field()!, 'Enter');
+    await done();
+
+    sidebar.folder = '/home/me/other';
+    await done();
+    calls = [];
+    finish(`${ROOT}/ideas.md`);
+    await done();
+
+    expect(calls).toEqual([]);
+    expect(findNode(`${ROOT}/ideas.md`)).toBeNull();
+  });
+
+  it('does nothing when the folder is gone or cannot be read', async () => {
+    await showNotes();
+    folderTree.current!.rootGone = true;
+    startNew('file', null);
+    expect(newField.current).toBeNull();
+
+    folderTree.current!.rootGone = false;
+    folderTree.current!.rootError = refusal('folders.unreadable', { name: 'notes' });
+    startNew('folder', null);
+    expect(newField.current).toBeNull();
+  });
+
+  it('keeps the starter of a newer field when an older make ends', async () => {
+    let finish!: (path: string) => void;
+    vi.mocked(createFile).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const view = await showNotes();
+    await openField(view, 'New File', 'ideas');
+    press(field()!, 'Enter');
+    await done();
+    press(field()!, 'Escape');
+    await done();
+
+    const newFolder = view.getByRole('button', { name: 'New Folder' });
+    await openField(view, 'New Folder', 'x');
+    finish(`${ROOT}/ideas.md`);
+    await done();
+    press(field()!, 'Escape');
+    await done();
+
+    expect(document.activeElement).toBe(newFolder);
+  });
+
+  it('shows the reason while typing, without reading it out at each key', async () => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'notes.txt');
+
+    const reason = document.getElementById(field()!.getAttribute('aria-describedby')!)!;
+    expect(reason.textContent).toBe('A Markdown file name ends in .md or .markdown.');
+    expect(reason.closest('[aria-live]')).toBeNull();
+    await done();
+    expect(get(announced).polite).not.toContain('A Markdown file name');
+  });
+
+  it("gives the field row a place in its set, and counts it in its siblings' sets", async () => {
+    const { container, getByRole } = await showNotes();
+    await fireEvent.click(getByRole('button', { name: 'New File' }));
+    flushSync();
+
+    const places = [...container.querySelectorAll('[role="tree"] > [role="treeitem"]')].map((el) => [el.getAttribute('aria-posinset'), el.getAttribute('aria-setsize')]);
+    expect(places).toEqual([
+      ['1', '3'],
+      ['2', '3'],
+      ['3', '3'],
+    ]);
   });
 });

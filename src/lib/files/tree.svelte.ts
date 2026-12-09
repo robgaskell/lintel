@@ -54,6 +54,14 @@ export interface NewField {
 
 export const newField: { current: NewField | null } = $state({ current: null });
 
+/** A row to focus once drawn; `count` tells a request for the same path again. */
+export const rowFocus = $state({ path: null as string | null, count: 0 });
+
+export function focusRow(path: string): void {
+  rowFocus.path = path;
+  rowFocus.count++;
+}
+
 /** Counts the reveals that found their row, so FileTree scrolls to it even when the path is unchanged. */
 export const reveals = $state({ count: 0 });
 
@@ -161,7 +169,7 @@ export async function toggleFolder(node: TreeNode): Promise<void> {
   if (node.expanded) {
     node.expanded = false;
     asked.delete(node);
-    if (newField.current?.parent && isInside(node, newField.current.parent)) newField.current = null;
+    if (newField.current?.parent && isInside(node, newField.current.parent)) closeFieldFor(node.entry.path);
     return;
   }
   node.expanded = true;
@@ -230,7 +238,15 @@ export function collapseAll(): void {
     node.expanded = false;
     asked.delete(node);
   }
-  if (newField.current?.parent) newField.current = null;
+  const parent = newField.current?.parent;
+  if (parent) closeFieldFor(foldersBetween(folderTree.current?.root ?? '', parent.entry.path)?.[0] ?? parent.entry.path);
+}
+
+// The field's folder was closed: focus in the field moves to the row now shown (Ruling 99).
+function closeFieldFor(rowPath: string): void {
+  const hadFocus = document.activeElement instanceof HTMLInputElement && document.activeElement.closest('[role="tree"]') !== null;
+  newField.current = null;
+  if (hadFocus) focusRow(rowPath);
 }
 
 /**

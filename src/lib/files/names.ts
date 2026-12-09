@@ -7,9 +7,10 @@ import type { Platform } from '../os/platform';
 export type NameProblem = 'empty' | 'dots' | 'separator' | 'badChar' | 'reserved' | 'trailing' | 'notMarkdown' | 'tooLong' | 'hidden' | 'exists';
 
 const MAX_BYTES = 255;
-const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-// U+0000 to U+001F, and the characters Windows refuses.
-const BAD_CHAR = /[<>:"|?*\u0000-\u001f]/;
+// Windows also reserves COM and LPT with a superscript 1 to 3.
+const RESERVED = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i;
+// U+0000 to U+001F, the characters Windows refuses, and a lone surrogate, which is no text Rust can take.
+const BAD_CHAR = /[<>:"|?*\u0000-\u001f]|\p{Cs}/u;
 const encoder = new TextEncoder();
 
 /** The extension rule: `notes` becomes `notes.md`; a name with any extension comes back unchanged. */
@@ -31,7 +32,7 @@ export function nameProblem(name: string, kind: 'file' | 'folder', siblings: rea
   if (kind === 'file' && !isMarkdownName(withMarkdownExtension(name))) return 'notMarkdown';
   const final = kind === 'file' ? withMarkdownExtension(name) : name;
   if (encoder.encode(final).length > MAX_BYTES) return 'tooLong';
-  if (name.startsWith('.')) return 'hidden';
+  if (name.startsWith('.') || name === 'node_modules') return 'hidden';
   const same = sameName(platform);
   if (siblings.some((sibling) => sibling !== self && same(sibling, final))) return 'exists';
   return null;
@@ -53,10 +54,10 @@ function extensionStart(name: string): number | null {
   return dot > 0 ? dot : null;
 }
 
-// Windows reserves a device name whatever follows its first dot.
+// Windows reserves a device name whatever follows its first dot, and drops spaces before it.
 function stem(name: string): string {
   const dot = name.indexOf('.');
-  return dot < 0 ? name : name.slice(0, dot);
+  return (dot < 0 ? name : name.slice(0, dot)).replace(/ +$/, '');
 }
 
 function isMarkdownName(name: string): boolean {
