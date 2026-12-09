@@ -258,6 +258,20 @@ describe('openRecentFolder (sidebar spec item 13)', () => {
     expect(recentFolders()).toEqual(['/notes', '/work', '/gone']);
   });
 
+  it('changes nothing and records nothing when a newer open finishes first (Ruling 82)', async () => {
+    let checked = () => {};
+    vi.mocked(classifyPaths).mockImplementationOnce((paths) => new Promise((resolve) => (checked = () => resolve(paths.map(() => 'folder')))));
+    const older = openRecentFolder('/notes');
+    await openFolder('/new', { fromOutside: true });
+
+    checked();
+    await older;
+
+    expect(sidebar.folder).toBe('/new');
+    expect(folderTree.current?.root).toBe('/new');
+    expect(recentFolders()).toEqual(['/new', '/work', '/notes', '/gone']);
+  });
+
   it('opens one the check could not answer, so the tree reports any problem', async () => {
     vi.mocked(classifyPaths).mockResolvedValueOnce(['unknown']);
 

@@ -434,18 +434,24 @@ mod tests {
     fn a_path_whose_check_runs_out_of_time_goes_with_the_files() {
         let (release, wait) = std::sync::mpsc::channel::<()>();
         let wait = Mutex::new(wait);
+        let (done, split) = std::sync::mpsc::channel();
 
-        let (files, folders) = split_folders_with(
-            paths(&["/a.md", "/notes", "/other", "/slow"]),
-            move |path| {
-                if path == Path::new("/slow") {
-                    let _ = wait.lock().unwrap().recv();
-                }
-                path != Path::new("/a.md")
-            },
-            Duration::from_secs(1),
-        );
-        release.send(()).unwrap();
+        // On its own thread, so a split that waits for the slow check fails here, not hangs.
+        std::thread::spawn(move || {
+            let _ = done.send(split_folders_with(
+                paths(&["/a.md", "/notes", "/other", "/slow"]),
+                move |path| {
+                    if path == Path::new("/slow") {
+                        let _ = wait.lock().unwrap().recv();
+                    }
+                    path != Path::new("/a.md")
+                },
+                Duration::from_secs(1),
+            ));
+        });
+        let split = split.recv_timeout(Duration::from_secs(5));
+        let _ = release.send(());
+        let (files, folders) = split.expect("the split waited for the slow check");
 
         assert_eq!(files, ["/a.md", "/slow"]);
         assert_eq!(folders, ["/notes", "/other"]);
