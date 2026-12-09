@@ -9,6 +9,8 @@ fn main() {
         "read_text_file",
         "write_text_file",
         "write_binary_file",
+        "list_folder",
+        "classify_paths",
         "fetch_remote_image",
         "claim_path",
         "release_path",

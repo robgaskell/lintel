@@ -106,6 +106,13 @@ Windows, if the folder of an open document is renamed (and probably if it is mov
 Recycle Bin), the tab shows "Deleted on disk" only after something else changes in that
 folder.
 
+## A network folder that stops answering can leave a read stuck
+
+If a network folder's server stops answering while Lintel lists it, Lintel stops waiting
+after 5 seconds and says the folder took too long. The read itself may stay stuck in the
+background until the system gives up on the server, and keeps one of Lintel's threads busy
+until then.
+
 ## Lint is off for very large files
 
 Lintel does not lint documents over 1,000,000 bytes (about 1 MB), so typing stays quick. The

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
+import type { FolderListing, PathKind } from './files/types';
 import { t } from './i18n/index.svelte';
 import type { UiError } from './i18n/uiError';
 
@@ -42,6 +43,19 @@ export function normalizePath(path: string): Promise<string> {
 /** Whether each path is an existing file, in the same order. Never rejects for a missing path. */
 export function pathsExist(paths: string[]): Promise<boolean[]> {
   return invoke<boolean[]>('paths_exist', { paths });
+}
+
+/**
+ * One level of a folder: its Markdown files, and the sub-folders that hold one at some depth.
+ * Rejects with a UiError (folders.*) when the folder cannot be listed.
+ */
+export function listFolder(path: string): Promise<FolderListing> {
+  return invoke<FolderListing>('list_folder', { path });
+}
+
+/** What each path is, in the same order. Never rejects. */
+export function classifyPaths(paths: string[]): Promise<PathKind[]> {
+  return invoke<PathKind[]>('classify_paths', { paths });
 }
 
 /** A local png, jpg, gif, webp or svg (10 MB at most) as a `data:` URI. Rejects with a message otherwise. */

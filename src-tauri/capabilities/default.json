@@ -22,6 +22,8 @@
     "allow-read-text-file",
     "allow-write-text-file",
     "allow-write-binary-file",
+    "allow-list-folder",
+    "allow-classify-paths",
     "allow-fetch-remote-image",
     "allow-claim-path",
     "allow-release-path",

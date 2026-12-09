@@ -157,6 +157,13 @@ describe("Rust's error codes", () => {
     expect(orphans).toEqual([]);
   });
 
+  it('include the Files sidebar errors, each naming the folder', () => {
+    const folders = found.filter(({ file }) => file === 'folders.rs');
+    for (const code of ['folders.notFound', 'folders.unreadable', 'folders.notAFolder']) {
+      expect(folders.find((error) => error.code === code)?.args).toEqual(['name']);
+    }
+  });
+
   it('name one English text each', () => {
     const seen = new Map<string, string>();
     const clashes = found.flatMap(({ code, english }) => {

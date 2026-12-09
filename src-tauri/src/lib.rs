@@ -2,6 +2,9 @@ mod appearance;
 #[cfg(any(windows, test))]
 mod browser_keys;
 mod files;
+// Public only for tests/folder_cap.rs.
+#[doc(hidden)]
+pub mod folders;
 mod lint_config;
 mod menu_popup;
 mod notices;
@@ -68,6 +71,8 @@ pub fn run() {
             files::read_text_file,
             files::write_text_file,
             files::write_binary_file,
+            folders::list_folder,
+            folders::classify_paths,
             remote::fetch_remote_image,
             windows::claim_path,
             windows::release_path,
@@ -734,6 +739,21 @@ mod tests {
             );
             let permission = format!("allow-{}", command.replace('_', "-"));
             assert!(granted.contains(&serde_json::json!(permission)));
+        }
+    }
+
+    #[test]
+    fn only_document_windows_may_list_folders() {
+        let main: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let settings: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/settings.json")).unwrap();
+        let build = include_str!("../build.rs");
+        for command in ["list_folder", "classify_paths"] {
+            assert!(build.contains(&format!("\"{command}\"")), "{command} in build.rs");
+            let permission = serde_json::json!(format!("allow-{}", command.replace('_', "-")));
+            assert!(main["permissions"].as_array().unwrap().contains(&permission), "{permission}");
+            assert!(!settings["permissions"].as_array().unwrap().contains(&permission), "{permission}");
         }
     }
 

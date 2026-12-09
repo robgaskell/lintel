@@ -280,12 +280,14 @@ pub(crate) fn not_image_file() -> UiError {
 }
 
 /// What the walk needs from the filesystem; tests supply a fake.
-trait Links {
+pub(crate) trait Links {
     /// The target of `path` when `path` itself is a symlink. Must not follow the link.
     fn link_target(&self, path: &Path) -> Option<PathBuf>;
+    /// Whether `path`, every link followed, is a file. Call it only once the walk passed.
+    fn leads_to_file(&self, path: &Path) -> bool;
 }
 
-struct RealLinks;
+pub(crate) struct RealLinks;
 
 impl Links for RealLinks {
     // symlink_metadata and read_link read the link itself; neither opens what it points at.
@@ -296,13 +298,17 @@ impl Links for RealLinks {
         }
         fs::read_link(path).ok()
     }
+
+    fn leads_to_file(&self, path: &Path) -> bool {
+        fs::metadata(path).is_ok_and(|meta| meta.is_file())
+    }
 }
 
 /// Walks `path` one component at a time from the root, checking each symlink's target for a
 /// network prefix before following it. So no step opens a path through a link to a share,
 /// which on Windows would connect to that host (Ruling 116). A chain of more than 40 links
 /// is refused too, since its end was never checked (Rulings 118, 126).
-fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<UiError> {
+pub(crate) fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<UiError> {
     let mut resolved = PathBuf::new();
     let mut rest: VecDeque<PathBuf> = path.components().map(|c| PathBuf::from(c.as_os_str())).collect();
     let mut hops = 0;
@@ -341,7 +347,7 @@ fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<UiError> {
 }
 
 /// Windows canonical paths carry `\\?\`, which would look like a network path on its own.
-fn resolves_to_network_path(canonical: &str) -> bool {
+pub(crate) fn resolves_to_network_path(canonical: &str) -> bool {
     is_network_path(&strip_verbatim_prefix(canonical))
 }
 
@@ -1267,6 +1273,10 @@ mod tests {
         fn link_target(&self, path: &Path) -> Option<PathBuf> {
             self.asked.borrow_mut().push(path.to_path_buf());
             self.links.get(path).cloned()
+        }
+
+        fn leads_to_file(&self, _: &Path) -> bool {
+            unreachable!("the walk reads links only")
         }
     }
 

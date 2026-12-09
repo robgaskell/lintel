@@ -4,9 +4,11 @@ import { listen } from '@tauri-apps/api/event';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  classifyPaths,
   claimPath,
   FILE_CHANGED,
   FILE_REMOVED,
+  listFolder,
   NoAnswerError,
   onSpellingWordsChanged,
   popupMenu,
@@ -52,6 +54,21 @@ describe('claimPath', () => {
   it('asks Rust not to reveal it when told so (Ruling 322)', async () => {
     await claimPath('/notes/a.md', { reveal: false });
     expect(invoke).toHaveBeenCalledWith('claim_path', { path: '/notes/a.md', reveal: false });
+  });
+});
+
+describe('listFolder and classifyPaths', () => {
+  it('asks Rust for one level of a folder', async () => {
+    const listing = { entries: [{ name: 'a.md', path: '/n/a.md', kind: 'file', link: false }], truncated: false };
+    vi.mocked(invoke).mockResolvedValueOnce(listing);
+    expect(await listFolder('/n')).toEqual(listing);
+    expect(invoke).toHaveBeenCalledWith('list_folder', { path: '/n' });
+  });
+
+  it('asks Rust what each path is, in order', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(['file', 'unknown']);
+    expect(await classifyPaths(['/n/a.md', '/share/b'])).toEqual(['file', 'unknown']);
+    expect(invoke).toHaveBeenCalledWith('classify_paths', { paths: ['/n/a.md', '/share/b'] });
   });
 });
 
