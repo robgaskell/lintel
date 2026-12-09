@@ -6,6 +6,7 @@ import { runHistory, type MenuHandlers } from '../os/menu';
 import { isMac } from '../os/platform';
 import { readSource } from '../../test/source';
 import WindowToolbar from './WindowToolbar.svelte';
+import { SIDEBAR_MODES } from '../layout/WindowSidebar.svelte';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 vi.mock('../os/menu', () => ({ runHistory: vi.fn(async () => {}) }));
@@ -212,6 +213,15 @@ describe('WindowToolbar (v0.2 item 5)', () => {
       expect(svg!.getAttribute('aria-hidden')).toBe('true');
     }
     expect(container.querySelector('img')).toBeNull();
+  });
+
+  it("draws Sidebar as a panel with a left column, not the strip's Outline icon (sidebar spec item 2)", () => {
+    const { button } = toolbar();
+    const svg = button('Sidebar').querySelector('svg')!;
+    const outlineIcon = SIDEBAR_MODES.find((entry) => entry.mode === 'outline')!.icon;
+
+    expect([...svg.querySelectorAll('path')].map((p) => p.getAttribute('d'))).not.toContain(outlineIcon);
+    expect(svg.querySelector('rect')).not.toBeNull();
   });
 
   it('dims a disabled button to 0.4 with no hover, and gives the pressed one the hover tint in accent (Ruling 6)', () => {

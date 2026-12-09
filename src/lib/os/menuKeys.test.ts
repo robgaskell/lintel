@@ -733,6 +733,8 @@ describe('one run per key press (v0.2 Ruling 58)', () => {
     ['show-fixes', 'Alt+Enter'],
     ['focus-next-area', 'F6'],
     ['focus-previous-area', 'Shift+F6'],
+    ['show-files', 'CmdOrCtrl+Shift+E'],
+    ['show-outline', 'CmdOrCtrl+Shift+O'],
   ] as const)('a held key does not re-run %s, and is still stopped', (id, accelerator) => {
     const h = handlers();
     const table = menuShortcuts(h, 'windows');

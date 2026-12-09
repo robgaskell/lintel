@@ -47,7 +47,7 @@
   </button>
   <span class="divider" aria-hidden="true"></span>
   <button type="button" aria-label={t('toolbar.sidebar')} title={tip(t('toolbar.sidebar'))} aria-pressed={sidebarVisible} onclick={() => handlers.toggleSidebar()}>
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M8 12h12M12 18h8"></path></svg>
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="1.5"></rect><path d="M9 4v16"></path></svg>
   </button>
 </div>
 
