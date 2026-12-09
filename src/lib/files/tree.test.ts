@@ -11,7 +11,9 @@ import {
   folderTree,
   folderName,
   listChildren,
+  clearSelection,
   revealPath,
+  reveals,
   selectedPath,
   setTreeRoot,
   sortEntries,
@@ -610,12 +612,112 @@ describe('revealPath (sidebar spec item 8)', () => {
     vi.mocked(listFolder).mockImplementationOnce(() => slow.promise);
 
     const first = revealPath(PLAN);
+    await settle();
+    expect(listedOf('/notes/journal')).toBe(1);
     const second = revealPath('/notes/todo.md');
     expect(await second).toBe(findNode('/notes/todo.md'));
     slow.resolve(structuredClone(DEEP['/notes/journal']!));
 
     expect(await first).toBeNull();
     expect(selectedPath.current).toBe('/notes/todo.md');
+  });
+
+  it('waits for a listing of an ancestor already under way, and lists it only once', async () => {
+    await openNotes();
+    const journal = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => journal.promise);
+    void toggleFolder(node('/notes/journal'));
+
+    const revealing = revealPath(PLAN);
+    journal.resolve(structuredClone(DEEP['/notes/journal']!));
+
+    expect((await revealing)?.entry.path).toBe(PLAN);
+    expect(listedOf('/notes/journal')).toBe(1);
+  });
+
+  it('waits again when a newer listing of an ancestor overtakes the one it waited for', async () => {
+    await openNotes();
+    const first = deferred<FolderListing>();
+    const second = deferred<FolderListing>();
+    vi.mocked(listFolder)
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const revealing = revealPath(PLAN);
+    await settle();
+    void listChildren(node('/notes/journal'));
+    first.resolve(structuredClone(DEEP['/notes/journal']!));
+    await settle();
+    second.resolve(structuredClone(DEEP['/notes/journal']!));
+
+    expect((await revealing)?.entry.path).toBe(PLAN);
+    expect(selectedPath.current).toBe(PLAN);
+  });
+
+  it('lists an open ancestor that was never listed', async () => {
+    await openNotes();
+    node('/notes/journal').expanded = true;
+
+    expect((await revealPath(PLAN))?.entry.path).toBe(PLAN);
+    expect(listedOf('/notes/journal')).toBe(1);
+  });
+
+  it('opens no more folders once a newer reveal overtakes it', async () => {
+    await openNotes();
+    const slow = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => slow.promise);
+
+    const first = revealPath(PLAN);
+    await settle();
+    expect(listedOf('/notes/journal')).toBe(1);
+    await revealPath('/notes/todo.md');
+    slow.resolve(structuredClone(DEEP['/notes/journal']!));
+    await first;
+    await settle();
+
+    expect(listedOf('/notes/journal/y2026')).toBe(0);
+    expect(node('/notes/journal/y2026').expanded).toBe(false);
+  });
+
+  it('neither counts nor returns its row once a newer reveal overtakes it after its last folder', async () => {
+    await openNotes();
+    const slow = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => slow.promise);
+
+    const first = revealPath('/notes/journal/2026.md');
+    await settle();
+    expect(listedOf('/notes/journal')).toBe(1);
+    await revealPath('/notes/todo.md');
+    const counted = reveals.count;
+    slow.resolve(structuredClone(DEEP['/notes/journal']!));
+
+    expect(await first).toBeNull();
+    expect(reveals.count).toBe(counted);
+    expect(selectedPath.current).toBe('/notes/todo.md');
+  });
+
+  it('clearSelection selects nothing and stops a reveal under way', async () => {
+    await openNotes();
+    const slow = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => slow.promise);
+
+    const revealing = revealPath(PLAN);
+    await settle();
+    expect(listedOf('/notes/journal')).toBe(1);
+    clearSelection();
+    slow.resolve(structuredClone(DEEP['/notes/journal']!));
+
+    expect(await revealing).toBeNull();
+    expect(selectedPath.current).toBeNull();
+    expect(listedOf('/notes/journal/y2026')).toBe(0);
+  });
+
+  it('touches nothing for a path beside the root that starts with its name, such as /notes2', async () => {
+    const revealing = revealPath('/notes2/x.md');
+    expect(selectedPath.current).toBeNull();
+    expect(await revealing).toBeNull();
+    expect(folderTree.current).toBeNull();
+    expect(listFolder).not.toHaveBeenCalled();
   });
 
   it('walks Windows paths', async () => {

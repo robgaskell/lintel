@@ -6,6 +6,11 @@ import type { Platform } from './platform';
  * accelerators from the host (v0.2 Ruling 58), so the page reads each item's accelerator
  * itself. Native accelerators that still fire are paired off by runOncePerPress.
  */
+/** AltGr arrives as Ctrl+Alt on Windows, and types characters on many layouts. */
+export function isAltGr(e: KeyboardEvent): boolean {
+  return e.getModifierState('AltGraph');
+}
+
 export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): () => void {
   if (platform === 'macos') return () => {};
   const table = shortcuts.flatMap((shortcut) => {
@@ -19,8 +24,7 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   if (redo && ctrlY) table.push({ ...redo, chord: ctrlY });
   const onKeydown = (e: KeyboardEvent) => {
     if (e.isComposing) return;
-    // AltGr arrives as Ctrl+Alt on Windows, and types characters on many layouts.
-    if (e.getModifierState('AltGraph')) return;
+    if (isAltGr(e)) return;
     const hit = table.find((entry) => matches(entry.chord, e));
     if (!hit || (EDITOR_OWNED.has(hit.id) && inEditor(e.target))) return;
     if (TEXT_ONLY.has(hit.id) && inEditor(e.target) && !inText(e.target)) {

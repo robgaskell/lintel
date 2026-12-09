@@ -55,8 +55,9 @@ let byPath = new Map<string, TreeNode>();
 const asked = new WeakMap<object, number>();
 let lastAsk = 0;
 
-// The root's first listing, so a reveal can wait for it instead of asking again.
-let rootListed: Promise<void> = Promise.resolve();
+// The newest listing still under way for each folder (or the tree, for its root), so a
+// reveal can wait for it instead of asking again.
+const underWay = new WeakMap<object, Promise<void>>();
 let lastReveal = 0;
 
 /** Replaces the tree with one for `root`, and lists its top level. */
@@ -66,17 +67,26 @@ export function setTreeRoot(root: string | null): void {
     root === null
       ? null
       : { root, top: null, truncated: false, rootError: null, rootGone: false, madeHere: new Set(), watchFallback: false };
-  if (root !== null) rootListed = listChildren(null);
+  if (root !== null) void listChildren(null);
 }
 
 /**
  * Lists `node`'s folder one level deep, or the root for null. A failure is kept as the error,
  * never thrown, and the last listing stays so its open sub-folders come back after Try Again.
  */
-export async function listChildren(node: TreeNode | null): Promise<void> {
+export function listChildren(node: TreeNode | null): Promise<void> {
   const tree = folderTree.current;
-  if (tree === null) return;
+  if (tree === null) return Promise.resolve();
   const key: object = node ?? tree;
+  const listing = listOnce(tree, node, key);
+  underWay.set(key, listing);
+  void listing.then(() => {
+    if (underWay.get(key) === listing) underWay.delete(key);
+  });
+  return listing;
+}
+
+async function listOnce(tree: FolderTree, node: TreeNode | null, key: object): Promise<void> {
   const ask = ++lastAsk;
   asked.set(key, ask);
 
@@ -140,7 +150,7 @@ export async function revealPath(path: string): Promise<TreeNode | null> {
   }
   selectedPath.current = path;
   if (folderTree.current?.root !== root) setTreeRoot(root);
-  if (folderTree.current?.top === null) await rootListed;
+  await listingsDone(folderTree.current!);
 
   for (const folder of folders) {
     if (reveal !== lastReveal) return null;
@@ -149,10 +159,11 @@ export async function revealPath(path: string): Promise<TreeNode | null> {
     // An open folder is never toggled: that would close it, and re-list it for nothing.
     if (!node.expanded) {
       node.expanded = true;
-      await listChildren(node);
-    } else if (node.children === null && node.error === null) {
-      await listChildren(node);
+      void listChildren(node);
+    } else if (node.children === null && node.error === null && !underWay.has(node)) {
+      void listChildren(node);
     }
+    await listingsDone(node);
   }
   if (reveal !== lastReveal) return null;
 
@@ -163,6 +174,17 @@ export async function revealPath(path: string): Promise<TreeNode | null> {
   }
   reveals.count++;
   return found;
+}
+
+/** Selects nothing, and stops a reveal under way from opening more folders. */
+export function clearSelection(): void {
+  lastReveal++;
+  selectedPath.current = null;
+}
+
+// Waits until no listing of `key` is under way, including any asked while it waited (Ruling 54).
+async function listingsDone(key: object): Promise<void> {
+  for (let listing = underWay.get(key); listing; listing = underWay.get(key)) await listing;
 }
 
 /** The listed node at `path`, or null when no listing holds it. */
@@ -266,4 +288,3 @@ function sortedNodes(nodes: TreeNode[] | null, tag: string): TreeNode[] | null {
 function asUiError(err: unknown): UiError {
   return isUiError(err) ? err : { code: '', args: {}, message: uiErrorText(err) };
 }
-

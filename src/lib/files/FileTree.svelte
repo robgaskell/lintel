@@ -3,7 +3,9 @@
   import { docs, isDirty } from '../docs/store.svelte';
   import { t } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
+  import { isAltGr } from '../os/menuKeys';
   import { openPaths } from '../os/open';
+  import { RowFlags } from './rowFlags.svelte';
   import {
     folderName,
     listChildren,
@@ -47,19 +49,34 @@
   const indexOf = (item: Element) => (item.id.startsWith(`${uid}-`) ? Number(item.id.slice(uid.length + 1)) : -1);
   const rowAt = (path: string | null) => rows.findIndex((row) => row.kind === 'entry' && row.node.entry.path === path);
 
-  // Only this window's docs are known (spec item 8).
-  const unsaved = $derived.by(() => {
-    const paths = new Set<string>();
-    for (const doc of docs.values()) if (doc.path !== null && isDirty(doc)) paths.add(doc.path);
-    return paths;
+  // Rows read these marks one key each; an effect writes only the marks that change.
+  const unsaved = new RowFlags();
+  const selected = new RowFlags();
+  const stops = new RowFlags();
+
+  // Runs on every edit, over the docs only. Only this window's docs are known (spec item 8).
+  $effect.pre(() => {
+    const paths: string[] = [];
+    for (const doc of docs.values()) if (doc.path !== null && isDirty(doc)) paths.push(doc.path);
+    unsaved.set(paths);
+  });
+
+  $effect.pre(() => {
+    const path = selectedPath.current;
+    selected.set(path === null ? [] : [path]);
   });
 
   // The focused row's key while focus is in the tree; the tab stop follows it (Ruling 51).
   let focusKey = $state<string | null>(null);
   const stopKey = $derived.by(() => {
     if (focusKey !== null && rows.some((row) => key(row) === focusKey)) return focusKey;
-    const selected = rowAt(selectedPath.current);
-    return selected >= 0 ? selectedPath.current : rows[0] ? key(rows[0]) : null;
+    if (rowAt(selectedPath.current) >= 0) return selectedPath.current;
+    return rows[0] ? key(rows[0]) : null;
+  });
+
+  $effect.pre(() => {
+    const stop = stopKey;
+    stops.set(stop === null ? [] : [stop]);
   });
 
   let treeEl = $state<HTMLElement>();
@@ -96,7 +113,7 @@
 
   // WAI-ARIA tree view keys (spec item 8). Error rows retry on Enter themselves; the cap row does nothing.
   function onKeydown(event: KeyboardEvent) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (event.metaKey || event.isComposing || ((event.altKey || event.ctrlKey) && !isAltGr(event))) return;
     // Shift only types capitals.
     if (event.shiftKey && [...event.key].length !== 1) return;
     const item = event.target as HTMLElement;
@@ -198,13 +215,13 @@
       <li
         role="treeitem"
         {id}
-        tabindex={key(row) === stopKey ? 0 : -1}
+        tabindex={stops.has(key(row)) ? 0 : -1}
         aria-labelledby={dirty ? `${id}-unsaved` : `${id}-name`}
         aria-level={row.level}
         aria-setsize={row.setSize}
         aria-posinset={row.posInSet}
         aria-expanded={folder ? row.node.expanded : undefined}
-        aria-selected={row.node.entry.path === selectedPath.current}
+        aria-selected={selected.has(row.node.entry.path)}
       >
         <!-- Keys are handled once, on the tree. -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -236,7 +253,7 @@
         role="treeitem"
         {id}
         class="error"
-        tabindex={key(row) === stopKey ? 0 : -1}
+        tabindex={stops.has(key(row)) ? 0 : -1}
         aria-labelledby="{id}-name"
         aria-describedby="{id}-hint"
         aria-level={row.level}
@@ -256,7 +273,7 @@
         role="treeitem"
         {id}
         class="more"
-        tabindex={key(row) === stopKey ? 0 : -1}
+        tabindex={stops.has(key(row)) ? 0 : -1}
         aria-disabled="true"
         aria-level={row.level}
         aria-setsize={row.setSize}

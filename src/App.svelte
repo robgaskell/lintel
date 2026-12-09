@@ -27,7 +27,7 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-  import { revealPath, selectedPath } from './lib/files/tree.svelte';
+  import { clearSelection, folderTree, revealPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { revealSidebar, sidebar } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
@@ -221,13 +221,19 @@
     untrack(() => scheduleWindowSave(label));
   });
 
-  // Files selects the active tab's file on a tab change, and each time it is shown or its folder changes (spec item 8).
+  const filesShown = $derived(sidebar.visible && !sidebar.folded && sidebar.mode === 'files' && sidebar.folder !== null);
+  // Turns true when the root is first listed, or listed by Try Again after it failed.
+  const filesListed = $derived(folderTree.current?.root === sidebar.folder && folderTree.current?.top != null);
+
+  // Files selects the active tab's file on a tab change, and each time it is shown, listed or
+  // gets a new folder (spec item 8). A new call stops the reveal before it.
   $effect(() => {
     const path = active?.path ?? null;
-    if (!(sidebar.visible && !sidebar.folded && sidebar.mode === 'files' && sidebar.folder !== null)) return;
+    const shown = filesShown;
+    void filesListed;
     untrack(() => {
-      if (path === null) selectedPath.current = null;
-      else void revealPath(path);
+      if (shown && path !== null) void revealPath(path);
+      else clearSelection();
     });
   });
 

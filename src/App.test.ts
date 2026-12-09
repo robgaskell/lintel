@@ -12,13 +12,13 @@ import { undo } from '@codemirror/commands';
 import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-import { findLintConfig, readTextFile } from './lib/ipc';
+import { findLintConfig, listFolder, readTextFile } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
 import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
-import { selectedPath, setTreeRoot } from './lib/files/tree.svelte';
+import { listChildren, revealPath, selectedPath, setTreeRoot } from './lib/files/tree.svelte';
 import type { FolderEntry, FolderListing } from './lib/files/types';
 import { sidebar } from './lib/layout/sidebar.svelte';
 import type { Workspace } from './lib/layout/workspace';
@@ -221,7 +221,16 @@ vi.mock('./lib/os/recent', () => ({
   clearRecent: vi.fn(),
 }));
 // What the sidebar's Files lists, by folder path.
-const folders = vi.hoisted(() => ({ listings: {} as Record<string, FolderListing> }));
+const folders = vi.hoisted(() => ({
+  listings: {} as Record<string, FolderListing>,
+  // A folder's listing waits for its gate, when it has one.
+  gates: {} as Record<string, Promise<void>>,
+  fails: new Set<string>(),
+}));
+vi.mock('./lib/files/tree.svelte', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./lib/files/tree.svelte')>();
+  return { ...real, revealPath: vi.fn(real.revealPath) };
+});
 vi.mock('./lib/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/ipc')>()),
   findLintConfig: vi.fn(async () => null),
@@ -229,6 +238,8 @@ vi.mock('./lib/ipc', async (importOriginal) => ({
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
   listFolder: vi.fn(async (path: string) => {
+    await folders.gates[path];
+    if (folders.fails.delete(path)) throw new Error(`cannot list ${path}`);
     const found = folders.listings[path];
     if (!found) throw new Error(`no listing for ${path}`);
     return structuredClone(found);
@@ -3286,6 +3297,8 @@ describe('App Files shows the active file (sidebar spec item 8)', () => {
       '/notes/journal/y2026/q4': { entries: [entry('/notes/journal/y2026/q4', 'plan.md', 'file')], truncated: false },
       '/other': { entries: [entry('/other', 'b.md', 'file')], truncated: false },
     };
+    folders.gates = {};
+    folders.fails.clear();
     scroll = vi.fn();
     // jsdom has no scrollIntoView.
     Element.prototype.scrollIntoView = scroll as unknown as Element['scrollIntoView'];
@@ -3369,6 +3382,82 @@ describe('App Files shows the active file (sidebar spec item 8)', () => {
 
     sidebar.folder = '/notes';
     flushSync();
+
+    await expectPlanRevealed(container);
+  });
+
+  const listed = (path: string) => vi.mocked(listFolder).mock.calls.filter(([p]) => p === path).length;
+
+  it('selects nothing when an untitled tab becomes active, and stops the reveal under way', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    const plan = createDoc({ path: PLAN, raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    const untitled = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    fake.active = todo.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(selectedName(container)).toBe('todo.md'));
+    let open!: () => void;
+    folders.gates['/notes/journal'] = new Promise((resolve) => (open = resolve));
+
+    setActive(plan.id);
+    await vi.waitFor(() => expect(listed('/notes/journal')).toBe(1));
+    setActive(untitled.id);
+    open();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+
+    expect(selectedRow(container)).toBeNull();
+    expect(listed('/notes/journal/y2026')).toBe(0);
+  });
+
+  it.each([
+    ['hidden', { visible: false }],
+    ['folded', { folded: true }],
+  ])('reveals nothing while the sidebar is %s', async (_name, state) => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files', ...state });
+    render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(revealPath).not.toHaveBeenCalled();
+    expect(listFolder).not.toHaveBeenCalled();
+  });
+
+  it('reveals once per change it watches, not again when the tree lists its root again', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    const plan = planOpen();
+    fake.active = todo.id;
+    Object.assign(sidebar, { mode: 'files' });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(selectedName(container)).toBe('todo.md'));
+    // Once when Files is shown, once more when its root is listed.
+    expect(vi.mocked(revealPath).mock.calls.length).toBeLessThanOrEqual(2);
+    vi.mocked(revealPath).mockClear();
+
+    setActive(plan.id);
+    await expectPlanRevealed(container);
+    await listChildren(null);
+    flushSync();
+    expect(revealPath).toHaveBeenCalledTimes(1);
+
+    // Dropping the tree changes what App watches, once; making it again must not count.
+    vi.mocked(revealPath).mockClear();
+    setTreeRoot(null);
+    flushSync();
+    await expectPlanRevealed(container);
+    expect(revealPath).toHaveBeenCalledTimes(2);
+  });
+
+  it('reveals the active file once Try Again lists a root that failed', async () => {
+    planOpen();
+    sidebar.mode = 'files';
+    folders.fails.add('/notes');
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('button', { name: 'Try Again' })).toBeTruthy());
+    expect(selectedRow(container)).toBeNull();
+
+    await fireEvent.click(getByRole('button', { name: 'Try Again' }));
 
     await expectPlanRevealed(container);
   });

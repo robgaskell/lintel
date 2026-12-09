@@ -10,6 +10,7 @@ import { sidebar } from '../layout/sidebar.svelte';
 import { openPaths } from '../os/open';
 import { cssRule, readSource } from '../../test/source';
 import FileTree from './FileTree.svelte';
+import { RowFlags } from './rowFlags.svelte';
 import { findNode, folderTree, listChildren, revealPath, selectedPath, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
@@ -404,13 +405,42 @@ describe('tree keys (sidebar spec item 8)', () => {
     expect(openPaths).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves the keys alone with Ctrl, Alt or Cmd held', async () => {
+  it('leaves the keys alone with Ctrl, Alt or Cmd held, while composing, or with Shift on a key that types nothing', async () => {
     const { container } = await showNotes();
     focusOn(container, 'drafts');
     await press('ArrowDown', { ctrlKey: true });
     await press('ArrowDown', { altKey: true });
     await press('ArrowDown', { metaKey: true });
+    await press('ArrowDown', { isComposing: true });
+    await press('ArrowDown', { shiftKey: true });
     expect(focusedName()).toBe('drafts');
+  });
+
+  it('does nothing on Right on a file, or on an open folder with nothing in it', async () => {
+    listings['/notes/empty'] = { entries: [], truncated: false };
+    listings['/notes']!.entries.push(folder('/notes', 'empty'));
+    const { container } = await showNotes();
+    await expand('/notes/empty');
+    focusOn(container, 'empty');
+    await press('ArrowRight');
+    expect(focusedName()).toBe('empty');
+
+    focusOn(container, 'README.md');
+    await press('ArrowRight');
+    expect(focusedName()).toBe('README.md');
+  });
+
+  it('keeps the browser from also acting on a key it handles, and lets Tab, Escape and F-keys through', async () => {
+    const { container } = await showNotes();
+    const sent = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowRight', 'ArrowLeft', 'Enter', 'j', ' ']) {
+      focusOn(container, 'journal');
+      expect(await sent(key), key).toBe(false);
+    }
+    for (const key of ['Tab', 'Escape', 'F2', 'F10', 'Backspace']) {
+      focusOn(container, 'journal');
+      expect(await sent(key), key).toBe(true);
+    }
   });
 
   it('walks through error and cap rows; Enter retries an error once, and does nothing on the cap row (Ruling 45)', async () => {
@@ -445,6 +475,44 @@ describe('type-ahead (sidebar spec item 8)', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
   afterEach(() => vi.useRealTimers());
   const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  it('builds a prefix: "jo" stays on journal, where "o" alone would go to old', async () => {
+    const { container } = await showNotes();
+    await expand('/notes/drafts');
+    focusOn(container, 'drafts');
+
+    await press('j');
+    await press('o');
+
+    expect(focusedName()).toBe('journal');
+  });
+
+  it('keeps the prefix at exactly 500 ms and starts a new one after', async () => {
+    const { container } = await showNotes();
+    await expand('/notes/drafts');
+    focusOn(container, 'drafts');
+
+    await press('j');
+    later(500);
+    await press('o');
+    expect(focusedName()).toBe('journal');
+    later(501);
+    await press('o');
+    expect(focusedName()).toBe('old');
+  });
+
+  it('types with Shift, and with AltGr, which Windows sends as Ctrl+Alt', async () => {
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+    await press('J', { shiftKey: true });
+    expect(focusedName()).toBe('journal');
+
+    later(600);
+    await press('t', { ctrlKey: true, altKey: true });
+    expect(focusedName()).toBe('journal');
+    await press('t', { ctrlKey: true, altKey: true, modifierAltGraph: true } as KeyboardEventInit);
+    expect(focusedName()).toBe('todo.md');
+  });
 
   it('moves to the next visible row starting with what was typed within 500 ms, ignoring case', async () => {
     const { container } = await showNotes();
@@ -618,5 +686,50 @@ describe('the active file (sidebar spec item 8)', () => {
     flushSync();
 
     expect(scroll.mock.contexts).toContain(rowOf(container, 'chapter-2.md'));
+  });
+});
+
+describe('a tree of 5,000 rows (Ruling 54)', () => {
+  const ROWS = 5000;
+
+  async function bigTree() {
+    const names = Array.from({ length: ROWS }, (_, i) => `f${String(i).padStart(4, '0')}.md`);
+    listings['/notes'] = { entries: names.map((name) => file('/notes', name)), truncated: false };
+    const view = await showNotes();
+    flushSync();
+    return view;
+  }
+
+  it('updates no row while typing in a file, and only its row when its unsaved state flips', async () => {
+    const { container } = await bigTree();
+    const doc = createDoc({ path: '/notes/f0002.md', raw: 'a', hash: 'h', mode: 'edit' });
+    flushSync();
+    const reads = vi.spyOn(RowFlags.prototype, 'has');
+    onTestFinished(() => reads.mockRestore());
+
+    doc.text = 'ab';
+    flushSync();
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(item(container, 'f0002.md').querySelector('.unsaved')).not.toBeNull();
+
+    reads.mockClear();
+    doc.text = 'abc';
+    flushSync();
+    doc.text = 'abcd';
+    flushSync();
+    expect(reads).toHaveBeenCalledTimes(0);
+  });
+
+  it('updates only the two rows whose tab stop moves on an arrow key', async () => {
+    const { container } = await bigTree();
+    focusOn(container, 'f0100.md');
+    const reads = vi.spyOn(RowFlags.prototype, 'has');
+    onTestFinished(() => reads.mockRestore());
+
+    await press('ArrowDown');
+
+    expect(focusedName()).toBe('f0101.md');
+    expect(stops(container)).toEqual([item(container, 'f0101.md')]);
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });
