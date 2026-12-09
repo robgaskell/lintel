@@ -18,6 +18,8 @@ import { relint } from './lib/lint/lintExtension';
 import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
+import { selectedPath, setTreeRoot } from './lib/files/tree.svelte';
+import type { FolderEntry, FolderListing } from './lib/files/types';
 import { sidebar } from './lib/layout/sidebar.svelte';
 import type { Workspace } from './lib/layout/workspace';
 import {
@@ -218,12 +220,19 @@ vi.mock('./lib/os/recent', () => ({
   recordRecent: vi.fn(),
   clearRecent: vi.fn(),
 }));
+// What the sidebar's Files lists, by folder path.
+const folders = vi.hoisted(() => ({ listings: {} as Record<string, FolderListing> }));
 vi.mock('./lib/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/ipc')>()),
   findLintConfig: vi.fn(async () => null),
   readTextFile: vi.fn(),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
+  listFolder: vi.fn(async (path: string) => {
+    const found = folders.listings[path];
+    if (!found) throw new Error(`no listing for ${path}`);
+    return structuredClone(found);
+  }),
 }));
 // Fix and Fix all reach markdownlint only through this module; the lint source is stubbed (Rulings 23, 275).
 vi.mock('./lib/lint/lint', () => ({ fixAll: vi.fn(), fixOne: vi.fn() }));
@@ -280,6 +289,8 @@ beforeEach(() => {
   sidebar.width = 210;
   sidebar.mode = 'outline';
   sidebar.folder = null;
+  setTreeRoot(null);
+  selectedPath.current = null;
   outlineSources.clear();
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   localStorage.clear();
@@ -3258,5 +3269,107 @@ describe('App notices in an empty window keep focus in the page (Ruling 54)', ()
 
     expect(container.querySelector('.notice-bar .notice-text')?.tagName).toBe('SPAN');
     expect(document.activeElement).toBe(openFile());
+  });
+});
+
+describe('App Files shows the active file (sidebar spec item 8)', () => {
+  const entry = (dir: string, name: string, kind: 'file' | 'folder'): FolderEntry => ({ name, path: `${dir}/${name}`, kind, link: false });
+  // plan.md is three folders deep: journal, y2026 and q4.
+  const PLAN = '/notes/journal/y2026/q4/plan.md';
+  let scroll: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    folders.listings = {
+      '/notes': { entries: [entry('/notes', 'journal', 'folder'), entry('/notes', 'todo.md', 'file')], truncated: false },
+      '/notes/journal': { entries: [entry('/notes/journal', 'y2026', 'folder')], truncated: false },
+      '/notes/journal/y2026': { entries: [entry('/notes/journal/y2026', 'q4', 'folder')], truncated: false },
+      '/notes/journal/y2026/q4': { entries: [entry('/notes/journal/y2026/q4', 'plan.md', 'file')], truncated: false },
+      '/other': { entries: [entry('/other', 'b.md', 'file')], truncated: false },
+    };
+    scroll = vi.fn();
+    // jsdom has no scrollIntoView.
+    Element.prototype.scrollIntoView = scroll as unknown as Element['scrollIntoView'];
+    onTestFinished(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+  });
+
+  const selectedRow = (container: HTMLElement) => container.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]');
+  const selectedName = (container: HTMLElement) => selectedRow(container)?.querySelector(':scope > .row .name')?.textContent;
+
+  async function expectPlanRevealed(container: HTMLElement) {
+    await vi.waitFor(() => expect(selectedName(container)).toBe('plan.md'));
+    await vi.waitFor(() => expect(scroll.mock.contexts).toContain(selectedRow(container)!.querySelector(':scope > .row')));
+    const open = [...container.querySelectorAll('[role="treeitem"][aria-expanded="true"]')].map((el) => el.querySelector(':scope > .row .name')?.textContent);
+    expect(open).toEqual(['journal', 'y2026', 'q4']);
+  }
+
+  function planOpen() {
+    const doc = createDoc({ path: PLAN, raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    fake.active = doc.id;
+    sidebar.folder = '/notes';
+    return doc;
+  }
+
+  it('reveals a file three folders deep when its tab becomes active, without moving focus', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    const plan = createDoc({ path: PLAN, raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    fake.active = todo.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(selectedName(container)).toBe('todo.md'));
+    const before = getByRole('button', { name: 'Fold Sidebar' });
+    before.focus();
+
+    setActive(plan.id);
+
+    await expectPlanRevealed(container);
+    expect(document.activeElement).toBe(before);
+  });
+
+  it('reveals it when the Files tab is chosen from Outline', async () => {
+    planOpen();
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('tab', { name: 'Files' })).toBeTruthy());
+
+    await fireEvent.click(getByRole('tab', { name: 'Files' }));
+
+    await expectPlanRevealed(container);
+  });
+
+  it('reveals it when the sidebar unfolds in Files', async () => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files', folded: true });
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('button', { name: 'Unfold Sidebar' })).toBeTruthy());
+
+    await fireEvent.click(getByRole('button', { name: 'Unfold Sidebar' }));
+
+    await expectPlanRevealed(container);
+  });
+
+  it('reveals it when a hidden sidebar in Files is shown', async () => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files', visible: false });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    expect(container.querySelector('.sidebar')).toBeNull();
+
+    sidebar.visible = true;
+    flushSync();
+
+    await expectPlanRevealed(container);
+  });
+
+  it('reveals it when Files gets a new folder while shown', async () => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files', folder: '/other' });
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('treeitem', { name: 'b.md' })).toBeTruthy());
+
+    sidebar.folder = '/notes';
+    flushSync();
+
+    await expectPlanRevealed(container);
   });
 });

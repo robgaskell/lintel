@@ -27,6 +27,7 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
+  import { revealPath, selectedPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { revealSidebar, sidebar } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
@@ -218,6 +219,16 @@
     for (const doc of docs.values()) void [doc.pinned, doc.mode];
     void [sidebar.visible, sidebar.folded, sidebar.width, sidebar.mode];
     untrack(() => scheduleWindowSave(label));
+  });
+
+  // Files selects the active tab's file on a tab change, and each time it is shown or its folder changes (spec item 8).
+  $effect(() => {
+    const path = active?.path ?? null;
+    if (!(sidebar.visible && !sidebar.folded && sidebar.mode === 'files' && sidebar.folder !== null)) return;
+    untrack(() => {
+      if (path === null) selectedPath.current = null;
+      else void revealPath(path);
+    });
   });
 
   // Set in onMount, where the workspace is.

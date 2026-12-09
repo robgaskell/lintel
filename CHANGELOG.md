@@ -12,6 +12,7 @@ Each version's section becomes the notes of its GitHub release. See
 ### Added
 
 - View > Files (Cmd+Shift+E on macOS, Ctrl+Shift+E on Windows and Linux) and View > Outline (Cmd+Shift+O or Ctrl+Shift+O) show the sidebar in that view and move focus into it.
+- Files shows the open folder as a tree you can use with the keyboard and a screen reader. It highlights the active tab's file, opening the folders above it, and shows ● after a file with unsaved changes.
 
 ### Changed
 

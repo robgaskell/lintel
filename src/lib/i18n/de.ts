@@ -33,6 +33,7 @@ const messages: Required<Translation> = {
   'a11y.outlineRow': '{text}, Überschrift Ebene {level}',
   'a11y.tabPinned': 'angeheftet',
   'a11y.tabUnsaved': 'nicht gespeicherte Änderungen',
+  'a11y.treeUnsaved': '{name}, nicht gespeicherte Änderungen',
   'a11y.tabUpdated': 'aktualisiert',
   'a11y.tabDeletedOnDisk': 'auf dem Datenträger gelöscht',
   'a11y.tabChangedOnDisk': 'auf dem Datenträger geändert',

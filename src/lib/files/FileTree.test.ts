@@ -1,16 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { message } from '@tauri-apps/plugin-dialog';
+import { createDoc, docs } from '../docs/store.svelte';
+import { setUiLanguage, t } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
 import { listFolder } from '../ipc';
+import { sidebar } from '../layout/sidebar.svelte';
+import { openPaths } from '../os/open';
 import { cssRule, readSource } from '../../test/source';
 import FileTree from './FileTree.svelte';
-import { findNode, folderTree, listChildren, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
+import { findNode, folderTree, listChildren, revealPath, selectedPath, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
-vi.mock('../ipc', () => ({ listFolder: vi.fn() }));
+vi.mock('../ipc', () => ({ listFolder: vi.fn(), watchPath: vi.fn(async () => {}), unwatchPath: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn() }));
+vi.mock('../os/open', () => ({ openPaths: vi.fn(async () => {}) }));
 
 const file = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
 const folder = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'folder', link: false });
@@ -44,9 +49,12 @@ beforeEach(() => {
     '/notes/drafts/old': { entries: [file('/notes/drafts/old', 'a.md')], truncated: false },
   };
   setTreeRoot(null);
+  selectedPath.current = null;
+  docs.clear();
   vi.mocked(listFolder).mockReset();
   vi.mocked(listFolder).mockImplementation(async (path) => structuredClone(listings[path]!));
   vi.mocked(message).mockClear();
+  vi.mocked(openPaths).mockClear();
 });
 
 describe('FileTree (sidebar spec item 7)', () => {
@@ -277,5 +285,338 @@ describe('FileTree targets and tokens (sidebar spec items 8 and 18)', () => {
     expect(cssRule(css(), "[role='treeitem']:global([aria-selected='true']) > .row")).toMatch(/background: var\(--sidebar-active\);/);
     expect(cssRule(css(), '.error')).toMatch(/color: var\(--sidebar-error\);/);
     expect(cssRule(css(), "[role='treeitem']:focus-visible > .row")).toMatch(/outline: 2px solid var\(--accent\);/);
+  });
+});
+
+const focusOn = (root: ParentNode, name: string) => {
+  item(root, name).focus();
+  flushSync();
+};
+const press = async (key: string, init: KeyboardEventInit = {}) => {
+  await fireEvent.keyDown(document.activeElement!, { key, ...init });
+  await settle();
+  flushSync();
+};
+const focusedName = () => {
+  const el = document.activeElement as HTMLElement | null;
+  return el?.querySelector(':scope > .row .name')?.textContent ?? el?.querySelector(':scope > .row')?.textContent?.trim();
+};
+const stops = (root: ParentNode) => [...root.querySelectorAll('[tabindex="0"]')];
+const selected = (root: ParentNode) => items(root).filter((el) => el.getAttribute('aria-selected') === 'true');
+
+describe('selection and the tab stop (sidebar spec item 8)', () => {
+  it("selects the active tab's file only, and moving focus does not change it", async () => {
+    const { container } = await showNotes();
+    selectedPath.current = '/notes/todo.md';
+    flushSync();
+    expect(selected(container)).toEqual([item(container, 'todo.md')]);
+
+    focusOn(container, 'drafts');
+    await press('ArrowDown');
+
+    expect(document.activeElement).toBe(item(container, 'journal'));
+    expect(selected(container)).toEqual([item(container, 'todo.md')]);
+  });
+
+  it('puts the tab stop on the selected row while it is shown, else on the first row', async () => {
+    const { container } = await showNotes();
+    selectedPath.current = '/notes/drafts/chapter-2.md';
+    flushSync();
+    expect(stops(container)).toEqual([item(container, 'drafts')]);
+
+    await expand('/notes/drafts');
+
+    expect(stops(container)).toEqual([item(container, 'chapter-2.md')]);
+  });
+
+  it('moves the tab stop with focus in the tree, and back to the selected row when focus leaves (Ruling 51)', async () => {
+    const outside = document.body.appendChild(document.createElement('button'));
+    onTestFinished(() => outside.remove());
+    const { container } = await showNotes();
+    selectedPath.current = '/notes/todo.md';
+    flushSync();
+
+    focusOn(container, 'journal');
+    expect(stops(container)).toEqual([item(container, 'journal')]);
+
+    outside.focus();
+    flushSync();
+    expect(stops(container)).toEqual([item(container, 'todo.md')]);
+  });
+});
+
+describe('tree keys (sidebar spec item 8)', () => {
+  it('moves between visible rows with Down, Up, Home and End, stopping at the ends', async () => {
+    const { container } = await showNotes();
+    await expand('/notes/drafts');
+    focusOn(container, 'drafts');
+
+    const seen: (string | undefined)[] = [];
+    for (const key of ['ArrowDown', 'ArrowDown', 'ArrowUp', 'End', 'ArrowDown', 'Home', 'ArrowUp']) {
+      await press(key);
+      seen.push(focusedName());
+    }
+
+    expect(seen).toEqual(['old', 'chapter-2.md', 'old', 'todo.md', 'todo.md', 'drafts', 'drafts']);
+  });
+
+  it('opens a closed folder with Right, then moves to its first child', async () => {
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+
+    await press('ArrowRight');
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('true');
+    expect(listFolder).toHaveBeenLastCalledWith('/notes/drafts');
+    expect(focusedName()).toBe('drafts');
+
+    await press('ArrowRight');
+    expect(focusedName()).toBe('old');
+  });
+
+  it('closes an open folder with Left, and otherwise moves to the parent', async () => {
+    const { container } = await showNotes();
+    await expand('/notes/drafts');
+    focusOn(container, 'chapter-2.md');
+
+    await press('ArrowLeft');
+    expect(focusedName()).toBe('drafts');
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('true');
+
+    await press('ArrowLeft');
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('false');
+    expect(focusedName()).toBe('drafts');
+
+    await press('ArrowLeft');
+    expect(focusedName()).toBe('drafts');
+  });
+
+  it('opens a file with Enter, and toggles a folder', async () => {
+    const { container } = await showNotes();
+    focusOn(container, 'todo.md');
+    await press('Enter');
+    expect(openPaths).toHaveBeenCalledExactlyOnceWith(['/notes/todo.md']);
+
+    focusOn(container, 'drafts');
+    await press('Enter');
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('true');
+    await press('Enter');
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('false');
+    expect(openPaths).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the keys alone with Ctrl, Alt or Cmd held', async () => {
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+    await press('ArrowDown', { ctrlKey: true });
+    await press('ArrowDown', { altKey: true });
+    await press('ArrowDown', { metaKey: true });
+    expect(focusedName()).toBe('drafts');
+  });
+
+  it('walks through error and cap rows; Enter retries an error once, and does nothing on the cap row (Ruling 45)', async () => {
+    listings['/notes']!.truncated = true;
+    const { container, getByRole } = await showNotes();
+    vi.mocked(listFolder).mockRejectedValueOnce(unreadable);
+    await expand('/notes/drafts');
+    const error = getByRole('treeitem', { name: 'Could not read the folder drafts.' });
+    const more = getByRole('treeitem', { name: 'More items not shown.' });
+    focusOn(container, 'drafts');
+
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(error);
+    await press('ArrowDown');
+    expect(focusedName()).toBe('journal');
+    await press('End');
+    expect(document.activeElement).toBe(more);
+
+    const calls = vi.mocked(listFolder).mock.calls.length;
+    for (const key of ['Enter', 'ArrowRight', 'ArrowLeft']) await press(key);
+    expect(document.activeElement).toBe(more);
+    expect(listFolder).toHaveBeenCalledTimes(calls);
+    expect(openPaths).not.toHaveBeenCalled();
+
+    error.focus();
+    await press('Enter');
+    expect(listFolder).toHaveBeenCalledTimes(calls + 1);
+  });
+});
+
+describe('type-ahead (sidebar spec item 8)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  it('moves to the next visible row starting with what was typed within 500 ms, ignoring case', async () => {
+    const { container } = await showNotes();
+    await expand('/notes/drafts');
+    focusOn(container, 'chapter-2.md');
+
+    await press('C');
+    later(400);
+    await press('h');
+    expect(focusedName()).toBe('chapter-10.md');
+
+    later(400);
+    await press('a');
+    expect(focusedName()).toBe('chapter-10.md');
+  });
+
+  it('starts a new prefix after 500 ms', async () => {
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+
+    await press('j');
+    expect(focusedName()).toBe('journal');
+    later(600);
+    await press('r');
+    expect(focusedName()).toBe('README.md');
+    later(400);
+    await press('e');
+    expect(focusedName()).toBe('README.md');
+  });
+
+  it('skips error and cap rows (Ruling 45)', async () => {
+    listings['/notes']!.truncated = true;
+    const { container } = await showNotes();
+    vi.mocked(listFolder).mockRejectedValueOnce(unreadable);
+    await expand('/notes/drafts');
+    focusOn(container, 'journal');
+
+    await press('m');
+    later(600);
+    await press('c');
+    later(600);
+    await press('t');
+
+    expect(focusedName()).toBe('todo.md');
+  });
+
+  it('hears only keys typed in the tree', async () => {
+    const outside = document.body.appendChild(document.createElement('input'));
+    onTestFinished(() => outside.remove());
+    const { container } = await showNotes();
+    await fireEvent.keyDown(outside, { key: 'c' });
+    focusOn(container, 'drafts');
+
+    await press('j');
+
+    expect(focusedName()).toBe('journal');
+  });
+});
+
+describe('the mouse (sidebar spec item 8)', () => {
+  const rowOf = (root: ParentNode, name: string) => item(root, name).querySelector<HTMLElement>(':scope > .row')!;
+
+  it('opens a file on a click, and puts focus and the tab stop on its row (Ruling 49)', async () => {
+    const { container } = await showNotes();
+    await fireEvent.click(rowOf(container, 'todo.md'));
+    flushSync();
+
+    expect(openPaths).toHaveBeenCalledExactlyOnceWith(['/notes/todo.md']);
+    expect(document.activeElement).toBe(item(container, 'todo.md'));
+    expect(stops(container)).toEqual([item(container, 'todo.md')]);
+  });
+
+  it('toggles a folder on a click on its row or its twisty, and not on a click on a row inside it', async () => {
+    const { container } = await showNotes();
+    await fireEvent.click(rowOf(container, 'drafts'));
+    await settle();
+    flushSync();
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('true');
+
+    await fireEvent.click(rowOf(container, 'chapter-2.md'));
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('true');
+    expect(openPaths).toHaveBeenCalledExactlyOnceWith(['/notes/drafts/chapter-2.md']);
+
+    await fireEvent.click(rowOf(container, 'drafts').querySelector('.twisty')!);
+    flushSync();
+    expect(item(container, 'drafts').getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('the unsaved mark (sidebar spec items 8 and 16)', () => {
+  async function withDirtyChapter() {
+    const view = await showNotes();
+    await expand('/notes/drafts');
+    const doc = createDoc({ path: '/notes/drafts/chapter-2.md', raw: 'a', hash: 'h', mode: 'edit' });
+    doc.text = 'ab';
+    createDoc({ path: '/notes/todo.md', raw: 'a', hash: 'h', mode: 'edit' });
+    flushSync();
+    return view;
+  }
+  const label = (row: HTMLElement) => document.getElementById(row.getAttribute('aria-labelledby')!)?.textContent;
+
+  it('shows ● after the name of a file open here with unsaved edits, and adds it to the row’s name', async () => {
+    const { container, getByRole } = await withDirtyChapter();
+    const row = item(container, 'chapter-2.md');
+
+    const mark = row.querySelector(':scope > .row .name + .unsaved');
+    expect(mark?.textContent).toBe('●');
+    expect(mark?.getAttribute('aria-hidden')).toBe('true');
+    expect(getByRole('treeitem', { name: 'chapter-2.md, unsaved changes' })).toBe(row);
+    expect(item(container, 'todo.md').querySelector('.unsaved')).toBeNull();
+    expect(label(item(container, 'todo.md'))).toBe('todo.md');
+  });
+
+  it('drops the mark once the file is saved', async () => {
+    const { container } = await withDirtyChapter();
+    const doc = [...docs.values()].find((d) => d.path === '/notes/drafts/chapter-2.md')!;
+    doc.savedText = doc.text;
+    flushSync();
+    expect(item(container, 'chapter-2.md').querySelector('.unsaved')).toBeNull();
+    expect(label(item(container, 'chapter-2.md'))).toBe('chapter-2.md');
+  });
+
+  it('keeps the file name in the German name, with the German label (label in name)', async () => {
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = await withDirtyChapter();
+    const name = label(item(container, 'chapter-2.md'));
+
+    expect(name).toContain('chapter-2.md');
+    expect(name).toContain('nicht gespeicherte Änderungen');
+    expect(name).toBe(t('a11y.treeUnsaved', { name: 'chapter-2.md' }));
+  });
+});
+
+describe('the active file (sidebar spec item 8)', () => {
+  let scroll: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    scroll = vi.fn();
+    // jsdom has no scrollIntoView.
+    Element.prototype.scrollIntoView = scroll as unknown as Element['scrollIntoView'];
+    sidebar.folder = '/notes';
+  });
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+    sidebar.folder = null;
+  });
+  const rowOf = (root: ParentNode, name: string) => item(root, name).querySelector(':scope > .row');
+
+  it('selects a revealed row and scrolls it into view, without moving focus', async () => {
+    const outside = document.body.appendChild(document.createElement('button'));
+    onTestFinished(() => outside.remove());
+    const { container } = await showNotes();
+    outside.focus();
+
+    await revealPath('/notes/drafts/old/a.md');
+    await settle();
+    flushSync();
+
+    expect(selected(container)).toEqual([item(container, 'a.md')]);
+    expect(scroll.mock.contexts).toContain(rowOf(container, 'a.md'));
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('scrolls the selected row into view when the tree is drawn (Ruling 47)', async () => {
+    setTreeRoot('/notes');
+    await revealPath('/notes/drafts/chapter-2.md');
+    scroll.mockClear();
+
+    const { container } = render(FileTree, { tree: folderTree.current! });
+    await settle();
+    flushSync();
+
+    expect(scroll.mock.contexts).toContain(rowOf(container, 'chapter-2.md'));
   });
 });

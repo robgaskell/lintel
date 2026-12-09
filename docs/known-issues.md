@@ -12,6 +12,12 @@ On Linux, a drive that ignores letter case, such as a USB stick formatted as FAT
 lets one file be opened as `Notes.md` and as `notes.md`. Lintel then opens it in two tabs,
 and saving one can overwrite edits made in the other. Open each file with one spelling.
 
+## Files does not highlight a linked Markdown file
+
+When a file in the open folder is a symbolic link to a Markdown file, Files lists it. If you
+open it, its tab knows it by the file it links to, so Files does not highlight its row as
+the active file and does not show ● when it has unsaved changes.
+
 ## Quitting or logging out during an update
 
 While an update installs, Lintel stays open when its last window is closed. It cannot

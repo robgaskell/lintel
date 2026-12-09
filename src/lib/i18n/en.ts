@@ -43,6 +43,7 @@ export const en = {
   // A tab's name is its title, then these states, joined by commas (spec item 1).
   'a11y.tabPinned': 'pinned',
   'a11y.tabUnsaved': 'unsaved changes',
+  'a11y.treeUnsaved': '{name}, unsaved changes',
   'a11y.tabUpdated': 'updated',
   'a11y.tabDeletedOnDisk': 'deleted on disk',
   'a11y.tabChangedOnDisk': 'changed on disk',

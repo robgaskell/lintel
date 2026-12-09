@@ -3,6 +3,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import { screen } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { handlers } from '../../test/menu';
+import { selectedPath, setTreeRoot } from '../files/tree.svelte';
+import { listFolder } from '../ipc';
 import { outlineSources } from '../layout/outline.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
 import WindowSidebar from '../layout/WindowSidebar.svelte';
@@ -10,6 +12,11 @@ import EmptyState from '../ui/EmptyState.svelte';
 import StatusBar from '../ui/StatusBar.svelte';
 import WindowToolbar from '../ui/WindowToolbar.svelte';
 import { focusArea } from './areas';
+
+vi.mock('../ipc', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../ipc')>()),
+  listFolder: vi.fn(),
+}));
 
 const PANEL = 'doc-1';
 
@@ -118,6 +125,9 @@ beforeEach(() => {
 afterEach(() => {
   outlineSources.clear();
   sidebar.visible = true;
+  sidebar.folder = null;
+  setTreeRoot(null);
+  selectedPath.current = null;
 });
 
 describe('focusArea (F6, spec item 8)', () => {
@@ -204,6 +214,30 @@ describe('focusArea (F6, spec item 8)', () => {
     next();
 
     expect(focused()).toBe(tab('Files'));
+  });
+
+  it.each([
+    ['its first row', null, 'drafts'],
+    ['the selected row', '/notes/todo.md', 'todo.md'],
+  ])("stops on the tree's tab stop, %s, in Files with a folder (sidebar spec item 17)", async (_name, selected, row) => {
+    vi.mocked(listFolder).mockResolvedValue({
+      entries: [
+        { name: 'todo.md', path: '/notes/todo.md', kind: 'file', link: false },
+        { name: 'drafts', path: '/notes/drafts', kind: 'folder', link: false },
+      ],
+      truncated: false,
+    });
+    sidebar.mode = 'files';
+    sidebar.folder = '/notes';
+    selectedPath.current = selected;
+    const { next } = windowParts();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    button('New').focus();
+
+    next();
+
+    expect(focused()).toBe(screen.getByRole('treeitem', { name: row }));
   });
 
   it("goes from the toolbar to the strip's button for the current mode while folded", () => {

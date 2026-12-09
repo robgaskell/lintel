@@ -1,6 +1,7 @@
 import { uiLanguage } from '../i18n/index.svelte';
 import { isUiError, uiErrorText, type UiError } from '../i18n/uiError';
 import { listFolder } from '../ipc';
+import { sidebar } from '../layout/sidebar.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
 export interface TreeNode {
@@ -40,6 +41,12 @@ export type TreeRow =
 /** This window's tree. Each window has its own webview, so module state is per window. */
 export const folderTree: { current: FolderTree | null } = $state({ current: null });
 
+/** The active tab's file, the tree's one selected row; null when it has no row. */
+export const selectedPath: { current: string | null } = $state({ current: null });
+
+/** Counts the reveals that found their row, so FileTree scrolls to it even when the path is unchanged. */
+export const reveals = $state({ count: 0 });
+
 // Every listed node by its path, kept with the listings, so findNode never walks the tree.
 let byPath = new Map<string, TreeNode>();
 
@@ -48,6 +55,10 @@ let byPath = new Map<string, TreeNode>();
 const asked = new WeakMap<object, number>();
 let lastAsk = 0;
 
+// The root's first listing, so a reveal can wait for it instead of asking again.
+let rootListed: Promise<void> = Promise.resolve();
+let lastReveal = 0;
+
 /** Replaces the tree with one for `root`, and lists its top level. */
 export function setTreeRoot(root: string | null): void {
   byPath = new Map();
@@ -55,7 +66,7 @@ export function setTreeRoot(root: string | null): void {
     root === null
       ? null
       : { root, top: null, truncated: false, rootError: null, rootGone: false, madeHere: new Set(), watchFallback: false };
-  if (root !== null) void listChildren(null);
+  if (root !== null) rootListed = listChildren(null);
 }
 
 /**
@@ -114,6 +125,46 @@ export function collapseAll(): void {
   }
 }
 
+/**
+ * Selects the file at `path` and lists and opens each folder above it, making the tree for
+ * the open folder first if there is none (Ruling 46). Null when the path is not under the
+ * root or no listing holds it; a reveal overtaken by a newer one changes nothing more.
+ */
+export async function revealPath(path: string): Promise<TreeNode | null> {
+  const reveal = ++lastReveal;
+  const root = sidebar.folder;
+  const folders = root === null ? null : foldersBetween(root, path);
+  if (root === null || folders === null) {
+    selectedPath.current = null;
+    return null;
+  }
+  selectedPath.current = path;
+  if (folderTree.current?.root !== root) setTreeRoot(root);
+  if (folderTree.current?.top === null) await rootListed;
+
+  for (const folder of folders) {
+    if (reveal !== lastReveal) return null;
+    const node = findNode(folder);
+    if (node === null || node.entry.kind !== 'folder') break;
+    // An open folder is never toggled: that would close it, and re-list it for nothing.
+    if (!node.expanded) {
+      node.expanded = true;
+      await listChildren(node);
+    } else if (node.children === null && node.error === null) {
+      await listChildren(node);
+    }
+  }
+  if (reveal !== lastReveal) return null;
+
+  const found = findNode(path);
+  if (found === null) {
+    selectedPath.current = null;
+    return null;
+  }
+  reveals.count++;
+  return found;
+}
+
 /** The listed node at `path`, or null when no listing holds it. */
 export function findNode(path: string): TreeNode | null {
   return byPath.get(path) ?? null;
@@ -167,6 +218,17 @@ export function folderName(path: string): string {
   return name === undefined || /^[A-Za-z]:$/.test(name) ? path : name;
 }
 
+// The folders from just under `root` down to `path`'s own folder; null when `path` is not under `root`.
+function foldersBetween(root: string, path: string): string[] | null {
+  if (path.length <= root.length || !path.startsWith(root)) return null;
+  const isSep = (char: string | undefined) => char === '/' || char === '\\';
+  // A drive or `/` ends in its separator; any other root needs one next, so /notes2 is not under /notes.
+  if (!isSep(root.at(-1)) && !isSep(path[root.length])) return null;
+  const folders: string[] = [];
+  for (let i = root.length + 1; i < path.length; i++) if (isSep(path[i])) folders.push(path.slice(0, i));
+  return folders;
+}
+
 function byKindThenName(tag: string) {
   return (a: FolderEntry, b: FolderEntry) => (a.kind === b.kind ? compareNames(a.name, b.name, tag) : a.kind === 'folder' ? -1 : 1);
 }
@@ -204,3 +266,4 @@ function sortedNodes(nodes: TreeNode[] | null, tag: string): TreeNode[] | null {
 function asUiError(err: unknown): UiError {
   return isUiError(err) ? err : { code: '', args: {}, message: uiErrorText(err) };
 }
+

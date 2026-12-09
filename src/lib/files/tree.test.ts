@@ -3,6 +3,7 @@ import type { UiError } from '../i18n/uiError';
 import { en } from '../i18n/en';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { listFolder } from '../ipc';
+import { sidebar } from '../layout/sidebar.svelte';
 import {
   collapseAll,
   compareNames,
@@ -10,6 +11,8 @@ import {
   folderTree,
   folderName,
   listChildren,
+  revealPath,
+  selectedPath,
   setTreeRoot,
   sortEntries,
   sortTree,
@@ -505,5 +508,125 @@ describe('folderName', () => {
     ['C:\\', 'C:\\'],
   ])('names %s as %s', (path, name) => {
     expect(folderName(path)).toBe(name);
+  });
+});
+
+describe('revealPath (sidebar spec item 8)', () => {
+  // A file three folders deep: journal, y2026 and q4.
+  const PLAN = '/notes/journal/y2026/q4/plan.md';
+  const DEEP: Record<string, FolderListing> = {
+    '/notes/journal': listing([file('/notes/journal', '2026.md'), folder('/notes/journal', 'y2026')]),
+    '/notes/journal/y2026': listing([folder('/notes/journal/y2026', 'q4')]),
+    '/notes/journal/y2026/q4': listing([file('/notes/journal/y2026/q4', 'plan.md')]),
+  };
+  const ANCESTORS = ['/notes/journal', '/notes/journal/y2026', '/notes/journal/y2026/q4'];
+  const listedOf = (path: string) => vi.mocked(listFolder).mock.calls.filter(([p]) => p === path).length;
+
+  beforeEach(() => {
+    sidebar.folder = '/notes';
+    selectedPath.current = null;
+    onTestFinished(() => {
+      sidebar.folder = null;
+    });
+    vi.mocked(listFolder).mockImplementation(async (path) => {
+      const found = DEEP[path] ?? LISTINGS[path];
+      if (!found) throw uiError('folders.notFound', path);
+      return structuredClone(found);
+    });
+  });
+
+  it('lists and expands each ancestor, selects the row and returns its node', async () => {
+    await openNotes();
+
+    const found = await revealPath(PLAN);
+
+    expect(found).not.toBeNull();
+    expect(found).toBe(findNode(PLAN));
+    expect(ANCESTORS.map((path) => node(path).expanded)).toEqual([true, true, true]);
+    expect(shape2(visibleRows(folderTree.current!))).toContain('plan.md');
+    expect(selectedPath.current).toBe(PLAN);
+  });
+
+  it('makes the tree for the open folder and lists its root when there is none (Ruling 46)', async () => {
+    expect(folderTree.current).toBeNull();
+
+    const found = await revealPath(PLAN);
+
+    expect(folderTree.current?.root).toBe('/notes');
+    expect(found).toBe(findNode(PLAN));
+    expect(listedOf('/notes')).toBe(1);
+  });
+
+  it('waits for a root listing already under way, without asking twice', async () => {
+    const root = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => root.promise);
+    setTreeRoot('/notes');
+
+    const revealing = revealPath(PLAN);
+    root.resolve(structuredClone(LISTINGS['/notes']!));
+
+    const found = await revealing;
+    expect(found?.entry.path).toBe(PLAN);
+    expect(listedOf('/notes')).toBe(1);
+  });
+
+  it('leaves an open ancestor open, without listing it again', async () => {
+    await openNotes();
+    await toggleFolder(node('/notes/journal'));
+
+    expect((await revealPath(PLAN))?.entry.path).toBe(PLAN);
+    expect(listedOf('/notes/journal')).toBe(1);
+    expect(node('/notes/journal').expanded).toBe(true);
+  });
+
+  it.each(['/other/b.md', '/notes2/x.md', '/notes'])('returns null and selects nothing for %s, which is not under the root', async (path) => {
+    await openNotes();
+    selectedPath.current = '/notes/todo.md';
+    const before = vi.mocked(listFolder).mock.calls.length;
+
+    expect(await revealPath(path)).toBeNull();
+    expect(selectedPath.current).toBeNull();
+    expect(listFolder).toHaveBeenCalledTimes(before);
+  });
+
+  it('returns null and selects nothing for a file no listing holds', async () => {
+    await openNotes();
+    selectedPath.current = '/notes/todo.md';
+
+    expect(await revealPath('/notes/drafts/gone.md')).toBeNull();
+    expect(selectedPath.current).toBeNull();
+  });
+
+  it('returns null with no open folder', async () => {
+    sidebar.folder = null;
+    expect(await revealPath(PLAN)).toBeNull();
+    expect(selectedPath.current).toBeNull();
+    expect(listFolder).not.toHaveBeenCalled();
+  });
+
+  it('drops a reveal that a newer one overtook', async () => {
+    await openNotes();
+    const slow = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => slow.promise);
+
+    const first = revealPath(PLAN);
+    const second = revealPath('/notes/todo.md');
+    expect(await second).toBe(findNode('/notes/todo.md'));
+    slow.resolve(structuredClone(DEEP['/notes/journal']!));
+
+    expect(await first).toBeNull();
+    expect(selectedPath.current).toBe('/notes/todo.md');
+  });
+
+  it('walks Windows paths', async () => {
+    const win = (dir: string, name: string, kind: 'file' | 'folder'): FolderEntry => ({ name, path: `${dir}\\${name}`, kind, link: false });
+    const WIN: Record<string, FolderListing> = {
+      'C:\\notes': listing([win('C:\\notes', 'drafts', 'folder')]),
+      'C:\\notes\\drafts': listing([win('C:\\notes\\drafts', 'a.md', 'file')]),
+    };
+    vi.mocked(listFolder).mockImplementation(async (path) => structuredClone(WIN[path]!));
+    sidebar.folder = 'C:\\notes';
+
+    expect((await revealPath('C:\\notes\\drafts\\a.md'))?.entry.name).toBe('a.md');
   });
 });
