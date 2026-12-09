@@ -6,6 +6,9 @@ import { createDoc, docs, type DocState, type ViewMode } from '../docs/store.sve
 import { activeFind } from '../editor/views';
 import type { LintIssue } from '../lint/lint';
 import { lintIssues } from '../lint/lintState.svelte';
+import { findNode, setTreeRoot, toggleFolder } from '../files/tree.svelte';
+import type { FolderListing } from '../files/types';
+import { listFolder } from '../ipc';
 import { outlineSources } from '../layout/outline.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
 import type { Workspace } from '../layout/workspace';
@@ -181,6 +184,7 @@ vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
   findLintConfig: vi.fn(async () => null),
   readTextFile: vi.fn(),
+  listFolder: vi.fn(),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
 }));
@@ -210,6 +214,9 @@ vi.mock('../settings/settings.svelte', async (importOriginal) => ({
 const FIXTURE_NAME = 'fixture-name.md';
 const FIXTURE_PATH = `/${FIXTURE_NAME}`;
 const FIXTURE_TEXT = 'fixture content';
+// A folder in Files: its path is the header's title, and its name and its sub-folder's are rows.
+const FIXTURE_FOLDER = '/fixture-folder';
+const FIXTURE_FOLDER_NAMES = new Set(['fixture-folder', 'fixture-dir']);
 
 // What may stay outside ⟦…⟧, each with its reason. Anything else is English the catalog missed.
 const GLYPHS = new Set(['B', 'I', 'H', '×', '↑', '↓', '·']);
@@ -227,6 +234,14 @@ const EXCEPTIONS: { reason: string; allows: (token: string, where: Where) => boo
   {
     reason: 'a file path as a title: data, not text',
     allows: (_token, where) => where.kind === 'title' && where.whole === FIXTURE_PATH,
+  },
+  {
+    reason: "the open folder's path as the Files header's title: data, not text",
+    allows: (_token, where) => where.kind === 'title' && where.whole === FIXTURE_FOLDER,
+  },
+  {
+    reason: 'the fixture folder and sub-folder names in the Files header and tree: data, not text',
+    allows: (token, where) => where.kind === 'text' && FIXTURE_FOLDER_NAMES.has(token),
   },
   {
     reason: "a lint rule's id and alias in the lint list: markdownlint's names, not text",
@@ -325,6 +340,8 @@ beforeEach(() => {
   sidebar.folded = false;
   sidebar.width = 210;
   sidebar.mode = 'outline';
+  sidebar.folder = null;
+  setTreeRoot(null);
   outlineSources.clear();
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   syncWindowTitle('Lintel');
@@ -425,6 +442,50 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     sidebar.folded = true;
     flushSync();
     expect(container.querySelector('.sidebar .strip')).not.toBeNull();
+    expect(leaks(container)).toEqual([]);
+  });
+
+  it('shows Files with a folder, a failed sub-folder, the cap row, an empty folder and a gone folder only from the catalog (sidebar spec item 16)', async () => {
+    const listings: Record<string, FolderListing> = {
+      [FIXTURE_FOLDER]: {
+        entries: [
+          { name: 'fixture-dir', path: `${FIXTURE_FOLDER}/fixture-dir`, kind: 'folder', link: false },
+          { name: FIXTURE_NAME, path: `${FIXTURE_FOLDER}/${FIXTURE_NAME}`, kind: 'file', link: false },
+        ],
+        truncated: true,
+      },
+    };
+    vi.mocked(listFolder).mockImplementation(async (path) => {
+      const found = listings[path];
+      if (found) return structuredClone(found);
+      throw { code: path === FIXTURE_FOLDER ? 'folders.notFound' : 'folders.unreadable', args: { name: 'fixture-dir' }, message: 'Rust English' };
+    });
+    vi.mocked(knownRecent).mockResolvedValue([]);
+    vi.mocked(getRecent).mockResolvedValue([]);
+    sidebar.mode = 'files';
+    sidebar.folder = FIXTURE_FOLDER;
+    const { container } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('.sidebar [role="tree"]')).not.toBeNull());
+    await toggleFolder(findNode(`${FIXTURE_FOLDER}/fixture-dir`)!);
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(container.querySelector('.sidebar .head [title]')?.getAttribute('title')).toBe(FIXTURE_FOLDER);
+    expect(container.querySelector('.sidebar [role="tree"] .error button')).not.toBeNull();
+    expect(container.querySelector('.sidebar [role="tree"] .more')).not.toBeNull();
+    scanned(container);
+    expect(leaks(container)).toEqual([]);
+
+    listings[FIXTURE_FOLDER] = { entries: [], truncated: false };
+    setTreeRoot(FIXTURE_FOLDER);
+    await vi.waitFor(() => expect(container.querySelector('.sidebar .note')).not.toBeNull());
+    flushSync();
+    expect(leaks(container)).toEqual([]);
+
+    delete listings[FIXTURE_FOLDER];
+    setTreeRoot(FIXTURE_FOLDER);
+    await vi.waitFor(() => expect(container.querySelector('.sidebar .note')?.textContent).toMatch(/⟦This folder is no longer there\.~+⟧/u));
+    flushSync();
     expect(leaks(container)).toEqual([]);
   });
 

@@ -228,6 +228,8 @@ describe('the sidebar in each default palette (sidebar spec item 18)', () => {
   const tokens = source('src/lib/theme/tokens.css');
   const sidebarCss = styleOf('src/lib/layout/WindowSidebar.svelte');
   const outlineCss = styleOf('src/lib/ui/Outline.svelte');
+  const treeCss = styleOf('src/lib/files/FileTree.svelte');
+  const filesCss = styleOf('src/lib/files/FilesPanel.svelte');
   const tokenIn = (css: string, selector: string, property: string) =>
     new RegExp(`(?:^|[;\\s])${property}:\\s*var\\((--[\\w-]+)\\)`).exec(ruleFor(css, selector))?.[1] ??
     `missing ${property} of ${selector}`;
@@ -270,6 +272,18 @@ describe('the sidebar in each default palette (sidebar spec item 18)', () => {
     add('mode-tab text', tokenIn(sidebarCss, "[role='tab']", 'color'), [switchBg, switchOn], 4.5);
     add('selected mode-tab text', tokenIn(sidebarCss, "[role='tab'][aria-selected='true']", 'color'), [switchBg, switchOn], 4.5);
     add('inline error text', '--sidebar-error', [bg], 4.5);
+    // The Files tree (sidebar spec item 7): rows, their twisties, the cap row, the inline error and the header.
+    const treeHover = tokenIn(treeCss, '.row:hover', 'background');
+    const treeActive = tokenIn(treeCss, "[role='treeitem']:global([aria-selected='true']) > .row", 'background');
+    add('tree row text', tokenIn(treeCss, '.row', 'color'), [bg, treeHover, treeActive], 4.5);
+    add('twisty', tokenIn(treeCss, '.twisty', 'color'), [bg, treeHover, treeActive], 3);
+    add('folder icon', tokenIn(treeCss, '.icon', 'color'), [bg, treeHover, treeActive], 3);
+    add('cap row text', tokenIn(treeCss, '.more', 'color'), [bg], 4.5);
+    add('tree inline error text', tokenIn(treeCss, '.error', 'color'), [bg], 4.5);
+    add('Try Again text', tokenIn(treeCss, '.error button', 'color'), [tokenIn(treeCss, '.error button', 'background'), tokenIn(treeCss, '.error button:hover', 'background')], 4.5);
+    add('Files header', tokenIn(filesCss, '.name', 'color'), [bg], 4.5);
+    add('Collapse All icon', tokenIn(filesCss, '.head button', 'color'), [bg, tokenIn(filesCss, '.head button:hover', 'background')], 3);
+    add('focus outline in the tree', '--accent', [treeActive], 3);
     add('focus outline', '--accent', [bg, active, switchOn], 3);
     add('strip icon', tokenIn(sidebarCss, '.strip button', 'color'), [bg], 3);
     add('current strip icon', tokenIn(sidebarCss, ".strip button[aria-current='true']", 'color'), [stripOn], 3);

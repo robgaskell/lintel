@@ -527,6 +527,13 @@ export const en = {
   'sidebar.unfold': 'Unfold Sidebar',
   'sidebar.resize': 'Resize sidebar',
   'files.noFolder': 'No folder open.',
+  // The open folder's tree: its name, the header button and the states in place of rows.
+  'files.tree': 'Files in {name}',
+  'files.collapseAll': 'Collapse All',
+  'files.tryAgain': 'Try Again',
+  'files.moreNotShown': 'More items not shown.',
+  'files.noMarkdown': 'No Markdown files in this folder.',
+  'files.rootGone': 'This folder is no longer there.',
   'outline.title': 'Outline',
   'outline.noHeadings': 'No headings',
   'outline.noDocument': 'Open a document to see its outline.',

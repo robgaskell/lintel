@@ -1,7 +1,50 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { flushSync } from 'svelte';
+import { fireEvent, render } from '@testing-library/svelte';
+import { message } from '@tauri-apps/plugin-dialog';
 import { setUiLanguage } from '../i18n/index.svelte';
+import type { UiError } from '../i18n/uiError';
+import { listFolder } from '../ipc';
+import { sidebar } from '../layout/sidebar.svelte';
 import FilesPanel from './FilesPanel.svelte';
+import { findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
+import type { FolderEntry, FolderListing } from './types';
+
+vi.mock('../ipc', () => ({ listFolder: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn() }));
+
+const file = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
+const folder = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'folder', link: false });
+
+let listings: Record<string, FolderListing>;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const px = (value: string) => Number.parseFloat(value) || 0;
+const failure = (code: string, name: string): UiError => ({ code, args: { name }, message: 'Rust English' });
+
+async function showFolder(path: string) {
+  sidebar.folder = path;
+  const view = render(FilesPanel, { panelId: null });
+  await settle();
+  flushSync();
+  return view;
+}
+
+beforeEach(() => {
+  listings = {
+    '/home/me/notes': { entries: [file('/home/me/notes', 'todo.md'), folder('/home/me/notes', 'drafts')], truncated: false },
+    '/home/me/notes/drafts': { entries: [folder('/home/me/notes/drafts', 'old')], truncated: false },
+    '/home/me/notes/drafts/old': { entries: [file('/home/me/notes/drafts/old', 'a.md')], truncated: false },
+  };
+  sidebar.folder = null;
+  setTreeRoot(null);
+  vi.mocked(listFolder).mockReset();
+  vi.mocked(listFolder).mockImplementation(async (path) => {
+    const found = listings[path];
+    if (!found) throw failure('folders.notFound', path);
+    return structuredClone(found);
+  });
+  vi.mocked(message).mockClear();
+});
 
 describe('FilesPanel with no folder (sidebar spec item 5)', () => {
   it.each([
@@ -15,9 +58,113 @@ describe('FilesPanel with no folder (sidebar spec item 5)', () => {
     expect(container.textContent?.trim()).toBe(line);
   });
 
-  // Until M2 adds Open Folder…, the sidebar makes the panel itself a tab stop.
+  // Until M2 adds Open Folder…, the sidebar makes the panel itself a tab stop (Ruling 37).
   it('holds nothing to focus yet', () => {
     const { container } = render(FilesPanel, { panelId: 'a' });
     expect(container.querySelector('a[href], button, input, select, textarea, [tabindex]')).toBeNull();
+  });
+});
+
+describe('FilesPanel with a folder (sidebar spec item 7)', () => {
+  it("lists the window's folder, and heads it with the folder's name and its full path as the title", async () => {
+    const { container } = await showFolder('/home/me/notes');
+
+    expect(listFolder).toHaveBeenCalledWith('/home/me/notes');
+    const head = container.querySelector('.head .name')!;
+    expect(head.textContent?.trim()).toBe('notes');
+    expect(head.getAttribute('title')).toBe('/home/me/notes');
+    expect(container.querySelector('[role="tree"]')).not.toBeNull();
+  });
+
+  it('names a Windows folder by its last part', async () => {
+    listings['C:\\Users\\me\\Book'] = { entries: [file('C:\\Users\\me\\Book', 'a.md')], truncated: false };
+    const { container } = await showFolder('C:\\Users\\me\\Book');
+    expect(container.querySelector('.head .name')?.textContent?.trim()).toBe('Book');
+  });
+
+  it('lists a new folder when the window’s folder changes', async () => {
+    listings['/home/me/other'] = { entries: [file('/home/me/other', 'b.md')], truncated: false };
+    const { container } = await showFolder('/home/me/notes');
+
+    sidebar.folder = '/home/me/other';
+    flushSync();
+    await settle();
+    flushSync();
+
+    expect(folderTree.current?.root).toBe('/home/me/other');
+    expect(container.querySelector('.head .name')?.textContent?.trim()).toBe('other');
+  });
+
+  it('closes every folder on Collapse All', async () => {
+    const { container, getByRole } = await showFolder('/home/me/notes');
+    await toggleFolder(findNode('/home/me/notes/drafts')!);
+    await toggleFolder(findNode('/home/me/notes/drafts/old')!);
+    flushSync();
+    expect(container.querySelectorAll('[aria-expanded="true"]')).toHaveLength(2);
+
+    await fireEvent.click(getByRole('button', { name: 'Collapse All' }));
+
+    expect(container.querySelectorAll('[aria-expanded="true"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[aria-expanded="false"]')).toHaveLength(1);
+  });
+
+  it('says a folder with no Markdown files has none, under the header', async () => {
+    listings['/home/me/notes'] = { entries: [], truncated: false };
+    const { container } = await showFolder('/home/me/notes');
+
+    const note = container.querySelector('.head + .note');
+    expect(note?.textContent?.trim()).toBe('No Markdown files in this folder.');
+    expect(container.querySelector('[role="tree"]')).toBeNull();
+  });
+
+  it('says a folder that is gone is no longer there, and shows no tree', async () => {
+    const { container } = await showFolder('/home/me/gone');
+
+    expect(container.querySelector('.note')?.textContent?.trim()).toBe('This folder is no longer there.');
+    expect(container.querySelector('[role="tree"]')).toBeNull();
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['folders.timedOut', 'The folder notes took too long to answer.'],
+    ['folders.unreadable', 'Could not read the folder notes.'],
+    ['folders.notAFolder', 'notes is not a folder.'],
+  ])('shows %s at the root inline with Try Again, in place of the tree (Ruling 39)', async (code, text) => {
+    vi.mocked(listFolder).mockRejectedValueOnce(failure(code, 'notes'));
+    const { container, getByRole } = await showFolder('/home/me/notes');
+
+    expect(container.querySelector('.error')?.textContent).toContain(text);
+    expect(container.querySelector('[role="tree"]')).toBeNull();
+    expect(container.querySelector('.note')).toBeNull();
+
+    await fireEvent.click(getByRole('button', { name: 'Try Again' }));
+    await settle();
+    flushSync();
+
+    expect(listFolder).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('.error')).toBeNull();
+    expect(container.querySelector('[role="tree"]')).not.toBeNull();
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it('makes Collapse All at least 24 by 24 px', async () => {
+    const { getByRole } = await showFolder('/home/me/notes');
+    const style = getComputedStyle(getByRole('button', { name: 'Collapse All' }));
+    expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
+    expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+  });
+
+  it.each([
+    ['en', 'Collapse All', 'Files in notes'],
+    ['de', 'Alle einklappen', 'Dateien in notes'],
+  ])("names Collapse All by its title, and the tree by the folder, in '%s'", async (tag, collapse, tree) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = await showFolder('/home/me/notes');
+
+    const button = container.querySelector<HTMLElement>('.head button')!;
+    expect(button.title).toBe(collapse);
+    expect(button.getAttribute('aria-label')!.toLowerCase()).toContain(collapse.toLowerCase());
+    expect(container.querySelector('[role="tree"]')?.getAttribute('aria-label')).toBe(tree);
   });
 });
