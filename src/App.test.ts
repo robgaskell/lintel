@@ -17,7 +17,8 @@ import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
 import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
-import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
+import { outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
+import { sidebar } from './lib/layout/sidebar.svelte';
 import type { Workspace } from './lib/layout/workspace';
 import {
   menuShortcuts,
@@ -274,9 +275,11 @@ beforeEach(() => {
   fake.fileEventsReady = Promise.resolve();
   fake.realWorkspace = false;
   fake.workspace = null;
-  outline.visible = true;
-  outline.collapsed = false;
-  outline.width = 210;
+  sidebar.visible = true;
+  sidebar.folded = false;
+  sidebar.width = 210;
+  sidebar.mode = 'outline';
+  sidebar.folder = null;
   outlineSources.clear();
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   localStorage.clear();
@@ -905,7 +908,7 @@ describe('App outline tick (Ruling 120)', () => {
     render(App);
     await vi.waitFor(() => expect(fake.focusHandler).not.toBeNull());
 
-    outline.visible = false;
+    sidebar.visible = false;
     fake.focusHandler!({ payload: false });
     expect(setOutlineChecked).not.toHaveBeenCalled();
 
@@ -1459,7 +1462,7 @@ describe('App window toolbar (v0.2 items 5, 6)', () => {
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
     expect(button(container, 'Outline')?.getAttribute('aria-pressed')).toBe('true');
 
-    outline.visible = false;
+    sidebar.visible = false;
     flushSync();
     expect(button(container, 'Outline')?.getAttribute('aria-pressed')).toBe('false');
   });
@@ -1806,7 +1809,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     expect(statusText(container)).not.toContain('not found');
   });
 
-  it('saves the session after a layout, pin, mode or outline change, collapse and width included', () => {
+  it('saves the session after a layout, pin, mode or sidebar change, fold and width included', () => {
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
     render(App);
     flushSync();
@@ -1821,18 +1824,36 @@ describe('App session (Rulings 205, 209, 212)', () => {
     a.mode = 'read';
     flushSync();
     expect(save).toHaveBeenCalledTimes(3);
-    outline.visible = false;
+    sidebar.visible = false;
     flushSync();
     expect(save).toHaveBeenCalledTimes(4);
-    outline.collapsed = true;
+    sidebar.folded = true;
     flushSync();
     expect(save).toHaveBeenCalledTimes(5);
-    outline.width = 300;
+    sidebar.width = 300;
     flushSync();
     expect(save).toHaveBeenCalledTimes(6);
     a.text = 'typing is not a session change';
     flushSync();
     expect(save).toHaveBeenCalledTimes(6);
+    expect(save).toHaveBeenLastCalledWith('main');
+  });
+
+  it('saves the session after a sidebar mode or fold change (sidebar spec item 12)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    render(App);
+    await vi.advanceTimersByTimeAsync(0);
+    flushSync();
+    const save = vi.mocked(scheduleWindowSave);
+    save.mockClear();
+
+    sidebar.mode = 'files';
+    flushSync();
+    expect(save).toHaveBeenCalledTimes(1);
+    sidebar.folded = true;
+    flushSync();
+    expect(save).toHaveBeenCalledTimes(2);
     expect(save).toHaveBeenLastCalledWith('main');
   });
 });
@@ -1856,7 +1877,7 @@ describe('App after a restore (Ruling 235)', () => {
 
   it('ticks View > Show Outline with the outline the restore brought back', async () => {
     vi.mocked(restoreWindow).mockImplementationOnce(async () => {
-      outline.visible = false;
+      sidebar.visible = false;
       return { restored: 1, missing: [] };
     });
     render(App);
@@ -1867,7 +1888,7 @@ describe('App after a restore (Ruling 235)', () => {
   it('leaves the tick to the focused window when this one is in the background', async () => {
     fake.focused = false;
     vi.mocked(restoreWindow).mockImplementationOnce(async () => {
-      outline.visible = false;
+      sidebar.visible = false;
       return { restored: 1, missing: [] };
     });
     render(App);

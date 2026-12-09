@@ -32,7 +32,8 @@ import { readSource } from '../../test/source';
 import { setUiLanguage } from '../i18n/index.svelte';
 import { contrastRatio, cssVariables } from '../theme/theme';
 import DocPane, { PANE_MOVED, readFocusTarget, shownPreview } from './DocPane.svelte';
-import { outline, outlineSources } from './outline.svelte';
+import { outlineSources } from './outline.svelte';
+import { sidebar } from './sidebar.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
@@ -69,8 +70,8 @@ const SPOKEN_NOTICE = 'big.md is a large file: preview is off. Switch to Split o
 beforeEach(() => {
   docs.clear();
   largeFileNotices.clear();
-  outline.visible = true;
-  outline.collapsed = false;
+  sidebar.visible = true;
+  sidebar.folded = false;
   settings.showToolbar = true;
 });
 
@@ -821,28 +822,28 @@ describe('DocPane outline source', () => {
 
   it('extracts no Edit-mode headings while the column is collapsed, then extracts at once on expand', () => {
     vi.useFakeTimers();
-    outline.collapsed = true;
+    sidebar.folded = true;
     const { doc } = pane('edit', src);
 
     vi.advanceTimersByTime(1000);
     flushSync();
     expect(headingsOf(doc.id)).toEqual([]);
 
-    outline.collapsed = false;
+    sidebar.folded = false;
     flushSync();
     expect(headingsOf(doc.id)).toEqual(['A', 'C', 'E']);
   });
 
   it('extracts no Edit-mode headings while the outline is hidden, then extracts at once when shown', () => {
     vi.useFakeTimers();
-    outline.visible = false;
+    sidebar.visible = false;
     const { doc } = pane('edit', src);
 
     vi.advanceTimersByTime(1000);
     flushSync();
     expect(headingsOf(doc.id)).toEqual([]);
 
-    outline.visible = true;
+    sidebar.visible = true;
     flushSync();
     expect(headingsOf(doc.id)).toEqual(['A', 'C', 'E']);
   });

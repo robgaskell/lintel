@@ -28,7 +28,7 @@
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
-  import { outline } from './lib/layout/outline.svelte';
+  import { sidebar } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
   import WindowOutline from './lib/layout/WindowOutline.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
@@ -213,10 +213,10 @@
     return () => clearTimeout(timer);
   });
 
-  // Pin, mode and outline changes fire no layout event, so they are watched here (Ruling 209).
+  // Pin, mode and sidebar changes fire no layout event, so they are watched here (Ruling 209).
   $effect(() => {
     for (const doc of docs.values()) void [doc.pinned, doc.mode];
-    void [outline.visible, outline.collapsed, outline.width];
+    void [sidebar.visible, sidebar.folded, sidebar.width, sidebar.mode];
     untrack(() => scheduleWindowSave(label));
   });
 
@@ -446,7 +446,7 @@
     handlers = makeMenuHandlers({
       workspace,
       currentWindow: getCurrentWindow,
-      outline,
+      sidebar,
       setOutlineChecked,
       setToolbarChecked,
       focusActiveView,
@@ -510,7 +510,7 @@
         if (missing.length > 0) showNotice(missingNotice(missing.length));
         // The tick follows the focused window; this one may have taken focus before its
         // restore set the outline (Ruling 235).
-        if (await getCurrentWindow().isFocused()) await setOutlineChecked(outline.visible);
+        if (await getCurrentWindow().isFocused()) await setOutlineChecked(sidebar.visible);
         if (label === 'main') await restoreAllWindows();
       } catch (err) {
         console.error('Could not restore the last session:', err);
@@ -533,7 +533,7 @@
       takeAppMenu();
       // A config file made nearer to a doc while this window was in the background.
       refreshConfigsOnFocus();
-      setOutlineChecked(outline.visible).catch((err) =>
+      setOutlineChecked(sidebar.visible).catch((err) =>
         console.error('Could not tick View > Show Outline:', err),
       );
       syncSplit();
@@ -579,7 +579,7 @@
 <!-- Inert while an update installs, so Tab cannot reach anything under the overlay. -->
 <div class="app" inert={installing}>
   {#if settings.showToolbar && handlers}
-    <WindowToolbar {handlers} {canSplit} outlineVisible={outline.visible} />
+    <WindowToolbar {handlers} {canSplit} outlineVisible={sidebar.visible} />
   {/if}
   {#if updateBar && update?.version}
     <UpdateBanner

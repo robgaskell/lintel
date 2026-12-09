@@ -3,7 +3,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import { screen } from '@testing-library/svelte';
 import { EditorView } from '@codemirror/view';
 import { handlers } from '../../test/menu';
-import { outline, outlineSources } from '../layout/outline.svelte';
+import { outlineSources } from '../layout/outline.svelte';
+import { sidebar } from '../layout/sidebar.svelte';
 import WindowOutline from '../layout/WindowOutline.svelte';
 import EmptyState from '../ui/EmptyState.svelte';
 import StatusBar from '../ui/StatusBar.svelte';
@@ -43,7 +44,7 @@ function windowParts({
   if (toolbar) parts.push(mount(WindowToolbar, { target: app, props: { handlers: handlers(), canSplit: true, outlineVisible: true } }));
   const work = app.appendChild(document.createElement('div'));
   work.className = 'work';
-  outline.visible = outlineShown;
+  sidebar.visible = outlineShown;
   parts.push(mount(WindowOutline, { target: work, props: { panelId } }));
 
   const dock = work.appendChild(document.createElement('main'));
@@ -103,15 +104,15 @@ const button = (name: string) => screen.getByRole('button', { name });
 const heading = (name: string) => screen.getByRole('link', { name });
 
 beforeEach(() => {
-  outline.visible = true;
-  outline.collapsed = false;
+  sidebar.visible = true;
+  sidebar.folded = false;
   outlineSources.clear();
   outlineSources.set(PANEL, { headings: [{ level: 1, text: 'Intro', id: 'intro', line: 1 }], activeLine: 1, pick: () => {} });
 });
 
 afterEach(() => {
   outlineSources.clear();
-  outline.visible = true;
+  sidebar.visible = true;
 });
 
 describe('focusArea (F6, spec item 8)', () => {
@@ -191,7 +192,7 @@ describe('focusArea (F6, spec item 8)', () => {
   });
 
   it('stops on the expand button while the outline is collapsed', () => {
-    outline.collapsed = true;
+    sidebar.folded = true;
     const { view, previous } = windowParts();
     view.contentDOM.focus();
 

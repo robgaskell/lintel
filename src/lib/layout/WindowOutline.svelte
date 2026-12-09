@@ -1,15 +1,15 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import Outline from '../ui/Outline.svelte';
+  import { outlineSources } from './outline.svelte';
   import {
-    maxOutlineWidth,
+    maxSidebarWidth,
     MIN_WIDTH,
-    outline,
-    outlineSources,
-    resetOutlineWidth,
-    setOutlineWidth,
-    shownOutlineWidth,
-  } from './outline.svelte';
+    resetSidebarWidth,
+    setSidebarWidth,
+    shownSidebarWidth,
+    sidebar,
+  } from './sidebar.svelte';
   import { t } from '../i18n/index.svelte';
 
   // One outline per window, for the active view in whichever group it is (Ruling 181).
@@ -17,7 +17,7 @@
 
   const source = $derived(panelId === null ? undefined : outlineSources.get(panelId));
   let windowWidth = $state(window.innerWidth);
-  const width = $derived(shownOutlineWidth(outline.width, windowWidth));
+  const width = $derived(shownSidebarWidth(sidebar.width, windowWidth));
   let column = $state<HTMLElement>();
   let dragging = $state(false);
   // A press that moves less than this is a click, so a double-click can reset the width.
@@ -27,7 +27,7 @@
   // column (a keyboard press), it moves to the button that replaces the one pressed.
   async function setCollapsed(collapsed: boolean) {
     const focusInColumn = column?.contains(document.activeElement) ?? false;
-    outline.collapsed = collapsed;
+    sidebar.folded = collapsed;
     if (!focusInColumn) return;
     await tick();
     // By class: the names change with the language (Ruling 43).
@@ -46,8 +46,8 @@
     if (step === 0) return;
     event.preventDefault();
     // At a cap nothing is saved, so a narrow window never lowers the saved width (Ruling 117).
-    const next = Math.max(MIN_WIDTH, Math.min(maxOutlineWidth(windowWidth), width + step));
-    if (next !== width) setOutlineWidth(next);
+    const next = Math.max(MIN_WIDTH, Math.min(maxSidebarWidth(windowWidth), width + step));
+    if (next !== width) setSidebarWidth(next);
   }
 
   // As dockview's sashes: listeners on the document, not pointer capture, which jsdom lacks.
@@ -73,7 +73,7 @@
         // drag must still land on the edge.
         page.body.classList.add('outline-resizing');
         dragging = true;
-        setOutlineWidth(shownOutlineWidth(startWidth + dx, windowWidth));
+        setSidebarWidth(shownSidebarWidth(startWidth + dx, windowWidth));
       };
       const end = () => {
         page.removeEventListener('pointermove', move);
@@ -94,10 +94,10 @@
     }
 
     edge.addEventListener('pointerdown', start);
-    edge.addEventListener('dblclick', resetOutlineWidth);
+    edge.addEventListener('dblclick', resetSidebarWidth);
     return () => {
       edge.removeEventListener('pointerdown', start);
-      edge.removeEventListener('dblclick', resetOutlineWidth);
+      edge.removeEventListener('dblclick', resetSidebarWidth);
       stop();
     };
   }
@@ -105,18 +105,18 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-{#if outline.visible && source}
+{#if sidebar.visible && source}
   <!-- A click anywhere in the column keeps focus where it was, as in the window toolbar;
        a picked heading moves focus to its view itself. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="outline-column"
-    class:collapsed={outline.collapsed}
-    style:width={outline.collapsed ? null : `${width}px`}
+    class:collapsed={sidebar.folded}
+    style:width={sidebar.folded ? null : `${width}px`}
     bind:this={column}
     onmousedown={keepFocus}
   >
-    {#if outline.collapsed}
+    {#if sidebar.folded}
       <button
         type="button"
         class="expand"
@@ -146,7 +146,7 @@
         tabindex="0"
         aria-valuenow={width}
         aria-valuemin={MIN_WIDTH}
-        aria-valuemax={maxOutlineWidth(windowWidth)}
+        aria-valuemax={maxSidebarWidth(windowWidth)}
         aria-valuetext={t('a11y.outlineWidth', { px: width })}
         onkeydown={resizeByKey}
         {@attach resizable}

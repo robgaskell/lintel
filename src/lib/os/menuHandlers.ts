@@ -46,7 +46,7 @@ export interface MenuHandlerDeps {
     setFocus(): Promise<void>;
     isFocused(): Promise<boolean>;
   };
-  outline: { visible: boolean };
+  sidebar: { visible: boolean };
   setOutlineChecked(checked: boolean): Promise<void>;
   setToolbarChecked(checked: boolean): Promise<void>;
   /** Focuses the active tab's shown view, or Open a file in an empty window. */
@@ -60,7 +60,7 @@ const REFOCUS_AFTER = new Set<TabActionId>(['tab-close-others', 'tab-close-right
 export function makeMenuHandlers({
   workspace,
   currentWindow,
-  outline,
+  sidebar,
   setOutlineChecked,
   setToolbarChecked,
   focusActiveView,
@@ -141,8 +141,8 @@ export function makeMenuHandlers({
   // The native item flips its own tick on click; setting it keeps the two in step.
   async function toggleOutline() {
     // From Settings the outline stays as it is, so the flipped tick is put back (Ruling 157).
-    if (!(await focusedSettingsWindow())) outline.visible = !outline.visible;
-    await setOutlineChecked(outline.visible);
+    if (!(await focusedSettingsWindow())) sidebar.visible = !sidebar.visible;
+    await setOutlineChecked(sidebar.visible);
   }
 
   // App-wide, so it works from Settings too. The tick is set to what was saved, or put back.

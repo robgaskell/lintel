@@ -48,7 +48,8 @@
   import { renderMarkdown, type Heading, type RenderResult } from '../render/markdown';
   import { createScrollLock, renderDelayMs } from '../render/scrollSync';
   import { textSource, type DocState, type ViewMode } from '../docs/store.svelte';
-  import { outline, outlineSources } from './outline.svelte';
+  import { outlineSources } from './outline.svelte';
+  import { sidebar } from './sidebar.svelte';
   import { t } from '../i18n/index.svelte';
 
   // `panelId` names this view's tab; `doc.id` names the document it shows.
@@ -298,14 +299,14 @@
   // Nor while the column is hidden or collapsed; showing it extracts at once.
   let extracted = $state.raw<Heading[]>([]);
   let extractedText: string | null = null;
-  let columnOpen = untrack(() => outline.visible && !outline.collapsed);
+  let columnOpen = untrack(() => sidebar.visible && !sidebar.folded);
   let seenSource: unknown = null;
   $effect(() => {
     const source = textSource(doc);
     // An edit waits for the debounce to read the text; any other change may take it now.
     const edited = source !== seenSource;
     seenSource = source;
-    const open = outline.visible && !outline.collapsed;
+    const open = sidebar.visible && !sidebar.folded;
     const justOpened = open && !columnOpen;
     columnOpen = open;
     if (!open || doc.mode !== 'edit' || paneHidden) return;

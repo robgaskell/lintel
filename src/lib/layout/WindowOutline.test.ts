@@ -9,7 +9,8 @@ import { createDoc, docs, type ViewMode } from '../docs/store.svelte';
 import { largeFileNotices } from '../os/open';
 import { announced } from '../ui/announce';
 import DocPane from './DocPane.svelte';
-import { outline, outlineSources } from './outline.svelte';
+import { outlineSources } from './outline.svelte';
+import { sidebar } from './sidebar.svelte';
 import WindowOutline from './WindowOutline.svelte';
 import { en } from '../i18n/en';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
@@ -38,9 +39,9 @@ const nav = () => screen.queryByRole('navigation', { name: 'Outline' });
 beforeEach(() => {
   docs.clear();
   largeFileNotices.clear();
-  outline.visible = true;
-  outline.collapsed = false;
-  outline.width = 210;
+  sidebar.visible = true;
+  sidebar.folded = false;
+  sidebar.width = 210;
   outlineSources.clear();
   resizeWindow(1024);
 });
@@ -81,7 +82,7 @@ describe('WindowOutline', () => {
   });
 
   it('shows no rail either before the doc has published its headings', () => {
-    outline.collapsed = true;
+    sidebar.folded = true;
     render(WindowOutline, { panelId: 'a' });
     expect(column()).toBeNull();
   });
@@ -94,7 +95,7 @@ describe('WindowOutline collapse (v0.2 item 8)', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Collapse Outline' }));
 
-    expect(outline.collapsed).toBe(true);
+    expect(sidebar.folded).toBe(true);
     expect(nav()).toBeNull();
     expect(getComputedStyle(column()!).width).toBe('28px');
     expect(within(column()!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
@@ -103,7 +104,7 @@ describe('WindowOutline collapse (v0.2 item 8)', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Expand Outline' }));
 
-    expect(outline.collapsed).toBe(false);
+    expect(sidebar.folded).toBe(false);
     expect(nav()).not.toBeNull();
     expect(column()!.style.width).toBe('210px');
   });
@@ -118,11 +119,11 @@ describe('WindowOutline collapse (v0.2 item 8)', () => {
 
   it.each([false, true])('hides the whole column while Show Outline is off (collapsed: %s)', (collapsed) => {
     outlineSources.set('a', source('Intro'));
-    outline.collapsed = collapsed;
+    sidebar.folded = collapsed;
     render(WindowOutline, { panelId: 'a' });
     expect(column()).not.toBeNull();
 
-    outline.visible = false;
+    sidebar.visible = false;
     flushSync();
 
     expect(column()).toBeNull();
@@ -141,7 +142,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   });
 
   it('is as wide as the outline width', () => {
-    outline.width = 300;
+    sidebar.width = 300;
     render(WindowOutline, { panelId: 'a' });
     expect(column()!.style.width).toBe('300px');
   });
@@ -157,17 +158,17 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     edge().dispatchEvent(pointer('pointerdown', 210));
     document.dispatchEvent(pointer('pointermove', 300));
     flushSync();
-    expect(outline.width).toBe(300);
+    expect(sidebar.width).toBe(300);
     expect(column()!.style.width).toBe('300px');
 
     document.dispatchEvent(pointer('pointermove', 1000));
-    expect(outline.width).toBe(480);
+    expect(sidebar.width).toBe(480);
     document.dispatchEvent(pointer('pointermove', 0));
-    expect(outline.width).toBe(160);
+    expect(sidebar.width).toBe(160);
 
     document.dispatchEvent(pointer('pointerup', 0, 0, 0));
     document.dispatchEvent(pointer('pointermove', 300));
-    expect(outline.width).toBe(160);
+    expect(sidebar.width).toBe(160);
   });
 
   it('moves the width by how far the pointer moved, wherever the press began', () => {
@@ -176,7 +177,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     edge().dispatchEvent(pointer('pointerdown', 100));
     document.dispatchEvent(pointer('pointermove', 150));
 
-    expect(outline.width).toBe(260);
+    expect(sidebar.width).toBe(260);
   });
 
   it('cancels the press, so focus stays where it was and no text selection starts', () => {
@@ -195,11 +196,11 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     edge().dispatchEvent(pointer('pointerdown', 210));
     document.dispatchEvent(pointer('pointermove', 212));
     expect(resizing()).toBe(false);
-    expect(outline.width).toBe(210);
+    expect(sidebar.width).toBe(210);
 
     document.dispatchEvent(pointer('pointermove', 250));
     expect(resizing()).toBe(true);
-    expect(outline.width).toBe(250);
+    expect(sidebar.width).toBe(250);
 
     document.dispatchEvent(pointer('pointerup', 250, 0, 0));
     expect(resizing()).toBe(false);
@@ -229,7 +230,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     document.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     document.dispatchEvent(pointer('pointermove', 300));
 
-    expect(outline.width).toBe(250);
+    expect(sidebar.width).toBe(250);
     expect(resizing()).toBe(false);
   });
 
@@ -242,7 +243,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     window.dispatchEvent(new Event('blur'));
     document.dispatchEvent(pointer('pointermove', 300));
 
-    expect(outline.width).toBe(250);
+    expect(sidebar.width).toBe(250);
     expect(resizing()).toBe(false);
   });
 
@@ -254,7 +255,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     document.dispatchEvent(pointer('pointermove', 300, 0, 0));
     document.dispatchEvent(pointer('pointermove', 350));
 
-    expect(outline.width).toBe(250);
+    expect(sidebar.width).toBe(250);
     expect(resizing()).toBe(false);
   });
 
@@ -265,7 +266,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     document.dispatchEvent(pointer('pointercancel', 250, 0, 0));
     document.dispatchEvent(pointer('pointermove', 300));
 
-    expect(outline.width).toBe(210);
+    expect(sidebar.width).toBe(210);
   });
 
   it('ignores a press with a button other than the main one', () => {
@@ -274,7 +275,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     edge().dispatchEvent(pointer('pointerdown', 210, 2, 2));
     document.dispatchEvent(pointer('pointermove', 300));
 
-    expect(outline.width).toBe(210);
+    expect(sidebar.width).toBe(210);
   });
 
   // Chrome sends each event to the element under the pointer, which is body while the
@@ -292,14 +293,14 @@ describe('WindowOutline width (v0.2 item 8)', () => {
   }
 
   it('goes back to 210 px on a real double-click of the edge', () => {
-    outline.width = 400;
+    sidebar.width = 400;
     render(WindowOutline, { panelId: 'a' });
 
     pressOnEdge(1);
     const clicked = pressOnEdge(2);
     clicked.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
 
-    expect(outline.width).toBe(210);
+    expect(sidebar.width).toBe(210);
     expect(resizing()).toBe(false);
   });
 
@@ -310,7 +311,7 @@ describe('WindowOutline width (v0.2 item 8)', () => {
     unmount();
     document.dispatchEvent(pointer('pointermove', 300));
 
-    expect(outline.width).toBe(210);
+    expect(sidebar.width).toBe(210);
   });
 });
 
@@ -340,53 +341,53 @@ describe('WindowOutline edge by keyboard (spec item 8)', () => {
 
     const right = press('ArrowRight');
     expect(right.defaultPrevented).toBe(true);
-    expect(outline.width).toBe(226);
+    expect(sidebar.width).toBe(226);
     expect(column()!.style.width).toBe('226px');
     expect(values()[0]).toBe('226');
 
     press('ArrowLeft');
     press('ArrowLeft');
-    expect(outline.width).toBe(194);
+    expect(sidebar.width).toBe(194);
     expect(values()[0]).toBe('194');
   });
 
   it('stops at 160 px and at 480 px', () => {
-    outline.width = 170;
+    sidebar.width = 170;
     render(WindowOutline, { panelId: 'a' });
 
     press('ArrowLeft');
-    expect(outline.width).toBe(160);
+    expect(sidebar.width).toBe(160);
     press('ArrowLeft');
-    expect(outline.width).toBe(160);
+    expect(sidebar.width).toBe(160);
 
-    outline.width = 470;
+    sidebar.width = 470;
     flushSync();
     press('ArrowRight');
-    expect(outline.width).toBe(480);
+    expect(sidebar.width).toBe(480);
     press('ArrowRight');
-    expect(outline.width).toBe(480);
+    expect(sidebar.width).toBe(480);
   });
 
   it('in a narrow window says, and stops at, the widest the window allows (Ruling 101)', () => {
     resizeWindow(600);
-    outline.width = 270;
+    sidebar.width = 270;
     render(WindowOutline, { panelId: 'a' });
     expect(values()).toEqual(['270', '160', '280']);
 
     press('ArrowRight');
-    expect(outline.width).toBe(280);
+    expect(sidebar.width).toBe(280);
     expect(values()).toEqual(['280', '160', '280']);
   });
 
   it('never lowers the saved width on Right Arrow when a narrow window already caps it (Ruling 117)', () => {
     resizeWindow(600);
-    outline.width = 400;
+    sidebar.width = 400;
     render(WindowOutline, { panelId: 'a' });
     expect(values()).toEqual(['280', '160', '280']);
 
     expect(edge().getAttribute('aria-valuetext')).toBe('280 pixels');
     expect(press('ArrowRight').defaultPrevented).toBe(true);
-    expect(outline.width).toBe(400);
+    expect(sidebar.width).toBe(400);
 
     resizeWindow(1200);
     expect(column()!.style.width).toBe('400px');
@@ -398,7 +399,7 @@ describe('WindowOutline edge by keyboard (spec item 8)', () => {
     expect(values()).toEqual(['160', '160', '160']);
 
     expect(press('ArrowLeft').defaultPrevented).toBe(true);
-    expect(outline.width).toBe(210);
+    expect(sidebar.width).toBe(210);
   });
 
   it('says its width in pixels (Ruling 124)', () => {
@@ -417,7 +418,7 @@ describe('WindowOutline edge by keyboard (spec item 8)', () => {
     expect(press('ArrowLeft', { metaKey: true }).defaultPrevented).toBe(false);
     expect(press('ArrowRight', { shiftKey: true }).defaultPrevented).toBe(false);
     expect(press('ArrowLeft', { ctrlKey: true }).defaultPrevented).toBe(false);
-    expect(outline.width).toBe(210);
+    expect(sidebar.width).toBe(210);
   });
 
   it('shows a focus ring', () => {
@@ -458,23 +459,23 @@ describe('WindowOutline focus on collapse and expand (Ruling 16 of the v0.2 ledg
     editor.focus();
 
     await mouseClick(collapseButton());
-    expect(outline.collapsed).toBe(true);
+    expect(sidebar.folded).toBe(true);
     expect(document.activeElement).toBe(editor);
 
     await mouseClick(expandButton());
-    expect(outline.collapsed).toBe(false);
+    expect(sidebar.folded).toBe(false);
     expect(document.activeElement).toBe(editor);
   });
 
   it('keeps focus in the editor on a click in the empty part of the rail', async () => {
-    outline.collapsed = true;
+    sidebar.folded = true;
     render(WindowOutline, { panelId: 'a' });
     editor.focus();
 
     await mouseClick(column()!);
 
     expect(document.activeElement).toBe(editor);
-    expect(outline.collapsed).toBe(true);
+    expect(sidebar.folded).toBe(true);
   });
 
   it('keeps focus in the editor on a click on the Outline label', async () => {
@@ -538,28 +539,28 @@ describe('WindowOutline in a narrow window (Ruling 15 of the v0.2 ledger)', () =
     [1200, 210, '210px'],
   ])('in a %i px window, shows a saved %i px column at %s, leaving the tabs 320 px', (windowWidth, saved, shown) => {
     resizeWindow(windowWidth);
-    outline.width = saved;
+    sidebar.width = saved;
     render(WindowOutline, { panelId: 'a' });
 
     expect(column()!.style.width).toBe(shown);
   });
 
   it('narrows the column as the window narrows and shows the saved width again as it widens, without changing it', () => {
-    outline.width = 480;
+    sidebar.width = 480;
     render(WindowOutline, { panelId: 'a' });
 
     resizeWindow(600);
     expect(column()!.style.width).toBe('280px');
-    expect(outline.width).toBe(480);
+    expect(sidebar.width).toBe(480);
 
     resizeWindow(1200);
     expect(column()!.style.width).toBe('480px');
-    expect(outline.width).toBe(480);
+    expect(sidebar.width).toBe(480);
   });
 
   it('starts a drag from the width shown and saves no more than the window allows', () => {
     resizeWindow(600);
-    outline.width = 480;
+    sidebar.width = 480;
     render(WindowOutline, { panelId: 'a' });
     const at = (type: string, clientX: number, buttons = 1) =>
       new PointerEvent(type, { bubbles: true, cancelable: true, clientX, button: 0, buttons });
@@ -567,10 +568,10 @@ describe('WindowOutline in a narrow window (Ruling 15 of the v0.2 ledger)', () =
 
     edge.dispatchEvent(at('pointerdown', 280));
     document.dispatchEvent(at('pointermove', 250));
-    expect(outline.width).toBe(250);
+    expect(sidebar.width).toBe(250);
 
     document.dispatchEvent(at('pointermove', 400));
-    expect(outline.width).toBe(280);
+    expect(sidebar.width).toBe(280);
     document.dispatchEvent(at('pointerup', 400, 0));
   });
 });

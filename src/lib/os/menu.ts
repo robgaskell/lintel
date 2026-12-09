@@ -20,7 +20,7 @@ import { openCardAtCursor } from '../editor/issueCard';
 import { runHistoryCommand } from '../editor/setup';
 import { docs } from '../docs/store.svelte';
 import { activeDocId, activeFind, activeView } from '../editor/views';
-import { outline } from '../layout/outline.svelte';
+import { sidebar } from '../layout/sidebar.svelte';
 import {
   newWindowLabel,
   pinLabel,
@@ -293,7 +293,7 @@ export function buildAppMenu(
 async function install(h: MenuHandlers, recent: string[] | null, force: boolean): Promise<void> {
   const version = await appVersion();
   // Taken after the wait, as the entries are built from the same values.
-  const checked = outline.visible;
+  const checked = sidebar.visible;
   const toolbarShown = settings.showToolbar;
   const splittable = splitEnabled;
   const tabsBuilt = tabState;
@@ -339,7 +339,7 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   await Promise.all(previousSplits.map((item) => item.close()));
   await Promise.all([...previousTabs.values()].map((item) => item.close()));
   // The outline, the toolbar setting or the active tab may have changed during the build.
-  if (outline.visible !== checked) await check?.setChecked(outline.visible);
+  if (sidebar.visible !== checked) await check?.setChecked(sidebar.visible);
   if (settings.showToolbar !== toolbarShown) await toolbarCheck?.setChecked(settings.showToolbar);
   if (splitEnabled !== splittable) await setSplitEnabled(splitEnabled);
   if (!sameTabState(tabState, tabsBuilt)) await applyTabState(tabs, tabState);
@@ -597,7 +597,7 @@ function menuItems(
       {
         id: 'toggle-outline',
         text: t('menu.showOutline'),
-        checked: outline.visible,
+        checked: sidebar.visible,
         action: () => h.toggleOutline(),
       },
       {

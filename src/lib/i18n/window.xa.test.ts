@@ -6,7 +6,8 @@ import { createDoc, docs, type DocState, type ViewMode } from '../docs/store.sve
 import { activeFind } from '../editor/views';
 import type { LintIssue } from '../lint/lint';
 import { lintIssues } from '../lint/lintState.svelte';
-import { outline, outlineSources } from '../layout/outline.svelte';
+import { outlineSources } from '../layout/outline.svelte';
+import { sidebar } from '../layout/sidebar.svelte';
 import type { Workspace } from '../layout/workspace';
 import { getRecent, knownRecent } from '../os/recent';
 import { syncWindowTitle } from '../os/windowTitle';
@@ -320,9 +321,9 @@ beforeEach(() => {
   fake.fileEventsReady = Promise.resolve();
   fake.realWorkspace = true;
   fake.workspace = null;
-  outline.visible = true;
-  outline.collapsed = false;
-  outline.width = 210;
+  sidebar.visible = true;
+  sidebar.folded = false;
+  sidebar.width = 210;
   outlineSources.clear();
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   syncWindowTitle('Lintel');
@@ -375,7 +376,7 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
 
   it('shows Read, the find bar, the collapsed outline and the remote-images banner only from the catalog', async () => {
     const { container } = await openWindow({ raw: `![${FIXTURE_TEXT}](https://example.com/a.png)`, mode: 'read' });
-    outline.collapsed = true;
+    sidebar.folded = true;
     setUiLanguage('en-XA');
     flushSync();
     activeFind()!();

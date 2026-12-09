@@ -73,7 +73,7 @@ function deps(): MenuHandlerDeps {
       setPinned: vi.fn(),
     },
     currentWindow: vi.fn(() => mainWindow),
-    outline: { visible: true },
+    sidebar: { visible: true },
     setOutlineChecked: vi.fn(async () => {}),
     setToolbarChecked: vi.fn(async () => {}),
     focusActiveView: vi.fn(),
@@ -386,11 +386,11 @@ describe('makeMenuHandlers', () => {
 
     h.toggleOutline();
     await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(false));
-    expect(d.outline.visible).toBe(false);
+    expect(d.sidebar.visible).toBe(false);
 
     h.toggleOutline();
     await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(true));
-    expect(d.outline.visible).toBe(true);
+    expect(d.sidebar.visible).toBe(true);
     expect(message).not.toHaveBeenCalled();
   });
 
@@ -626,12 +626,12 @@ describe('makeMenuHandlers', () => {
 
       h.toggleOutline();
       await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenCalledWith(true));
-      expect(d.outline.visible).toBe(true);
+      expect(d.sidebar.visible).toBe(true);
 
-      d.outline.visible = false;
+      d.sidebar.visible = false;
       h.toggleOutline();
       await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(false));
-      expect(d.outline.visible).toBe(false);
+      expect(d.sidebar.visible).toBe(false);
       expect(message).not.toHaveBeenCalled();
     });
 

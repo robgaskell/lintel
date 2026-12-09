@@ -5,7 +5,13 @@ import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docs, restoreDoc, type ViewMode } from '../docs/store.svelte';
 import { docIdOfPanel } from '../editor/views';
 import { pathsExist } from '../ipc';
-import { outline, restoreOutlineWidth } from '../layout/outline.svelte';
+import {
+  restoreSidebarMode,
+  restoreSidebarWidth,
+  sidebar,
+  type SidebarMode,
+  type SidebarState,
+} from '../layout/sidebar.svelte';
 import type { Workspace } from '../layout/workspace';
 import { SETTINGS_LABEL } from '../../settings/settingsWindow';
 import { largeFileNotices, requireWorkspace } from './open';
@@ -25,9 +31,11 @@ export interface WindowSession {
   label: string;
   layout: unknown; // dockview toJSON() output, stored as-is
   tabs: Record<string, PersistedTab>; // keyed by panel id (a doc's first view: its DocState.id)
-  outlineVisible: boolean;
-  outlineCollapsed: boolean; // missing in a v0.1.0 session = false
-  outlineWidth: number; // px, integer 160-480; missing or out of range = 210
+  // Up to v0.3.0 these were outlineVisible, outlineCollapsed and outlineWidth; readSession still reads them.
+  sidebarVisible: boolean;
+  sidebarFolded: boolean; // missing in a v0.1.0 session = false
+  sidebarWidth: number; // px, integer 160-480; missing or out of range = 210
+  sidebarMode: SidebarMode; // missing or unknown = 'outline'
 }
 
 export interface PersistedTab {
@@ -48,7 +56,7 @@ const MODES: readonly ViewMode[] = ['edit', 'split', 'read'];
 /** This window's session as it stands: one tab per view, each with its own line. Untitled docs are left out. */
 export function toWindowSession(
   ws: Pick<Workspace, 'toJSON' | 'panelIdsInOrder'>,
-  column: { visible: boolean; collapsed: boolean; width: number },
+  side: SidebarState,
   label: string = getCurrentWindow().label,
 ): WindowSession {
   const tabs: Record<string, PersistedTab> = {};
@@ -63,9 +71,10 @@ export function toWindowSession(
     label,
     layout: ws.toJSON(),
     tabs,
-    outlineVisible: column.visible,
-    outlineCollapsed: column.collapsed,
-    outlineWidth: column.width,
+    sidebarVisible: side.visible,
+    sidebarFolded: side.folded,
+    sidebarWidth: side.width,
+    sidebarMode: side.mode,
   };
 }
 
@@ -102,7 +111,7 @@ export function saveWindowSession(label: string): Promise<void> {
   cancelPendingSave();
   return oneAtATime(async () => {
     if (restoreState.get(label) !== 'done' || forgotten.has(label)) return;
-    const session = toWindowSession(requireWorkspace(), outline, label);
+    const session = toWindowSession(requireWorkspace(), sidebar, label);
     const store = await sessionStore();
     // A session of another version was ignored at launch; the first save starts over (Ruling 210).
     if ((await store.get('version')) !== VERSION) {
@@ -244,9 +253,10 @@ async function rebuild(session: WindowSession): Promise<{ restored: number; miss
       missing.push(tab.path);
     }
   }
-  outline.visible = session.outlineVisible;
-  outline.collapsed = session.outlineCollapsed;
-  outline.width = session.outlineWidth;
+  sidebar.visible = session.sidebarVisible;
+  sidebar.folded = session.sidebarFolded;
+  sidebar.width = session.sidebarWidth;
+  sidebar.mode = session.sidebarMode;
   try {
     ws.fromJSON(session.layout);
   } catch (err) {
@@ -292,10 +302,17 @@ async function readSession(label: string): Promise<WindowSession | null> {
     label,
     layout: value.layout,
     tabs,
-    outlineVisible: value.outlineVisible !== false,
-    outlineCollapsed: value.outlineCollapsed === true,
-    outlineWidth: restoreOutlineWidth(value.outlineWidth),
+    sidebarVisible: typeof value.sidebarVisible === 'boolean' ? value.sidebarVisible : value.outlineVisible !== false,
+    sidebarFolded: typeof value.sidebarFolded === 'boolean' ? value.sidebarFolded : value.outlineCollapsed === true,
+    sidebarWidth: savedWidth(value.sidebarWidth, value.outlineWidth),
+    sidebarMode: restoreSidebarMode(value.sidebarMode),
   };
+}
+
+// A bad new width falls back to a good old one, not straight to 210.
+function savedWidth(sidebarWidth: unknown, outlineWidth: unknown): number {
+  const width = restoreSidebarWidth(sidebarWidth);
+  return width === sidebarWidth ? width : restoreSidebarWidth(outlineWidth);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

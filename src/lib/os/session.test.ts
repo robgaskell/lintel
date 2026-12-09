@@ -3,7 +3,8 @@ import { flushSync } from 'svelte';
 import { setTopLine, takeStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, untitledCounter } from '../docs/store.svelte';
 import { claimPath, pathsExist, readTextFile } from '../ipc';
-import { outline } from '../layout/outline.svelte';
+import { sidebar, type SidebarState } from '../layout/sidebar.svelte';
+import session024 from '../../test/session-0.2.4.json';
 import { viewPanelId } from '../editor/views';
 import { Workspace } from '../layout/workspace';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
@@ -66,25 +67,20 @@ function fileDoc(path: string) {
   return createDoc({ path, raw: `# ${path}\n`, hash: 'h', mode: 'split' });
 }
 
-function session(tabs: WindowSession['tabs'], extra: Partial<WindowSession> = {}): WindowSession {
-  return {
-    label: 'main',
-    layout: fakeLayout,
-    tabs,
-    outlineVisible: true,
-    outlineCollapsed: false,
-    outlineWidth: 210,
-    ...extra,
-  };
+// A stored session, so it may carry the old outline* fields as well as the new ones.
+function session(tabs: WindowSession['tabs'], extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { label: 'main', layout: fakeLayout, tabs, ...extra };
 }
 
 beforeEach(() => {
   resetFakes();
   docs.clear();
   untitledCounter.n = 0;
-  outline.visible = true;
-  outline.collapsed = false;
-  outline.width = 210;
+  sidebar.visible = true;
+  sidebar.folded = false;
+  sidebar.width = 210;
+  sidebar.mode = 'outline';
+  sidebar.folder = null;
   vi.clearAllMocks();
   vi.mocked(pathsExist).mockImplementation(async (paths) => paths.map(() => true));
   vi.mocked(readTextFile).mockImplementation(async (path) => ({ text: `# ${path}\n`, hash: `h-${path}` }));
@@ -95,30 +91,38 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('toWindowSession', () => {
-  it('leaves out untitled docs and keeps pin, mode, topLine and the outline column', () => {
+  it('leaves out untitled docs and keeps pin, mode, topLine and the sidebar', () => {
     const a = fileDoc('/notes/a.md');
     a.pinned = true;
     a.mode = 'read';
     setTopLine(a.id, 42);
     createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
 
-    const column = { visible: false, collapsed: true, width: 300 };
-    const saved = toWindowSession(workspace as unknown as Workspace, column, 'w-1');
+    const side: SidebarState = { visible: false, folded: true, width: 300, mode: 'files', folder: null };
+    const saved = toWindowSession(workspace as unknown as Workspace, side, 'w-1');
 
     expect(saved).toEqual({
       label: 'w-1',
       layout: fakeLayout,
       tabs: { [a.id]: { path: '/notes/a.md', pinned: true, mode: 'read', topLine: 42 } },
-      outlineVisible: false,
-      outlineCollapsed: true,
-      outlineWidth: 300,
+      sidebarVisible: false,
+      sidebarFolded: true,
+      sidebarWidth: 300,
+      sidebarMode: 'files',
     });
+  });
+
+  it('writes the sidebar fields and no outline field (sidebar spec item 12)', () => {
+    const keys = Object.keys(toWindowSession(workspace, sidebar, 'main'));
+
+    expect(keys).toEqual(expect.arrayContaining(['sidebarVisible', 'sidebarFolded', 'sidebarWidth', 'sidebarMode']));
+    expect(keys.filter((key) => key.startsWith('outline'))).toEqual([]);
   });
 
   it('saves a fractional scroll line as a whole 1-based line', () => {
     const a = fileDoc('/notes/a.md');
     setTopLine(a.id, 7.6);
-    expect(toWindowSession(workspace, outline, 'main').tabs[a.id].topLine).toBe(7);
+    expect(toWindowSession(workspace, sidebar, 'main').tabs[a.id].topLine).toBe(7);
   });
 
   it('saves each view under its panel id with its own line, a later view naming its doc (M4.3)', () => {
@@ -129,7 +133,7 @@ describe('toWindowSession', () => {
     setTopLine(a.id, 3);
     setTopLine(second, 40);
 
-    expect(toWindowSession(workspace, outline, 'main').tabs).toEqual({
+    expect(toWindowSession(workspace, sidebar, 'main').tabs).toEqual({
       [a.id]: { path: '/notes/a.md', pinned: false, mode: 'split', topLine: 3 },
       [b.id]: { path: '/notes/b.md', pinned: false, mode: 'split', topLine: 1 },
       [second]: { path: '/notes/a.md', pinned: false, mode: 'split', topLine: 40, docId: a.id },
@@ -143,7 +147,7 @@ describe('toWindowSession', () => {
     setTopLine(a.id, 3);
     setTopLine(second, 40);
 
-    expect(toWindowSession(workspace, outline, 'main').tabs).toEqual({
+    expect(toWindowSession(workspace, sidebar, 'main').tabs).toEqual({
       [second]: { path: '/notes/a.md', pinned: false, mode: 'split', topLine: 40, docId: a.id },
     });
   });
@@ -201,15 +205,21 @@ describe('saveWindowSession', () => {
     expect(store().data.has('window:w-4')).toBe(true);
   });
 
-  it('saves the outline collapsed and its width (v0.2 item 8)', async () => {
+  it('saves the sidebar folded, its width and its mode (v0.2 item 8, sidebar spec item 12)', async () => {
     await restoreWindow('w-4b');
     fileDoc('/notes/a.md');
-    outline.collapsed = true;
-    outline.width = 333;
+    sidebar.folded = true;
+    sidebar.width = 333;
+    sidebar.mode = 'files';
 
     await saveWindowSession('w-4b');
 
-    expect(store().data.get('window:w-4b')).toMatchObject({ outlineCollapsed: true, outlineWidth: 333 });
+    expect(store().data.get('window:w-4b')).toMatchObject({
+      sidebarVisible: true,
+      sidebarFolded: true,
+      sidebarWidth: 333,
+      sidebarMode: 'files',
+    });
   });
 });
 
@@ -246,8 +256,8 @@ describe('restoreWindow', () => {
     const a = docs.get('id-a');
     expect(a).toMatchObject({ path: '/a.md', pinned: true, mode: 'read', text: '# /a.md\n' });
     expect(workspace.fromJSON).toHaveBeenCalledWith(fakeLayout);
-    expect(outline.visible).toBe(false);
-    expect(toWindowSession(workspace, outline, 'w-6').tabs['id-a'].topLine).toBe(12);
+    expect(sidebar.visible).toBe(false);
+    expect(toWindowSession(workspace, sidebar, 'w-6').tabs['id-a'].topLine).toBe(12);
     expect(vi.mocked(setRestoring).mock.calls).toEqual([[true], [false]]);
   });
 
@@ -257,32 +267,110 @@ describe('restoreWindow', () => {
 
     await restoreWindow('w-6b');
 
-    expect(outline.collapsed).toBe(true);
-    expect(outline.width).toBe(300);
+    expect(sidebar.folded).toBe(true);
+    expect(sidebar.width).toBe(300);
   });
 
   it('restores a v0.1.0 session expanded at 210 px', async () => {
-    outline.collapsed = true;
-    outline.width = 400;
+    sidebar.folded = true;
+    sidebar.width = 400;
     store().data.set('version', 1);
     store().data.set('window:w-6c', { label: 'w-6c', layout: fakeLayout, tabs: {}, outlineVisible: true });
 
     await restoreWindow('w-6c');
 
-    expect(outline.collapsed).toBe(false);
-    expect(outline.width).toBe(210);
+    expect(sidebar.folded).toBe(false);
+    expect(sidebar.width).toBe(210);
   });
 
   it('restores 210 px for a saved width outside 160-480, and expanded for a collapsed flag that is not true', async () => {
-    outline.collapsed = true;
-    outline.width = 400;
+    sidebar.folded = true;
+    sidebar.width = 400;
     store().data.set('version', 1);
     store().data.set('window:w-6d', { ...session({}, { label: 'w-6d', outlineWidth: 600 }), outlineCollapsed: 'yes' });
 
     await restoreWindow('w-6d');
 
-    expect(outline.width).toBe(210);
-    expect(outline.collapsed).toBe(false);
+    expect(sidebar.width).toBe(210);
+    expect(sidebar.folded).toBe(false);
+  });
+
+  it('restores a v0.2.4 session as a visible, folded Outline sidebar at 300 px', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-024', session024);
+
+    await restoreWindow('w-024');
+
+    expect({ ...sidebar }).toEqual({ visible: true, folded: true, width: 300, mode: 'outline', folder: null });
+    expect(docs.get('id-024')).toMatchObject({ path: '/notes/a.md', mode: 'split' });
+  });
+
+  it('restores a hidden sidebar from an old session with only outlineVisible false', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-6e', session({}, { label: 'w-6e', outlineVisible: false }));
+
+    await restoreWindow('w-6e');
+
+    expect(sidebar.visible).toBe(false);
+  });
+
+  it('lets sidebarVisible win over outlineVisible', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-6f', session({}, { label: 'w-6f', sidebarVisible: false, outlineVisible: true }));
+
+    await restoreWindow('w-6f');
+
+    expect(sidebar.visible).toBe(false);
+  });
+
+  it('restores folded from an old session with only outlineCollapsed true', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-6g', session({}, { label: 'w-6g', outlineCollapsed: true }));
+
+    await restoreWindow('w-6g');
+
+    expect(sidebar.folded).toBe(true);
+  });
+
+  it('lets sidebarFolded win over outlineCollapsed', async () => {
+    sidebar.folded = true;
+    store().data.set('version', 1);
+    store().data.set('window:w-6h', session({}, { label: 'w-6h', sidebarFolded: false, outlineCollapsed: true }));
+
+    await restoreWindow('w-6h');
+
+    expect(sidebar.folded).toBe(false);
+  });
+
+  it.each([
+    ['only outlineWidth 999', 210, { outlineWidth: 999 }],
+    ['only outlineWidth 300', 300, { outlineWidth: 300 }],
+    ['sidebarWidth 250 and outlineWidth 300', 250, { sidebarWidth: 250, outlineWidth: 300 }],
+    ['sidebarWidth 999 and outlineWidth 300', 300, { sidebarWidth: 999, outlineWidth: 300 }],
+    ['sidebarWidth 999 and outlineWidth 999', 210, { sidebarWidth: 999, outlineWidth: 999 }],
+  ])('restores the width from %s as %i px', async (_, width, fields) => {
+    sidebar.width = 400;
+    store().data.set('version', 1);
+    store().data.set('window:w-6i', session({}, { label: 'w-6i', ...fields }));
+
+    await restoreWindow('w-6i');
+
+    expect(sidebar.width).toBe(width);
+  });
+
+  it.each([
+    ["'files'", 'files', 'files'],
+    ['missing', 'outline', undefined],
+    ["'tree'", 'outline', 'tree'],
+    ['7', 'outline', 7],
+  ] as const)('restores a sidebarMode that is %s as %s', async (_, mode, saved) => {
+    sidebar.mode = mode === 'files' ? 'outline' : 'files';
+    store().data.set('version', 1);
+    store().data.set('window:w-6j', session({}, { label: 'w-6j', sidebarMode: saved }));
+
+    await restoreWindow('w-6j');
+
+    expect(sidebar.mode).toBe(mode);
   });
 
   it('restores the rest when a file is gone, and returns the gone one in missing', async () => {

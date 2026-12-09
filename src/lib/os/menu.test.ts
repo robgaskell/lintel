@@ -5,7 +5,7 @@ import { openSearchPanel, search } from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { createDoc } from '../docs/store.svelte';
-import { outline } from '../layout/outline.svelte';
+import { sidebar } from '../layout/sidebar.svelte';
 import { registerFind, registerView, setActiveDocSource, setEditorsLocked, viewPanelId } from '../editor/views';
 import { closeFollower, dispatchToDoc, followDoc } from '../editor/docState';
 import { editorExtensions } from '../editor/setup';
@@ -149,7 +149,7 @@ beforeEach(async () => {
   await setTabMenuState(NO_TAB);
   vi.mocked(MenuItem.new).mockClear();
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
-  outline.visible = true;
+  sidebar.visible = true;
   thisWindow.label = 'main';
   thisWindow.isFocused.mockReset();
   thisWindow.isFocused.mockResolvedValue(true);
@@ -515,7 +515,7 @@ describe('menuEntries', () => {
     item.action!();
     expect(h.toggleOutline).toHaveBeenCalledOnce();
 
-    outline.visible = false;
+    sidebar.visible = false;
     const hidden = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-outline') as { checked?: boolean };
     expect(hidden.checked).toBe(false);
   });
@@ -1323,7 +1323,7 @@ describe('buildAppMenu', () => {
     const real = vi.mocked(CheckMenuItem.new).getMockImplementation()!;
     vi.mocked(CheckMenuItem.new).mockImplementationOnce(async (opts) => {
       const item = await real(opts);
-      outline.visible = false; // a toggle lands mid-build
+      sidebar.visible = false; // a toggle lands mid-build
       return item;
     });
 
@@ -1338,7 +1338,7 @@ describe('buildAppMenu', () => {
     const h = handlers();
     await buildAppMenu(h, []);
     const [first] = await checkItems('toggle-outline');
-    outline.visible = false;
+    sidebar.visible = false;
 
     await buildAppMenu(h, ['/notes/a.md']);
     const [, second] = await checkItems('toggle-outline');
