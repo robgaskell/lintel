@@ -3,26 +3,39 @@ import { docs } from '../docs/store.svelte';
 import { activeDocId } from '../editor/views';
 import { normalizePath } from '../ipc';
 import { revealSidebar, sidebar } from '../layout/sidebar.svelte';
+import type { Platform } from '../os/platform';
+import { recordRecentFolder } from '../os/recent';
 import { setTreeRoot } from './tree.svelte';
 
 // App saves the session when sidebar.folder changes; importing session.ts here would make a cycle (Ruling 58).
 
 /**
- * Makes `path` this window's folder, in place of any other (D4), and lists it afresh. Shows
- * Files unless `keepView`. With `keepView` the path is taken as saved: normalize_path can block
- * on a dead mount, and session restore must not (Ruling 57).
+ * Makes `path` this window's folder, in place of any other (D4), and lists it afresh. Unless
+ * `keepView`, shows Files and records a recent folder. With `keepView` (session restore) the
+ * path is taken as saved: normalize_path can block on a dead mount (Ruling 57).
  */
 export async function openFolder(path: string, opts: { keepView?: boolean } = {}): Promise<void> {
   const folder = opts.keepView ? path : await normalizePath(path);
   sidebar.folder = folder;
   setTreeRoot(folder);
-  if (!opts.keepView) revealSidebar('files');
+  if (opts.keepView) return;
+  revealSidebar('files');
+  await recordRecentFolder(folder);
 }
 
 /** Tabs stay open. M2.7 stops the folder's watch here. */
 export function closeFolder(): void {
   sidebar.folder = null;
   setTreeRoot(null);
+}
+
+/** `path` with the home folder as `~` on macOS and Linux; Windows shows paths as they are (spec item 5). */
+export function shortHome(path: string, home: string, platform: Platform): string {
+  if (platform === 'windows') return path;
+  const base = home.replace(/\/+$/, '');
+  if (base === '') return path;
+  if (path === base) return '~';
+  return path.startsWith(`${base}/`) ? `~${path.slice(base.length)}` : path;
 }
 
 /** The native folder picker, starting in the window's folder, else the active tab's. */

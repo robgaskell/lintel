@@ -477,6 +477,7 @@ const messages: Required<Translation> = {
   'files.noFolder': 'Kein Ordner geöffnet.',
   'files.openFolder': 'Ordner öffnen …',
   'files.closeFolder': 'Ordner schließen',
+  'files.recentFolders': 'Zuletzt geöffnete Ordner',
   'files.tree': 'Dateien in {name}',
   'files.collapseAll': 'Alle einklappen',
   'files.tryAgain': 'Erneut versuchen',

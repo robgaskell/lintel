@@ -534,6 +534,7 @@ export const en = {
   'files.noFolder': 'No folder open.',
   'files.openFolder': 'Open Folder…',
   'files.closeFolder': 'Close Folder',
+  'files.recentFolders': 'Recent folders',
   // The open folder's tree: its name, the header button and the states in place of rows.
   'files.tree': 'Files in {name}',
   'files.collapseAll': 'Collapse All',

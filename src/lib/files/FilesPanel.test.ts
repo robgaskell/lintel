@@ -5,14 +5,21 @@ import { message, open } from '@tauri-apps/plugin-dialog';
 import { en } from '../i18n/en';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
-import { listFolder } from '../ipc';
+import { classifyPaths, listFolder, normalizePath } from '../ipc';
+import { homeDir } from '@tauri-apps/api/path';
+import { fakeStore, resetFakes } from '../../test/fakes';
+import { settings } from '../settings/settings.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
 import FilesPanel from './FilesPanel.svelte';
 import { closeFolder } from './folder';
 import { findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
-vi.mock('../ipc', () => ({ listFolder: vi.fn(), normalizePath: vi.fn(async (path: string) => path) }));
+vi.mock('../ipc', () => ({ listFolder: vi.fn(), normalizePath: vi.fn(async (path: string) => path), classifyPaths: vi.fn() }));
+vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
+vi.mock('@tauri-apps/api/path', () => ({ homeDir: vi.fn(async () => '/home/me'), appDataDir: vi.fn(), join: vi.fn() }));
+// The platform comes from the user agent; jsdom's reads as Windows.
+const userAgent = vi.spyOn(navigator, 'userAgent', 'get');
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn(), open: vi.fn(async () => null) }));
 
 const file = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
@@ -47,7 +54,32 @@ beforeEach(() => {
   });
   vi.mocked(message).mockClear();
   vi.mocked(open).mockClear();
+  resetFakes();
+  settings.recentLimit = 5;
+  userAgent.mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+  vi.mocked(homeDir).mockResolvedValue('/home/me');
+  vi.mocked(classifyPaths).mockReset();
+  vi.mocked(classifyPaths).mockImplementation(async (paths) => paths.map(() => 'folder'));
+  vi.mocked(normalizePath).mockClear();
 });
+
+function storeRecentFolders(folders: string[]) {
+  fakeStore('recent.json').data.set('version', 1);
+  fakeStore('recent.json').data.set('folders', folders);
+}
+
+async function showRecent() {
+  const view = render(FilesPanel, { panelId: 'a' });
+  await settle();
+  flushSync();
+  return view;
+}
+
+const entries = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLElement>('.recent li button')].map((button) => [
+    button.querySelector('.recent-name')?.textContent,
+    button.querySelector('.recent-path')?.textContent,
+  ]);
 
 describe('FilesPanel with no folder (sidebar spec item 5)', () => {
   it.each([
@@ -105,6 +137,152 @@ describe('FilesPanel with no folder (sidebar spec item 5)', () => {
     const style = getComputedStyle(getByRole('button', { name: 'Open Folder…' }));
     expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
     expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+  });
+});
+
+describe('FilesPanel recent folders (sidebar spec items 5 and 13)', () => {
+  it.each([
+    ['en', 'Recent folders'],
+    ['de', 'Zuletzt geöffnete Ordner'],
+  ])("lists them under a heading after Open Folder…, name over path with home as ~, in '%s'", async (tag, heading) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    storeRecentFolders(['/home/me/Documents/notes', '/srv/handbook']);
+
+    const { container, getByRole } = await showRecent();
+
+    const list = getByRole('list', { name: heading });
+    expect(getByRole('heading', { name: heading })).not.toBeNull();
+    expect(entries(container)).toEqual([
+      ['notes', '~/Documents/notes'],
+      ['handbook', '/srv/handbook'],
+    ]);
+    const openButton = container.querySelector('[data-sidebar-stop]')!;
+    expect(openButton.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.querySelector('[data-sidebar-stop]')).toBeNull();
+  });
+
+  it('shows the path as it is on Windows', async () => {
+    userAgent.mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    vi.mocked(homeDir).mockResolvedValue('C:\\Users\\me');
+    storeRecentFolders(['C:\\Users\\me\\notes']);
+
+    const { container } = await showRecent();
+
+    expect(entries(container)).toEqual([['notes', 'C:\\Users\\me\\notes']]);
+  });
+
+  it('shows the full path when the home folder cannot be found', async () => {
+    vi.mocked(homeDir).mockRejectedValue(new Error('no home'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    storeRecentFolders(['/home/me/notes']);
+
+    const { container } = await showRecent();
+
+    expect(entries(container)).toEqual([['notes', '/home/me/notes']]);
+  });
+
+  it('shows at most 5, and at most the Recent files setting', async () => {
+    storeRecentFolders(['/a', '/b', '/c', '/d', '/e']);
+    settings.recentLimit = 20;
+    const { container } = await showRecent();
+    expect(entries(container).map(([name]) => name)).toEqual(['a', 'b', 'c', 'd', 'e']);
+
+    settings.recentLimit = 2;
+    await settle();
+    flushSync();
+    expect(entries(container).map(([name]) => name)).toEqual(['a', 'b']);
+  });
+
+  it('leaves out the list and its heading at a Recent files setting of 0', async () => {
+    storeRecentFolders(['/a']);
+    settings.recentLimit = 0;
+
+    const { container, queryByRole } = await showRecent();
+
+    expect(container.querySelector('.recent')).toBeNull();
+    expect(queryByRole('heading')).toBeNull();
+    expect(classifyPaths).not.toHaveBeenCalled();
+  });
+
+  it('leaves out the heading when there are no recent folders', async () => {
+    const { container, queryByRole } = await showRecent();
+
+    expect(container.querySelector('.recent')).toBeNull();
+    expect(queryByRole('heading')).toBeNull();
+  });
+
+  it('opens the folder chosen from the list', async () => {
+    storeRecentFolders(['/home/me/notes']);
+    const { container, getByRole } = await showRecent();
+
+    await fireEvent.click(getByRole('button', { name: /^notes/ }));
+    await settle();
+    flushSync();
+
+    expect(normalizePath).toHaveBeenCalledWith('/home/me/notes');
+    expect(sidebar.folder).toBe('/home/me/notes');
+    expect(container.querySelector('[role="tree"]')).not.toBeNull();
+  });
+
+  it('shows a recent folder that fails to open in a dialog, and drops it once found missing', async () => {
+    storeRecentFolders(['/home/me/gone', '/home/me/notes']);
+    const { container, getByRole } = await showRecent();
+    vi.mocked(normalizePath).mockRejectedValueOnce(new Error('folder gone'));
+    vi.mocked(classifyPaths).mockImplementation(async (paths) => paths.map((p) => (p.endsWith('gone') ? 'missing' : 'folder')));
+
+    await fireEvent.click(getByRole('button', { name: /^gone/ }));
+    await settle();
+    await settle();
+    flushSync();
+
+    expect(message).toHaveBeenCalledWith('folder gone', { title: 'Lintel', kind: 'error' });
+    expect(entries(container).map(([name]) => name)).toEqual(['notes']);
+    expect(fakeStore('recent.json').data.get('folders')).toEqual(['/home/me/notes']);
+  });
+
+  it('keeps and shows a folder whose check ran out of time', async () => {
+    storeRecentFolders(['/slow']);
+    vi.mocked(classifyPaths).mockImplementation(async (paths) => paths.map(() => 'unknown'));
+
+    const { container } = await showRecent();
+
+    expect(entries(container).map(([name]) => name)).toEqual(['slow']);
+    expect(fakeStore('recent.json').data.get('folders')).toEqual(['/slow']);
+  });
+
+  // Ruling 72: a folder opened in another window shows when this one comes to the front.
+  it('reads the list again when the window gains focus', async () => {
+    const { container } = await showRecent();
+    expect(entries(container)).toEqual([]);
+
+    storeRecentFolders(['/home/me/notes']);
+    window.dispatchEvent(new FocusEvent('focus'));
+    await settle();
+    flushSync();
+
+    expect(entries(container)).toEqual([['notes', '~/notes']]);
+  });
+
+  it('shows the folder just closed', async () => {
+    const view = await showFolder('/home/me/notes');
+    storeRecentFolders(['/home/me/notes']);
+
+    closeFolder();
+    await settle();
+    flushSync();
+
+    expect(entries(view.container)).toEqual([['notes', '~/notes']]);
+  });
+
+  it('makes each entry at least 24 by 24 px', async () => {
+    storeRecentFolders(['/home/me/notes']);
+    const { getByRole } = await showRecent();
+    const style = getComputedStyle(getByRole('button', { name: /^notes/ }));
+
+    expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+    expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
   });
 });
 

@@ -180,6 +180,13 @@ vi.mock('../os/recent', () => ({
   recentMayHaveChanged: vi.fn(),
   recordRecent: vi.fn(),
   clearRecent: vi.fn(),
+  recordRecentFolder: vi.fn(async () => {}),
+  getRecentFolders: vi.fn(async () => []),
+  knownRecentFolders: vi.fn(async () => []),
+}));
+vi.mock('@tauri-apps/api/path', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tauri-apps/api/path')>()),
+  homeDir: vi.fn(async () => '/Users/me'),
 }));
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),

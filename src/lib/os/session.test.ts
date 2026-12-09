@@ -613,6 +613,20 @@ describe('restoring the folder (sidebar spec item 12)', () => {
     expect(listFolder).toHaveBeenCalledWith('/notes');
   });
 
+  it('leaves the recent folders unchanged, in the same order (sidebar spec item 13)', async () => {
+    const recent = fakeStore('recent.json');
+    recent.data.set('version', 1);
+    recent.data.set('folders', ['/work', '/notes']);
+    store().data.set('version', 1);
+    store().data.set('window:w-fr', session({}, { label: 'w-fr', folder: '/notes' }));
+
+    await restoreWindow('w-fr');
+
+    expect(sidebar.folder).toBe('/notes');
+    expect(recent.data.get('folders')).toEqual(['/work', '/notes']);
+    expect(recent.saves).toBe(0);
+  });
+
   // normalize_path blocks with no time limit, so a dead mount would hold up the restore.
   it('never normalises the saved folder (Ruling 57)', async () => {
     store().data.set('version', 1);

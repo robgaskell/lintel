@@ -1,11 +1,15 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { homeDir } from '@tauri-apps/api/path';
   import { message } from '@tauri-apps/plugin-dialog';
   import { t, uiLanguage } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
   import { sidebar } from '../layout/sidebar.svelte';
+  import { currentPlatform } from '../os/platform';
+  import { getRecentFolders, onRecentChanged, recentMayHaveChanged } from '../os/recent';
+  import { settings } from '../settings/settings.svelte';
   import FileTree from './FileTree.svelte';
-  import { chooseFolder, closeFolder } from './folder';
+  import { chooseFolder, closeFolder, openFolder, shortHome } from './folder';
   import { collapseAll, folderName, folderTree, listChildren, setTreeRoot, sortTree } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.
@@ -22,8 +26,51 @@
     untrack(() => sortTree(tag));
   });
 
+  function showError(err: unknown) {
+    return message(uiErrorText(err), { title: 'Lintel', kind: 'error' });
+  }
+
   function pickFolder() {
-    chooseFolder().catch((err) => message(uiErrorText(err), { title: 'Lintel', kind: 'error' }));
+    chooseFolder().catch(showError);
+  }
+
+  // As many as File > Open Recent shows (spec item 13).
+  const RECENT_SHOWN = 5;
+  const uid = $props.id();
+  const platform = currentPlatform();
+  let recent = $state<string[]>([]);
+  let home = $state('');
+  let recentRequest = 0;
+  const shownRecent = $derived(recent.slice(0, Math.min(settings.recentLimit, RECENT_SHOWN)));
+
+  // Only this list checks the folders and drops gone ones; the menu never waits on the disk (Ruling 67).
+  function loadRecent() {
+    if (sidebar.folder !== null) return;
+    const request = ++recentRequest;
+    getRecentFolders(Math.min(settings.recentLimit, RECENT_SHOWN))
+      .then((paths) => {
+        if (request === recentRequest) recent = paths;
+      })
+      .catch((err) => console.error('Could not read the recent folders:', err));
+  }
+
+  // Read on mount, on Close Folder and on a new limit; also on focus, for another window's folder (Ruling 72).
+  $effect(() => {
+    const noFolder = sidebar.folder === null;
+    const limit = settings.recentLimit;
+    if (noFolder && limit > 0) untrack(loadRecent);
+  });
+  $effect(() => onRecentChanged(loadRecent));
+
+  onMount(() => {
+    homeDir()
+      .then((path) => (home = path))
+      .catch((err) => console.error('Could not find the home folder:', err));
+  });
+
+  // Read again either way, so a folder found gone drops off this list and the menu.
+  function openRecent(path: string) {
+    openFolder(path).catch(showError).finally(recentMayHaveChanged);
   }
 
   const tree = $derived(folderTree.current?.root === sidebar.folder ? folderTree.current : null);
@@ -48,6 +95,8 @@
   }
 </script>
 
+<svelte:window onfocus={loadRecent} />
+
 <div class="files" bind:this={panel}>
   {#if sidebar.folder === null}
     <p class="note">{t('files.noFolder')}</p>
@@ -55,6 +104,19 @@
     <div class="actions">
       <button type="button" class="primary" data-sidebar-stop onclick={pickFolder}>{t('files.openFolder')}</button>
     </div>
+    {#if shownRecent.length > 0}
+      <h2 class="recent-head" id="{uid}-recent">{t('files.recentFolders')}</h2>
+      <ul class="recent" aria-labelledby="{uid}-recent">
+        {#each shownRecent as path (path)}
+          <li>
+            <button type="button" title={path} onclick={() => openRecent(path)}>
+              <span class="recent-name">{folderName(path)}</span>
+              <span class="recent-path">{shortHome(path, home, platform)}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {:else}
     <div class="head">
       <span class="name" title={sidebar.folder}>{folderName(sidebar.folder)}</span>
@@ -131,6 +193,62 @@
   .actions button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  /* Frame 3's list: each folder's name over its path. */
+  .recent-head {
+    margin: 0;
+    padding: 8px 8px 4px 14px;
+    color: var(--sidebar-label);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .recent {
+    margin: 0;
+    padding: 0 8px 8px;
+    list-style: none;
+  }
+
+  .recent button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    text-align: start;
+  }
+
+  .recent button:hover {
+    background: var(--sidebar-row-hover);
+  }
+
+  .recent button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .recent-name,
+  .recent-path {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .recent-path {
+    color: var(--sidebar-label);
+    font: 11.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   }
 
   .head {

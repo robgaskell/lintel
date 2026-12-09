@@ -228,6 +228,13 @@ vi.mock('./lib/os/recent', () => ({
   recentMayHaveChanged: vi.fn(),
   recordRecent: vi.fn(),
   clearRecent: vi.fn(),
+  recordRecentFolder: vi.fn(async () => {}),
+  getRecentFolders: vi.fn(async () => []),
+  knownRecentFolders: vi.fn(async () => []),
+}));
+vi.mock('@tauri-apps/api/path', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tauri-apps/api/path')>()),
+  homeDir: vi.fn(async () => '/Users/me'),
 }));
 // What the sidebar's Files lists, by folder path.
 const folders = vi.hoisted(() => ({

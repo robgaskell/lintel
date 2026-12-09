@@ -35,14 +35,26 @@ import { nextMisspelling } from '../spell/nextMisspelling';
 import { nextLintProblem } from '../lint/nextLintProblem';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
-import { getRecent, knownRecent, onRecentChanged } from './recent';
+import { getRecent, knownRecent, knownRecentFolders, onRecentChanged } from './recent';
 import { t, uiLanguage } from '../i18n/index.svelte';
+
+/** Open Recent's lists. A bare list is the files alone; null leaves Open Recent out. */
+export type RecentMenu = RecentLists | string[] | null;
+
+export interface RecentLists {
+  files: string[];
+  folders: string[];
+}
+
+// As the Files list shows (sidebar spec item 5).
+const RECENT_FOLDERS_SHOWN = 5;
 
 export interface MenuHandlers {
   quit(): void;
   newDoc(): void;
   open(): void;
   openRecent(path: string): void;
+  openRecentFolder(path: string): Promise<void>;
   clearRecent(): void;
   save(): void;
   saveAs(): void;
@@ -265,12 +277,16 @@ async function rebuild(h: MenuHandlers, isLatest: () => boolean, force: boolean)
   const limit = settings.recentLimit;
   // Null hides Open Recent.
   if (limit <= 0) return buildAppMenu(h, null, { force });
-  const known = await knownRecent(limit).catch((err) => {
+  const unread = (err: unknown) => {
     console.error('Could not read the Open Recent list:', err);
     return [];
-  });
+  };
+  const [known, folders] = await Promise.all([
+    knownRecent(limit).catch(unread),
+    knownRecentFolders(Math.min(limit, RECENT_FOLDERS_SHOWN)).catch(unread),
+  ]);
   if (!isLatest()) return;
-  await buildAppMenu(h, known, { force });
+  await buildAppMenu(h, { files: known, folders }, { force });
 
   let checked: string[];
   try {
@@ -280,7 +296,7 @@ async function rebuild(h: MenuHandlers, isLatest: () => boolean, force: boolean)
     return;
   }
   if (!isLatest() || sameList(known, checked)) return;
-  await buildAppMenu(h, checked, { force });
+  await buildAppMenu(h, { files: checked, folders }, { force });
 }
 
 function sameList(a: string[], b: string[]): boolean {
@@ -289,12 +305,12 @@ function sameList(a: string[], b: string[]): boolean {
 
 /**
  * Builds the native menu bar and replaces the current one; call again to rebuild.
- * `recent` null leaves Open Recent out; an empty list shows it disabled. Unless `force`,
+ * `recent` null leaves Open Recent out; empty lists show it disabled. Unless `force`,
  * a window that is no longer focused gives up and leaves the shown menu (Ruling 198).
  */
 export function buildAppMenu(
   h: MenuHandlers,
-  recent: string[] | null,
+  recent: RecentMenu,
   { force = false } = {},
 ): Promise<void> {
   // One at a time, so a slow build cannot overwrite a newer one.
@@ -303,7 +319,7 @@ export function buildAppMenu(
   return run;
 }
 
-async function install(h: MenuHandlers, recent: string[] | null, force: boolean): Promise<void> {
+async function install(h: MenuHandlers, recent: RecentMenu, force: boolean): Promise<void> {
   const version = await appVersion();
   // Taken after the wait, as the entries are built from the same values.
   const checked = sidebar.visible;
@@ -422,7 +438,7 @@ function aboutMetadata(mac: boolean, version: string | undefined): AboutMetadata
 /** The menu bar's contents. Each shortcut runs once per press, even if the page's key handler sees it too. */
 export function menuEntries(
   h: MenuHandlers,
-  recent: string[] | null,
+  recent: RecentMenu,
   platform: Platform,
   version?: string,
 ): MenuEntry[] {
@@ -475,7 +491,7 @@ function pairWithKeyPresses(entries: MenuEntry[]): MenuEntry[] {
  */
 function menuItems(
   h: MenuHandlers,
-  recent: string[] | null,
+  recent: RecentMenu,
   platform: Platform,
   version?: string,
 ): MenuEntry[] {
@@ -522,7 +538,7 @@ function menuItems(
       { id: 'new', text: t('menu.new'), accelerator: 'CmdOrCtrl+N', action: () => h.newDoc() },
       { id: 'open', text: t('menu.open'), accelerator: 'CmdOrCtrl+O', action: () => h.open() },
       { id: 'open-folder', text: t('menu.openFolder'), action: () => void h.openFolder() },
-      ...(recent === null ? [] : [openRecentMenu(h, recent, separator)]),
+      ...(recent === null ? [] : [openRecentMenu(h, recent, separator, platform)]),
       { id: 'save', text: t('menu.save'), accelerator: 'CmdOrCtrl+S', action: () => h.save() },
       {
         id: 'save-as',
@@ -746,23 +762,36 @@ function stampBuildIds(entries: MenuEntry[], build: string): void {
 
 function openRecentMenu(
   h: MenuHandlers,
-  recent: string[],
+  recent: RecentLists | string[],
   separator: PredefinedMenuItemOptions,
+  platform: Platform,
 ): SubmenuOptions {
+  const { files, folders } = Array.isArray(recent) ? { files: recent, folders: [] } : recent;
+  const groups: MenuEntry[][] = [
+    files.map((path) => ({ text: menuLabel(path), action: () => h.openRecent(path) })),
+    folders.map((path) => ({
+      text: menuLabel(withTrailingSeparator(path, platform)),
+      action: () => void h.openRecentFolder(path),
+    })),
+    [{ id: 'clear-recent', text: t('menu.clearRecent'), action: () => h.clearRecent() }],
+  ].filter((group) => group.length > 0);
   return {
     id: 'open-recent',
     text: t('menu.openRecent'),
-    enabled: recent.length > 0,
-    items: [
-      // Menus read a single & as a mnemonic marker and hide it.
-      ...recent.map((path) => ({
-        text: path.replaceAll('&', '&&'),
-        action: () => h.openRecent(path),
-      })),
-      ...(recent.length > 0 ? [separator] : []),
-      { id: 'clear-recent', text: t('menu.clearRecent'), action: () => h.clearRecent() },
-    ],
+    enabled: files.length + folders.length > 0,
+    items: groups.flatMap((group, i) => (i === 0 ? group : [separator, ...group])),
   };
+}
+
+// Menus read a single & as a mnemonic marker and hide it.
+function menuLabel(path: string): string {
+  return path.replaceAll('&', '&&');
+}
+
+// So a folder reads as one, as /Users/rob/notes/ (spec item 13).
+function withTrailingSeparator(path: string, platform: Platform): string {
+  const separator = platform === 'windows' ? '\\' : '/';
+  return path.endsWith('/') || path.endsWith('\\') ? path : path + separator;
 }
 
 async function onActive(command: (view: EditorView) => boolean): Promise<void> {

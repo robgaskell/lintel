@@ -27,8 +27,8 @@ import {
   takeAppMenu,
 } from './menu';
 import { listenMenuKeys, PAIR_MS } from './menuKeys';
-import type { Platform } from './platform';
-import { getRecent, knownRecent } from './recent';
+import { currentPlatform, type Platform } from './platform';
+import { getRecent, getRecentFolders, knownRecent, knownRecentFolders } from './recent';
 import { focusedSettingsWindow } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
@@ -130,6 +130,8 @@ const recentList = vi.hoisted(() => ({ changed: new Set<() => void>() }));
 vi.mock('./recent', () => ({
   getRecent: vi.fn(),
   knownRecent: vi.fn(),
+  knownRecentFolders: vi.fn(),
+  getRecentFolders: vi.fn(),
   onRecentChanged: (cb: () => void) => {
     recentList.changed.add(cb);
     return () => recentList.changed.delete(cb);
@@ -143,6 +145,9 @@ beforeEach(async () => {
   vi.mocked(getRecent).mockImplementation(async (limit) => ['/notes/a.md'].slice(0, limit));
   vi.mocked(knownRecent).mockReset();
   vi.mocked(knownRecent).mockImplementation(async (limit) => ['/notes/a.md'].slice(0, limit));
+  vi.mocked(knownRecentFolders).mockReset();
+  vi.mocked(knownRecentFolders).mockResolvedValue([]);
+  vi.mocked(getRecentFolders).mockReset();
   await loadSettings();
   vi.mocked(Menu.new).mockClear();
   vi.mocked(CheckMenuItem.new).mockClear();
@@ -1046,6 +1051,46 @@ describe('menuEntries', () => {
     expect(h.openRecent).toHaveBeenCalledWith('/R&D/a.md');
   });
 
+  describe('recent folders (sidebar spec item 13)', () => {
+    const shown = (recent: Entry) => recent.items!.map((e) => e.text ?? String(e.item));
+
+    it('lists the files, a separator, the folders, a separator, then Clear Menu', () => {
+      const lists = { files: ['/notes/a.md'], folders: ['/Users/rob/notes', '/work'] };
+      const recent = byId(menuEntries(handlers(), lists, 'macos') as Entry[], 'open-recent');
+
+      expect(shown(recent)).toEqual(['/notes/a.md', 'Separator', '/Users/rob/notes/', '/work/', 'Separator', 'Clear Menu']);
+    });
+
+    it('ends each folder with the Windows separator on Windows, once', () => {
+      const lists = { files: [], folders: ['C:\\Users\\rob\\notes', 'D:\\'] };
+      const recent = byId(menuEntries(handlers(), lists, 'windows') as Entry[], 'open-recent');
+
+      expect(shown(recent)).toEqual(['C:\\Users\\rob\\notes\\', 'D:\\', 'Separator', 'Clear Menu']);
+    });
+
+    it('doubles & in a folder label and opens the real folder', () => {
+      const h = handlers();
+      const recent = byId(menuEntries(h, { files: [], folders: ['/R&D'] }, 'linux') as Entry[], 'open-recent');
+
+      expect(recent.items![0].text).toBe('/R&&D/');
+      recent.items![0].action!();
+      expect(h.openRecentFolder).toHaveBeenCalledWith('/R&D');
+      expect(h.openRecent).not.toHaveBeenCalled();
+    });
+
+    it('is enabled when either list has entries, with no separator left dangling', () => {
+      const entry = (files: string[], folders: string[]) =>
+        byId(menuEntries(handlers(), { files, folders }, 'macos') as Entry[], 'open-recent');
+
+      expect(entry([], ['/notes']).enabled).toBe(true);
+      expect(shown(entry([], ['/notes']))).toEqual(['/notes/', 'Separator', 'Clear Menu']);
+      expect(entry(['/a.md'], []).enabled).toBe(true);
+      expect(shown(entry(['/a.md'], []))).toEqual(['/a.md', 'Separator', 'Clear Menu']);
+      expect(entry([], []).enabled).toBe(false);
+      expect(shown(entry([], []))).toEqual(['Clear Menu']);
+    });
+  });
+
   it('leaves Open Recent out when the list is null (recentLimit 0)', () => {
     for (const platform of ['macos', 'windows', 'linux'] as const) {
       const ids = flatten(menuEntries(handlers(), null, platform) as Entry[]).map((e) => e.id);
@@ -1586,6 +1631,27 @@ describe('syncAppMenu', () => {
     await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
     expect(openRecentIn(lastBuild())).toBeUndefined();
     expect(getRecent).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  // The menu never waits on the disk for folders (Ruling 67): only the Files list checks them.
+  it('shows the stored recent folders, at most 5 and at most recentLimit, unchecked', async () => {
+    vi.mocked(knownRecentFolders).mockImplementation(async (limit) => ['/notes', '/work'].slice(0, limit));
+    await updateSettings({ recentLimit: 20 });
+    const stop = syncAppMenu(handlers(), vi.fn());
+
+    const end = currentPlatform() === 'windows' ? '\\' : '/';
+
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalled());
+    await settle();
+    expect(knownRecentFolders).toHaveBeenLastCalledWith(5);
+    expect(recentTexts()).toEqual(['/notes/a.md', '', `/notes${end}`, `/work${end}`, '', 'Clear Menu']);
+
+    await updateSettings({ recentLimit: 1 });
+    await vi.waitFor(() => expect(knownRecentFolders).toHaveBeenLastCalledWith(1));
+    await settle();
+    expect(recentTexts()).toEqual(['/notes/a.md', '', `/notes${end}`, '', 'Clear Menu']);
+    expect(getRecentFolders).not.toHaveBeenCalled();
     stop();
   });
 

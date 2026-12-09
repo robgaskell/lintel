@@ -20,8 +20,14 @@ import { pseudoLocalize } from '../i18n/pseudo';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
+vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
+vi.mock('@tauri-apps/api/path', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tauri-apps/api/path')>()),
+  homeDir: vi.fn(async () => '/Users/me'),
+}));
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
+  classifyPaths: vi.fn(async (paths: string[]) => paths.map(() => 'folder' as const)),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
 }));

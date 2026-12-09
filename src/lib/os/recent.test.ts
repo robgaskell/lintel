@@ -1,18 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { pathsExist } from '../ipc';
+import { classifyPaths, pathsExist } from '../ipc';
+import type { PathKind } from '../files/types';
 import { fakeStore, loads, resetFakes } from '../../test/fakes';
 import {
   clearRecent,
   getRecent,
+  getRecentFolders,
   knownRecent,
+  knownRecentFolders,
   onRecentChanged,
   recentMayHaveChanged,
   recordRecent,
+  recordRecentFolder,
 } from './recent';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('../ipc', () => ({
   pathsExist: vi.fn(),
+  classifyPaths: vi.fn(),
   claimPath: vi.fn(async () => null),
   frontendReady: vi.fn(async () => []),
   releasePath: vi.fn(async () => {}),
@@ -22,13 +27,17 @@ vi.mock('../ipc', () => ({
 }));
 
 const exists = vi.mocked(pathsExist);
+const classify = vi.mocked(classifyPaths);
 const store = () => fakeStore('recent.json');
 const stored = () => store().data.get('paths');
+const storedFolders = () => store().data.get('folders');
 
 beforeEach(() => {
   resetFakes();
   exists.mockReset();
   exists.mockImplementation(async (paths) => paths.map(() => true));
+  classify.mockReset();
+  classify.mockImplementation(async (paths) => paths.map((): PathKind => 'folder'));
 });
 
 describe('recordRecent', () => {
@@ -160,6 +169,17 @@ describe('recentMayHaveChanged', () => {
 });
 
 describe('clearRecent', () => {
+  it('empties both lists (sidebar spec item 13)', async () => {
+    await recordRecent('/a.md');
+    await recordRecentFolder('/notes');
+
+    await clearRecent();
+
+    expect(stored()).toEqual([]);
+    expect(storedFolders()).toEqual([]);
+    expect(await getRecentFolders(5)).toEqual([]);
+  });
+
   it('empties the list', async () => {
     await recordRecent('/a.md');
 
@@ -167,5 +187,138 @@ describe('clearRecent', () => {
 
     expect(await getRecent(5)).toEqual([]);
     expect(stored()).toEqual([]);
+  });
+});
+
+describe('recent folders (sidebar spec item 13)', () => {
+  it('loads a recent.json with no folders as none, and keeps version 1 and the files', async () => {
+    store().data.set('version', 1);
+    store().data.set('paths', ['/a.md']);
+
+    expect(await knownRecentFolders(5)).toEqual([]);
+    expect(await getRecentFolders(5)).toEqual([]);
+
+    await recordRecentFolder('/notes');
+    expect(store().data.get('version')).toBe(1);
+    expect(stored()).toEqual(['/a.md']);
+    expect(storedFolders()).toEqual(['/notes']);
+  });
+
+  it('keeps folders newest first, with no duplicates, at most 5', async () => {
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'b']) await recordRecentFolder(`/${name}`);
+
+    expect(storedFolders()).toEqual(['/b', '/f', '/e', '/d', '/c']);
+    expect(await knownRecentFolders(20)).toEqual(['/b', '/f', '/e', '/d', '/c']);
+  });
+
+  it('keeps the files when a folder is recorded, and the folders when a file is', async () => {
+    await recordRecent('/a.md');
+    await recordRecentFolder('/notes');
+    await recordRecent('/b.md');
+
+    expect(stored()).toEqual(['/b.md', '/a.md']);
+    expect(storedFolders()).toEqual(['/notes']);
+  });
+
+  it('keeps both of a folder and a file recorded at once', async () => {
+    await Promise.all([recordRecentFolder('/notes'), recordRecent('/a.md')]);
+
+    expect(storedFolders()).toEqual(['/notes']);
+    expect(stored()).toEqual(['/a.md']);
+  });
+
+  it('tells listeners after a folder is recorded', async () => {
+    const changed = vi.fn();
+    const stop = onRecentChanged(changed);
+
+    await recordRecentFolder('/notes');
+    stop();
+
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('logs a store failure instead of throwing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store(), 'set').mockRejectedValueOnce(new Error('disk full'));
+
+    await expect(recordRecentFolder('/notes')).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('returns at most `limit` folders, and none for 0 without checking the disk', async () => {
+    for (const name of ['a', 'b', 'c']) await recordRecentFolder(`/${name}`);
+
+    expect(await getRecentFolders(2)).toEqual(['/c', '/b']);
+    expect(await getRecentFolders(0)).toEqual([]);
+    expect(await knownRecentFolders(1)).toEqual(['/c']);
+    expect(await knownRecentFolders(0)).toEqual([]);
+    expect(classify).toHaveBeenCalledOnce();
+  });
+
+  it('drops for good a folder now missing or a file, keeps one the check could not answer, and tells listeners', async () => {
+    for (const name of ['gone', 'slow', 'file', 'here']) await recordRecentFolder(`/${name}`);
+    const kinds: Record<string, PathKind> = { '/gone': 'missing', '/slow': 'unknown', '/file': 'file', '/here': 'folder' };
+    classify.mockImplementation(async (paths) => paths.map((p) => kinds[p]));
+    const changed = vi.fn();
+    const stop = onRecentChanged(changed);
+
+    expect(await getRecentFolders(5)).toEqual(['/here', '/slow']);
+    stop();
+
+    expect(storedFolders()).toEqual(['/here', '/slow']);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(exists).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing and tells no one when every folder is still there', async () => {
+    await recordRecentFolder('/notes');
+    const saves = store().saves;
+    const changed = vi.fn();
+    const stop = onRecentChanged(changed);
+
+    expect(await getRecentFolders(5)).toEqual(['/notes']);
+    stop();
+
+    expect(store().saves).toBe(saves);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  // A dead mount can hold the check for its whole 1 s budget (Ruling 67).
+  it('lets a record finish while the check is still running', async () => {
+    await recordRecentFolder('/notes');
+    let finishCheck: (kinds: PathKind[]) => void = () => {};
+    classify.mockReturnValueOnce(new Promise((resolve) => (finishCheck = resolve)));
+    const checking = getRecentFolders(5);
+
+    await recordRecent('/a.md');
+    await recordRecentFolder('/work');
+    expect(stored()).toEqual(['/a.md']);
+    expect(storedFolders()).toEqual(['/work', '/notes']);
+
+    finishCheck(['folder']);
+    await checking;
+  });
+
+  it('keeps a folder recorded during the check when pruning another', async () => {
+    await recordRecentFolder('/gone');
+    let finishCheck: (kinds: PathKind[]) => void = () => {};
+    classify.mockReturnValueOnce(new Promise((resolve) => (finishCheck = resolve)));
+    const checking = getRecentFolders(5);
+
+    await recordRecentFolder('/work');
+    finishCheck(['missing']);
+    await checking;
+
+    expect(storedFolders()).toEqual(['/work']);
+  });
+
+  it('ignores folders stored by another version', async () => {
+    store().data.set('version', 2);
+    store().data.set('folders', ['/notes']);
+
+    expect(await knownRecentFolders(5)).toEqual([]);
+    expect(await getRecentFolders(5)).toEqual([]);
   });
 });

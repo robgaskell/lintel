@@ -19,6 +19,7 @@ export function handlers(): MenuHandlers {
     newDoc: vi.fn(),
     open: vi.fn(),
     openRecent: vi.fn(),
+    openRecentFolder: vi.fn(async () => {}),
     clearRecent: vi.fn(),
     save: vi.fn(),
     saveAs: vi.fn(),
