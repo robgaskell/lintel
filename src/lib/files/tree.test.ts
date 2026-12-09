@@ -823,6 +823,38 @@ describe('changes made outside Lintel (sidebar spec item 9)', () => {
     expect(drafts()).toBeGreaterThanOrEqual(1);
   });
 
+  // Ruling 92: changes spread over time, not only in one tick, still keep one listing in flight.
+  it('never has two listings of a folder in flight while changes keep arriving', async () => {
+    await openDrafts();
+    const pending: (() => void)[] = [];
+    let inFlight = 0;
+    let most = 0;
+    vi.mocked(listFolder).mockImplementation(async (path) => {
+      const now = structuredClone(LISTINGS[path]!);
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise<void>((resolve) => pending.push(resolve));
+      inFlight--;
+      return now;
+    });
+    LISTINGS['/notes/drafts']!.entries.push(file('/notes/drafts', 'last.md'));
+    onTestFinished(() => void LISTINGS['/notes/drafts']!.entries.pop());
+
+    const done: Promise<void>[] = [];
+    for (let i = 0; i < 5; i++) {
+      done.push(applyFolderChange(change([`/notes/drafts/build-${i}.md`])));
+      await settle();
+    }
+    while (pending.length > 0) {
+      pending.shift()!();
+      await settle();
+    }
+    await Promise.all(done);
+
+    expect(most).toBe(1);
+    expect(names(node('/notes/drafts').children)).toContain('last.md');
+  });
+
   it('lists again after the slow listing, so a change made during it shows', async () => {
     await openDrafts();
     const slow = deferred<FolderListing>();
