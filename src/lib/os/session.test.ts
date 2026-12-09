@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { flushSync } from 'svelte';
 import { setTopLine, takeStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, untitledCounter } from '../docs/store.svelte';
-import { claimPath, pathsExist, readTextFile } from '../ipc';
+import { claimPath, classifyPaths, listFolder, normalizePath, pathsExist, readTextFile } from '../ipc';
+import { folderTree, setTreeRoot } from '../files/tree.svelte';
 import { sidebar, type SidebarState } from '../layout/sidebar.svelte';
 import session024 from '../../test/session-0.2.4.json';
 import { viewPanelId } from '../editor/views';
@@ -17,6 +18,7 @@ import {
   forgetWindowSession,
   forgetWindowSessionLater,
   listenForForgets,
+  missingFolderNotice,
   missingNotice,
   restoreAllWindows,
   restoreWindow,
@@ -33,6 +35,8 @@ vi.mock('../ipc', () => ({
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
   normalizePath: vi.fn(async (path: string) => path),
+  classifyPaths: vi.fn(),
+  listFolder: vi.fn(async () => ({ entries: [], truncated: false })),
   pathsExist: vi.fn(),
   readTextFile: vi.fn(),
   writeTextFile: vi.fn(),
@@ -52,7 +56,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({ setBackgroundColor: async () => {} }),
 }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 
 const store = () => fakeStore('session.json');
 const fakeLayout = { grid: 'saved' };
@@ -81,8 +85,10 @@ beforeEach(() => {
   sidebar.width = 210;
   sidebar.mode = 'outline';
   sidebar.folder = null;
+  setTreeRoot(null);
   vi.clearAllMocks();
   vi.mocked(pathsExist).mockImplementation(async (paths) => paths.map(() => true));
+  vi.mocked(classifyPaths).mockImplementation(async (paths) => paths.map(() => 'folder'));
   vi.mocked(readTextFile).mockImplementation(async (path) => ({ text: `# ${path}\n`, hash: `h-${path}` }));
   vi.mocked(claimPath).mockResolvedValue(null);
   setWorkspace(workspace as unknown as Workspace);
@@ -109,7 +115,14 @@ describe('toWindowSession', () => {
       sidebarFolded: true,
       sidebarWidth: 300,
       sidebarMode: 'files',
+      folder: null,
     });
+  });
+
+  it("writes the window's folder (sidebar spec item 12)", () => {
+    const side: SidebarState = { visible: true, folded: false, width: 210, mode: 'files', folder: '/Users/me/notes' };
+
+    expect(toWindowSession(workspace as unknown as Workspace, side, 'main').folder).toBe('/Users/me/notes');
   });
 
   it('writes the sidebar fields and no outline field (sidebar spec item 12)', () => {
@@ -221,6 +234,16 @@ describe('saveWindowSession', () => {
       sidebarMode: 'files',
     });
   });
+
+  it('saves the folder', async () => {
+    await restoreWindow('w-4c');
+    fileDoc('/notes/a.md');
+    sidebar.folder = '/notes';
+
+    await saveWindowSession('w-4c');
+
+    expect(store().data.get('window:w-4c')).toMatchObject({ folder: '/notes' });
+  });
 });
 
 describe('forgetWindowSession', () => {
@@ -296,6 +319,7 @@ describe('restoreWindow', () => {
   });
 
   it('restores a v0.2.4 session as a visible, folded Outline sidebar at 300 px', async () => {
+    sidebar.folder = '/stale';
     store().data.set('version', 1);
     store().data.set('window:w-024', session024);
 
@@ -563,6 +587,119 @@ describe('restoreAllWindows', () => {
     await restoreAllWindows();
 
     expect(vi.mocked(createAppWindow).mock.calls).toEqual([['w-1']]);
+  });
+});
+
+describe('restoring the folder (sidebar spec item 12)', () => {
+  it('restores a folder saved in Outline and folded, still in Outline and folded', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-f1', session({}, { label: 'w-f1', sidebarMode: 'outline', sidebarFolded: true, folder: '/notes' }));
+
+    const result = await restoreWindow('w-f1');
+
+    expect({ ...sidebar }).toMatchObject({ visible: true, folded: true, mode: 'outline', folder: '/notes' });
+    expect(result.missingFolder).toBeUndefined();
+    expect(classifyPaths).toHaveBeenCalledWith(['/notes']);
+  });
+
+  it('restores the tree of a folder saved in Files', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-f2', session({}, { label: 'w-f2', sidebarMode: 'files', folder: '/notes' }));
+
+    await restoreWindow('w-f2');
+
+    expect(sidebar).toMatchObject({ mode: 'files', folder: '/notes' });
+    expect(folderTree.current?.root).toBe('/notes');
+    expect(listFolder).toHaveBeenCalledWith('/notes');
+  });
+
+  // normalize_path blocks with no time limit, so a dead mount would hold up the restore.
+  it('never normalises the saved folder (Ruling 57)', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-f3', session({}, { label: 'w-f3', folder: '/notes' }));
+
+    await restoreWindow('w-f3');
+
+    expect(normalizePath).not.toHaveBeenCalled();
+  });
+
+  it.each(['missing', 'file'] as const)('drops a folder that is now %s and returns it as missing', async (kind) => {
+    vi.mocked(classifyPaths).mockResolvedValueOnce([kind]);
+    store().data.set('version', 1);
+    store().data.set('window:w-f4', session({ 'id-a': { path: '/a.md', pinned: false, mode: 'edit', topLine: 1 } }, { label: 'w-f4', folder: '/Users/me/notes' }));
+
+    const result = await restoreWindow('w-f4');
+
+    expect(sidebar.folder).toBeNull();
+    expect(folderTree.current).toBeNull();
+    expect(result).toEqual({ restored: 1, missing: [], missingFolder: '/Users/me/notes' });
+    expect(workspace.fromJSON).toHaveBeenCalledWith(fakeLayout);
+  });
+
+  it('keeps a folder whose check ran out of time, so listing it reports any problem', async () => {
+    vi.mocked(classifyPaths).mockResolvedValueOnce(['unknown']);
+    store().data.set('version', 1);
+    store().data.set('window:w-f5', session({}, { label: 'w-f5', folder: '/Volumes/share/notes' }));
+
+    const result = await restoreWindow('w-f5');
+
+    expect(sidebar.folder).toBe('/Volumes/share/notes');
+    expect(folderTree.current?.root).toBe('/Volumes/share/notes');
+    expect(result.missingFolder).toBeUndefined();
+  });
+
+  it('keeps the folder and still lays out the tabs when the check fails (Ruling 57)', async () => {
+    vi.mocked(classifyPaths).mockRejectedValueOnce(new Error('no answer'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    store().data.set('version', 1);
+    store().data.set('window:w-f6', session({}, { label: 'w-f6', folder: '/notes' }));
+
+    const result = await restoreWindow('w-f6');
+
+    expect(workspace.fromJSON).toHaveBeenCalledWith(fakeLayout);
+    expect(sidebar.folder).toBe('/notes');
+    expect(result.missingFolder).toBeUndefined();
+  });
+
+  it.each([
+    ['no folder field', {}],
+    ['a folder that is not a path', { folder: 42 }],
+    ['an empty folder', { folder: '' }],
+  ])('restores no folder from a session with %s, and checks nothing', async (_name, extra) => {
+    sidebar.folder = '/stale';
+    store().data.set('version', 1);
+    store().data.set('window:w-f7', session({}, { label: 'w-f7', ...extra }));
+
+    const result = await restoreWindow('w-f7');
+
+    expect(sidebar.folder).toBeNull();
+    expect(classifyPaths).not.toHaveBeenCalled();
+    expect(result.missingFolder).toBeUndefined();
+  });
+});
+
+describe('saving a window with a folder and no tabs (sidebar spec item 12)', () => {
+  it('keeps the key of a window other than main that has a folder', async () => {
+    store().data.set('version', 1);
+    await restoreWindow('w-22');
+    docs.clear();
+    sidebar.folder = '/notes';
+
+    await saveWindowSession('w-22');
+
+    expect(store().data.get('window:w-22')).toMatchObject({ label: 'w-22', tabs: {}, folder: '/notes' });
+  });
+});
+
+describe('missingFolderNotice', () => {
+  it("names the folder by its own name, in the UI language", () => {
+    expect(missingFolderNotice('/Users/me/notes')).toBe('The folder notes from last session was not found.');
+    expect(missingFolderNotice('C:\\Users\\me\\notes')).toBe('The folder notes from last session was not found.');
+
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    expect(missingFolderNotice('/Users/me/notes')).toBe('Der Ordner notes der letzten Sitzung wurde nicht gefunden.');
   });
 });
 

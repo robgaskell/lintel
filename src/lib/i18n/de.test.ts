@@ -69,10 +69,12 @@ describe('German, chosen in Settings (spec item 10)', () => {
     const fileOnMac = [
       'Neu',
       'Öffnen …',
+      'Ordner öffnen …',
       'Zuletzt geöffnet',
       'Speichern',
       'Speichern unter …',
       'Tab schließen',
+      'Ordner schließen',
       'Drucken …',
       'Als PDF exportieren …',
       'Als HTML exportieren …',
@@ -209,6 +211,16 @@ describe('German names and keys', () => {
     const spelling = [t('spell.menuHeading', { word: 'Wort' }), t('spell.noSuggestions'), t('spell.addToDictionary'), t('spell.ignore')];
     const usual = Object.keys(en).filter((key) => key.startsWith('contextMenu.'));
     expect(accessKeyProblems([...spelling, ...usual.map((key) => t(key as keyof typeof en))])).toEqual([]);
+  });
+
+  it('names Open Folder… and Close Folder in the File menu, keeping its access keys unique (sidebar spec item 16)', () => {
+    for (const platform of PLATFORMS) {
+      const file = (menuEntries(handlers(), ['/notes/a.md'], platform) as Entry[]).find((e) => e.text === 'Datei')!;
+      const texts = file.items!.map((e) => e.text);
+      expect(texts.indexOf('Ordner öffnen …'), platform).toBe(texts.indexOf('Öffnen …') + 1);
+      expect(texts.indexOf('Ordner schließen'), platform).toBe(texts.indexOf('Tab schließen') + 1);
+      expect(accessKeyProblems(texts.filter((text): text is string => text !== undefined)), platform).toEqual([]);
+    }
   });
 
   it('finds two items sharing a letter, and a label with two', () => {

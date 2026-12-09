@@ -4,7 +4,10 @@ import { load, type Store } from '@tauri-apps/plugin-store';
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docs, restoreDoc, type ViewMode } from '../docs/store.svelte';
 import { docIdOfPanel } from '../editor/views';
-import { pathsExist } from '../ipc';
+import { closeFolder, openFolder } from '../files/folder';
+import { folderName } from '../files/tree.svelte';
+import type { PathKind } from '../files/types';
+import { classifyPaths, pathsExist } from '../ipc';
 import {
   restoreSidebarMode,
   restoreSidebarWidth,
@@ -16,7 +19,7 @@ import type { Workspace } from '../layout/workspace';
 import { SETTINGS_LABEL } from '../../settings/settingsWindow';
 import { largeFileNotices, requireWorkspace } from './open';
 import { createAppWindow, docWindowLabels, setRestoring } from './windows';
-import { plural } from '../i18n/index.svelte';
+import { plural, t } from '../i18n/index.svelte';
 
 /**
  * Persisted in session.json. The store holds key "version" (= 1) and one key per window,
@@ -36,6 +39,14 @@ export interface WindowSession {
   sidebarFolded: boolean; // missing in a v0.1.0 session = false
   sidebarWidth: number; // px, integer 160-480; missing or out of range = 210
   sidebarMode: SidebarMode; // missing or unknown = 'outline'
+  folder: string | null; // the open folder; missing in an older session = null
+}
+
+/** What restoreWindow brought back. `missingFolder` is the saved folder when it was gone. */
+export interface RestoreResult {
+  restored: number;
+  missing: string[];
+  missingFolder?: string;
 }
 
 export interface PersistedTab {
@@ -75,12 +86,18 @@ export function toWindowSession(
     sidebarFolded: side.folded,
     sidebarWidth: side.width,
     sidebarMode: side.mode,
+    folder: side.folder,
   };
 }
 
 /** "1 file from last session was not found", for the status bar (Ruling 212). */
 export function missingNotice(count: number): string {
   return plural('notice.missingFromSession', count);
+}
+
+/** "The folder notes from last session was not found.", for the status bar. */
+export function missingFolderNotice(path: string): string {
+  return t('notice.folderMissing', { name: folderName(path) });
 }
 
 let pending: ReturnType<typeof setTimeout> | undefined;
@@ -105,7 +122,7 @@ export function scheduleWindowSave(label: string): void {
 
 /**
  * Writes only the key `window:<label>`, at once; any pending save is folded in. A window
- * other than main with no saved tabs is removed instead, so it does not come back empty.
+ * other than main with no saved tabs and no folder is removed instead, so it does not come back empty.
  */
 export function saveWindowSession(label: string): Promise<void> {
   cancelPendingSave();
@@ -118,7 +135,8 @@ export function saveWindowSession(label: string): Promise<void> {
       await store.clear();
       await store.set('version', VERSION);
     }
-    if (label !== MAIN && Object.keys(session.tabs).length === 0) await store.delete(KEY_PREFIX + label);
+    const empty = Object.keys(session.tabs).length === 0 && session.folder === null;
+    if (label !== MAIN && empty) await store.delete(KEY_PREFIX + label);
     else await store.set(KEY_PREFIX + label, session);
     await store.save();
   });
@@ -185,7 +203,7 @@ export function whenRestored(): Promise<void> {
  * Reopens this window's tabs from the last session under their old ids, then lays them
  * out as saved (Ruling 204). Files that are gone are returned in `missing`.
  */
-export async function restoreWindow(label: string): Promise<{ restored: number; missing: string[] }> {
+export async function restoreWindow(label: string): Promise<RestoreResult> {
   let found = false;
   let outcome: 'done' | 'failed' = 'failed';
   try {
@@ -229,7 +247,7 @@ export async function restoreAllWindows(): Promise<void> {
   }
 }
 
-async function rebuild(session: WindowSession): Promise<{ restored: number; missing: string[] }> {
+async function rebuild(session: WindowSession): Promise<RestoreResult> {
   const ws = requireWorkspace();
   const saved = savedDocs(session.tabs);
   // Checked first, so a gone file is counted, not shown as an error dialog.
@@ -257,12 +275,38 @@ async function rebuild(session: WindowSession): Promise<{ restored: number; miss
   sidebar.folded = session.sidebarFolded;
   sidebar.width = session.sidebarWidth;
   sidebar.mode = session.sidebarMode;
+  const missingFolder = await restoreFolder(session.folder);
   try {
     ws.fromJSON(session.layout);
   } catch (err) {
     console.error('Could not restore the tab layout:', err);
   }
-  return { restored, missing };
+  return { restored, missing, missingFolder };
+}
+
+/**
+ * Opens the saved folder as it was saved, with no normalize_path: that can block on a dead
+ * mount (Ruling 57). A folder now missing, or now a file, is dropped and returned.
+ */
+async function restoreFolder(folder: string | null): Promise<string | undefined> {
+  const kind = folder === null ? null : await folderKind(folder);
+  if (folder === null || kind === 'missing' || kind === 'file') {
+    if (sidebar.folder !== null) closeFolder();
+    return folder ?? undefined;
+  }
+  await openFolder(folder, { keepView: true });
+  return undefined;
+}
+
+// A failed check is kept like one that ran out of time: listing the folder reports the problem.
+async function folderKind(folder: string): Promise<PathKind> {
+  try {
+    const [kind] = await classifyPaths([folder]);
+    return kind ?? 'unknown';
+  } catch (err) {
+    console.error('Could not check the saved folder:', err);
+    return 'unknown';
+  }
 }
 
 interface SavedDoc {
@@ -306,6 +350,7 @@ async function readSession(label: string): Promise<WindowSession | null> {
     sidebarFolded: typeof value.sidebarFolded === 'boolean' ? value.sidebarFolded : value.outlineCollapsed === true,
     sidebarWidth: savedWidth(value.sidebarWidth, value.outlineWidth),
     sidebarMode: restoreSidebarMode(value.sidebarMode),
+    folder: typeof value.folder === 'string' && value.folder !== '' ? value.folder : null,
   };
 }
 

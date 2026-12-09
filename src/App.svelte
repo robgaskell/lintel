@@ -40,6 +40,7 @@
   import {
     menuShortcuts,
     relabelAppMenu,
+    setCloseFolderEnabled,
     setSidebarChecked,
     setSplitEnabled,
     setTabMenuState,
@@ -57,6 +58,7 @@
   import { getRecent, knownRecent, onRecentChanged } from './lib/os/recent';
   import {
     listenForForgets,
+    missingFolderNotice,
     missingNotice,
     restoreAllWindows,
     restoreWindow,
@@ -217,8 +219,27 @@
   // Pin, mode and sidebar changes fire no layout event, so they are watched here (Ruling 209).
   $effect(() => {
     for (const doc of docs.values()) void [doc.pinned, doc.mode];
-    void [sidebar.visible, sidebar.folded, sidebar.width, sidebar.mode];
+    void [sidebar.visible, sidebar.folded, sidebar.width, sidebar.mode, sidebar.folder];
     untrack(() => scheduleWindowSave(label));
+  });
+
+  // Every reveal ticks View > Show Sidebar, wherever it came from (Ruling 60). The menu bar
+  // follows the focused window, and the first build reads the sidebar itself (Ruling 235).
+  let sidebarTicked = sidebar.visible;
+  $effect(() => {
+    const visible = sidebar.visible;
+    if (visible === sidebarTicked) return;
+    sidebarTicked = visible;
+    void getCurrentWindow()
+      .isFocused()
+      .then((focused) => (focused ? setSidebarChecked(visible) : undefined))
+      .catch((err) => console.error('Could not tick View > Show Sidebar:', err));
+  });
+
+  // File > Close Folder follows this window's folder (Ruling 59).
+  $effect(() => {
+    const hasFolder = sidebar.folder !== null;
+    setCloseFolderEnabled(hasFolder).catch((err) => console.error('Could not update File > Close Folder:', err));
   });
 
   const filesShown = $derived(sidebar.visible && !sidebar.folded && sidebar.mode === 'files' && sidebar.folder !== null);
@@ -522,10 +543,15 @@
     async function restoreSession() {
       try {
         await fileEvents.ready;
-        const { missing } = await restoreWindow(label);
+        const { missing, missingFolder } = await restoreWindow(label);
         if (disposed) return;
         takeOpenedFiles();
-        if (missing.length > 0) showNotice(missingNotice(missing.length));
+        // One notice, files first, so neither replaces the other (Ruling 63).
+        const gone = [
+          ...(missing.length > 0 ? [missingNotice(missing.length)] : []),
+          ...(missingFolder === undefined ? [] : [missingFolderNotice(missingFolder)]),
+        ];
+        if (gone.length > 0) showNotice(gone.join('. '));
         // The tick follows the focused window; this one may have taken focus before its
         // restore set the sidebar (Ruling 235).
         if (await getCurrentWindow().isFocused()) await setSidebarChecked(sidebar.visible);
@@ -556,6 +582,9 @@
       );
       syncSplit();
       syncTabMenu();
+      setCloseFolderEnabled(sidebar.folder !== null).catch((err) =>
+        console.error('Could not update File > Close Folder:', err),
+      );
     });
     return () => {
       disposed = true;

@@ -19,6 +19,7 @@ import { focusArea } from './areas';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { en } from '../i18n/en';
 import { pseudoLocalize } from '../i18n/pseudo';
+import { chooseFolder, closeFolder } from '../files/folder';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn() }));
 vi.mock('../docs/store.svelte', () => ({ docs: new Map(), saveDoc: vi.fn(), saveDocAs: vi.fn() }));
@@ -40,6 +41,7 @@ vi.mock('../settings/settings.svelte', async (importOriginal) => {
 });
 vi.mock('../layout/tabMenu', () => ({ runTabAction: vi.fn(async () => {}) }));
 vi.mock('./areas', () => ({ focusArea: vi.fn() }));
+vi.mock('../files/folder', () => ({ chooseFolder: vi.fn(async () => {}), closeFolder: vi.fn() }));
 vi.mock('../../settings/settingsWindow', () => ({
   focusedSettingsWindow: vi.fn(async () => null),
   openSettingsWindow: vi.fn(async () => {}),
@@ -319,6 +321,25 @@ describe('makeMenuHandlers', () => {
 
     h.split('right');
     await vi.waitFor(() => expect(d.workspace.split).toHaveBeenLastCalledWith('doc-1~2', 'right'));
+  });
+
+  it('opens the folder picker from File > Open Folder… and closes the folder from Close Folder (sidebar spec item 6)', async () => {
+    const h = makeMenuHandlers(deps());
+
+    await h.openFolder();
+    expect(chooseFolder).toHaveBeenCalledOnce();
+
+    h.closeFolder();
+    await vi.waitFor(() => expect(closeFolder).toHaveBeenCalledOnce());
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it('shows a failed Open Folder… in a dialog', async () => {
+    vi.mocked(chooseFolder).mockRejectedValueOnce(new Error('no picker'));
+
+    await makeMenuHandlers(deps()).openFolder();
+
+    expect(message).toHaveBeenCalledWith('no picker', { title: 'Lintel', kind: 'error' });
   });
 
   it('opens several Markdown files, with no All files filter on macOS', async () => {
@@ -721,6 +742,20 @@ describe('makeMenuHandlers', () => {
       expect(mainWindow.unminimize).toHaveBeenCalledTimes(3);
       expect(mainWindow.show).toHaveBeenCalledTimes(3);
       expect(mainWindow.setFocus).toHaveBeenCalledTimes(3);
+    });
+
+    // The folder is the document window's, so it comes forward to show the change.
+    it('brings the main window forward for Open Folder… and Close Folder, then acts there', async () => {
+      const order: string[] = [];
+      mainWindow.setFocus.mockImplementation(async () => void order.push('focus'));
+      vi.mocked(chooseFolder).mockImplementation(async () => void order.push('choose'));
+      vi.mocked(closeFolder).mockImplementation(() => void order.push('close'));
+      const h = makeMenuHandlers(deps());
+
+      await h.openFolder();
+      h.closeFolder();
+
+      await vi.waitFor(() => expect(order).toEqual(['focus', 'choose', 'focus', 'close']));
     });
   });
 

@@ -25,6 +25,7 @@ import type { Workspace } from './lib/layout/workspace';
 import {
   menuShortcuts,
   relabelAppMenu,
+  setCloseFolderEnabled,
   setSidebarChecked,
   setSplitEnabled,
   setTabMenuState,
@@ -51,6 +52,9 @@ import { nextMisspelling } from './lib/spell/nextMisspelling';
 import { nextLintProblem } from './lib/lint/nextLintProblem';
 import { spellExtension } from './lib/spell/spellExtension';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { open } from '@tauri-apps/plugin-dialog';
+import { closeFolder } from './lib/files/folder';
+import type { MenuHandlers } from './lib/os/menu';
 import App from './App.svelte';
 import { registerLanguage, setUiLanguage, t, uiLanguage } from './lib/i18n/index.svelte';
 import { en } from './lib/i18n/en';
@@ -143,6 +147,7 @@ vi.mock('./lib/os/menu', () => ({
   syncAppMenu: vi.fn(() => () => {}),
   relabelAppMenu: vi.fn(),
   setSidebarChecked: vi.fn(async () => {}),
+  setCloseFolderEnabled: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
   setTabMenuState: vi.fn(async () => {}),
   setToolbarChecked: vi.fn(async () => {}),
@@ -207,6 +212,7 @@ vi.mock('./lib/os/updater', () => ({
 }));
 vi.mock('./lib/os/session', async (importOriginal) => ({
   missingNotice: (await importOriginal<typeof import('./lib/os/session')>()).missingNotice,
+  missingFolderNotice: (await importOriginal<typeof import('./lib/os/session')>()).missingFolderNotice,
   restoreWindow: vi.fn(async () => ({ restored: 0, missing: [] })),
   restoreAllWindows: vi.fn(async () => {}),
   scheduleWindowSave: vi.fn(),
@@ -235,6 +241,7 @@ vi.mock('./lib/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/ipc')>()),
   findLintConfig: vi.fn(async () => null),
   readTextFile: vi.fn(),
+  normalizePath: vi.fn(async (path: string) => path),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
   listFolder: vi.fn(async (path: string) => {
@@ -1114,7 +1121,7 @@ describe('App View > Files and Outline (sidebar spec item 3)', () => {
 
     vi.mocked(menuShortcuts).mock.lastCall![0].showFiles();
 
-    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('tab', { name: 'Files' })));
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('button', { name: 'Open Folder…' })));
     expect({ visible: sidebar.visible, folded: sidebar.folded, mode: sidebar.mode }).toEqual({
       visible: true,
       folded: false,
@@ -1949,6 +1956,24 @@ describe('App after a restore (Ruling 235)', () => {
       ),
     );
     await vi.waitFor(() => expect(live(container)?.textContent).toBe('1 file from last session was not found'));
+  });
+
+  it('names a gone folder in the notice (sidebar spec item 12)', async () => {
+    vi.mocked(restoreWindow).mockResolvedValueOnce({ restored: 1, missing: [], missingFolder: '/Users/me/notes' });
+    const { container } = render(App);
+
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('The folder notes from last session was not found.'));
+  });
+
+  it('shows gone files and a gone folder in one notice, files first (Ruling 63)', async () => {
+    vi.mocked(restoreWindow).mockResolvedValueOnce({ restored: 0, missing: ['/a.md', '/b.md'], missingFolder: '/Users/me/notes' });
+    const { container } = render(App);
+
+    await vi.waitFor(() =>
+      expect(live(container)?.textContent).toBe(
+        '2 files from last session were not found. The folder notes from last session was not found.',
+      ),
+    );
   });
 
   it('ticks View > Show Sidebar with the sidebar the restore brought back', async () => {
@@ -3461,5 +3486,109 @@ describe('App Files shows the active file (sidebar spec item 8)', () => {
     await fireEvent.click(getByRole('button', { name: 'Try Again' }));
 
     await expectPlanRevealed(container);
+  });
+});
+
+describe('App Open Folder and Close Folder (sidebar spec item 6)', () => {
+  const entry = (dir: string, name: string, kind: 'file' | 'folder'): FolderEntry => ({ name, path: `${dir}/${name}`, kind, link: false });
+
+  beforeEach(() => {
+    // The menu is built once the settings load; another test may have left the load waiting.
+    vi.mocked(loadSettings).mockImplementation(async () => settings);
+    folders.listings = {
+      '/notes': { entries: [entry('/notes', 'drafts', 'folder'), entry('/notes', 'todo.md', 'file')], truncated: false },
+      '/notes/drafts': { entries: [entry('/notes/drafts', 'plan.md', 'file')], truncated: false },
+      '/other': { entries: [entry('/other', 'b.md', 'file')], truncated: false },
+    };
+    folders.gates = {};
+    folders.fails.clear();
+    Element.prototype.scrollIntoView = vi.fn() as unknown as Element['scrollIntoView'];
+    onTestFinished(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+  });
+
+  async function menuHandlers(): Promise<MenuHandlers> {
+    await vi.waitFor(() => expect(syncAppMenu).toHaveBeenCalled());
+    return vi.mocked(syncAppMenu).mock.lastCall![0];
+  }
+
+  it('ticks View > Show Sidebar when File > Open Folder… shows a hidden sidebar (Ruling 60)', async () => {
+    sidebar.visible = false;
+    render(App);
+    const h = await menuHandlers();
+    vi.mocked(setSidebarChecked).mockClear();
+    vi.mocked(open).mockResolvedValueOnce('/notes');
+
+    await h.openFolder();
+
+    expect(sidebar).toMatchObject({ visible: true, mode: 'files', folder: '/notes' });
+    await vi.waitFor(() => expect(setSidebarChecked).toHaveBeenLastCalledWith(true));
+  });
+
+  it("reveals the active tab's file in the new tree when a folder opens while Files is shown", async () => {
+    const plan = createDoc({ path: '/notes/drafts/plan.md', raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    fake.active = plan.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/other' });
+    const { container } = render(App);
+    const h = await menuHandlers();
+    await vi.waitFor(() => expect(container.querySelector('[role="tree"]')).not.toBeNull());
+    vi.mocked(open).mockResolvedValueOnce('/notes');
+
+    await h.openFolder();
+
+    await vi.waitFor(() =>
+      expect(container.querySelector('[role="treeitem"][aria-selected="true"] > .row .name')?.textContent).toBe('plan.md'),
+    );
+  });
+
+  it('enables File > Close Folder as a folder opens and closes, and again when the window gains focus (Ruling 59)', async () => {
+    render(App);
+    const h = await menuHandlers();
+    await vi.waitFor(() => expect(setCloseFolderEnabled).toHaveBeenLastCalledWith(false));
+    vi.mocked(open).mockResolvedValueOnce('/notes');
+
+    await h.openFolder();
+    await vi.waitFor(() => expect(setCloseFolderEnabled).toHaveBeenLastCalledWith(true));
+
+    closeFolder();
+    await vi.waitFor(() => expect(setCloseFolderEnabled).toHaveBeenLastCalledWith(false));
+
+    sidebar.folder = '/notes';
+    flushSync();
+    vi.mocked(setCloseFolderEnabled).mockClear();
+    fake.focusHandler!({ payload: true });
+    expect(setCloseFolderEnabled).toHaveBeenCalledWith(true);
+  });
+
+  it('closes the folder from File > Close Folder, keeping the tabs, and Files says no folder is open', async () => {
+    const a = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container } = render(App);
+    const h = await menuHandlers();
+
+    h.closeFolder();
+
+    await vi.waitFor(() => expect(sidebar.folder).toBeNull());
+    flushSync();
+    expect(docs.has(a.id)).toBe(true);
+    expect(container.querySelector('.files .note')?.textContent?.trim()).toBe('No folder open.');
+  });
+
+  it('saves the session when a folder opens or closes (Ruling 58)', async () => {
+    render(App);
+    flushSync();
+    const save = vi.mocked(scheduleWindowSave);
+    save.mockClear();
+
+    sidebar.folder = '/notes';
+    flushSync();
+    expect(save).toHaveBeenCalledTimes(1);
+
+    closeFolder();
+    flushSync();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith('main');
   });
 });

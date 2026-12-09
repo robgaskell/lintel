@@ -18,7 +18,7 @@ import { en } from '../i18n/en';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { pseudoLocalize } from '../i18n/pseudo';
 
-vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), save: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), save: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
 vi.mock('../ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ipc')>()),
@@ -131,7 +131,7 @@ describe('WindowSidebar (sidebar spec items 1, 4, 5)', () => {
     sidebar.mode = 'files';
     render(WindowSidebar, { panelId });
 
-    expect(panel().textContent?.trim()).toBe('No folder open.');
+    expect(panel().querySelector('.note')?.textContent?.trim()).toBe('No folder open.');
     expect(nav()).toBeNull();
   });
 
@@ -177,7 +177,7 @@ describe('WindowSidebar mode tabs (sidebar spec item 1)', () => {
     expect(tab('Files').tabIndex).toBe(0);
     expect(tab('Outline').tabIndex).toBe(-1);
     expect(panel().getAttribute('aria-labelledby')).toBe(tab('Files').id);
-    expect(panel().textContent?.trim()).toBe('No folder open.');
+    expect(panel().querySelector('.note')?.textContent?.trim()).toBe('No folder open.');
   });
 
   it.each([
@@ -213,7 +213,7 @@ describe('WindowSidebar mode tabs (sidebar spec item 1)', () => {
     await fireEvent.click(tab('Find'));
     expect(sidebar.mode).toBe('third');
     expect(panel().getAttribute('aria-labelledby')).toBe(tab('Find').id);
-    expect(panel().textContent?.trim()).toBe('No folder open.');
+    expect(panel().querySelector('.note')?.textContent?.trim()).toBe('No folder open.');
 
     await fireEvent.click(foldButton());
     expect(within(strip()!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
@@ -274,7 +274,6 @@ describe('WindowSidebar mode tabs (sidebar spec item 1)', () => {
 
   // APG tabs: a panel with nothing to focus is a tab stop itself, so its text can be reached.
   it.each([
-    ['Files with no folder', 'files', 'a'],
     ['Outline with no tab', 'outline', null],
     ['Outline before the headings come', 'outline', 'b'],
     ['Outline with no headings', 'outline', 'empty'],
@@ -284,6 +283,14 @@ describe('WindowSidebar mode tabs (sidebar spec item 1)', () => {
     render(WindowSidebar, { panelId });
 
     expect(panel().getAttribute('tabindex')).toBe('0');
+  });
+
+  it('leaves the panel out of the tab order in Files with no folder, where Open Folder… is the stop (Ruling 62)', () => {
+    sidebar.mode = 'files';
+    render(WindowSidebar, { panelId: 'a' });
+
+    expect(panel().hasAttribute('tabindex')).toBe(false);
+    expect(within(panel()).getByRole('button', { name: 'Open Folder…' })).toBeTruthy();
   });
 
   it('takes the panel out of the tab order once it holds a heading row, and back when it goes', async () => {
@@ -393,7 +400,7 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
 
     expect(sidebar.folded).toBe(false);
     expect(sidebar.mode).toBe('files');
-    await vi.waitFor(() => expect(document.activeElement).toBe(tab('Files')));
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open Folder…' })));
   });
 
   it('unfolds in Outline from the strip and focuses the current heading', async () => {
@@ -537,13 +544,13 @@ describe('revealSidebar (sidebar spec items 2, 3)', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Intro, heading level 1' })));
   });
 
-  it("focuses Files' stop, the selected tab, in Files", async () => {
+  it("focuses Files' stop, Open Folder…, in Files with no folder (sidebar spec item 17)", async () => {
     sidebar.folded = true;
     render(WindowSidebar, { panelId: 'a' });
 
     revealSidebar('files');
 
-    await vi.waitFor(() => expect(document.activeElement).toBe(tab('Files')));
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open Folder…' })));
   });
 });
 
@@ -572,8 +579,15 @@ describe('sidebarStop (sidebar spec item 17)', () => {
     expect(stop()).toBe(tab('Outline'));
   });
 
-  it('is the selected mode tab in Files', () => {
+  it('is Open Folder… in Files with no folder', () => {
     sidebar.mode = 'files';
+    render(WindowSidebar, { panelId: null });
+    expect(stop()).toBe(screen.getByRole('button', { name: 'Open Folder…' }));
+  });
+
+  it('is the selected mode tab in Files with a folder but no tree yet', () => {
+    sidebar.mode = 'files';
+    sidebar.folder = '/notes';
     render(WindowSidebar, { panelId: null });
     expect(stop()).toBe(tab('Files'));
   });

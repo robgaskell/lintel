@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
-import { message } from '@tauri-apps/plugin-dialog';
+import { message, open } from '@tauri-apps/plugin-dialog';
 import { en } from '../i18n/en';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
@@ -11,8 +11,8 @@ import FilesPanel from './FilesPanel.svelte';
 import { findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
-vi.mock('../ipc', () => ({ listFolder: vi.fn() }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn() }));
+vi.mock('../ipc', () => ({ listFolder: vi.fn(), normalizePath: vi.fn(async (path: string) => path) }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn(), open: vi.fn(async () => null) }));
 
 const file = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
 const folder = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'folder', link: false });
@@ -45,6 +45,7 @@ beforeEach(() => {
     return structuredClone(found);
   });
   vi.mocked(message).mockClear();
+  vi.mocked(open).mockClear();
 });
 
 describe('FilesPanel with no folder (sidebar spec item 5)', () => {
@@ -56,13 +57,53 @@ describe('FilesPanel with no folder (sidebar spec item 5)', () => {
     onTestFinished(() => setUiLanguage('en'));
     const { container } = render(FilesPanel, { panelId: null });
 
-    expect(container.textContent?.trim()).toBe(line);
+    expect(container.querySelector('.note')?.textContent?.trim()).toBe(line);
   });
 
-  // Until M2 adds Open Folder…, the sidebar makes the panel itself a tab stop (Ruling 37).
-  it('holds nothing to focus yet', () => {
-    const { container } = render(FilesPanel, { panelId: 'a' });
-    expect(container.querySelector('a[href], button, input, select, textarea, [tabindex]')).toBeNull();
+  // Frame 3: the panel's one control, so the sidebar no longer makes the panel a tab stop (Ruling 62).
+  it.each([
+    ['en', 'Open Folder…'],
+    ['de', 'Ordner öffnen …'],
+  ])("offers Open Folder… under the line, which opens the folder picker, in '%s'", async (tag, name) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const { container, getByRole } = render(FilesPanel, { panelId: 'a' });
+
+    const button = getByRole('button', { name });
+    expect([...container.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]).toEqual([button]);
+    expect(container.querySelector('.note')!.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await fireEvent.click(button);
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false, defaultPath: undefined });
+  });
+
+  it('opens the folder chosen from Open Folder…', async () => {
+    vi.mocked(open).mockResolvedValueOnce('/home/me/notes');
+    const { container, getByRole } = render(FilesPanel, { panelId: 'a' });
+
+    await fireEvent.click(getByRole('button', { name: 'Open Folder…' }));
+    await settle();
+    flushSync();
+
+    expect(sidebar.folder).toBe('/home/me/notes');
+    expect(container.querySelector('[role="tree"]')).not.toBeNull();
+  });
+
+  it('shows a failed Open Folder… in a dialog', async () => {
+    vi.mocked(open).mockRejectedValueOnce(new Error('no picker'));
+    const { getByRole } = render(FilesPanel, { panelId: 'a' });
+
+    await fireEvent.click(getByRole('button', { name: 'Open Folder…' }));
+    await settle();
+
+    expect(message).toHaveBeenCalledWith('no picker', { title: 'Lintel', kind: 'error' });
+  });
+
+  it('makes Open Folder… at least 24 by 24 px', () => {
+    const { getByRole } = render(FilesPanel, { panelId: 'a' });
+    const style = getComputedStyle(getByRole('button', { name: 'Open Folder…' }));
+    expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
+    expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
   });
 });
 
@@ -124,6 +165,38 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
     expect(container.querySelector('.note')?.textContent?.trim()).toBe('This folder is no longer there.');
     expect(container.querySelector('[role="tree"]')).toBeNull();
     expect(message).not.toHaveBeenCalled();
+  });
+
+  it('offers Open Folder… and Close Folder when the folder is no longer there', async () => {
+    const { container, getByRole } = await showFolder('/home/me/gone');
+
+    await fireEvent.click(getByRole('button', { name: 'Open Folder…' }));
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false, defaultPath: '/home/me/gone' });
+
+    await fireEvent.click(getByRole('button', { name: 'Close Folder' }));
+    flushSync();
+    expect(sidebar.folder).toBeNull();
+    expect(container.querySelector('.note')?.textContent?.trim()).toBe('No folder open.');
+  });
+
+  it.each([
+    ['de', 'Ordner öffnen …', 'Ordner schließen'],
+  ])("names the gone folder's buttons in '%s'", async (tag, openName, closeName) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = await showFolder('/home/me/gone');
+
+    expect(getByRole('button', { name: openName })).toBeTruthy();
+    expect(getByRole('button', { name: closeName })).toBeTruthy();
+  });
+
+  it("makes the gone folder's buttons at least 24 by 24 px", async () => {
+    const { getByRole } = await showFolder('/home/me/gone');
+    for (const name of ['Open Folder…', 'Close Folder']) {
+      const style = getComputedStyle(getByRole('button', { name }));
+      expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
+      expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+    }
   });
 
   it.each([

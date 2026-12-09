@@ -206,14 +206,14 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(tab('Outline'));
   });
 
-  it('stops on the selected mode tab in Files, which has no folder yet', () => {
+  it('stops on Open Folder… in Files with no folder (sidebar spec item 17)', () => {
     sidebar.mode = 'files';
     const { next } = windowParts();
     button('New').focus();
 
     next();
 
-    expect(focused()).toBe(tab('Files'));
+    expect(focused()).toBe(button('Open Folder…'));
   });
 
   it.each([

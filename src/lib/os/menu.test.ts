@@ -18,6 +18,7 @@ import {
   menuShortcuts,
   relabelAppMenu,
   runHistory,
+  setCloseFolderEnabled,
   setSidebarChecked,
   setSplitEnabled,
   setTabMenuState,
@@ -146,6 +147,7 @@ beforeEach(async () => {
   vi.mocked(Menu.new).mockClear();
   vi.mocked(CheckMenuItem.new).mockClear();
   await setSplitEnabled(true);
+  await setCloseFolderEnabled(false);
   await setTabMenuState(NO_TAB);
   vi.mocked(MenuItem.new).mockClear();
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
@@ -383,11 +385,13 @@ describe('menuEntries', () => {
     const common = {
       new: 'New',
       open: 'Open…',
+      'open-folder': 'Open Folder…',
       'open-recent': 'Open Recent',
       'clear-recent': 'Clear Menu',
       save: 'Save',
       'save-as': 'Save As…',
       'close-tab': 'Close Tab',
+      'close-folder': 'Close Folder',
       print: 'Print…',
       'export-pdf': 'Export as PDF…',
       'export-html': 'Export as HTML…',
@@ -1178,6 +1182,62 @@ describe('buildAppMenu', () => {
     const second = await splitsBuilt();
     expect(second.map((item) => item.enabled)).toEqual([true, true]);
     for (const item of first) expect(item.close).toHaveBeenCalled();
+  });
+
+  describe('File > Open Folder… and Close Folder (sidebar spec item 6)', () => {
+    const closeFolderBuilt = async () =>
+      (await Promise.all(vi.mocked(MenuItem.new).mock.results.map((r) => r.value))).filter((item) =>
+        /^close-folder#/.test(item.id),
+      );
+
+    it.each(['macos', 'windows', 'linux'] as const)('puts Open Folder… after Open… and Close Folder after Close Tab, with no shortcut, on %s', (platform) => {
+      const h = handlers();
+      const entries = menuEntries(h, ['/notes/a.md'], platform) as Entry[];
+      const fileIds = entries.find((e) => e.text === 'File')!.items!.map((e) => e.id);
+
+      expect(fileIds.indexOf('open-folder')).toBe(fileIds.indexOf('open') + 1);
+      expect(fileIds.indexOf('close-folder')).toBe(fileIds.indexOf('close-tab') + 1);
+      expect(byId(entries, 'open-folder').accelerator).toBeUndefined();
+      expect(byId(entries, 'close-folder').accelerator).toBeUndefined();
+
+      byId(entries, 'open-folder').action!();
+      byId(entries, 'close-folder').action!();
+      expect(h.openFolder).toHaveBeenCalledOnce();
+      expect(h.closeFolder).toHaveBeenCalledOnce();
+    });
+
+    it('greys out Close Folder with no folder, and enables it without a rebuild once one opens', async () => {
+      expect(byId(menuEntries(handlers(), [], 'macos'), 'close-folder').enabled).toBe(false);
+      expect(byId(menuEntries(handlers(), [], 'macos'), 'open-folder').enabled).not.toBe(false);
+      await buildAppMenu(handlers(), []);
+      const [item] = await closeFolderBuilt();
+      expect(item.enabled).toBe(false);
+
+      await setCloseFolderEnabled(true);
+      expect(item.enabled).toBe(true);
+      await setCloseFolderEnabled(false);
+      expect(item.enabled).toBe(false);
+      expect(Menu.new).toHaveBeenCalledOnce();
+    });
+
+    it('builds Close Folder enabled when the window has a folder, and keeps a change made mid-build', async () => {
+      await setCloseFolderEnabled(true);
+      await buildAppMenu(handlers(), []);
+      const [first] = await closeFolderBuilt();
+      expect(first.enabled).toBe(true);
+
+      vi.mocked(MenuItem.new).mockClear();
+      const real = vi.mocked(MenuItem.new).getMockImplementation()!;
+      vi.mocked(MenuItem.new).mockImplementationOnce(async (opts) => {
+        const item = await real(opts);
+        void setCloseFolderEnabled(false); // the folder closes mid-build
+        return item;
+      });
+      await buildAppMenu(handlers(), []);
+      const [second] = await closeFolderBuilt();
+      expect(second.enabled).toBe(false);
+      expect(first.close).toHaveBeenCalled();
+    });
   });
 
   describe('the Window menu tab items (spec item 8)', () => {

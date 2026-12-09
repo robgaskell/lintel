@@ -1,9 +1,11 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { message } from '@tauri-apps/plugin-dialog';
   import { t, uiLanguage } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
   import { sidebar } from '../layout/sidebar.svelte';
   import FileTree from './FileTree.svelte';
+  import { chooseFolder, closeFolder } from './folder';
   import { collapseAll, folderName, folderTree, listChildren, setTreeRoot, sortTree } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.
@@ -19,6 +21,10 @@
     const tag = uiLanguage.tag;
     untrack(() => sortTree(tag));
   });
+
+  function pickFolder() {
+    chooseFolder().catch((err) => message(uiErrorText(err), { title: 'Lintel', kind: 'error' }));
+  }
 
   const tree = $derived(folderTree.current?.root === sidebar.folder ? folderTree.current : null);
   let panel = $state<HTMLElement>();
@@ -37,6 +43,10 @@
 <div class="files" bind:this={panel}>
   {#if sidebar.folder === null}
     <p class="note">{t('files.noFolder')}</p>
+    <!-- data-sidebar-stop: sidebarStop's F6 stop in Files with no folder (spec item 17). -->
+    <div class="actions">
+      <button type="button" class="primary" data-sidebar-stop onclick={pickFolder}>{t('files.openFolder')}</button>
+    </div>
   {:else}
     <div class="head">
       <span class="name" title={sidebar.folder}>{folderName(sidebar.folder)}</span>
@@ -46,6 +56,10 @@
     </div>
     {#if tree?.rootGone}
       <p class="note">{t('files.rootGone')}</p>
+      <div class="actions">
+        <button type="button" class="primary" onclick={pickFolder}>{t('files.openFolder')}</button>
+        <button type="button" onclick={closeFolder}>{t('files.closeFolder')}</button>
+      </div>
     {:else if tree?.rootError}
       <!-- In place of the tree; with no tree, Try Again is a plain button (Ruling 39). -->
       <div class="error">
@@ -73,6 +87,42 @@
     padding: 10px 14px;
     color: var(--sidebar-label);
     font-size: 12.5px;
+  }
+
+  /* Frame 3's button; the gone folder's two reuse it (F2 exception). */
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 14px 10px;
+  }
+
+  .actions button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 4px 12px;
+    border: 1px solid var(--control-border);
+    border-radius: 6px;
+    background: var(--inset);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+  }
+
+  .actions button:not(.primary):hover {
+    background: var(--sidebar-row-hover);
+  }
+
+  .actions .primary {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--bg);
+    font-weight: 600;
+  }
+
+  .actions button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   .head {

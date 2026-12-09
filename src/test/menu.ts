@@ -41,6 +41,8 @@ export function handlers(): MenuHandlers {
     openGithub: vi.fn(),
     focusNextArea: vi.fn(),
     focusPreviousArea: vi.fn(),
+    openFolder: vi.fn(async () => {}),
+    closeFolder: vi.fn(),
   };
 }
 

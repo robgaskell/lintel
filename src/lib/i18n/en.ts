@@ -230,11 +230,13 @@ export const en = {
   'menu.exit': 'Exit',
   'menu.new': 'New',
   'menu.open': 'Open…',
+  'menu.openFolder': 'Open Folder…',
   'menu.openRecent': 'Open Recent',
   'menu.clearRecent': 'Clear Menu',
   'menu.save': 'Save',
   'menu.saveAs': 'Save As…',
   'menu.closeTab': 'Close Tab',
+  'menu.closeFolder': 'Close Folder',
   'menu.print': 'Print…',
   'menu.exportPdf': 'Export as PDF…',
   'menu.exportHtml': 'Export as HTML…',
@@ -444,6 +446,8 @@ export const en = {
     one: '{n} file from last session was not found',
     other: '{n} files from last session were not found',
   },
+  // `{name}` is the folder's own name, not its path.
+  'notice.folderMissing': 'The folder {name} from last session was not found.',
   'notice.reloaded': '{title} reloaded from disk',
   'notice.liveReloadOff': 'Live reload is off: {reason}',
 
@@ -528,6 +532,8 @@ export const en = {
   'sidebar.unfold': 'Unfold Sidebar',
   'sidebar.resize': 'Resize sidebar',
   'files.noFolder': 'No folder open.',
+  'files.openFolder': 'Open Folder…',
+  'files.closeFolder': 'Close Folder',
   // The open folder's tree: its name, the header button and the states in place of rows.
   'files.tree': 'Files in {name}',
   'files.collapseAll': 'Collapse All',

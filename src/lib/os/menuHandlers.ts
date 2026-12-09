@@ -6,6 +6,7 @@ import { docIdOfPanel } from '../editor/views';
 import { exportDocx } from '../export/docx';
 import { exportHtml } from '../export/html';
 import { printDoc } from '../export/print';
+import { chooseFolder, closeFolder } from '../files/folder';
 import { copyNotices } from '../ipc';
 import type { SidebarMode } from '../layout/sidebar.svelte';
 import { runTabAction, type TabActionId } from '../layout/tabMenu';
@@ -129,7 +130,7 @@ export function makeMenuHandlers({
 
   // Opening files from Settings acts in the main window, brought forward first. macOS
   // ignores focus for a minimised window, so it is unminimised and shown too (Ruling 156).
-  function inMain(action: () => void | Promise<void>): () => void {
+  function inMain(action: () => void | Promise<void>): () => Promise<void> {
     return guarded(async () => {
       if (await focusedSettingsWindow()) {
         const main = currentWindow();
@@ -178,6 +179,8 @@ export function makeMenuHandlers({
     quit: guarded(() => quitApp(workspace)),
     newDoc: inMain(newUntitled),
     open: inMain(chooseFiles),
+    openFolder: inMain(chooseFolder),
+    closeFolder: inMain(closeFolder),
     openRecent: (path) => inMain(() => openRecent(path))(),
     clearRecent: guarded(clearRecent),
     save: forDoc(() => saveActive(false)),
@@ -266,10 +269,11 @@ async function openNotices() {
 }
 
 // Menu actions are fire-and-forget, so errors are shown here: the sentence only, with no English "Error: ".
-function guarded(action: () => void | Promise<void>): () => void {
-  return () => {
+function guarded(action: () => void | Promise<void>): () => Promise<void> {
+  return () =>
     Promise.resolve()
       .then(action)
-      .catch((err) => message(uiErrorText(err), { title: 'Lintel', kind: 'error' }));
-  };
+      .catch(async (err) => {
+        await message(uiErrorText(err), { title: 'Lintel', kind: 'error' });
+      });
 }

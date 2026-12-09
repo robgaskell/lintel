@@ -67,6 +67,8 @@ export interface MenuHandlers {
   /** F6 and Shift+F6: move focus round the window's areas; nothing from Settings. */
   focusNextArea(): void;
   focusPreviousArea(): void;
+  openFolder(): Promise<void>;
+  closeFolder(): void;
 }
 
 export const REPO_URL = 'https://github.com/robgaskell/lintel';
@@ -111,6 +113,15 @@ let splitEnabled = true;
 export async function setSplitEnabled(enabled: boolean): Promise<void> {
   splitEnabled = enabled;
   await Promise.all(splitItems.map((item) => item.setEnabled(enabled)));
+}
+
+// Like the splits: File > Close Folder, greyed out while the window has no folder.
+let closeFolderItem: MenuItem | null = null;
+let closeFolderEnabled = false;
+
+export async function setCloseFolderEnabled(enabled: boolean): Promise<void> {
+  closeFolderEnabled = enabled;
+  await closeFolderItem?.setEnabled(enabled);
 }
 
 const TAB_IDS: TabActionId[] = [
@@ -298,6 +309,7 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   const checked = sidebar.visible;
   const toolbarShown = settings.showToolbar;
   const splittable = splitEnabled;
+  const folderClosable = closeFolderEnabled;
   const tabsBuilt = tabState;
   const label = getCurrentWindow().label;
   const entries = menuEntries(h, recent, currentPlatform(), version);
@@ -314,13 +326,14 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
     const item = await liveMenuItem(entries, id);
     if (item) tabs.set(id, item);
   }
+  const closeFolder = await liveMenuItem(entries, 'close-folder');
   const menu = await Menu.new({ items: entries });
   // Focus can move while the menu is built; the window that has it then builds its own. A
   // forced build gives way too, to a window that took the menu meanwhile (Ruling 45).
   const unfocused = !force && !(await getCurrentWindow().isFocused());
   if (unfocused || !holdsMenu) {
     holdsMenu = false;
-    await Promise.all([menu, check, toolbarCheck, ...splits, ...tabs.values()].map((unused) => unused?.close()));
+    await Promise.all([menu, check, toolbarCheck, closeFolder, ...splits, ...tabs.values()].map((unused) => unused?.close()));
     return;
   }
   const previous = await menu.setAsAppMenu();
@@ -330,20 +343,24 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   const previousToolbarCheck = toolbarItem;
   const previousSplits = splitItems;
   const previousTabs = tabItems;
+  const previousCloseFolder = closeFolderItem;
   sidebarItem = check;
   toolbarItem = toolbarCheck;
   splitItems = splits;
   tabItems = tabs;
+  closeFolderItem = closeFolder;
   // Each menu holds native resources and action channels until closed (Ruling 37).
   await previous?.close();
   await previousCheck?.close();
   await previousToolbarCheck?.close();
   await Promise.all(previousSplits.map((item) => item.close()));
   await Promise.all([...previousTabs.values()].map((item) => item.close()));
+  await previousCloseFolder?.close();
   // The sidebar, the toolbar setting or the active tab may have changed during the build.
   if (sidebar.visible !== checked) await check?.setChecked(sidebar.visible);
   if (settings.showToolbar !== toolbarShown) await toolbarCheck?.setChecked(settings.showToolbar);
   if (splitEnabled !== splittable) await setSplitEnabled(splitEnabled);
+  if (closeFolderEnabled !== folderClosable) await setCloseFolderEnabled(closeFolderEnabled);
   if (!sameTabState(tabState, tabsBuilt)) await applyTabState(tabs, tabState);
 }
 
@@ -504,6 +521,7 @@ function menuItems(
     items: [
       { id: 'new', text: t('menu.new'), accelerator: 'CmdOrCtrl+N', action: () => h.newDoc() },
       { id: 'open', text: t('menu.open'), accelerator: 'CmdOrCtrl+O', action: () => h.open() },
+      { id: 'open-folder', text: t('menu.openFolder'), action: () => void h.openFolder() },
       ...(recent === null ? [] : [openRecentMenu(h, recent, separator)]),
       { id: 'save', text: t('menu.save'), accelerator: 'CmdOrCtrl+S', action: () => h.save() },
       {
@@ -513,6 +531,7 @@ function menuItems(
         action: () => h.saveAs(),
       },
       { id: 'close-tab', text: t('menu.closeTab'), accelerator: 'CmdOrCtrl+W', action: () => h.closeTab() },
+      { id: 'close-folder', text: t('menu.closeFolder'), enabled: closeFolderEnabled, action: () => h.closeFolder() },
       separator,
       {
         id: 'print',

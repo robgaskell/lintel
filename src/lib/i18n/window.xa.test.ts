@@ -104,6 +104,7 @@ vi.mock('../os/menu', () => ({
   relabelAppMenu: vi.fn(),
   setSidebarChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
+  setCloseFolderEnabled: vi.fn(async () => {}),
   setTabMenuState: vi.fn(async () => {}),
   setToolbarChecked: vi.fn(async () => {}),
   takeAppMenu: vi.fn(),
@@ -435,7 +436,7 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     setUiLanguage('en-XA');
     flushSync();
 
-    expect(container.querySelector('.sidebar [role="tabpanel"]')?.textContent).toMatch(/^\s*⟦No folder open\.~+⟧\s*$/u);
+    expect(container.querySelector('.sidebar [role="tabpanel"]')?.textContent).toMatch(/^\s*⟦No folder open\.~+⟧\s*⟦Open Folder…~+⟧\s*$/u);
     scanned(container);
     expect(leaks(container)).toEqual([]);
 

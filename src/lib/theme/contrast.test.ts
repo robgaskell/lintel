@@ -285,6 +285,9 @@ describe('the sidebar in each default palette (sidebar spec item 18)', () => {
     add('root error text', tokenIn(filesCss, '.error', 'color'), [bg], 4.5);
     add('root Try Again text', tokenIn(filesCss, '.error button', 'color'), [tokenIn(filesCss, '.error button', 'background'), tokenIn(filesCss, '.error button:hover', 'background')], 4.5);
     add('Collapse All icon', tokenIn(filesCss, '.head button', 'color'), [bg, tokenIn(filesCss, '.head button:hover', 'background')], 3);
+    add('Open Folder… text', tokenIn(filesCss, '.actions .primary', 'color'), [tokenIn(filesCss, '.actions .primary', 'background')], 4.5);
+    add('Close Folder text', tokenIn(filesCss, '.actions button', 'color'), [tokenIn(filesCss, '.actions button', 'background'), tokenIn(filesCss, '.actions button:not(.primary):hover', 'background')], 4.5);
+    add('Open Folder… edge', tokenIn(filesCss, '.actions .primary', 'background'), [bg], 3);
     add('focus outline in the tree', '--accent', [treeActive], 3);
     add('focus outline', '--accent', [bg, active, switchOn], 3);
     add('strip icon', tokenIn(sidebarCss, '.strip button', 'color'), [bg], 3);
