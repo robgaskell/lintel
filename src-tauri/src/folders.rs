@@ -467,6 +467,169 @@ fn timed_out(name: &str) -> UiError {
     )
 }
 
+/// Makes an empty Markdown file in `folder`, adding `.md` to a name with no extension.
+/// It never replaces a file (spec item 11). Returns the new path.
+#[tauri::command]
+pub async fn create_file(folder: String, name: String) -> Result<String, UiError> {
+    create_off_the_runtime(name, move |name| create_file_in(Path::new(&folder), name)).await
+}
+
+/// Makes a folder in `folder`. Returns the new path.
+#[tauri::command]
+pub async fn create_folder(folder: String, name: String) -> Result<String, UiError> {
+    create_off_the_runtime(name, move |name| create_folder_in(Path::new(&folder), name)).await
+}
+
+async fn create_off_the_runtime<F>(name: String, work: F) -> Result<String, UiError>
+where
+    F: FnOnce(&str) -> Result<String, UiError> + Send + 'static,
+{
+    let shown = name.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&name))
+        .await
+        .unwrap_or_else(|e| Err(create_failed(&shown, &e.to_string())))
+}
+
+fn create_file_in(folder: &Path, name: &str) -> Result<String, UiError> {
+    if let Some(problem) = name_problem(name, EntryKind::File) {
+        return Err(problem);
+    }
+    let name = with_markdown_extension(name);
+    let path = folder.join(&name);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| create_error(&path, &name, &e))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn create_folder_in(folder: &Path, name: &str) -> Result<String, UiError> {
+    if let Some(problem) = name_problem(name, EntryKind::Folder) {
+        return Err(problem);
+    }
+    let path = folder.join(name);
+    fs::create_dir(&path).map_err(|e| create_error(&path, name, &e))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+// Some systems refuse a name already taken with another error, so the disk is asked as well.
+fn create_error(path: &Path, name: &str, e: &io::Error) -> UiError {
+    if e.kind() == io::ErrorKind::AlreadyExists || fs::symlink_metadata(path).is_ok() {
+        return exists(name);
+    }
+    create_failed(name, &e.to_string())
+}
+
+/// The extension rule (spec item 11): `notes` becomes `notes.md`; any other name is unchanged.
+pub(crate) fn with_markdown_extension(name: &str) -> String {
+    if extension_start(name).is_some() {
+        name.to_owned()
+    } else {
+        format!("{name}.md")
+    }
+}
+
+// A leading dot starts a hidden name, not an extension.
+fn extension_start(name: &str) -> Option<usize> {
+    name.rfind('.').filter(|&dot| dot > 0)
+}
+
+const MAX_NAME_BYTES: usize = 255;
+const RESERVED_NAMES: [&str; 22] = [
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// The first rule of spec item 11 that `name` breaks, in the spec's order, on every OS so
+/// names stay portable. Whether the name is taken is checked on disk when acting.
+pub(crate) fn name_problem(name: &str, kind: EntryKind) -> Option<UiError> {
+    if name.chars().all(|c| c == ' ') {
+        return Some(UiError::new(
+            "names.empty",
+            "A name cannot be empty or only spaces.",
+            [],
+        ));
+    }
+    if name == "." || name == ".." {
+        return Some(UiError::new(
+            "names.dots",
+            "“.” and “..” cannot be used as names.",
+            [],
+        ));
+    }
+    if name.contains(['/', '\\']) {
+        return Some(UiError::new(
+            "names.separator",
+            "A name cannot contain / or \\.",
+            [],
+        ));
+    }
+    if name.contains(|c: char| "<>:\"|?*".contains(c) || c <= '\u{1f}') {
+        return Some(UiError::new(
+            "names.badChar",
+            "A name cannot contain < > : \" | ? * or control characters.",
+            [],
+        ));
+    }
+    let stem = name.split('.').next().unwrap_or(name);
+    if RESERVED_NAMES
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    {
+        return Some(UiError::new(
+            "names.reserved",
+            "Windows keeps the name {name} for itself, so it cannot be used.",
+            [("name", stem.to_owned())],
+        ));
+    }
+    if name.ends_with([' ', '.']) {
+        return Some(UiError::new(
+            "names.trailing",
+            "A name cannot end in a space or a dot.",
+            [],
+        ));
+    }
+    let final_name = match kind {
+        EntryKind::File => with_markdown_extension(name),
+        EntryKind::Folder => name.to_owned(),
+    };
+    if kind == EntryKind::File && !is_markdown_name(&final_name) {
+        return Some(UiError::new(
+            "names.notMarkdown",
+            "A Markdown file name ends in .md or .markdown.",
+            [],
+        ));
+    }
+    if final_name.len() > MAX_NAME_BYTES {
+        return Some(UiError::new("names.tooLong", "The name is too long.", []));
+    }
+    if name.starts_with('.') {
+        return Some(UiError::new(
+            "names.hidden",
+            "A name cannot start with a dot, because Lintel hides those names.",
+            [],
+        ));
+    }
+    None
+}
+
+fn exists(name: &str) -> UiError {
+    UiError::new(
+        "names.exists",
+        "There is already an item called {name} here.",
+        [("name", name.to_owned())],
+    )
+}
+
+fn create_failed(name: &str, reason: &str) -> UiError {
+    UiError::new(
+        "files.createFailed",
+        "Could not create {name}: {reason}",
+        [("name", name.to_owned()), ("reason", reason.to_owned())],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1103,5 +1266,103 @@ mod tests {
             serde_json::to_value(kinds).unwrap(),
             json!(["file", "folder", "missing", "unknown"])
         );
+    }
+
+    // The front end's nameProblem runs the same cases, so the two cannot drift (spec item 11).
+    #[test]
+    fn every_shared_name_case() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../src/test/name-cases.json")).unwrap();
+        assert!(!cases.is_empty(), "name-cases.json holds no cases");
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let kind = match case["kind"].as_str().unwrap() {
+                "file" => EntryKind::File,
+                _ => EntryKind::Folder,
+            };
+            let want = case["problem"]
+                .as_str()
+                .map(|problem| format!("names.{problem}"));
+            let have = name_problem(name, kind).map(|error| error.code.to_owned());
+            assert_eq!(have, want, "{name:?} as {kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_name_with_no_extension_gets_md() {
+        assert_eq!(with_markdown_extension("notes"), "notes.md");
+        for name in ["notes.markdown", "Notes.MD", "notes.txt"] {
+            assert_eq!(with_markdown_extension(name), name);
+        }
+    }
+
+    #[test]
+    fn create_file_makes_an_empty_markdown_file() {
+        let dir = temp_dir("folders-create-file");
+        let path = create_file_in(&dir, "notes").unwrap();
+
+        assert_eq!(path, dir.join("notes.md").to_string_lossy());
+        assert_eq!(fs::read(&path).unwrap(), b"");
+    }
+
+    #[test]
+    fn create_file_never_replaces_a_file_made_since_the_front_end_looked() {
+        let dir = temp_dir("folders-create-file-race");
+        fs::write(dir.join("notes.md"), "kept").unwrap();
+
+        let error = create_file_in(&dir, "notes").unwrap_err();
+
+        assert_eq!(error.code, "names.exists");
+        assert_eq!(error.args["name"], "notes.md");
+        assert_eq!(fs::read_to_string(dir.join("notes.md")).unwrap(), "kept");
+    }
+
+    #[test]
+    fn create_file_refuses_a_name_that_is_not_markdown() {
+        let dir = temp_dir("folders-create-file-txt");
+
+        let error = create_file_in(&dir, "notes.txt").unwrap_err();
+
+        assert_eq!(error.code, "names.notMarkdown");
+        assert!(!dir.join("notes.txt").exists());
+        assert!(!dir.join("notes.txt.md").exists());
+    }
+
+    #[test]
+    fn create_folder_makes_the_folder_and_refuses_one_already_there() {
+        let dir = temp_dir("folders-create-folder");
+
+        let path = create_folder_in(&dir, "drafts").unwrap();
+        assert_eq!(path, dir.join("drafts").to_string_lossy());
+        assert!(dir.join("drafts").is_dir());
+
+        let error = create_folder_in(&dir, "drafts").unwrap_err();
+        assert_eq!(error.code, "names.exists");
+        assert_eq!(
+            create_folder_in(&dir, "a:b").unwrap_err().code,
+            "names.badChar"
+        );
+    }
+
+    #[test]
+    fn create_reports_a_missing_folder_as_a_failure_naming_the_item() {
+        let dir = temp_dir("folders-create-missing").join("gone");
+
+        let error = create_file_in(&dir, "notes").unwrap_err();
+
+        assert_eq!(error.code, "files.createFailed");
+        assert_eq!(error.args["name"], "notes.md");
+    }
+
+    #[test]
+    fn the_create_commands_answer_off_the_runtime() {
+        let dir = temp_dir("folders-create-commands");
+        let folder = dir.to_string_lossy().into_owned();
+
+        let file = block_on(create_file(folder.clone(), "a".into())).unwrap();
+        let made = block_on(create_folder(folder, "b".into())).unwrap();
+
+        assert!(Path::new(&file).is_file());
+        assert!(Path::new(&made).is_dir());
     }
 }

@@ -627,9 +627,31 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
     onTestFinished(() => setUiLanguage('en'));
     const { container } = await showFolder('/home/me/notes');
 
-    const button = container.querySelector<HTMLElement>('.head button')!;
+    const button = container.querySelector<HTMLElement>('.head button.collapse')!;
     expect(button.title).toBe(collapse);
     expect(button.getAttribute('aria-label')!.toLowerCase()).toContain(collapse.toLowerCase());
     expect(container.querySelector('[role="tree"]')?.getAttribute('aria-label')).toBe(tree);
+  });
+
+  it.each([
+    ['en', 'New File', 'New Folder'],
+    ['de', 'Neue Datei', 'Neuer Ordner'],
+  ])("puts New File and New Folder before Collapse All, each named by its title, in '%s'", async (tag, newFile, newFolder) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = await showFolder('/home/me/notes');
+
+    const buttons = [...container.querySelectorAll<HTMLElement>('.head button')];
+    expect(buttons.map((button) => button.title)).toEqual([newFile, newFolder, tag === 'de' ? 'Alle einklappen' : 'Collapse All']);
+    for (const button of buttons) expect(button.getAttribute('aria-label')!.toLowerCase()).toContain(button.title.toLowerCase());
+  });
+
+  it('makes New File and New Folder at least 24 by 24 px', async () => {
+    const { getByRole } = await showFolder('/home/me/notes');
+    for (const name of ['New File', 'New Folder']) {
+      const style = getComputedStyle(getByRole('button', { name }));
+      expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
+      expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+    }
   });
 });

@@ -26,6 +26,8 @@
     "allow-classify-paths",
     "allow-watch-folder",
     "allow-unwatch-folder",
+    "allow-create-file",
+    "allow-create-folder",
     "allow-fetch-remote-image",
     "allow-claim-path",
     "allow-release-path",

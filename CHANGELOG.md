@@ -16,6 +16,7 @@ Each version's section becomes the notes of its GitHub release. See
 - File > Open Folder… and recent folders. Open Folder… opens a folder in the sidebar's Files view, in place of any folder already open. File > Close Folder closes it. Open tabs stay either way, and the folder comes back when Lintel restarts. File > Open Recent, and Files when no folder is open, list the last 5 folders you opened; Clear Menu clears them along with the recent files.
 - Folders opened from the command line (`lintel ~/notes`), a second launch or a drop on a window now open in the sidebar's Files view, with any files given alongside. A window opens one folder; the status bar says how many others were not opened.
 - Files updates by itself when files or folders in the open folder are added, renamed or deleted outside Lintel. A network folder, or one too large to watch, updates each time you return to its window instead.
+- New File and New Folder in the Files header make a Markdown file or a folder in the open folder. Type the name in the field that opens in the tree; `.md` is added to a name with no extension. A name that would not work on every computer, or that is already taken, is refused with the reason under the field. A new file opens in a tab.
 
 ### Changed
 

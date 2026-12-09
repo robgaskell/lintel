@@ -59,6 +59,19 @@ export function classifyPaths(paths: string[]): Promise<PathKind[]> {
 }
 
 /**
+ * Makes an empty Markdown file in `folder`, adding `.md` to a name with no extension, and
+ * returns its path. Rejects with a UiError (names.*, files.createFailed); never replaces a file.
+ */
+export function createFile(folder: string, name: string): Promise<string> {
+  return invoke<string>('create_file', { folder, name });
+}
+
+/** Makes a folder in `folder` and returns its path. Rejects with a UiError (names.*, files.createFailed). */
+export function createFolder(folder: string, name: string): Promise<string> {
+  return invoke<string>('create_folder', { folder, name });
+}
+
+/**
  * Watches `path` for this window, in place of its last folder. It answers at once; a watch
  * that cannot start is reported later by the folder-watch-failed event.
  */

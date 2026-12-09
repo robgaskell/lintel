@@ -9,8 +9,9 @@
   import { getRecentFolders, onRecentChanged } from '../os/recent';
   import { settings } from '../settings/settings.svelte';
   import FileTree from './FileTree.svelte';
+  import { startNew } from './fileActions';
   import { chooseFolder, closeFolder, openRecentFolder, shortHome } from './folder';
-  import { collapseAll, folderName, folderTree, listChildren, setTreeRoot, sortTree } from './tree.svelte';
+  import { collapseAll, folderName, folderTree, listChildren, newField, setTreeRoot, sortTree } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.
   let {}: { panelId: string | null } = $props();
@@ -73,6 +74,10 @@
   }
 
   const tree = $derived(folderTree.current?.root === sidebar.folder ? folderTree.current : null);
+  // Nothing can be made in a folder that is gone or cannot be read (Ruling 93).
+  const cannotMake = $derived(!tree || tree.rootGone || tree.rootError !== null);
+  // New File works in a folder with no Markdown: the tree is drawn to hold the field (Ruling 93).
+  const fieldAtRoot = $derived(newField.current !== null && newField.current.parent === null);
   let panel = $state<HTMLElement>();
 
   // Closing the folder removes what had focus, so focus moves on to Open Folder… (Ruling 64).
@@ -98,7 +103,7 @@
       const target =
         panel?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]') ??
         panel?.querySelector<HTMLElement>('.actions .primary') ??
-        panel?.querySelector<HTMLElement>('.head button');
+        panel?.querySelector<HTMLElement>('.head button:not(:disabled)');
       target?.focus();
     });
   });
@@ -109,7 +114,7 @@
     await listChildren(null);
     await tick();
     if (!hadFocus) return;
-    const target = panel?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]') ?? panel?.querySelector<HTMLElement>('.head button');
+    const target = panel?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]') ?? panel?.querySelector<HTMLElement>('.head button:not(:disabled)');
     target?.focus();
   }
 </script>
@@ -137,7 +142,13 @@
   {:else}
     <div class="head">
       <span class="name" title={sidebar.folder}>{folderName(sidebar.folder)}</span>
-      <button type="button" aria-label={t('files.collapseAll')} title={t('files.collapseAll')} onclick={collapseAll}>
+      <button type="button" aria-label={t('files.newFile')} title={t('files.newFile')} disabled={cannotMake} onclick={(event) => startNew('file', null, event.currentTarget)}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6"></path><path d="M12 12v6M9 15h6"></path></svg>
+      </button>
+      <button type="button" aria-label={t('files.newFolder')} title={t('files.newFolder')} disabled={cannotMake} onclick={(event) => startNew('folder', null, event.currentTarget)}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><path d="M12 11v6M9 14h6"></path></svg>
+      </button>
+      <button type="button" class="collapse" aria-label={t('files.collapseAll')} title={t('files.collapseAll')} onclick={collapseAll}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 12h8"></path></svg>
       </button>
     </div>
@@ -153,10 +164,13 @@
         <p>{uiErrorText(tree.rootError)}</p>
         <button type="button" onclick={retryRoot}>{t('files.tryAgain')}</button>
       </div>
+    {:else if tree && (tree.top?.length || fieldAtRoot)}
+      <FileTree {tree} />
+      {#if tree.top?.length === 0}
+        <p class="note">{t('files.noMarkdown')}</p>
+      {/if}
     {:else if tree?.top?.length === 0}
       <p class="note">{t('files.noMarkdown')}</p>
-    {:else if tree?.top}
-      <FileTree {tree} />
     {/if}
   {/if}
 </div>
@@ -304,6 +318,11 @@
 
   .head button:hover {
     background: var(--sidebar-row-hover);
+  }
+
+  .head button:disabled {
+    background: none;
+    opacity: 0.4;
   }
 
   .head button:focus-visible {

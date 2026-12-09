@@ -1,6 +1,6 @@
 import { uiLanguage } from '../i18n/index.svelte';
 import { isUiError, uiErrorText, type UiError } from '../i18n/uiError';
-import { listFolder } from '../ipc';
+import { classifyPaths, listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import type { FolderChange, FolderEntry, FolderListing } from './types';
 
@@ -44,6 +44,16 @@ export const folderTree: { current: FolderTree | null } = $state({ current: null
 /** The active tab's file, the tree's one selected row; null when it has no row. */
 export const selectedPath: { current: string | null } = $state({ current: null });
 
+/** The name field New File and New Folder show as the first row of a folder's children (spec item 11). */
+export interface NewField {
+  kind: 'file' | 'folder';
+  parent: TreeNode | null; // null: the root
+  problem: string | null; // why the name is refused, shown under the field
+  busy: boolean; // a create is under way
+}
+
+export const newField: { current: NewField | null } = $state({ current: null });
+
 /** Counts the reveals that found their row, so FileTree scrolls to it even when the path is unchanged. */
 export const reveals = $state({ count: 0 });
 
@@ -63,6 +73,7 @@ let lastReveal = 0;
 /** Replaces the tree with one for `root`, and lists its top level. */
 export function setTreeRoot(root: string | null): void {
   byPath = new Map();
+  newField.current = null;
   folderTree.current =
     root === null
       ? null
@@ -100,8 +111,11 @@ async function listOnce(tree: FolderTree, node: TreeNode | null, key: object): P
 
   let listing: FolderListing | null = null;
   let failure: UiError | null = null;
+  const folder = node?.entry.path ?? tree.root;
+  let made: FolderEntry[] = [];
   try {
-    listing = await listFolder(node?.entry.path ?? tree.root);
+    listing = await listFolder(folder);
+    made = await madeFoldersLeftOut(tree, folder, listing.entries);
   } catch (err) {
     failure = asUiError(err);
   }
@@ -110,8 +124,9 @@ async function listOnce(tree: FolderTree, node: TreeNode | null, key: object): P
 
   const holder = node ?? tree;
   if (listing) {
-    if (node) node.children = relist(node.children, listing.entries);
-    else tree.top = relist(tree.top, listing.entries);
+    const entries = [...listing.entries, ...made];
+    if (node) node.children = relist(node.children, entries);
+    else tree.top = relist(tree.top, entries);
     // Read back: storing made each new node a $state proxy, and the index must hold that.
     for (const child of (node ? node.children : tree.top) ?? []) byPath.set(child.entry.path, child);
     holder.truncated = listing.truncated;
@@ -124,12 +139,29 @@ async function listOnce(tree: FolderTree, node: TreeNode | null, key: object): P
   }
 }
 
+// Rust leaves out a folder with no Markdown, so the folders made here in `folder` that the
+// listing lacks are added back while they are still on disk (spec item 7, Ruling 96b).
+async function madeFoldersLeftOut(tree: FolderTree, folder: string, listed: readonly FolderEntry[]): Promise<FolderEntry[]> {
+  const have = new Set(listed.map((entry) => entry.path));
+  const paths = [...tree.madeHere].filter((path) => !have.has(path) && isChildOf(folder, path));
+  if (paths.length === 0) return [];
+  // It never rejects; should it, each made folder stays.
+  const kinds = await classifyPaths(paths).catch(() => paths.map(() => 'unknown' as const));
+  const kept: FolderEntry[] = [];
+  paths.forEach((path, i) => {
+    if (kinds[i] === 'missing' || kinds[i] === 'file') tree.madeHere.delete(path);
+    else kept.push({ name: folderName(path), path, kind: 'folder', link: false });
+  });
+  return kept;
+}
+
 /** Closes an open folder, or opens a closed one and lists it again: collapse and expand refreshes it. */
 export async function toggleFolder(node: TreeNode): Promise<void> {
   if (node.entry.kind !== 'folder') return;
   if (node.expanded) {
     node.expanded = false;
     asked.delete(node);
+    if (newField.current?.parent && isInside(node, newField.current.parent)) newField.current = null;
     return;
   }
   node.expanded = true;
@@ -163,6 +195,12 @@ export async function relistAll(): Promise<void> {
   await Promise.all([listAgain(tree, null), ...listed.map((node) => listAgain(tree, node))]);
 }
 
+/** Lists `node`'s folder, or the root for null, in a listing that starts after any under way. */
+export function listFresh(node: TreeNode | null): Promise<void> {
+  const tree = folderTree.current;
+  return tree === null ? Promise.resolve() : listAgain(tree, node);
+}
+
 // The listing of each folder (or the tree, for its root) waiting for the one under way.
 const queued = new WeakMap<object, Promise<void>>();
 
@@ -192,6 +230,7 @@ export function collapseAll(): void {
     node.expanded = false;
     asked.delete(node);
   }
+  if (newField.current?.parent) newField.current = null;
 }
 
 /**
@@ -308,6 +347,16 @@ function foldersBetween(root: string, path: string): string[] | null {
   const folders: string[] = [];
   for (let i = root.length + 1; i < path.length; i++) if (isSep(path[i])) folders.push(path.slice(0, i));
   return folders;
+}
+
+// True when `node` is `folder` or lies under it.
+function isInside(folder: TreeNode, node: TreeNode): boolean {
+  return node === folder || foldersBetween(folder.entry.path, node.entry.path) !== null;
+}
+
+function isChildOf(folder: string, path: string): boolean {
+  const folders = foldersBetween(folder, path);
+  return folders !== null && folders.length === 0;
 }
 
 // Null for the root, which holds every path not under a listed folder.

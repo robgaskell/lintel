@@ -81,7 +81,9 @@
     column?.querySelector<HTMLElement>("[role='tab'][aria-selected='true']")?.focus();
   }
 
+  // A text field takes the press, so a click places the caret and a drag selects (Ruling 94).
   function keepFocus(event: MouseEvent) {
+    if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
     event.preventDefault();
   }
 

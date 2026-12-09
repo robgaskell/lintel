@@ -483,6 +483,34 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
     expect(document.activeElement).toBe(editor);
   });
 
+  // The New File field takes caret clicks and drag-select (Ruling 94).
+  it.each([
+    ['an input', '<input type="text">'],
+    ['a textarea', '<textarea></textarea>'],
+    ['text inside an editable element', '<div contenteditable="true"><b>x</b></div>'],
+  ])('lets %s in the sidebar take the press', (_, html) => {
+    render(WindowSidebar, { panelId: 'a' });
+    const holder = column()!.appendChild(document.createElement('div'));
+    holder.innerHTML = html;
+    const target = holder.querySelector<HTMLElement>('input, textarea, b')!;
+
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    target.dispatchEvent(down);
+
+    expect(down.defaultPrevented).toBe(false);
+  });
+
+  it('still cancels a press on an element that is not editable', () => {
+    render(WindowSidebar, { panelId: 'a' });
+    const holder = column()!.appendChild(document.createElement('div'));
+    holder.innerHTML = '<div contenteditable="false"><b>x</b></div>';
+
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    holder.querySelector('b')!.dispatchEvent(down);
+
+    expect(down.defaultPrevented).toBe(true);
+  });
+
   it('moves keyboard focus to the button that replaces the one pressed', async () => {
     render(WindowSidebar, { panelId: 'a' });
 

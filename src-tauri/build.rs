@@ -13,6 +13,8 @@ fn main() {
         "classify_paths",
         "watch_folder",
         "unwatch_folder",
+        "create_file",
+        "create_folder",
         "fetch_remote_image",
         "claim_path",
         "release_path",

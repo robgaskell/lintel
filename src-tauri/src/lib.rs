@@ -73,6 +73,8 @@ pub fn run() {
             files::write_binary_file,
             folders::list_folder,
             folders::classify_paths,
+            folders::create_file,
+            folders::create_folder,
             folder_watch::watch_folder,
             folder_watch::unwatch_folder,
             remote::fetch_remote_image,
@@ -807,13 +809,20 @@ mod tests {
     }
 
     #[test]
-    fn only_document_windows_may_list_and_watch_folders() {
+    fn only_document_windows_may_use_folder_commands() {
         let main: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         let settings: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/settings.json")).unwrap();
         let build = include_str!("../build.rs");
-        for command in ["list_folder", "classify_paths", "watch_folder", "unwatch_folder"] {
+        for command in [
+            "list_folder",
+            "classify_paths",
+            "watch_folder",
+            "unwatch_folder",
+            "create_file",
+            "create_folder",
+        ] {
             assert!(build.contains(&format!("\"{command}\"")), "{command} in build.rs");
             let permission = serde_json::json!(format!("allow-{}", command.replace('_', "-")));
             assert!(main["permissions"].as_array().unwrap().contains(&permission), "{permission}");

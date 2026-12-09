@@ -5,15 +5,18 @@
   import { uiErrorText } from '../i18n/uiError';
   import { isAltGr } from '../os/menuKeys';
   import { openPaths } from '../os/open';
+  import { cancelNew, commitNew, newNameProblem } from './fileActions';
   import { RowFlags } from './rowFlags.svelte';
   import {
     folderName,
     listChildren,
+    newField,
     reveals,
     selectedPath,
     toggleFolder,
     visibleRows,
     type FolderTree,
+    type NewField,
     type TreeNode,
     type TreeRow,
   } from './tree.svelte';
@@ -199,12 +202,84 @@
     }
   }
 
+  // The New File and New Folder field (spec item 11). The tree's keys act only on rows, never on it.
+  const fieldIn = (parent: TreeNode | null) =>
+    newField.current !== null && (newField.current.parent?.entry.path ?? null) === (parent?.entry.path ?? null);
+
+  // Each input belongs to the field open when it was drawn, so a blur from a field just
+  // replaced or closed never acts on the next one.
+  const fieldOf = new WeakMap<HTMLInputElement, NewField>();
+  const ownField = (event: Event) => {
+    const field = fieldOf.get(event.currentTarget as HTMLInputElement);
+    return field !== undefined && newField.current === field ? field : null;
+  };
+
+  function mountField(input: HTMLInputElement) {
+    if (newField.current) fieldOf.set(input, newField.current);
+    input.focus();
+  }
+
+  function onFieldInput(event: Event) {
+    const field = ownField(event);
+    const name = (event.currentTarget as HTMLInputElement).value;
+    if (field) field.problem = name === '' ? null : newNameProblem(name);
+  }
+
+  function onFieldKey(event: KeyboardEvent) {
+    if (event.isComposing || !ownField(event)) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitNew((event.currentTarget as HTMLInputElement).value);
+    } else if (event.key === 'Escape') {
+      // Unhandled, Escape takes a macOS window out of full screen.
+      event.preventDefault();
+      cancelNew(true);
+    }
+  }
+
+  // A valid name is made, as with Enter; an empty or refused one cancels (Ruling 95).
+  function onFieldBlur(event: FocusEvent) {
+    const input = event.currentTarget as HTMLInputElement;
+    const field = ownField(event);
+    // The window losing focus blurs the field but leaves it focused for when it comes back.
+    if (!field || field.busy || document.activeElement === input) return;
+    if (newNameProblem(input.value) === null) void commitNew(input.value);
+    else cancelNew(event.relatedTarget === null);
+  }
+
   function onErrorKey(event: KeyboardEvent, folder: TreeNode) {
     if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
     event.preventDefault();
     void retry(folder, event.currentTarget as HTMLElement);
   }
 </script>
+
+{#snippet nameField(level: number)}
+  {@const field = newField.current!}
+  {@const label = t(field.kind === 'file' ? 'files.newFileField' : 'files.newFolderField')}
+  <li role="treeitem" class="new" aria-label={label} aria-level={level} aria-selected={false}>
+    <div class="row" style:padding-inline-start={indent(level)}>
+      <span class="twisty" aria-hidden="true"></span>
+      {#if field.kind === 'folder'}
+        <svg class="icon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+      {/if}
+      <input
+        type="text"
+        aria-label={label}
+        aria-invalid={field.problem ? 'true' : undefined}
+        aria-describedby={field.problem ? `${uid}-new-problem` : undefined}
+        readonly={field.busy}
+        spellcheck="false"
+        autocomplete="off"
+        use:mountField
+        oninput={onFieldInput}
+        onkeydown={onFieldKey}
+        onblur={onFieldBlur}
+      />
+    </div>
+    <p class="problem" id="{uid}-new-problem" aria-live="polite" style:padding-inline-start={indent(level + 1)}>{field.problem ?? ''}</p>
+  </li>
+{/snippet}
 
 {#snippet branch(list: Shown[])}
   {#each list as { row, id } (key(row))}
@@ -240,9 +315,14 @@
             <span class="hidden" id="{id}-unsaved">{t('a11y.treeUnsaved', { name })}</span>
           {/if}
         </div>
-        {#if shown.has(row.node)}
+        {#if shown.has(row.node) || (row.node.expanded && fieldIn(row.node))}
           <ul role="group">
-            {@render branch(shown.get(row.node)!)}
+            {#if row.node.expanded && fieldIn(row.node)}
+              {#key newField.current}
+                {@render nameField(row.level + 1)}
+              {/key}
+            {/if}
+            {@render branch(shown.get(row.node) ?? [])}
           </ul>
         {/if}
       </li>
@@ -288,6 +368,7 @@
 
 <ul
   class="tree"
+  class:fit={!tree.top?.length}
   role="tree"
   aria-label={t('files.tree', { name: folderName(tree.root) })}
   bind:this={treeEl}
@@ -295,6 +376,11 @@
   onfocusin={onFocusIn}
   onfocusout={onFocusOut}
 >
+  {#if fieldIn(null)}
+    {#key newField.current}
+      {@render nameField(1)}
+    {/key}
+  {/if}
   {@render branch(shown.get(null) ?? [])}
 </ul>
 
@@ -307,6 +393,11 @@
     overflow-y: auto;
     list-style: none;
     font-size: 13px;
+  }
+
+  /* Only the field at the root of a folder with no Markdown: the note follows it (Ruling 93). */
+  .tree.fit {
+    flex: none;
   }
 
   [role='group'] {
@@ -425,6 +516,43 @@
   .error button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
+  }
+
+  .new > .row:hover {
+    background: none;
+  }
+
+  /* Frame 5's field: the row's height, so rows below do not move. */
+  .new input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 24px;
+    padding: 0 6px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+
+  .new input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 0;
+  }
+
+  .new input[aria-invalid='true'] {
+    border-color: var(--sidebar-error);
+  }
+
+  .problem {
+    margin: 0;
+    color: var(--sidebar-error);
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  .problem:not(:empty) {
+    padding-block: 2px 4px;
   }
 
   .unsaved {

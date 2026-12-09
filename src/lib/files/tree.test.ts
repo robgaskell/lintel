@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { UiError } from '../i18n/uiError';
 import { en } from '../i18n/en';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
-import { listFolder } from '../ipc';
+import { classifyPaths, listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import {
   applyFolderChange,
@@ -27,7 +27,7 @@ import {
 } from './tree.svelte';
 import type { FolderChange, FolderEntry, FolderListing } from './types';
 
-vi.mock('../ipc', () => ({ listFolder: vi.fn() }));
+vi.mock('../ipc', () => ({ listFolder: vi.fn(), classifyPaths: vi.fn() }));
 
 const file = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
 const folder = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'folder', link: false });
@@ -72,6 +72,8 @@ beforeEach(() => {
     if (!found) throw uiError('folders.notFound', path);
     return structuredClone(found);
   });
+  vi.mocked(classifyPaths).mockReset();
+  vi.mocked(classifyPaths).mockImplementation(async (paths) => paths.map(() => 'folder'));
 });
 
 describe('the order of a listing (sidebar spec item 7)', () => {
@@ -914,5 +916,80 @@ describe('changes made outside Lintel (sidebar spec item 9)', () => {
     expect(isNetworkPath(root)).toBe(false);
     setTreeRoot(root);
     expect(folderTree.current?.watchFallback).toBe(false);
+  });
+});
+
+describe('folders made with New Folder (sidebar spec item 7)', () => {
+  it('keeps a made folder with no Markdown listed after its parent is listed again, as a folder', async () => {
+    await openNotes();
+    folderTree.current!.madeHere.add('/notes/aaa');
+
+    await listChildren(null);
+
+    expect(names(folderTree.current!.top)).toEqual(['aaa', 'drafts', 'journal', 'README.md', 'todo.md']);
+    expect(findNode('/notes/aaa')?.entry).toEqual({ name: 'aaa', path: '/notes/aaa', kind: 'folder', link: false });
+    expect(classifyPaths).toHaveBeenCalledWith(['/notes/aaa']);
+  });
+
+  it('keeps a made folder inside a sub-folder only in that folder', async () => {
+    await openNotes();
+    folderTree.current!.madeHere.add('/notes/drafts/empty');
+
+    await toggleFolder(node('/notes/drafts'));
+    await listChildren(null);
+
+    expect(names(node('/notes/drafts').children)).toEqual(['empty', 'old', 'chapter-2.md', 'chapter-10.md']);
+    expect(names(folderTree.current!.top)).toEqual(['drafts', 'journal', 'README.md', 'todo.md']);
+  });
+
+  it('drops a made folder deleted outside Lintel at the next listing', async () => {
+    await openNotes();
+    const tree = folderTree.current!;
+    tree.madeHere.add('/notes/aaa');
+    await listChildren(null);
+    vi.mocked(classifyPaths).mockResolvedValueOnce(['missing']);
+
+    await listChildren(null);
+
+    expect(names(tree.top)).toEqual(['drafts', 'journal', 'README.md', 'todo.md']);
+    expect(findNode('/notes/aaa')).toBeNull();
+    expect(tree.madeHere.has('/notes/aaa')).toBe(false);
+  });
+
+  it('asks the disk nothing when no made folder is missing from the listing', async () => {
+    await openNotes();
+    await listChildren(null);
+    folderTree.current!.madeHere.add('/notes/drafts');
+    await listChildren(null);
+
+    expect(classifyPaths).not.toHaveBeenCalled();
+  });
+
+  it('forgets made folders when the folder changes', async () => {
+    await openNotes();
+    folderTree.current!.madeHere.add('/notes/aaa');
+
+    setTreeRoot('/notes');
+    await settle();
+
+    expect(folderTree.current!.madeHere.size).toBe(0);
+    expect(findNode('/notes/aaa')).toBeNull();
+  });
+
+  it('drops a listing whose disk check answers after a newer listing started (Ruling 41)', async () => {
+    await openNotes();
+    const tree = folderTree.current!;
+    tree.madeHere.add('/notes/aaa');
+    const late = deferred<('file' | 'folder' | 'missing' | 'unknown')[]>();
+    vi.mocked(classifyPaths).mockReturnValueOnce(late.promise);
+    const first = listChildren(null);
+    await settle();
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([file('/notes', 'only.md')]));
+
+    await listChildren(null);
+    late.resolve(['folder']);
+    await first;
+
+    expect(names(tree.top)).toEqual(['aaa', 'only.md']);
   });
 });
