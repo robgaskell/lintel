@@ -323,6 +323,56 @@ describe('restoreWindow', () => {
     expect(sidebar.visible).toBe(false);
   });
 
+  it('lets sidebarVisible true win over outlineVisible false', async () => {
+    sidebar.visible = false;
+    store().data.set('version', 1);
+    store().data.set('window:w-6k', session({}, { label: 'w-6k', sidebarVisible: true, outlineVisible: false }));
+
+    await restoreWindow('w-6k');
+
+    expect(sidebar.visible).toBe(true);
+  });
+
+  it.each([
+    [
+      'no old fields, to the defaults',
+      {},
+      { visible: true, folded: false, width: 210, mode: 'outline' },
+    ],
+    [
+      'the old fields',
+      { outlineVisible: false, outlineCollapsed: true, outlineWidth: 320 },
+      { visible: false, folded: true, width: 320, mode: 'outline' },
+    ],
+  ])('falls back from sidebar fields of the wrong type to %s', async (_, old, restored) => {
+    Object.assign(sidebar, { visible: !restored.visible, folded: !restored.folded, width: 400, mode: 'files' });
+    store().data.set('version', 1);
+    const wrong = { sidebarVisible: null, sidebarFolded: 'yes', sidebarWidth: '300', sidebarMode: 1 };
+    store().data.set('window:w-6l', session({}, { label: 'w-6l', ...wrong, ...old }));
+
+    await restoreWindow('w-6l');
+
+    expect({ ...sidebar }).toEqual({ ...restored, folder: null });
+  });
+
+  it.each([
+    ['hidden', { visible: false, folded: true, width: 320, mode: 'files' }],
+    ['shown', { visible: true, folded: true, width: 333, mode: 'files' }],
+  ] as const)('restores the folded Files sidebar it saved, %s', async (_, saved) => {
+    await restoreWindow('w-6m');
+    fileDoc('/notes/a.md');
+    Object.assign(sidebar, saved);
+    await saveWindowSession('w-6m');
+    const stored = store().data.get('window:w-6m') as Record<string, unknown>;
+    expect(Object.keys(stored).filter((key) => key.startsWith('outline'))).toEqual([]);
+    Object.assign(sidebar, { visible: !saved.visible, folded: false, width: 210, mode: 'outline' });
+    docs.clear();
+
+    await restoreWindow('w-6m');
+
+    expect({ ...sidebar }).toEqual({ ...saved, folder: null });
+  });
+
   it('restores folded from an old session with only outlineCollapsed true', async () => {
     store().data.set('version', 1);
     store().data.set('window:w-6g', session({}, { label: 'w-6g', outlineCollapsed: true }));

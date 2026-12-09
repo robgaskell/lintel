@@ -322,6 +322,10 @@ If you go back to 0.1.0 by reinstalling it, a document that was open only in a s
 Ctrl+W. The file is not changed. The updater never goes backwards, so reinstalling is the
 only way back.
 
+## Going back to 0.3.0 or earlier resets the outline
+
+If you open Lintel 0.3.0 or earlier after this version, the outline shows at its defaults (visible, unfolded, 210 px); tabs and layout still restore.
+
 ## Front matter that ends with `...` is not recognised
 
 Lintel reads front matter only between two `---` lines. A block closed with `...`, as Pandoc

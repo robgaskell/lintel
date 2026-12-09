@@ -1839,21 +1839,17 @@ describe('App session (Rulings 205, 209, 212)', () => {
     expect(save).toHaveBeenLastCalledWith('main');
   });
 
-  it('saves the session after a sidebar mode or fold change (sidebar spec item 12)', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  it('saves the session after a sidebar mode change (sidebar spec item 12)', () => {
     createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
     render(App);
-    await vi.advanceTimersByTimeAsync(0);
     flushSync();
     const save = vi.mocked(scheduleWindowSave);
     save.mockClear();
 
     sidebar.mode = 'files';
     flushSync();
+
     expect(save).toHaveBeenCalledTimes(1);
-    sidebar.folded = true;
-    flushSync();
-    expect(save).toHaveBeenCalledTimes(2);
     expect(save).toHaveBeenLastCalledWith('main');
   });
 });

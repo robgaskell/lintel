@@ -11,7 +11,7 @@ export interface SidebarState {
   folded: boolean;
   width: number; // one width for both modes
   mode: SidebarMode;
-  folder: string | null; // the open folder, normalised
+  folder: string | null; // the open folder
 }
 
 /**
