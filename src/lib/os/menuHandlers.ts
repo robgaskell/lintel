@@ -6,7 +6,7 @@ import { docIdOfPanel } from '../editor/views';
 import { exportDocx } from '../export/docx';
 import { exportHtml } from '../export/html';
 import { printDoc } from '../export/print';
-import { chooseFolder, closeFolder, openFolder } from '../files/folder';
+import { chooseFolder, closeFolder, openRecentFolder } from '../files/folder';
 import { copyNotices } from '../ipc';
 import type { SidebarMode } from '../layout/sidebar.svelte';
 import { runTabAction, type TabActionId } from '../layout/tabMenu';
@@ -194,7 +194,7 @@ export function makeMenuHandlers({
     openFolder: inThisWindow(chooseFolder),
     closeFolder: inThisWindow(closeFolder),
     openRecent: (path) => inMain(() => openRecent(path))(),
-    openRecentFolder: (path) => inThisWindow(() => openRecentFolder(path))(),
+    openRecentFolder: (path) => inThisWindow(() => openRecentFolderThenRefresh(path))(),
     clearRecent: guarded(clearRecent),
     save: forDoc(() => saveActive(false)),
     saveAs: forDoc(() => saveActive(true)),
@@ -266,10 +266,10 @@ async function openRecent(path: string) {
   }
 }
 
-// The Files list reads the list again, so a folder now gone is dropped (Ruling 69).
-async function openRecentFolder(path: string): Promise<void> {
+// openRecentFolder drops a folder found gone at once; the lists are read again either way (Rulings 69, 74).
+async function openRecentFolderThenRefresh(path: string): Promise<void> {
   try {
-    await openFolder(path);
+    await openRecentFolder(path);
   } finally {
     recentMayHaveChanged();
   }

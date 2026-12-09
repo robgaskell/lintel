@@ -1655,6 +1655,17 @@ describe('syncAppMenu', () => {
     stop();
   });
 
+  it('keeps the folders when the check drops a gone recent file', async () => {
+    vi.mocked(knownRecentFolders).mockResolvedValue(['/notes']);
+    vi.mocked(getRecent).mockResolvedValue([]);
+    const end = currentPlatform() === 'windows' ? '\\' : '/';
+    const stop = syncAppMenu(handlers(), vi.fn());
+
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
+    expect(recentTexts()).toEqual([`/notes${end}`, '', 'Clear Menu']);
+    stop();
+  });
+
   it('ticks Show Toolbar, without a rebuild, when any window changes the setting', async () => {
     const stop = syncAppMenu(handlers(), vi.fn());
     await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledOnce());

@@ -12,6 +12,7 @@ import { settings } from '../settings/settings.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
 import FilesPanel from './FilesPanel.svelte';
 import { closeFolder } from './folder';
+import { recentMayHaveChanged } from '../os/recent';
 import { findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
@@ -221,15 +222,15 @@ describe('FilesPanel recent folders (sidebar spec items 5 and 13)', () => {
     await settle();
     flushSync();
 
-    expect(normalizePath).toHaveBeenCalledWith('/home/me/notes');
+    // As recorded: normalize_path can block on a dead mount (Ruling 74).
+    expect(normalizePath).not.toHaveBeenCalled();
     expect(sidebar.folder).toBe('/home/me/notes');
     expect(container.querySelector('[role="tree"]')).not.toBeNull();
   });
 
-  it('shows a recent folder that fails to open in a dialog, and drops it once found missing', async () => {
+  it('shows a recent folder found gone in a dialog, and drops it at once', async () => {
     storeRecentFolders(['/home/me/gone', '/home/me/notes']);
     const { container, getByRole } = await showRecent();
-    vi.mocked(normalizePath).mockRejectedValueOnce(new Error('folder gone'));
     vi.mocked(classifyPaths).mockImplementation(async (paths) => paths.map((p) => (p.endsWith('gone') ? 'missing' : 'folder')));
 
     await fireEvent.click(getByRole('button', { name: /^gone/ }));
@@ -237,7 +238,8 @@ describe('FilesPanel recent folders (sidebar spec items 5 and 13)', () => {
     await settle();
     flushSync();
 
-    expect(message).toHaveBeenCalledWith('folder gone', { title: 'Lintel', kind: 'error' });
+    expect(message).toHaveBeenCalledWith('Could not find the folder gone.', { title: 'Lintel', kind: 'error' });
+    expect(sidebar.folder).toBeNull();
     expect(entries(container).map(([name]) => name)).toEqual(['notes']);
     expect(fakeStore('recent.json').data.get('folders')).toEqual(['/home/me/notes']);
   });
@@ -252,17 +254,56 @@ describe('FilesPanel recent folders (sidebar spec items 5 and 13)', () => {
     expect(fakeStore('recent.json').data.get('folders')).toEqual(['/slow']);
   });
 
-  // Ruling 72: a folder opened in another window shows when this one comes to the front.
-  it('reads the list again when the window gains focus', async () => {
+  // Ruling 72: App asks for this on window focus (Ruling 74), so another window's folder shows.
+  it('reads the list again when it may have changed', async () => {
     const { container } = await showRecent();
     expect(entries(container)).toEqual([]);
 
     storeRecentFolders(['/home/me/notes']);
-    window.dispatchEvent(new FocusEvent('focus'));
+    recentMayHaveChanged();
     await settle();
     flushSync();
 
     expect(entries(container)).toEqual([['notes', '~/notes']]);
+  });
+
+  it('hides the list at once when Recent files goes from 5 to 0', async () => {
+    storeRecentFolders(['/home/me/notes']);
+    const { container, queryByRole } = await showRecent();
+    expect(entries(container)).toHaveLength(1);
+
+    settings.recentLimit = 0;
+    flushSync();
+
+    expect(container.querySelector('.recent')).toBeNull();
+    expect(queryByRole('heading')).toBeNull();
+  });
+
+  it('shows the newest read when an older one answers last', async () => {
+    storeRecentFolders(['/old']);
+    let finishFirst: (kinds: ('folder' | 'missing')[]) => void = () => {};
+    vi.mocked(classifyPaths).mockReturnValueOnce(new Promise((resolve) => (finishFirst = resolve)));
+    const { container } = await showRecent();
+
+    storeRecentFolders(['/new']);
+    recentMayHaveChanged();
+    await settle();
+    finishFirst(['folder']);
+    await settle();
+    flushSync();
+
+    expect(entries(container).map(([name]) => name)).toEqual(['new']);
+  });
+
+  it('checks nothing while a folder is open', async () => {
+    await showFolder('/home/me/notes');
+    storeRecentFolders(['/home/me/notes']);
+    vi.mocked(classifyPaths).mockClear();
+
+    recentMayHaveChanged();
+    await settle();
+
+    expect(classifyPaths).not.toHaveBeenCalled();
   });
 
   it('shows the folder just closed', async () => {

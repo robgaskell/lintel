@@ -55,16 +55,45 @@ export async function getRecent(limit: number): Promise<string[]> {
  */
 export async function getRecentFolders(limit: number): Promise<string[]> {
   if (limit <= 0) return [];
-  // Not in oneAtATime: the check can take its whole 1 s budget, and records must not wait (Ruling 67).
+  const { kept, dropped } = await dropGoneFolders();
+  if (dropped) notify();
+  return kept.slice(0, limit);
+}
+
+/**
+ * Drops recent folders now gone, then has the menu and the Files list read the list again.
+ * Run in the background at start and on focus, so a gone folder leaves the menu even while
+ * another folder is open (Ruling 74). Never rejects.
+ */
+export async function refreshRecentFolders(): Promise<void> {
+  try {
+    await dropGoneFolders();
+  } catch (err) {
+    console.error('Could not check the recent folders:', err);
+  }
+  notify();
+}
+
+/** Removes `path` from the recent folders, as when opening it found it gone. Never rejects. */
+export async function forgetRecentFolder(path: string): Promise<void> {
+  try {
+    await oneAtATime(async () => writeLists({ folders: (await readList('folders')).filter((p) => p !== path) }));
+    notify();
+  } catch (err) {
+    console.error(`Could not remove ${path} from the recent folders:`, err);
+  }
+}
+
+// Not in oneAtATime: the check can take its whole 1 s budget, and records must not wait (Ruling 67).
+async function dropGoneFolders(): Promise<{ kept: string[]; dropped: boolean }> {
   const folders = await readList('folders');
-  if (folders.length === 0) return [];
+  if (folders.length === 0) return { kept: [], dropped: false };
   const kinds = await classifyPaths(folders);
   const gone = new Set(folders.filter((_, i) => kinds[i] === 'missing' || kinds[i] === 'file'));
   if (gone.size > 0) {
     await oneAtATime(async () => writeLists({ folders: (await readList('folders')).filter((p) => !gone.has(p)) }));
-    notify();
   }
-  return folders.filter((p) => !gone.has(p)).slice(0, limit);
+  return { kept: folders.filter((p) => !gone.has(p)), dropped: gone.size > 0 };
 }
 
 /** The newest `limit` stored paths, unchecked. Never waits on the disk, so it cannot hang. */

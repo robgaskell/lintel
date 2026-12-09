@@ -1,11 +1,14 @@
 import { open } from '@tauri-apps/plugin-dialog';
 import { docs } from '../docs/store.svelte';
 import { activeDocId } from '../editor/views';
-import { normalizePath } from '../ipc';
+import { t } from '../i18n/index.svelte';
+import type { UiError } from '../i18n/uiError';
+import { classifyPaths, normalizePath } from '../ipc';
 import { revealSidebar, sidebar } from '../layout/sidebar.svelte';
 import type { Platform } from '../os/platform';
-import { recordRecentFolder } from '../os/recent';
-import { setTreeRoot } from './tree.svelte';
+import { forgetRecentFolder, recordRecentFolder } from '../os/recent';
+import { folderName, setTreeRoot } from './tree.svelte';
+import type { PathKind } from './types';
 
 // App saves the session when sidebar.folder changes; importing session.ts here would make a cycle (Ruling 58).
 
@@ -15,12 +18,50 @@ import { setTreeRoot } from './tree.svelte';
  * path is taken as saved: normalize_path can block on a dead mount (Ruling 57).
  */
 export async function openFolder(path: string, opts: { keepView?: boolean } = {}): Promise<void> {
-  const folder = opts.keepView ? path : await normalizePath(path);
+  if (opts.keepView) return showFolder(path, false);
+  const folder = await normalizePath(path);
+  // normalize_path accepts a file too (Ruling 74).
+  if ((await kindOf(folder)) === 'file') throw folderError('file', folder);
+  await showFolder(folder, true);
+}
+
+/**
+ * Opens a recent folder as recorded, since it was normalised then: normalize_path can block on
+ * a dead mount, which the tree's listing reports instead. One now gone is dropped (Ruling 74).
+ */
+export async function openRecentFolder(path: string): Promise<void> {
+  const kind = await kindOf(path);
+  if (kind === 'missing' || kind === 'file') {
+    await forgetRecentFolder(path);
+    throw folderError(kind, path);
+  }
+  await showFolder(path, true);
+}
+
+async function showFolder(folder: string, reveal: boolean): Promise<void> {
   sidebar.folder = folder;
   setTreeRoot(folder);
-  if (opts.keepView) return;
+  if (!reveal) return;
   revealSidebar('files');
   await recordRecentFolder(folder);
+}
+
+// A failed check is taken as one that ran out of time: listing the folder reports the problem.
+async function kindOf(path: string): Promise<PathKind> {
+  try {
+    const [kind] = await classifyPaths([path]);
+    return kind ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+// As Rust's list_folder words them.
+function folderError(kind: 'missing' | 'file', path: string): UiError {
+  const name = folderName(path);
+  return kind === 'file'
+    ? { code: 'folders.notAFolder', args: { name }, message: t('errors.folders.notAFolder', { name }) }
+    : { code: 'folders.notFound', args: { name }, message: t('errors.folders.notFound', { name }) };
 }
 
 /** Tabs stay open. M2.7 stops the folder's watch here. */

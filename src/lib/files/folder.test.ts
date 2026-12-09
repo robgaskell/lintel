@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { open } from '@tauri-apps/plugin-dialog';
 import { createDoc, docs } from '../docs/store.svelte';
 import { setActiveDocSource } from '../editor/views';
-import { listFolder, normalizePath } from '../ipc';
+import { classifyPaths, listFolder, normalizePath } from '../ipc';
 import { sidebar, sidebarFocus } from '../layout/sidebar.svelte';
 import { fakeStore, resetFakes } from '../../test/fakes';
-import { chooseFolder, closeFolder, openFolder, shortHome } from './folder';
+import { chooseFolder, closeFolder, openFolder, openRecentFolder, shortHome } from './folder';
 import { folderTree, setTreeRoot } from './tree.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), save: vi.fn() }));
@@ -13,6 +13,7 @@ vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) =>
 vi.mock('../ipc', () => ({
   listFolder: vi.fn(async () => ({ entries: [], truncated: false })),
   normalizePath: vi.fn(async (path: string) => path),
+  classifyPaths: vi.fn(async (paths: string[]) => paths.map(() => 'folder')),
 }));
 
 let active: string | null = null;
@@ -93,6 +94,17 @@ describe('openFolder (sidebar spec item 6)', () => {
 
     await expect(openFolder('/gone')).rejects.toThrow('gone');
 
+    expect(recentFolders()).toBeUndefined();
+  });
+
+  // Ruling 74 (F2): normalize_path accepts a file too, so the kind is checked.
+  it('refuses a file, so it never becomes the folder or a recent folder', async () => {
+    sidebar.folder = '/notes';
+    vi.mocked(classifyPaths).mockResolvedValueOnce(['file']);
+
+    await expect(openFolder('/notes/a.md')).rejects.toMatchObject({ code: 'folders.notAFolder', args: { name: 'a.md' } });
+
+    expect(sidebar.folder).toBe('/notes');
     expect(recentFolders()).toBeUndefined();
   });
 
@@ -183,7 +195,51 @@ describe('shortHome (sidebar spec item 5)', () => {
     ['/srv/notes', '/', 'linux', '/srv/notes'],
     ['/srv/notes', '', 'linux', '/srv/notes'],
     ['C:\\Users\\rob\\notes', 'C:\\Users\\rob', 'windows', 'C:\\Users\\rob\\notes'],
+    // Windows never shows ~, even for a path written with forward slashes (Ruling 74).
+    ['C:/Users/rob/notes', 'C:/Users/rob', 'windows', 'C:/Users/rob/notes'],
+    ['C:/Users/rob', 'C:/Users/rob', 'windows', 'C:/Users/rob'],
   ] as const)('shows %s, with home %s on %s, as %s', (path, home, platform, shown) => {
     expect(shortHome(path, home, platform)).toBe(shown);
+  });
+});
+
+// Ruling 74 (F2, F4): opened as recorded, as it was normalised then.
+describe('openRecentFolder (sidebar spec item 13)', () => {
+  const recent = () => fakeStore('recent.json');
+  beforeEach(() => {
+    recent().data.set('version', 1);
+    recent().data.set('folders', ['/work', '/notes', '/gone']);
+  });
+
+  it('opens the folder as recorded, with no normalize_path, and moves it to the top', async () => {
+    await openRecentFolder('/notes');
+
+    expect(normalizePath).not.toHaveBeenCalled();
+    expect(sidebar).toMatchObject({ visible: true, mode: 'files', folder: '/notes' });
+    expect(folderTree.current?.root).toBe('/notes');
+    expect(recentFolders()).toEqual(['/notes', '/work', '/gone']);
+  });
+
+  it('opens one the check could not answer, so the tree reports any problem', async () => {
+    vi.mocked(classifyPaths).mockResolvedValueOnce(['unknown']);
+
+    await openRecentFolder('/notes');
+
+    expect(sidebar.folder).toBe('/notes');
+    expect(listFolder).toHaveBeenCalledWith('/notes');
+    expect(normalizePath).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing', 'folders.notFound'],
+    ['file', 'folders.notAFolder'],
+  ] as const)('refuses one now %s with %s and removes it at once', async (kind, code) => {
+    sidebar.folder = '/work';
+    vi.mocked(classifyPaths).mockResolvedValueOnce([kind]);
+
+    await expect(openRecentFolder('/gone')).rejects.toMatchObject({ code, args: { name: 'gone' } });
+
+    expect(sidebar.folder).toBe('/work');
+    expect(recentFolders()).toEqual(['/work', '/notes']);
   });
 });

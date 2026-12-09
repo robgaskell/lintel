@@ -19,7 +19,7 @@ import { focusArea } from './areas';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { en } from '../i18n/en';
 import { pseudoLocalize } from '../i18n/pseudo';
-import { chooseFolder, closeFolder, openFolder } from '../files/folder';
+import { chooseFolder, closeFolder, openRecentFolder } from '../files/folder';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn() }));
 vi.mock('../docs/store.svelte', () => ({ docs: new Map(), saveDoc: vi.fn(), saveDocAs: vi.fn() }));
@@ -41,7 +41,7 @@ vi.mock('../settings/settings.svelte', async (importOriginal) => {
 });
 vi.mock('../layout/tabMenu', () => ({ runTabAction: vi.fn(async () => {}) }));
 vi.mock('./areas', () => ({ focusArea: vi.fn() }));
-vi.mock('../files/folder', () => ({ chooseFolder: vi.fn(async () => {}), closeFolder: vi.fn(), openFolder: vi.fn(async () => {}) }));
+vi.mock('../files/folder', () => ({ chooseFolder: vi.fn(async () => {}), closeFolder: vi.fn(), openRecentFolder: vi.fn(async () => {}) }));
 vi.mock('../../settings/settingsWindow', () => ({
   focusedSettingsWindow: vi.fn(async () => null),
   openSettingsWindow: vi.fn(async () => {}),
@@ -368,17 +368,17 @@ describe('makeMenuHandlers', () => {
     expect(message).toHaveBeenCalledWith('no picker', { title: 'Lintel', kind: 'error' });
   });
 
-  // Ruling 69: in this window, as Open Folder… is; a vanished folder is read again and dropped.
+  // Ruling 69: in this window, as Open Folder… is. Ruling 74: opened as recorded, and dropped if gone.
   it('opens a recent folder in this window, then asks for the list to be read again (sidebar spec item 13)', async () => {
     await makeMenuHandlers(deps()).openRecentFolder('/notes');
 
-    expect(openFolder).toHaveBeenCalledWith('/notes');
+    expect(openRecentFolder).toHaveBeenCalledWith('/notes');
     expect(recentMayHaveChanged).toHaveBeenCalledOnce();
     expect(message).not.toHaveBeenCalled();
   });
 
   it('shows a recent folder that fails to open in a dialog, and still asks for the list again', async () => {
-    vi.mocked(openFolder).mockRejectedValueOnce(new Error('folder gone'));
+    vi.mocked(openRecentFolder).mockRejectedValueOnce(new Error('folder gone'));
 
     await makeMenuHandlers(deps()).openRecentFolder('/gone');
 
@@ -391,7 +391,7 @@ describe('makeMenuHandlers', () => {
 
     await makeMenuHandlers(deps()).openRecentFolder('/notes');
 
-    expect(openFolder).not.toHaveBeenCalled();
+    expect(openRecentFolder).not.toHaveBeenCalled();
   });
 
   it('opens several Markdown files, with no All files filter on macOS', async () => {

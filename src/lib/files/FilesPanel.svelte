@@ -6,10 +6,10 @@
   import { uiErrorText } from '../i18n/uiError';
   import { sidebar } from '../layout/sidebar.svelte';
   import { currentPlatform } from '../os/platform';
-  import { getRecentFolders, onRecentChanged, recentMayHaveChanged } from '../os/recent';
+  import { getRecentFolders, onRecentChanged } from '../os/recent';
   import { settings } from '../settings/settings.svelte';
   import FileTree from './FileTree.svelte';
-  import { chooseFolder, closeFolder, openFolder, shortHome } from './folder';
+  import { chooseFolder, closeFolder, openRecentFolder, shortHome } from './folder';
   import { collapseAll, folderName, folderTree, listChildren, setTreeRoot, sortTree } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.
@@ -43,7 +43,7 @@
   let recentRequest = 0;
   const shownRecent = $derived(recent.slice(0, Math.min(settings.recentLimit, RECENT_SHOWN)));
 
-  // Only this list checks the folders and drops gone ones; the menu never waits on the disk (Ruling 67).
+  // Checks the folders and drops gone ones; App does too, in the background (Rulings 67, 74).
   function loadRecent() {
     if (sidebar.folder !== null) return;
     const request = ++recentRequest;
@@ -54,7 +54,7 @@
       .catch((err) => console.error('Could not read the recent folders:', err));
   }
 
-  // Read on mount, on Close Folder and on a new limit; also on focus, for another window's folder (Ruling 72).
+  // Read on mount, on Close Folder and on a new limit; App asks again on window focus (Rulings 72, 74).
   $effect(() => {
     const noFolder = sidebar.folder === null;
     const limit = settings.recentLimit;
@@ -68,9 +68,8 @@
       .catch((err) => console.error('Could not find the home folder:', err));
   });
 
-  // Read again either way, so a folder found gone drops off this list and the menu.
   function openRecent(path: string) {
-    openFolder(path).catch(showError).finally(recentMayHaveChanged);
+    openRecentFolder(path).catch(showError);
   }
 
   const tree = $derived(folderTree.current?.root === sidebar.folder ? folderTree.current : null);
@@ -94,8 +93,6 @@
     target?.focus();
   }
 </script>
-
-<svelte:window onfocus={loadRecent} />
 
 <div class="files" bind:this={panel}>
   {#if sidebar.folder === null}

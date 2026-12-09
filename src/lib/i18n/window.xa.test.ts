@@ -181,6 +181,7 @@ vi.mock('../os/recent', () => ({
   recordRecent: vi.fn(),
   clearRecent: vi.fn(),
   recordRecentFolder: vi.fn(async () => {}),
+  refreshRecentFolders: vi.fn(async () => {}),
   getRecentFolders: vi.fn(async () => []),
   knownRecentFolders: vi.fn(async () => []),
 }));

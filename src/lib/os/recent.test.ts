@@ -4,6 +4,7 @@ import type { PathKind } from '../files/types';
 import { fakeStore, loads, resetFakes } from '../../test/fakes';
 import {
   clearRecent,
+  forgetRecentFolder,
   getRecent,
   getRecentFolders,
   knownRecent,
@@ -12,6 +13,7 @@ import {
   recentMayHaveChanged,
   recordRecent,
   recordRecentFolder,
+  refreshRecentFolders,
 } from './recent';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
@@ -320,5 +322,72 @@ describe('recent folders (sidebar spec item 13)', () => {
 
     expect(await knownRecentFolders(5)).toEqual([]);
     expect(await getRecentFolders(5)).toEqual([]);
+  });
+});
+
+// Ruling 74: run in the background at start and on focus, whether or not Files shows.
+describe('refreshRecentFolders (sidebar spec item 13)', () => {
+  it('drops folders now missing or a file, keeps unknown ones, and tells listeners', async () => {
+    for (const name of ['gone', 'slow', 'file', 'here']) await recordRecentFolder(`/${name}`);
+    const kinds: Record<string, PathKind> = { '/gone': 'missing', '/slow': 'unknown', '/file': 'file', '/here': 'folder' };
+    classify.mockImplementation(async (paths) => paths.map((p) => kinds[p]));
+    const changed = vi.fn();
+    const stop = onRecentChanged(changed);
+
+    await refreshRecentFolders();
+    stop();
+
+    expect(storedFolders()).toEqual(['/here', '/slow']);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('tells listeners even when nothing was dropped, so the lists are read again', async () => {
+    await recordRecentFolder('/notes');
+    const changed = vi.fn();
+    const stop = onRecentChanged(changed);
+
+    await refreshRecentFolders();
+    stop();
+
+    expect(changed).toHaveBeenCalledOnce();
+    expect(storedFolders()).toEqual(['/notes']);
+  });
+
+  it('logs a failed check instead of rejecting', async () => {
+    await recordRecentFolder('/notes');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    classify.mockRejectedValueOnce(new Error('ipc gone'));
+
+    await expect(refreshRecentFolders()).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalled();
+    expect(storedFolders()).toEqual(['/notes']);
+    error.mockRestore();
+  });
+});
+
+describe('forgetRecentFolder (sidebar spec item 13)', () => {
+  it('removes the folder at once and tells listeners', async () => {
+    await recordRecentFolder('/gone');
+    await recordRecentFolder('/notes');
+    const changed = vi.fn();
+    const stop = onRecentChanged(changed);
+
+    await forgetRecentFolder('/gone');
+    stop();
+
+    expect(storedFolders()).toEqual(['/notes']);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(classify).not.toHaveBeenCalled();
+  });
+
+  it('logs a store failure instead of throwing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store(), 'set').mockRejectedValueOnce(new Error('disk full'));
+
+    await expect(forgetRecentFolder('/gone')).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });

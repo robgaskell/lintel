@@ -38,7 +38,7 @@ import { currentPlatform } from './lib/os/platform';
 import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeToMove } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
-import { knownRecent, recentMayHaveChanged } from './lib/os/recent';
+import { knownRecent, recentMayHaveChanged, refreshRecentFolders } from './lib/os/recent';
 import { restoreAllWindows, restoreWindow, scheduleWindowSave } from './lib/os/session';
 import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
@@ -229,6 +229,7 @@ vi.mock('./lib/os/recent', () => ({
   recordRecent: vi.fn(),
   clearRecent: vi.fn(),
   recordRecentFolder: vi.fn(async () => {}),
+  refreshRecentFolders: vi.fn(async () => {}),
   getRecentFolders: vi.fn(async () => []),
   knownRecentFolders: vi.fn(async () => []),
 }));
@@ -3496,6 +3497,22 @@ describe('App Files shows the active file (sidebar spec item 8)', () => {
     await fireEvent.click(getByRole('button', { name: 'Try Again' }));
 
     await expectPlanRevealed(container);
+  });
+});
+
+// Ruling 74 (F1, F3): with a folder open or Files hidden too, so a gone folder leaves the menu.
+describe('App recent folders (sidebar spec item 13)', () => {
+  it('checks the recent folders at start and each time the window gains focus', async () => {
+    vi.mocked(refreshRecentFolders).mockClear();
+    sidebar.folder = '/notes';
+    render(App);
+    await vi.waitFor(() => expect(fake.focusHandler).not.toBeNull());
+    expect(refreshRecentFolders).toHaveBeenCalledOnce();
+
+    fake.focusHandler!({ payload: false });
+    expect(refreshRecentFolders).toHaveBeenCalledOnce();
+    fake.focusHandler!({ payload: true });
+    expect(refreshRecentFolders).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -55,7 +55,7 @@
   import { listenForDrops, listenForOpenFiles, setOpenNoticeShower, setWorkspace } from './lib/os/open';
   import { currentPlatform } from './lib/os/platform';
   import { listenForQuitRequests } from './lib/os/quit';
-  import { getRecent, knownRecent, onRecentChanged } from './lib/os/recent';
+  import { getRecent, knownRecent, onRecentChanged, refreshRecentFolders } from './lib/os/recent';
   import {
     listenForForgets,
     missingFolderNotice,
@@ -481,6 +481,8 @@
     const stopRecent = onRecentChanged(() => {
       if (docs.size === 0) loadRecent();
     });
+    // In the background, here and on focus, so a gone folder leaves the menu even with a folder open (Ruling 74).
+    void refreshRecentFolders();
     handlers = makeMenuHandlers({
       workspace,
       currentWindow: getCurrentWindow,
@@ -575,6 +577,7 @@
     const unlistenFocus = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) return;
       takeAppMenu();
+      void refreshRecentFolders();
       // A config file made nearer to a doc while this window was in the background.
       refreshConfigsOnFocus();
       setSidebarChecked(sidebar.visible).catch((err) =>
