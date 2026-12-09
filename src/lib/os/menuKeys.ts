@@ -1,16 +1,16 @@
 import type { MenuShortcut } from './menu';
 import type { Platform } from './platform';
 
-/**
- * Runs the menu's shortcuts from the page off macOS. On Windows, WebView2 keeps most menu
- * accelerators from the host (v0.2 Ruling 58), so the page reads each item's accelerator
- * itself. Native accelerators that still fire are paired off by runOncePerPress.
- */
 /** AltGr arrives as Ctrl+Alt on Windows, and types characters on many layouts. */
 export function isAltGr(e: KeyboardEvent): boolean {
   return e.getModifierState('AltGraph');
 }
 
+/**
+ * Runs the menu's shortcuts from the page off macOS. On Windows, WebView2 keeps most menu
+ * accelerators from the host (v0.2 Ruling 58), so the page reads each item's accelerator
+ * itself. Native accelerators that still fire are paired off by runOncePerPress.
+ */
 export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): () => void {
   if (platform === 'macos') return () => {};
   const table = shortcuts.flatMap((shortcut) => {

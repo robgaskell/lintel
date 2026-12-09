@@ -654,6 +654,15 @@ describe('revealPath (sidebar spec item 8)', () => {
     expect(selectedPath.current).toBe(PLAN);
   });
 
+  it('does not list again an open ancestor whose listing failed', async () => {
+    await openNotes();
+    vi.mocked(listFolder).mockRejectedValueOnce(uiError('folders.unreadable', 'journal'));
+    await toggleFolder(node('/notes/journal'));
+
+    expect(await revealPath(PLAN)).toBeNull();
+    expect(listedOf('/notes/journal')).toBe(1);
+  });
+
   it('lists an open ancestor that was never listed', async () => {
     await openNotes();
     node('/notes/journal').expanded = true;

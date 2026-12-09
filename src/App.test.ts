@@ -3413,9 +3413,10 @@ describe('App Files shows the active file (sidebar spec item 8)', () => {
   it.each([
     ['hidden', { visible: false }],
     ['folded', { folded: true }],
+    ['in Outline', { mode: 'outline' }],
   ])('reveals nothing while the sidebar is %s', async (_name, state) => {
     planOpen();
-    Object.assign(sidebar, { mode: 'files', ...state });
+    Object.assign(sidebar, { mode: 'files' }, state);
     render(App);
     await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
     await new Promise((resolve) => setTimeout(resolve, 0));
