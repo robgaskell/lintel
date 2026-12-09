@@ -175,6 +175,20 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
     expect(document.activeElement).toBe(getByRole('button', { name: 'Collapse All' }));
   });
 
+  it('leaves focus alone when a root Try Again is clicked while focus is elsewhere (Ruling 42)', async () => {
+    vi.mocked(listFolder).mockRejectedValueOnce(failure('folders.timedOut', 'notes'));
+    const outside = document.body.appendChild(document.createElement('button'));
+    onTestFinished(() => outside.remove());
+    const { getByRole } = await showFolder('/home/me/notes');
+    outside.focus();
+
+    await fireEvent.click(getByRole('button', { name: 'Try Again' }));
+    await settle();
+    flushSync();
+
+    expect(document.activeElement).toBe(outside);
+  });
+
   it('makes the root Try Again at least 24 by 24 px', async () => {
     vi.mocked(listFolder).mockRejectedValueOnce(failure('folders.timedOut', 'notes'));
     const { getByRole } = await showFolder('/home/me/notes');

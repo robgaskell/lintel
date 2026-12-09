@@ -135,6 +135,20 @@ describe('the cap row (sidebar spec item 7)', () => {
     ]);
     expect(container.querySelector('[role="tree"]')!.lastElementChild).toBe(more[1]);
   });
+
+  it('keeps every cap row, nested or not, out of the tab order', async () => {
+    listings['/notes']!.truncated = true;
+    listings['/notes/drafts']!.truncated = true;
+    listings['/notes/drafts/old']!.truncated = true;
+    const { container, getAllByRole } = await showNotes();
+    await expand('/notes/drafts');
+    await expand('/notes/drafts/old');
+
+    const more = getAllByRole('treeitem', { name: 'More items not shown.' });
+    expect(more.map((el) => el.getAttribute('aria-level'))).toEqual(['3', '2', '1']);
+    for (const el of more) expect(el.getAttribute('tabindex')).toBe('-1');
+    expect([...container.querySelectorAll('[tabindex="0"]')]).toEqual([item(container, 'drafts')]);
+  });
 });
 
 describe('a failed listing (sidebar spec item 7)', () => {
