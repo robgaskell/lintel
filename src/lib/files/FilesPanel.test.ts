@@ -11,7 +11,7 @@ import { fakeStore, resetFakes } from '../../test/fakes';
 import { settings } from '../settings/settings.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
 import FilesPanel from './FilesPanel.svelte';
-import { closeFolder } from './folder';
+import { closeFolder, openFolder } from './folder';
 import { recentMayHaveChanged } from '../os/recent';
 import { findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
@@ -431,6 +431,61 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
     await settle();
 
     expect(sidebar.folder).toBeNull();
+    expect(document.activeElement).toBe(outside);
+  });
+
+  // Ruling 82: what had focus is gone, so focus stays in the panel, on the new tree.
+  it('moves focus from a tree row to the new tree when a folder from outside replaces it', async () => {
+    listings['/home/me/other'] = { entries: [file('/home/me/other', 'b.md')], truncated: false };
+    const { container } = await showFolder('/home/me/notes');
+    container.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]')!.focus();
+
+    await openFolder('/home/me/other', { fromOutside: true });
+    await settle();
+    flushSync();
+    await settle();
+
+    const stop = container.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]');
+    expect(stop?.textContent).toContain('b.md');
+    expect(document.activeElement).toBe(stop);
+  });
+
+  it('moves focus from Open Folder… to the tree of a folder opened from outside', async () => {
+    const { container, getByRole } = await showRecent();
+    getByRole('button', { name: 'Open Folder…' }).focus();
+
+    await openFolder('/home/me/notes', { fromOutside: true });
+    await settle();
+    flushSync();
+    await settle();
+
+    expect(document.activeElement).toBe(container.querySelector('[role="tree"] [tabindex="0"]'));
+  });
+
+  it('moves focus to Open Folder… when the folder from outside is gone', async () => {
+    const { container } = await showFolder('/home/me/notes');
+    container.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]')!.focus();
+
+    await openFolder('/home/me/gone', { fromOutside: true });
+    await settle();
+    flushSync();
+    await settle();
+
+    expect(document.activeElement?.textContent).toBe('Open Folder…');
+  });
+
+  it('leaves focus where it was when a folder from outside opens with focus outside the panel', async () => {
+    const outside = document.body.appendChild(document.createElement('button'));
+    onTestFinished(() => outside.remove());
+    listings['/home/me/other'] = { entries: [file('/home/me/other', 'b.md')], truncated: false };
+    await showFolder('/home/me/notes');
+    outside.focus();
+
+    await openFolder('/home/me/other', { fromOutside: true });
+    await settle();
+    flushSync();
+    await settle();
+
     expect(document.activeElement).toBe(outside);
   });
 

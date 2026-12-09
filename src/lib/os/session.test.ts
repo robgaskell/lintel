@@ -4,6 +4,7 @@ import { setTopLine, takeStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, untitledCounter } from '../docs/store.svelte';
 import { claimPath, classifyPaths, listFolder, normalizePath, pathsExist, readTextFile } from '../ipc';
 import { folderTree, setTreeRoot } from '../files/tree.svelte';
+import { openFolder } from '../files/folder';
 import { sidebar, type SidebarState } from '../layout/sidebar.svelte';
 import session024 from '../../test/session-0.2.4.json';
 import { viewPanelId } from '../editor/views';
@@ -729,6 +730,75 @@ describe('a folder opened while the restore runs (Ruling 64)', () => {
     expect(folderTree.current?.root).toBe('/mine');
     expect(listFolder).not.toHaveBeenCalledWith('/notes');
     expect(workspace.fromJSON).toHaveBeenCalledWith(fakeLayout);
+  });
+});
+
+// Ruling 82: a folder from outside keeps Files shown, whenever in the restore it lands.
+describe('a folder opened from outside while the restore runs (Ruling 82)', () => {
+  const saved = () =>
+    session({ 'id-a': { path: '/a.md', pinned: false, mode: 'edit', topLine: 1 } }, {
+      label: 'w-o',
+      folder: '/notes',
+      sidebarVisible: false,
+      sidebarFolded: true,
+      sidebarMode: 'outline',
+    });
+  const filesShown = { visible: true, folded: false, mode: 'files', folder: '/out' };
+
+  it('wins when it lands while the session is still being read', async () => {
+    store().data.set('version', 1);
+    store().data.set('window:w-o', saved());
+    const get = store().get.bind(store());
+    let read = () => {};
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    vi.spyOn(store(), 'get').mockImplementation(async (key) => {
+      if (key === 'window:w-o') await reading;
+      return get(key);
+    });
+
+    const restoring = restoreWindow('w-o');
+    await openFolder('/out', { fromOutside: true });
+    read();
+    const result = await restoring;
+
+    expect({ ...sidebar }).toMatchObject(filesShown);
+    expect(folderTree.current?.root).toBe('/out');
+    expect(listFolder).not.toHaveBeenCalledWith('/notes');
+    expect(result.missingFolder).toBeUndefined();
+  });
+
+  it('keeps Files shown when it lands while the tabs are restored', async () => {
+    let checked = () => {};
+    vi.mocked(pathsExist).mockImplementationOnce((paths) => new Promise((resolve) => (checked = () => resolve(paths.map(() => true)))));
+    store().data.set('version', 1);
+    store().data.set('window:w-o', saved());
+
+    const restoring = restoreWindow('w-o');
+    await vi.waitFor(() => expect(pathsExist).toHaveBeenCalled());
+    await openFolder('/out', { fromOutside: true });
+    checked();
+    await restoring;
+
+    expect({ ...sidebar }).toMatchObject(filesShown);
+    expect(folderTree.current?.root).toBe('/out');
+    expect(listFolder).not.toHaveBeenCalledWith('/notes');
+  });
+
+  it('wins when it is still being checked as the restore reaches the folder', async () => {
+    let normalised = () => {};
+    vi.mocked(normalizePath).mockImplementationOnce((path) => new Promise((resolve) => (normalised = () => resolve(path))));
+    store().data.set('version', 1);
+    store().data.set('window:w-o', saved());
+
+    const restoring = restoreWindow('w-o');
+    const opening = openFolder('/out', { fromOutside: true });
+    await restoring;
+    normalised();
+    await opening;
+
+    expect({ ...sidebar }).toMatchObject(filesShown);
+    expect(folderTree.current?.root).toBe('/out');
+    expect(listFolder).not.toHaveBeenCalledWith('/notes');
   });
 });
 

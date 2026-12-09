@@ -4,7 +4,7 @@ import { load, type Store } from '@tauri-apps/plugin-store';
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docs, restoreDoc, type ViewMode } from '../docs/store.svelte';
 import { docIdOfPanel } from '../editor/views';
-import { closeFolder, openFolder } from '../files/folder';
+import { closeFolder, folderGeneration, openFolder } from '../files/folder';
 import { folderName } from '../files/tree.svelte';
 import type { PathKind } from '../files/types';
 import { classifyPaths, pathsExist } from '../ipc';
@@ -204,6 +204,8 @@ export function whenRestored(): Promise<void> {
  * out as saved (Ruling 204). Files that are gone are returned in `missing`.
  */
 export async function restoreWindow(label: string): Promise<RestoreResult> {
+  // Before any await: a folder opened from outside from here on wins (Ruling 82).
+  const folderMark = markFolder();
   let found = false;
   let outcome: 'done' | 'failed' = 'failed';
   try {
@@ -215,7 +217,7 @@ export async function restoreWindow(label: string): Promise<RestoreResult> {
     found = true;
     setRestoring(true);
     try {
-      const result = await rebuild(session);
+      const result = await rebuild(session, folderMark);
       outcome = 'done';
       return result;
     } finally {
@@ -247,9 +249,8 @@ export async function restoreAllWindows(): Promise<void> {
   }
 }
 
-async function rebuild(session: WindowSession): Promise<RestoreResult> {
+async function rebuild(session: WindowSession, folderMark: FolderMark): Promise<RestoreResult> {
   const ws = requireWorkspace();
-  const folderBefore = sidebar.folder;
   const saved = savedDocs(session.tabs);
   // Checked first, so a gone file is counted, not shown as an error dialog.
   const found = await pathsExist(saved.map(({ tab }) => tab.path));
@@ -272,11 +273,14 @@ async function rebuild(session: WindowSession): Promise<RestoreResult> {
       missing.push(tab.path);
     }
   }
-  sidebar.visible = session.sidebarVisible;
-  sidebar.folded = session.sidebarFolded;
   sidebar.width = session.sidebarWidth;
-  sidebar.mode = session.sidebarMode;
-  const missingFolder = await restoreFolder(session.folder, folderBefore);
+  // A folder opened meanwhile keeps the view its opener gave it.
+  if (!folderChangedSince(folderMark)) {
+    sidebar.visible = session.sidebarVisible;
+    sidebar.folded = session.sidebarFolded;
+    sidebar.mode = session.sidebarMode;
+  }
+  const missingFolder = await restoreFolder(session.folder, folderMark);
   try {
     ws.fromJSON(session.layout);
   } catch (err) {
@@ -285,14 +289,29 @@ async function rebuild(session: WindowSession): Promise<RestoreResult> {
   return { restored, missing, missingFolder };
 }
 
+interface FolderMark {
+  folder: string | null;
+  generation: number;
+}
+
+function markFolder(): FolderMark {
+  return { folder: sidebar.folder, generation: folderGeneration() };
+}
+
+// The generation also catches an open still checking its path, which has not set the folder yet.
+function folderChangedSince(mark: FolderMark): boolean {
+  return sidebar.folder !== mark.folder || folderGeneration() !== mark.generation;
+}
+
 /**
  * Opens the saved folder as it was saved, with no normalize_path: that can block on a dead
  * mount (Ruling 57). A folder now missing, or now a file, is dropped and returned. A folder
- * the user opened or closed since `before` was read wins (Ruling 64).
+ * opened or closed since the restore began wins (Rulings 64, 82).
  */
-async function restoreFolder(folder: string | null, before: string | null): Promise<string | undefined> {
+async function restoreFolder(folder: string | null, mark: FolderMark): Promise<string | undefined> {
+  if (folderChangedSince(mark)) return undefined;
   const kind = folder === null ? null : await folderKind(folder);
-  if (sidebar.folder !== before) return undefined;
+  if (folderChangedSince(mark)) return undefined;
   if (folder === null || kind === 'missing' || kind === 'file') {
     if (sidebar.folder !== null) closeFolder();
     return folder ?? undefined;

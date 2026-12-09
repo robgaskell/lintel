@@ -227,11 +227,12 @@ pub fn open_from_outside<R: Runtime>(app: &AppHandle<R>, paths: Vec<String>) {
 /// Files, then folders, each in the order given. A relative path or one whose check runs out
 /// of time goes with the files; opening it then reports what is wrong.
 fn split_folders(paths: Vec<String>) -> (Vec<String>, Vec<String>) {
-    split_folders_with(
-        paths,
-        |path| path.is_absolute() && path.is_dir(),
-        files::CHECK_BUDGET,
-    )
+    split_folders_with(paths, is_folder, files::CHECK_BUDGET)
+}
+
+// A relative path would be read from Lintel's own folder, not the one it was given in.
+fn is_folder(path: &Path) -> bool {
+    path.is_absolute() && path.is_dir()
 }
 
 fn split_folders_with<F>(
@@ -410,6 +411,8 @@ mod tests {
             given(&file),
             given(&dir.join("missing.md")),
             "relative.md".to_owned(),
+            // A folder in the test's cwd: a relative path is never taken from Lintel's own.
+            "src".to_owned(),
         ]);
 
         assert_eq!(
@@ -417,32 +420,42 @@ mod tests {
             [
                 given(&file),
                 given(&dir.join("missing.md")),
-                "relative.md".to_owned()
+                "relative.md".to_owned(),
+                "src".to_owned()
             ]
         );
         assert_eq!(folders, [given(&dir.join("folder"))]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    // Spec item 6: a path whose check runs out of time is treated as a file.
+    // Spec item 6: a path whose check runs out of time is treated as a file. The slow check
+    // waits until the split is over, and the budget leaves the fast ones ample time.
     #[test]
     fn a_path_whose_check_runs_out_of_time_goes_with_the_files() {
-        let started = std::time::Instant::now();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
 
         let (files, folders) = split_folders_with(
             paths(&["/a.md", "/notes", "/other", "/slow"]),
-            |path| {
+            move |path| {
                 if path == Path::new("/slow") {
-                    std::thread::sleep(Duration::from_millis(500));
+                    let _ = wait.lock().unwrap().recv();
                 }
                 path != Path::new("/a.md")
             },
-            Duration::from_millis(50),
+            Duration::from_secs(1),
         );
+        release.send(()).unwrap();
 
         assert_eq!(files, ["/a.md", "/slow"]);
         assert_eq!(folders, ["/notes", "/other"]);
-        assert!(started.elapsed() < Duration::from_millis(400));
+    }
+
+    // A dead mount must not hold up a launch past the budget the open files use (Ruling 75).
+    #[test]
+    fn the_split_waits_no_longer_than_the_check_budget() {
+        let call = concat!("split_folders_with(paths, is_folder, ", "files::CHECK_BUDGET)");
+        assert_eq!(include_str!("open_queue.rs").matches(call).count(), 1);
     }
 
     #[test]

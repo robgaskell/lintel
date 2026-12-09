@@ -60,6 +60,34 @@ describe('openFolder (sidebar spec item 6)', () => {
     expect(recentFolders()).toEqual(['/notes']);
   });
 
+  // D4: the newer folder replaces, whichever check answers last (Ruling 82).
+  it('keeps the newest of two opens when the older one finishes last', async () => {
+    let older = (_path: string) => {};
+    vi.mocked(normalizePath).mockImplementationOnce((path) => new Promise((resolve) => (older = () => resolve(path))));
+    const first = openFolder('/old', { fromOutside: true });
+    await openFolder('/new', { fromOutside: true });
+
+    older('/old');
+    await first;
+
+    expect(sidebar.folder).toBe('/new');
+    expect(folderTree.current?.root).toBe('/new');
+    expect(recentFolders()).toEqual(['/new']);
+  });
+
+  it('stays closed when Close Folder comes while an open is still checking', async () => {
+    let older = (_path: string) => {};
+    vi.mocked(normalizePath).mockImplementationOnce((path) => new Promise((resolve) => (older = () => resolve(path))));
+    const opening = openFolder('/old');
+    closeFolder();
+
+    older('/old');
+    await opening;
+
+    expect(sidebar.folder).toBeNull();
+    expect(recentFolders()).toBeUndefined();
+  });
+
   it('opens the normalised path', async () => {
     vi.mocked(normalizePath).mockResolvedValueOnce('/Users/me/notes');
 

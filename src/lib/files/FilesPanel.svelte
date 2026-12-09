@@ -83,6 +83,26 @@
     if (hadFocus) void tick().then(() => panel?.querySelector<HTMLElement>('[data-sidebar-stop]')?.focus());
   });
 
+  // A folder from outside replaces what had focus; focus stays in the panel, on the new
+  // content once it is listed (Ruling 82). Focus elsewhere is left alone (Ruling 79).
+  let refocus = false;
+  $effect.pre(() => {
+    refocus = sidebar.folder !== null && untrack(() => panel?.contains(document.activeElement) ?? false);
+  });
+  $effect(() => {
+    if (!tree || (tree.top === null && !tree.rootError && !tree.rootGone) || !refocus) return;
+    refocus = false;
+    void tick().then(() => {
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (!lost && !panel?.contains(document.activeElement)) return;
+      const target =
+        panel?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]') ??
+        panel?.querySelector<HTMLElement>('.actions .primary') ??
+        panel?.querySelector<HTMLElement>('.head button');
+      target?.focus();
+    });
+  });
+
   // Focus leaves the vanished button for the tree, else the header (Ruling 42).
   async function retryRoot(event: MouseEvent) {
     const hadFocus = event.currentTarget === document.activeElement;

@@ -12,6 +12,14 @@ import type { PathKind } from './types';
 
 // App saves the session when sidebar.folder changes; importing session.ts here would make a cycle (Ruling 58).
 
+// Every open and close takes the next number; an open that is no longer the newest changes nothing (D4, Ruling 82).
+let generation = 0;
+
+/** Changes with every open and close, so a restore can tell one began meanwhile (Ruling 82). */
+export function folderGeneration(): number {
+  return generation;
+}
+
 /**
  * Makes `path` this window's folder, in place of any other (D4), and lists it afresh. Unless
  * `keepView`, shows Files and records a recent folder. With `keepView` (session restore) the
@@ -22,10 +30,13 @@ export async function openFolder(
   path: string,
   opts: { keepView?: boolean; fromOutside?: boolean } = {},
 ): Promise<void> {
+  const mine = ++generation;
   if (opts.keepView) return showFolder(path, 'keep');
   const folder = await normalizePath(path);
   // normalize_path accepts a file too (Ruling 74).
-  if ((await kindOf(folder)) === 'file') throw folderError('file', folder);
+  const kind = await kindOf(folder);
+  if (mine !== generation) return;
+  if (kind === 'file') throw folderError('file', folder);
   await showFolder(folder, opts.fromOutside ? 'show' : 'reveal');
 }
 
@@ -34,11 +45,13 @@ export async function openFolder(
  * a dead mount, which the tree's listing reports instead. One now gone is dropped (Ruling 74).
  */
 export async function openRecentFolder(path: string): Promise<void> {
+  const mine = ++generation;
   const kind = await kindOf(path);
   if (kind === 'missing' || kind === 'file') {
     await forgetRecentFolder(path);
     throw folderError(kind, path);
   }
+  if (mine !== generation) return;
   await showFolder(path, 'reveal');
 }
 
@@ -72,6 +85,7 @@ function folderError(kind: 'missing' | 'file', path: string): UiError {
 
 /** Tabs stay open. M2.7 stops the folder's watch here. */
 export function closeFolder(): void {
+  generation++;
   sidebar.folder = null;
   setTreeRoot(null);
 }
