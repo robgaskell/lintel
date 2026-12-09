@@ -7,6 +7,7 @@ import { exportDocx } from '../export/docx';
 import { exportHtml } from '../export/html';
 import { printDoc } from '../export/print';
 import { copyNotices } from '../ipc';
+import type { SidebarMode } from '../layout/sidebar.svelte';
 import { runTabAction, type TabActionId } from '../layout/tabMenu';
 import type { Workspace } from '../layout/workspace';
 import { settings, updateSettings } from '../settings/settings.svelte';
@@ -47,7 +48,8 @@ export interface MenuHandlerDeps {
     isFocused(): Promise<boolean>;
   };
   sidebar: { visible: boolean };
-  setOutlineChecked(checked: boolean): Promise<void>;
+  revealSidebar(mode: SidebarMode): void;
+  setSidebarChecked(checked: boolean): Promise<void>;
   setToolbarChecked(checked: boolean): Promise<void>;
   /** Focuses the active tab's shown view, or Open a file in an empty window. */
   focusActiveView(): void;
@@ -61,7 +63,8 @@ export function makeMenuHandlers({
   workspace,
   currentWindow,
   sidebar,
-  setOutlineChecked,
+  revealSidebar,
+  setSidebarChecked,
   setToolbarChecked,
   focusActiveView,
 }: MenuHandlerDeps): MenuHandlers {
@@ -139,10 +142,16 @@ export function makeMenuHandlers({
   }
 
   // The native item flips its own tick on click; setting it keeps the two in step.
-  async function toggleOutline() {
-    // From Settings the outline stays as it is, so the flipped tick is put back (Ruling 157).
+  async function toggleSidebar() {
+    // From Settings the sidebar stays as it is, so the flipped tick is put back (Ruling 157).
     if (!(await focusedSettingsWindow())) sidebar.visible = !sidebar.visible;
-    await setOutlineChecked(sidebar.visible);
+    await setSidebarChecked(sidebar.visible);
+  }
+
+  // Showing a hidden sidebar changes no native tick by itself.
+  async function showSidebarIn(mode: SidebarMode) {
+    revealSidebar(mode);
+    await setSidebarChecked(sidebar.visible);
   }
 
   // App-wide, so it works from Settings too. The tick is set to what was saved, or put back.
@@ -175,7 +184,9 @@ export function makeMenuHandlers({
     saveAs: forDoc(() => saveActive(true)),
     closeTab: guarded(closeTab),
     setMode: (mode) => forDoc(() => setMode(mode))(),
-    toggleOutline: guarded(toggleOutline),
+    toggleSidebar: guarded(toggleSidebar),
+    showFiles: forDoc(() => showSidebarIn('files')),
+    showOutline: forDoc(() => showSidebarIn('outline')),
     toggleToolbar: guarded(toggleToolbar),
     print: forDoc(() => printActive(false)),
     exportPdf: forDoc(() => printActive(true)),

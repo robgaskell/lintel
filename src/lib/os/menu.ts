@@ -48,7 +48,9 @@ export interface MenuHandlers {
   saveAs(): void;
   closeTab(): void;
   setMode(mode: ViewMode): void;
-  toggleOutline(): void;
+  toggleSidebar(): void;
+  showFiles(): void;
+  showOutline(): void;
   toggleToolbar(): void;
   print(): void;
   exportPdf(): void;
@@ -79,15 +81,15 @@ type MenuEntry =
 
 let installing: Promise<void> = Promise.resolve();
 let generation = 0;
-// View > Show Outline in the current menu bar, kept so its tick can change without a rebuild.
-let outlineItem: CheckMenuItem | null = null;
+// View > Show Sidebar in the current menu bar, kept so its tick can change without a rebuild.
+let sidebarItem: CheckMenuItem | null = null;
 
-/** Ticks or clears View > Show Outline (Ruling 110). */
-export async function setOutlineChecked(checked: boolean): Promise<void> {
-  await outlineItem?.setChecked(checked);
+/** Ticks or clears View > Show Sidebar (Ruling 110). */
+export async function setSidebarChecked(checked: boolean): Promise<void> {
+  await sidebarItem?.setChecked(checked);
 }
 
-// Like the outline item, but it follows `settings.showToolbar`, which every window shares.
+// Like the sidebar item, but it follows `settings.showToolbar`, which every window shares.
 let toolbarItem: CheckMenuItem | null = null;
 
 export async function setToolbarChecked(checked: boolean): Promise<void> {
@@ -300,7 +302,7 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   const label = getCurrentWindow().label;
   const entries = menuEntries(h, recent, currentPlatform(), version);
   stampBuildIds(entries, `${label}#${++generation}`);
-  const check = await liveCheckItem(entries, 'toggle-outline');
+  const check = await liveCheckItem(entries, 'toggle-sidebar');
   const toolbarCheck = await liveCheckItem(entries, 'show-toolbar');
   const splits: MenuItem[] = [];
   for (const base of SPLIT_IDS) {
@@ -324,11 +326,11 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   const previous = await menu.setAsAppMenu();
   holdsMenu = true;
   emit(MENU_OWNER, label).catch((err) => console.error('Could not announce the menu owner:', err));
-  const previousCheck = outlineItem;
+  const previousCheck = sidebarItem;
   const previousToolbarCheck = toolbarItem;
   const previousSplits = splitItems;
   const previousTabs = tabItems;
-  outlineItem = check;
+  sidebarItem = check;
   toolbarItem = toolbarCheck;
   splitItems = splits;
   tabItems = tabs;
@@ -338,7 +340,7 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
   await previousToolbarCheck?.close();
   await Promise.all(previousSplits.map((item) => item.close()));
   await Promise.all([...previousTabs.values()].map((item) => item.close()));
-  // The outline, the toolbar setting or the active tab may have changed during the build.
+  // The sidebar, the toolbar setting or the active tab may have changed during the build.
   if (sidebar.visible !== checked) await check?.setChecked(sidebar.visible);
   if (settings.showToolbar !== toolbarShown) await toolbarCheck?.setChecked(settings.showToolbar);
   if (splitEnabled !== splittable) await setSplitEnabled(splitEnabled);
@@ -595,11 +597,13 @@ function menuItems(
       mode('read', t('menu.modeRead'), '3'),
       separator,
       {
-        id: 'toggle-outline',
-        text: t('menu.showOutline'),
+        id: 'toggle-sidebar',
+        text: t('menu.showSidebar'),
         checked: sidebar.visible,
-        action: () => h.toggleOutline(),
+        action: () => h.toggleSidebar(),
       },
+      { id: 'show-files', text: t('menu.viewFiles'), accelerator: 'CmdOrCtrl+Shift+E', action: () => h.showFiles() },
+      { id: 'show-outline', text: t('menu.viewOutline'), accelerator: 'CmdOrCtrl+Shift+O', action: () => h.showOutline() },
       {
         id: 'show-toolbar',
         text: t('menu.showToolbar'),

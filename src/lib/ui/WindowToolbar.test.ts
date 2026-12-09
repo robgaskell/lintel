@@ -13,15 +13,15 @@ vi.mock('../os/platform', () => ({ isMac: vi.fn(() => true) }));
 
 const source = readSource('src/lib/ui/WindowToolbar.svelte');
 
-const NAMES = ['New', 'Open', 'Save', 'Undo', 'Redo', 'Split Right', 'Split Down', 'Outline'];
+const NAMES = ['New', 'Open', 'Save', 'Undo', 'Redo', 'Split Right', 'Split Down', 'Sidebar'];
 
 function handlers() {
-  return { newDoc: vi.fn(), open: vi.fn(), save: vi.fn(), split: vi.fn(), toggleOutline: vi.fn() };
+  return { newDoc: vi.fn(), open: vi.fn(), save: vi.fn(), split: vi.fn(), toggleSidebar: vi.fn() };
 }
 
-function toolbar({ canSplit = true, outlineVisible = true } = {}) {
+function toolbar({ canSplit = true, sidebarVisible = true } = {}) {
   const h = handlers();
-  const view = render(WindowToolbar, { handlers: h as unknown as MenuHandlers, canSplit, outlineVisible });
+  const view = render(WindowToolbar, { handlers: h as unknown as MenuHandlers, canSplit, sidebarVisible });
   const buttons = () => view.getAllByRole('button') as HTMLButtonElement[];
   const button = (name: string) => view.getByRole('button', { name }) as HTMLButtonElement;
   return { ...view, h, buttons, button };
@@ -52,7 +52,7 @@ describe('WindowToolbar (v0.2 item 5)', () => {
     expect(button('Split Right').title).toBe('Split Right (Strg+\\)');
   });
 
-  it('shows New, Open, Save, Undo, Redo, Split Right, Split Down and Outline in that order', () => {
+  it('shows New, Open, Save, Undo, Redo, Split Right, Split Down and Sidebar in that order', () => {
     const { buttons, getByRole } = toolbar();
 
     expect(getByRole('toolbar', { name: 'Window' })).toBeTruthy();
@@ -70,7 +70,7 @@ describe('WindowToolbar (v0.2 item 5)', () => {
       'Redo (⇧⌘Z)',
       'Split Right (⌘\\)',
       'Split Down',
-      'Outline',
+      'Sidebar',
     ]);
   });
 
@@ -86,7 +86,7 @@ describe('WindowToolbar (v0.2 item 5)', () => {
       'Redo (Ctrl+Shift+Z)',
       'Split Right (Ctrl+\\)',
       'Split Down',
-      'Outline',
+      'Sidebar',
     ]);
   });
 
@@ -109,8 +109,8 @@ describe('WindowToolbar (v0.2 item 5)', () => {
     await fireEvent.click(button('Split Down'));
     expect(h.split).toHaveBeenLastCalledWith('below');
     expect(h.split).toHaveBeenCalledTimes(2);
-    await fireEvent.click(button('Outline'));
-    expect(h.toggleOutline).toHaveBeenCalledOnce();
+    await fireEvent.click(button('Sidebar'));
+    expect(h.toggleSidebar).toHaveBeenCalledOnce();
   });
 
   it('greys out only Split Right and Split Down while splitting is off', async () => {
@@ -131,14 +131,14 @@ describe('WindowToolbar (v0.2 item 5)', () => {
     expect(h.split).toHaveBeenCalledWith('right');
   });
 
-  it('presses Outline while the outline is shown', async () => {
-    const { button, buttons, rerender } = toolbar({ outlineVisible: true });
+  it('presses Sidebar while the sidebar is shown (sidebar spec item 2)', async () => {
+    const { button, buttons, rerender } = toolbar({ sidebarVisible: true });
 
-    expect(button('Outline').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Sidebar').getAttribute('aria-pressed')).toBe('true');
     expect(buttons().filter((b) => b.hasAttribute('aria-pressed'))).toHaveLength(1);
 
-    await rerender({ outlineVisible: false });
-    expect(button('Outline').getAttribute('aria-pressed')).toBe('false');
+    await rerender({ sidebarVisible: false });
+    expect(button('Sidebar').getAttribute('aria-pressed')).toBe('false');
   });
 
   it('keeps focus where it is on mouse down, so Undo acts on the editor that had it', async () => {

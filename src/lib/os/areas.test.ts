@@ -41,7 +41,7 @@ function windowParts({
   const parts: ReturnType<typeof mount>[] = [];
   onTestFinished(() => parts.forEach((part) => unmount(part)));
 
-  if (toolbar) parts.push(mount(WindowToolbar, { target: app, props: { handlers: handlers(), canSplit: true, outlineVisible: true } }));
+  if (toolbar) parts.push(mount(WindowToolbar, { target: app, props: { handlers: handlers(), canSplit: true, sidebarVisible: true } }));
   const work = app.appendChild(document.createElement('div'));
   work.className = 'work';
   sidebar.visible = outlineShown;

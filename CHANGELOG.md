@@ -9,9 +9,14 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Added
+
+- View > Files (Cmd+Shift+E on macOS, Ctrl+Shift+E on Windows and Linux) and View > Outline (Cmd+Shift+O or Ctrl+Shift+O) show the sidebar in that view and move focus into it.
+
 ### Changed
 
 - The outline down the side of the window is now the Outline view of a sidebar. The sidebar stays when no document is open, and it folds to a narrow strip.
+- View > Show Outline is now View > Show Sidebar, and the toolbar's Outline button is now its Sidebar button.
 
 ## [0.3.0] - 2026-12-09
 

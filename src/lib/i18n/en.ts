@@ -245,7 +245,9 @@ export const en = {
   'menu.modeEdit': 'Edit',
   'menu.modeSplit': 'Split',
   'menu.modeRead': 'Read',
-  'menu.showOutline': 'Show Outline',
+  'menu.showSidebar': 'Show Sidebar',
+  'menu.viewFiles': 'Files',
+  'menu.viewOutline': 'Outline',
   'menu.showToolbar': 'Show Toolbar',
   'menu.splitRight': 'Split Right',
   'menu.splitDown': 'Split Down',
@@ -462,7 +464,7 @@ export const en = {
   'toolbar.redo': 'Redo',
   'toolbar.splitRight': 'Split Right',
   'toolbar.splitDown': 'Split Down',
-  'toolbar.outline': 'Outline',
+  'toolbar.sidebar': 'Sidebar',
   // The B, I and H buttons show a glyph, so a translation names them with it as a word, e.g. "Fett, B".
   // No brackets: the tooltip adds "(keys)" after the name (Rulings 42 and 96).
   'toolbar.formatting': 'Formatting',

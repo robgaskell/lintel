@@ -48,7 +48,7 @@ function auditPairs(resolved: ResolvedTheme): Pair[] {
   ];
 }
 
-// The tokens of the Outline button's pressed border and of the toolbar it is drawn on.
+// The tokens of the Sidebar button's pressed border and of the toolbar it is drawn on.
 const pressed = (() => {
   const css = styleOf('src/lib/ui/WindowToolbar.svelte');
   const token = (selector: string, property: string) =>
@@ -100,7 +100,7 @@ describe('default palettes against the audit table (spec item 6)', () => {
     });
   }
 
-  it("reads the pressed Outline button's border and bar from WindowToolbar.svelte (Ruling 190)", () => {
+  it("reads the pressed Sidebar button's border and bar from WindowToolbar.svelte (Ruling 190)", () => {
     const v = cssVariables(DEFAULT_SETTINGS as Settings, 'light');
     expect(pressed).toEqual({ border: expect.stringMatching(/^--/), bar: expect.stringMatching(/^--/) });
     expect(v[pressed.border]).toMatch(/^#/);
@@ -180,7 +180,7 @@ describe('controls draw their edge in --control-border (spec item 6)', () => {
     expect(source('src/lib/ui/UpdateBanner.svelte')).not.toMatch(/--banner-button-line/);
   });
 
-  it('gives the pressed Outline button a border and the others a clear one of the same width', () => {
+  it('gives the pressed Sidebar button a border and the others a clear one of the same width', () => {
     const css = styleOf('src/lib/ui/WindowToolbar.svelte');
     expect(ruleFor(css, 'button')).toMatch(/border: 1px solid transparent;/);
     expect(ruleFor(css, "button[aria-pressed='true']")).toMatch(/border-color: var\(--control-border\);/);

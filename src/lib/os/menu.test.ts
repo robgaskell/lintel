@@ -18,7 +18,7 @@ import {
   menuShortcuts,
   relabelAppMenu,
   runHistory,
-  setOutlineChecked,
+  setSidebarChecked,
   setSplitEnabled,
   setTabMenuState,
   setToolbarChecked,
@@ -403,7 +403,9 @@ describe('menuEntries', () => {
       'mode-edit': 'Edit',
       'mode-split': 'Split',
       'mode-read': 'Read',
-      'toggle-outline': 'Show Outline',
+      'toggle-sidebar': 'Show Sidebar',
+      'show-files': 'Files',
+      'show-outline': 'Outline',
       'show-toolbar': 'Show Toolbar',
       'split-right': 'Split Right',
       'split-down': 'Split Down',
@@ -463,8 +465,8 @@ describe('menuEntries', () => {
   it('enables Export as Word along with the other items', () => {
     const entries = menuEntries(handlers(), [], 'macos') as Entry[];
     const ready = [
-      ...['settings', 'new', 'open', 'save', 'save-as', 'close-tab', 'undo', 'redo', 'find', 'toggle-outline'],
-      ...['split-right', 'split-down', 'print', 'export-pdf', 'export-html', 'export-docx'],
+      ...['settings', 'new', 'open', 'save', 'save-as', 'close-tab', 'undo', 'redo', 'find', 'toggle-sidebar'],
+      ...['show-files', 'show-outline', 'split-right', 'split-down', 'print', 'export-pdf', 'export-html', 'export-docx'],
     ];
     for (const id of [...ready, 'mode-edit', 'mode-split', 'mode-read']) {
       expect(byId(entries, id).enabled).not.toBe(false);
@@ -504,35 +506,53 @@ describe('menuEntries', () => {
     },
   );
 
-  it('makes View > Show Outline a check item that follows the outline and toggles it (Ruling 110)', () => {
+  it('makes View > Show Sidebar a check item with no key that follows the sidebar and toggles it (sidebar spec item 2)', () => {
     const h = handlers();
-    const item = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-outline') as Entry & {
+    const item = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-sidebar') as Entry & {
       checked?: boolean;
     };
-    expect(item.text).toBe('Show Outline');
-    expect(item.checked).toBe(true);
+    expect([item.text, item.accelerator, item.checked]).toEqual(['Show Sidebar', undefined, true]);
 
     item.action!();
-    expect(h.toggleOutline).toHaveBeenCalledOnce();
+    expect(h.toggleSidebar).toHaveBeenCalledOnce();
 
     sidebar.visible = false;
-    const hidden = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-outline') as { checked?: boolean };
+    const hidden = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-sidebar') as { checked?: boolean };
     expect(hidden.checked).toBe(false);
   });
 
   it.each(['macos', 'windows', 'linux'] as const)(
-    'puts Show Toolbar after Show Outline in View as a check item that follows the setting on %s',
+    'lists Show Sidebar, Files, Outline, then Show Toolbar after the mode items in View on %s (sidebar spec item 3)',
     (platform) => {
       const h = handlers();
       const view = (menuEntries(h, [], platform) as Entry[]).find((e) => e.text === 'View')!;
       const ids = view.items!.map((e) => e.id);
-      expect(ids.indexOf('show-toolbar')).toBe(ids.indexOf('toggle-outline') + 1);
-      const item = byId(view.items!, 'show-toolbar') as Entry & { checked?: boolean };
+      const start = ids.indexOf('mode-read') + 2;
+      expect(view.items![start - 1]).toMatchObject({ item: 'Separator' });
+      expect(ids.slice(start, start + 4)).toEqual(['toggle-sidebar', 'show-files', 'show-outline', 'show-toolbar']);
+
+      const files = byId(view.items!, 'show-files');
+      const outline = byId(view.items!, 'show-outline');
+      expect([files.text, files.accelerator]).toEqual(['Files', 'CmdOrCtrl+Shift+E']);
+      expect([outline.text, outline.accelerator]).toEqual(['Outline', 'CmdOrCtrl+Shift+O']);
+      files.action!();
+      expect(h.showFiles).toHaveBeenCalledOnce();
+      outline.action!();
+      expect(h.showOutline).toHaveBeenCalledOnce();
+      expect(h.toggleSidebar).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['macos', 'windows', 'linux'] as const)(
+    'makes Show Toolbar a check item that follows the setting on %s',
+    (platform) => {
+      const h = handlers();
+      const item = byId(menuEntries(h, [], platform) as Entry[], 'show-toolbar') as Entry & { checked?: boolean };
       expect([item.text, item.accelerator, item.checked]).toEqual(['Show Toolbar', undefined, true]);
 
       item.action!();
       expect(h.toggleToolbar).toHaveBeenCalledOnce();
-      expect(h.toggleOutline).not.toHaveBeenCalled();
+      expect(h.toggleSidebar).not.toHaveBeenCalled();
 
       settings.showToolbar = false;
       const hidden = byId(menuEntries(h, [], platform) as Entry[], 'show-toolbar') as { checked?: boolean };
@@ -1103,7 +1123,7 @@ describe('buildAppMenu', () => {
     expect(vi.mocked(Menu.new)).toHaveBeenCalledTimes(2);
   });
 
-  it('builds Show Outline as a check item and ticks it without a rebuild (Ruling 110)', async () => {
+  it('builds Show Sidebar as a check item and ticks it without a rebuild (Ruling 110)', async () => {
     const h = handlers();
     await buildAppMenu(h, []);
     const first = await vi.mocked(CheckMenuItem.new).mock.results[0].value;
@@ -1114,7 +1134,7 @@ describe('buildAppMenu', () => {
     );
     expect(view?.items).toContain(first);
 
-    await setOutlineChecked(false);
+    await setSidebarChecked(false);
 
     expect(first.setChecked).toHaveBeenLastCalledWith(false);
     expect(Menu.new).toHaveBeenCalledOnce();
@@ -1319,7 +1339,7 @@ describe('buildAppMenu', () => {
     });
   });
 
-  it('re-ticks the item when the outline is toggled while the menu is being built', async () => {
+  it('re-ticks the item when the sidebar is toggled while the menu is being built', async () => {
     const real = vi.mocked(CheckMenuItem.new).getMockImplementation()!;
     vi.mocked(CheckMenuItem.new).mockImplementationOnce(async (opts) => {
       const item = await real(opts);
@@ -1337,17 +1357,17 @@ describe('buildAppMenu', () => {
   it('moves the tick to the new item after a rebuild, which starts with the current value', async () => {
     const h = handlers();
     await buildAppMenu(h, []);
-    const [first] = await checkItems('toggle-outline');
+    const [first] = await checkItems('toggle-sidebar');
     sidebar.visible = false;
 
     await buildAppMenu(h, ['/notes/a.md']);
-    const [, second] = await checkItems('toggle-outline');
+    const [, second] = await checkItems('toggle-sidebar');
     expect(second.checked).toBe(false);
     expect(first.close).toHaveBeenCalled();
 
-    click('toggle-outline');
-    expect(h.toggleOutline).toHaveBeenCalledOnce();
-    await setOutlineChecked(true);
+    click('toggle-sidebar');
+    expect(h.toggleSidebar).toHaveBeenCalledOnce();
+    await setSidebarChecked(true);
     expect(second.setChecked).toHaveBeenLastCalledWith(true);
     expect(first.setChecked).not.toHaveBeenCalledWith(true);
   });
@@ -1360,7 +1380,7 @@ describe('buildAppMenu', () => {
       (entry) => (entry as { text?: string }).text === 'View',
     );
     expect(view?.items).toContain(item);
-    expect(await checkItems('toggle-outline')).toHaveLength(1);
+    expect(await checkItems('toggle-sidebar')).toHaveLength(1);
 
     await setToolbarChecked(false);
 
@@ -1394,23 +1414,23 @@ describe('buildAppMenu', () => {
     expect(second.setChecked).toHaveBeenLastCalledWith(false);
     expect(first.setChecked).not.toHaveBeenCalled();
   });
-  it('closes the unused Show Outline and Show Toolbar items when a build is given up (Rulings 37, 198)', async () => {
+  it('closes the unused Show Sidebar and Show Toolbar items when a build is given up (Rulings 37, 198)', async () => {
     const h = handlers();
     await buildAppMenu(h, []);
     thisWindow.isFocused.mockResolvedValue(false);
 
     await buildAppMenu(h, ['/notes/a.md']);
 
-    const [shownOutline, unusedOutline] = await checkItems('toggle-outline');
+    const [shownSidebar, unusedSidebar] = await checkItems('toggle-sidebar');
     const [shownToolbar, unusedToolbar] = await checkItems('show-toolbar');
-    expect(unusedOutline.close).toHaveBeenCalled();
+    expect(unusedSidebar.close).toHaveBeenCalled();
     expect(unusedToolbar.close).toHaveBeenCalled();
-    expect(shownOutline.close).not.toHaveBeenCalled();
+    expect(shownSidebar.close).not.toHaveBeenCalled();
     expect(shownToolbar.close).not.toHaveBeenCalled();
     // The shown menu's items still take the ticks.
-    await setOutlineChecked(false);
+    await setSidebarChecked(false);
     await setToolbarChecked(false);
-    expect(shownOutline.setChecked).toHaveBeenLastCalledWith(false);
+    expect(shownSidebar.setChecked).toHaveBeenLastCalledWith(false);
     expect(shownToolbar.setChecked).toHaveBeenLastCalledWith(false);
   });
 });

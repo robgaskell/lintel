@@ -54,6 +54,7 @@ const mainWindow = {
 };
 
 function deps(): MenuHandlerDeps {
+  const sidebar = { visible: true };
   return {
     workspace: {
       activeDocId: vi.fn(() => 'doc-1'),
@@ -73,8 +74,11 @@ function deps(): MenuHandlerDeps {
       setPinned: vi.fn(),
     },
     currentWindow: vi.fn(() => mainWindow),
-    sidebar: { visible: true },
-    setOutlineChecked: vi.fn(async () => {}),
+    sidebar,
+    revealSidebar: vi.fn(() => {
+      sidebar.visible = true;
+    }),
+    setSidebarChecked: vi.fn(async () => {}),
     setToolbarChecked: vi.fn(async () => {}),
     focusActiveView: vi.fn(),
   };
@@ -380,17 +384,31 @@ describe('makeMenuHandlers', () => {
     expect(message).not.toHaveBeenCalled();
   });
 
-  it('toggles the outline and ticks the menu item to match (Ruling 110)', async () => {
+  it('toggles the sidebar and ticks Show Sidebar to match (sidebar spec item 2)', async () => {
     const d = deps();
     const h = makeMenuHandlers(d);
 
-    h.toggleOutline();
-    await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(false));
+    h.toggleSidebar();
+    await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(false));
     expect(d.sidebar.visible).toBe(false);
 
-    h.toggleOutline();
-    await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(true));
+    h.toggleSidebar();
+    await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(true));
     expect(d.sidebar.visible).toBe(true);
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['showFiles', 'files'],
+    ['showOutline', 'outline'],
+  ] as const)('reveals the sidebar in its mode from %s, and ticks Show Sidebar (sidebar spec item 3)', async (handler, mode) => {
+    const d = deps();
+    d.sidebar.visible = false;
+
+    makeMenuHandlers(d)[handler]();
+
+    await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(true));
+    expect(d.revealSidebar).toHaveBeenCalledExactlyOnceWith(mode);
     expect(message).not.toHaveBeenCalled();
   });
 
@@ -620,17 +638,33 @@ describe('makeMenuHandlers', () => {
       expect(message).not.toHaveBeenCalled();
     });
 
-    it('keeps the outline on Show Outline and puts back the tick the menu flipped (Ruling 157)', async () => {
+    it('keeps the sidebar on Show Sidebar and puts back the tick the menu flipped (Ruling 157)', async () => {
       const d = deps();
       const h = makeMenuHandlers(d);
 
-      h.toggleOutline();
-      await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenCalledWith(true));
+      h.toggleSidebar();
+      await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenCalledWith(true));
       expect(d.sidebar.visible).toBe(true);
 
       d.sidebar.visible = false;
-      h.toggleOutline();
-      await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(false));
+      h.toggleSidebar();
+      await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(false));
+      expect(d.sidebar.visible).toBe(false);
+      expect(message).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing for View > Files and Outline (sidebar spec item 3)', async () => {
+      const d = deps();
+      d.sidebar.visible = false;
+      const h = makeMenuHandlers(d);
+
+      h.showFiles();
+      h.showOutline();
+
+      await vi.waitFor(() => expect(focusedSettingsWindow).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(d.revealSidebar).not.toHaveBeenCalled();
+      expect(d.setSidebarChecked).not.toHaveBeenCalled();
       expect(d.sidebar.visible).toBe(false);
       expect(message).not.toHaveBeenCalled();
     });

@@ -520,6 +520,26 @@ describe('matching a key press to a chord', () => {
     },
   );
 
+  it.each([
+    ['windows', 'show-files', 'showFiles'],
+    ['linux', 'show-files', 'showFiles'],
+    ['windows', 'show-outline', 'showOutline'],
+    ['linux', 'show-outline', 'showOutline'],
+  ] as const)('runs %s %s once from the editor, with its native echo too (sidebar spec item 3)', (platform, id, handler) => {
+    const h = handlers();
+    listen(menuShortcuts(h, platform), platform);
+    const echo = flatten(menuEntries(h, [], platform) as Entry[]).find((e) => e.id === id);
+    const { content, saw } = editorElement();
+
+    const press = chordEvent(echo!.accelerator!);
+    content.dispatchEvent(press);
+    echo!.action!(id);
+
+    expect(press.defaultPrevented).toBe(true);
+    expect(saw).not.toHaveBeenCalled();
+    expect(h[handler]).toHaveBeenCalledOnce();
+  });
+
   it('skips an accelerator it cannot read, and says so', () => {
     expect(parseAccelerator('CmdOrCtrl+Home')).toBeNull();
     expect(parseAccelerator('Hyper+S')).toBeNull();

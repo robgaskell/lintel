@@ -23,7 +23,7 @@ import type { Workspace } from './lib/layout/workspace';
 import {
   menuShortcuts,
   relabelAppMenu,
-  setOutlineChecked,
+  setSidebarChecked,
   setSplitEnabled,
   setTabMenuState,
   syncAppMenu,
@@ -140,7 +140,7 @@ vi.mock('./lib/os/menu', () => ({
   menuShortcuts: vi.fn(() => []),
   syncAppMenu: vi.fn(() => () => {}),
   relabelAppMenu: vi.fn(),
-  setOutlineChecked: vi.fn(async () => {}),
+  setSidebarChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
   setTabMenuState: vi.fn(async () => {}),
   setToolbarChecked: vi.fn(async () => {}),
@@ -903,17 +903,17 @@ describe('App update bar (spec item 4)', () => {
   });
 });
 
-describe('App outline tick (Ruling 120)', () => {
-  it('ticks Show Outline to match this window when it gains focus', async () => {
+describe('App Show Sidebar tick (Ruling 120)', () => {
+  it('ticks Show Sidebar to match this window when it gains focus', async () => {
     render(App);
     await vi.waitFor(() => expect(fake.focusHandler).not.toBeNull());
 
     sidebar.visible = false;
     fake.focusHandler!({ payload: false });
-    expect(setOutlineChecked).not.toHaveBeenCalled();
+    expect(setSidebarChecked).not.toHaveBeenCalled();
 
     fake.focusHandler!({ payload: true });
-    expect(setOutlineChecked).toHaveBeenCalledWith(false);
+    expect(setSidebarChecked).toHaveBeenCalledWith(false);
   });
 });
 
@@ -1067,7 +1067,7 @@ describe('App sidebar (v0.2 items 7, 8; sidebar spec item 1)', () => {
     expect(container.querySelector('.work')?.firstElementChild).toBe(column(container));
   });
 
-  it('keeps Outline pressed while the sidebar is folded (Ruling 9 of the v0.2 ledger)', async () => {
+  it('keeps Sidebar pressed while the sidebar is folded (Ruling 9 of the v0.2 ledger)', async () => {
     const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
     headings(a.id, 'A');
     fake.active = a.id;
@@ -1077,8 +1077,43 @@ describe('App sidebar (v0.2 items 7, 8; sidebar spec item 1)', () => {
     await fireEvent.click(getByRole('button', { name: 'Fold Sidebar' }));
 
     expect(getByRole('button', { name: 'Unfold Sidebar' })).toBeTruthy();
-    const pressed = container.querySelector('[aria-label="Window"] button[aria-label="Outline"]');
+    const pressed = container.querySelector('[aria-label="Window"] button[aria-label="Sidebar"]');
     expect(pressed?.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('App View > Files and Outline (sidebar spec item 3)', () => {
+  it("shows a hidden, folded sidebar in Outline, unfolded in Files, focuses Files' stop and ticks Show Sidebar", async () => {
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    Object.assign(sidebar, { visible: false, folded: true, mode: 'outline' });
+    flushSync();
+    expect(container.querySelector('.sidebar')).toBeNull();
+
+    vi.mocked(menuShortcuts).mock.lastCall![0].showFiles();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('tab', { name: 'Files' })));
+    expect({ visible: sidebar.visible, folded: sidebar.folded, mode: sidebar.mode }).toEqual({
+      visible: true,
+      folded: false,
+      mode: 'files',
+    });
+    expect(setSidebarChecked).toHaveBeenLastCalledWith(true);
+  });
+
+  it('focuses the current heading from View > Outline', async () => {
+    const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
+    outlineSources.set(a.id, { headings: [{ level: 1, text: 'Intro', id: 'h', line: 1 }], activeLine: 1, pick: vi.fn() });
+    fake.active = a.id;
+    const { getByRole } = render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    Object.assign(sidebar, { folded: true, mode: 'files' });
+    flushSync();
+
+    vi.mocked(menuShortcuts).mock.lastCall![0].showOutline();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('link', { name: 'Intro, heading level 1' })));
+    expect({ folded: sidebar.folded, mode: sidebar.mode }).toEqual({ folded: false, mode: 'outline' });
   });
 });
 
@@ -1475,14 +1510,19 @@ describe('App window toolbar (v0.2 items 5, 6)', () => {
     expect(setSplitEnabled).toHaveBeenLastCalledWith(false);
   });
 
-  it('presses Outline while this window shows its outline', async () => {
+  it('presses Sidebar while this window shows its sidebar, and toggles it (sidebar spec item 2)', async () => {
     const { container } = render(App);
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
-    expect(button(container, 'Outline')?.getAttribute('aria-pressed')).toBe('true');
+    expect(button(container, 'Sidebar')?.getAttribute('aria-pressed')).toBe('true');
 
     sidebar.visible = false;
     flushSync();
-    expect(button(container, 'Outline')?.getAttribute('aria-pressed')).toBe('false');
+    expect(button(container, 'Sidebar')?.getAttribute('aria-pressed')).toBe('false');
+
+    await fireEvent.click(button(container, 'Sidebar')!);
+    await vi.waitFor(() => expect(sidebar.visible).toBe(true));
+    expect(button(container, 'Sidebar')?.getAttribute('aria-pressed')).toBe('true');
+    expect(setSidebarChecked).toHaveBeenLastCalledWith(true);
   });
 
   it('hides the toolbar while Show Toolbar is off, and follows a change saved in another window', async () => {
@@ -1889,14 +1929,14 @@ describe('App after a restore (Ruling 235)', () => {
     await vi.waitFor(() => expect(live(container)?.textContent).toBe('1 file from last session was not found'));
   });
 
-  it('ticks View > Show Outline with the outline the restore brought back', async () => {
+  it('ticks View > Show Sidebar with the sidebar the restore brought back', async () => {
     vi.mocked(restoreWindow).mockImplementationOnce(async () => {
       sidebar.visible = false;
       return { restored: 1, missing: [] };
     });
     render(App);
 
-    await vi.waitFor(() => expect(setOutlineChecked).toHaveBeenLastCalledWith(false));
+    await vi.waitFor(() => expect(setSidebarChecked).toHaveBeenLastCalledWith(false));
   });
 
   it('leaves the tick to the focused window when this one is in the background', async () => {
@@ -1909,7 +1949,7 @@ describe('App after a restore (Ruling 235)', () => {
     await vi.waitFor(() => expect(restoreWindow).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(setOutlineChecked).not.toHaveBeenCalledWith(false);
+    expect(setSidebarChecked).not.toHaveBeenCalledWith(false);
   });
 });
 

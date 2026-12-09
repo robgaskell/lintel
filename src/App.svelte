@@ -28,7 +28,7 @@
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
-  import { sidebar } from './lib/layout/sidebar.svelte';
+  import { revealSidebar, sidebar } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
   import WindowSidebar from './lib/layout/WindowSidebar.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
@@ -39,7 +39,7 @@
   import {
     menuShortcuts,
     relabelAppMenu,
-    setOutlineChecked,
+    setSidebarChecked,
     setSplitEnabled,
     setTabMenuState,
     setToolbarChecked,
@@ -447,7 +447,8 @@
       workspace,
       currentWindow: getCurrentWindow,
       sidebar,
-      setOutlineChecked,
+      revealSidebar,
+      setSidebarChecked,
       setToolbarChecked,
       focusActiveView,
     });
@@ -509,8 +510,8 @@
         takeOpenedFiles();
         if (missing.length > 0) showNotice(missingNotice(missing.length));
         // The tick follows the focused window; this one may have taken focus before its
-        // restore set the outline (Ruling 235).
-        if (await getCurrentWindow().isFocused()) await setOutlineChecked(sidebar.visible);
+        // restore set the sidebar (Ruling 235).
+        if (await getCurrentWindow().isFocused()) await setSidebarChecked(sidebar.visible);
         if (label === 'main') await restoreAllWindows();
       } catch (err) {
         console.error('Could not restore the last session:', err);
@@ -527,14 +528,14 @@
       return handleCloseRequested(event, workspace);
     });
     // The menu bar is shared: the focused window builds it, and its tick shows that
-    // window's outline (Rulings 110, 188).
+    // window's sidebar (Rulings 110, 188).
     const unlistenFocus = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) return;
       takeAppMenu();
       // A config file made nearer to a doc while this window was in the background.
       refreshConfigsOnFocus();
-      setOutlineChecked(sidebar.visible).catch((err) =>
-        console.error('Could not tick View > Show Outline:', err),
+      setSidebarChecked(sidebar.visible).catch((err) =>
+        console.error('Could not tick View > Show Sidebar:', err),
       );
       syncSplit();
       syncTabMenu();
@@ -579,7 +580,7 @@
 <!-- Inert while an update installs, so Tab cannot reach anything under the overlay. -->
 <div class="app" inert={installing}>
   {#if settings.showToolbar && handlers}
-    <WindowToolbar {handlers} {canSplit} outlineVisible={sidebar.visible} />
+    <WindowToolbar {handlers} {canSplit} sidebarVisible={sidebar.visible} />
   {/if}
   {#if updateBar && update?.version}
     <UpdateBanner

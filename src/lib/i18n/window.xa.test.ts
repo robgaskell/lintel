@@ -99,7 +99,7 @@ vi.mock('../os/menu', () => ({
   menuShortcuts: vi.fn(() => []),
   syncAppMenu: vi.fn(() => () => {}),
   relabelAppMenu: vi.fn(),
-  setOutlineChecked: vi.fn(async () => {}),
+  setSidebarChecked: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
   setTabMenuState: vi.fn(async () => {}),
   setToolbarChecked: vi.fn(async () => {}),
