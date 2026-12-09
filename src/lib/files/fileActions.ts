@@ -90,11 +90,9 @@ export function fieldShown(field: NewField): boolean {
     sidebar.visible &&
     !sidebar.folded &&
     sidebar.mode === 'files' &&
-    tree !== null &&
-    tree.root === sidebar.folder &&
+    tree?.root === sidebar.folder &&
     !tree.rootGone &&
-    tree.rootError === null &&
-    (field.parent === null || field.parent.expanded)
+    tree.rootError === null
   );
 }
 

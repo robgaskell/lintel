@@ -10,7 +10,7 @@ import WindowSidebar from '../layout/WindowSidebar.svelte';
 import { openPaths } from '../os/open';
 import { announced } from '../ui/announce';
 import FilesPanel from './FilesPanel.svelte';
-import { commitNew, setFileActionNoticeShower, startNew } from './fileActions';
+import { cancelNew, commitNew, fieldShown, setFileActionNoticeShower, startNew } from './fileActions';
 import { findNode, folderTree, newField, selectedPath, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
@@ -661,5 +661,53 @@ describe('the guards around the field (Ruling 99 F4, F7, F8)', () => {
       ['2', '3'],
       ['3', '3'],
     ]);
+  });
+});
+
+describe('the blur guard when the folder fails (Ruling 100)', () => {
+  it.each([
+    ['gone', () => (folderTree.current!.rootGone = true)],
+    ['unreadable', () => (folderTree.current!.rootError = refusal('folders.unreadable', { name: 'notes' }))],
+  ])('makes nothing from a blur on removal once the folder is %s', async (_, fail) => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'ideas');
+    const blurs = blurOnRemoval();
+
+    fail();
+    flushSync();
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(createFile).not.toHaveBeenCalled();
+  });
+
+  it('says a field no longer open is not shown', async () => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'ideas');
+    const field = newField.current!;
+    expect(fieldShown(field)).toBe(true);
+
+    cancelNew(false);
+
+    expect(fieldShown(field)).toBe(false);
+  });
+
+  it('opens nothing when the folder changes while its new listing is under way', async () => {
+    let finish!: () => void;
+    const listed = vi.mocked(listFolder).getMockImplementation()!;
+    const view = await showNotes();
+    await openField(view, 'New File', 'ideas');
+    vi.mocked(listFolder).mockImplementationOnce((path) => new Promise((resolve) => (finish = () => resolve(listed(path)))));
+    listings['/home/me/other'] = { entries: [file('/home/me/other', 'b.md')], truncated: false };
+
+    press(field()!, 'Enter');
+    await done();
+    sidebar.folder = '/home/me/other';
+    await done();
+    finish();
+    await done();
+
+    expect(createFile).toHaveBeenCalledTimes(1);
+    expect(openPaths).not.toHaveBeenCalled();
   });
 });
