@@ -109,9 +109,10 @@ folder.
 ## A network folder that stops answering can leave a read stuck
 
 If a network folder's server stops answering while Lintel lists it, Lintel stops waiting
-after 5 seconds and says the folder took too long. The read itself may stay stuck in the
-background until the system gives up on the server, and keeps one of Lintel's threads busy
-until then.
+after 5 seconds and says the folder took too long. A folder inside the one being listed
+that stops answering is shown without being checked for Markdown files. The stuck read may
+stay in the background until the system gives up on the server, and keeps one of Lintel's
+threads busy until then. Lintel does not read that folder again while it is stuck.
 
 ## Lint is off for very large files
 

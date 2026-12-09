@@ -2,9 +2,7 @@ mod appearance;
 #[cfg(any(windows, test))]
 mod browser_keys;
 mod files;
-// Public only for tests/folder_cap.rs.
-#[doc(hidden)]
-pub mod folders;
+mod folders;
 mod lint_config;
 mod menu_popup;
 mod notices;
@@ -100,6 +98,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Lintel")
         .run(on_run_event);
+}
+
+/// For tests/folder_cap.rs only: list_folder's entry count and `truncated`, or its error.
+#[doc(hidden)]
+pub fn list_folder_counts(path: String) -> Result<(usize, bool), String> {
+    tauri::async_runtime::block_on(folders::list_folder(path))
+        .map(|listing| (listing.entries.len(), listing.truncated))
+        .map_err(|e| e.message)
 }
 
 /// Every plugin, in the order it is registered; plugins set up in this order (Ruling 237).

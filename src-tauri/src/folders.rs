@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -87,8 +88,7 @@ impl Budget {
 /// One level of `path`. A dead network mount can hold a thread past the timeout (known-issues.md).
 #[tauri::command]
 pub async fn list_folder(path: String) -> Result<FolderListing, UiError> {
-    let name = base_name(Path::new(&path));
-    tauri::async_runtime::spawn_blocking(move || {
+    list_off_the_runtime(path, |path| {
         list_within(path, LIST_TIMEOUT, |path| {
             list_with(
                 path,
@@ -99,14 +99,33 @@ pub async fn list_folder(path: String) -> Result<FolderListing, UiError> {
         })
     })
     .await
-    .unwrap_or_else(|_| Err(unreadable(&name)))
 }
 
 /// What each path is, in order.
 #[tauri::command]
 pub async fn classify_paths(paths: Vec<String>) -> Vec<PathKind> {
+    classify_off_the_runtime(paths, |paths| {
+        classify_within(paths, CHECK_BUDGET, path_kind)
+    })
+    .await
+}
+
+async fn list_off_the_runtime<F>(path: String, work: F) -> Result<FolderListing, UiError>
+where
+    F: FnOnce(String) -> Result<FolderListing, UiError> + Send + 'static,
+{
+    let name = base_name(Path::new(&path));
+    tauri::async_runtime::spawn_blocking(move || work(path))
+        .await
+        .unwrap_or_else(|_| Err(unreadable(&name)))
+}
+
+async fn classify_off_the_runtime<F>(paths: Vec<String>, work: F) -> Vec<PathKind>
+where
+    F: FnOnce(Vec<String>) -> Vec<PathKind> + Send + 'static,
+{
     let count = paths.len();
-    tauri::async_runtime::spawn_blocking(move || classify_within(paths, CHECK_BUDGET, path_kind))
+    tauri::async_runtime::spawn_blocking(move || work(paths))
         .await
         .unwrap_or_else(|_| vec![PathKind::Unknown; count])
 }
@@ -117,13 +136,23 @@ where
     F: FnOnce(&Path) -> Result<FolderListing, UiError> + Send + 'static,
 {
     let name = base_name(Path::new(&path));
+    let reading = Reading::new();
+    let Some(reader) = reading.start(Path::new(&path)) else {
+        return Err(timed_out(&name));
+    };
     let (send, answer) = mpsc::channel();
     thread::spawn(move || {
-        let _ = send.send(list(Path::new(&path)));
+        let listing = list(Path::new(&path));
+        drop(reader);
+        let _ = send.send(listing);
     });
     match answer.recv_timeout(timeout) {
         Ok(listing) => listing,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(timed_out(&name)),
+        Err(mpsc::RecvTimeoutError::Timeout) if reading.give_up() => Err(timed_out(&name)),
+        // It ended just as time ran out; its answer is on the way.
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            answer.recv().unwrap_or_else(|_| Err(unreadable(&name)))
+        }
         // The listing panicked.
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(unreadable(&name)),
     }
@@ -131,43 +160,156 @@ where
 
 fn list_with(
     path: &Path,
-    mut budget: Budget,
+    budget: Budget,
     cap: usize,
     links: &impl Links,
 ) -> Result<FolderListing, UiError> {
+    list_checked(path, budget, cap, links, holds_markdown)
+}
+
+fn list_checked<C>(
+    path: &Path,
+    budget: Budget,
+    cap: usize,
+    links: &impl Links,
+    check: C,
+) -> Result<FolderListing, UiError>
+where
+    C: Fn(&Path, &mut Budget) -> Option<bool> + Send + 'static,
+{
     let read = fs::read_dir(path).map_err(|e| read_error(path, &e))?;
     let (mut folders, files): (Vec<_>, Vec<_>) = read
         .filter_map(|entry| listed(entry, links))
         .partition(|entry| entry.kind == EntryKind::Folder);
     // A set order, so the same budget leaves the same folders unchecked each time.
     folders.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut entries = Vec::new();
-    let mut truncated = false;
-    for folder in folders {
-        if entries.len() == cap {
-            truncated = true;
-            break;
-        }
-        // A folder not checked in time is shown, so a slow disk never hides one.
-        if holds_markdown(Path::new(&folder.path), &mut budget) != Some(false) {
-            entries.push(folder);
-        }
-    }
-    let room = cap - entries.len();
-    truncated |= files.len() > room;
-    entries.extend(files.into_iter().take(room));
+    let answers = check_until_deadline(&folders, budget, check);
+    // A folder not answered in time is shown, so a slow disk never hides one.
+    let mut entries: Vec<FolderEntry> = folders
+        .into_iter()
+        .zip(answers)
+        .filter_map(|(folder, holds)| (holds != Some(false)).then_some(folder))
+        .collect();
+    entries.extend(files);
+    let truncated = entries.len() > cap;
+    entries.truncate(cap);
     Ok(FolderListing { entries, truncated })
 }
 
+/// Checks each folder in order on its own thread. A folder not answered by the budget's
+/// deadline is None, so a sub-folder on a dead mount cannot hold up its parent.
+fn check_until_deadline<C>(
+    folders: &[FolderEntry],
+    mut budget: Budget,
+    check: C,
+) -> Vec<Option<bool>>
+where
+    C: Fn(&Path, &mut Budget) -> Option<bool> + Send + 'static,
+{
+    let mut answers = vec![None; folders.len()];
+    let deadline = budget.deadline;
+    let paths: Vec<PathBuf> = folders
+        .iter()
+        .map(|folder| PathBuf::from(&folder.path))
+        .collect();
+    let reading = Reading::new();
+    let worker = reading.clone();
+    let (send, heard) = mpsc::channel();
+    thread::spawn(move || {
+        for (i, path) in paths.iter().enumerate() {
+            let answer = worker
+                .start(path)
+                .and_then(|_reader| check(path, &mut budget));
+            if send.send((i, answer)).is_err() {
+                return;
+            }
+        }
+    });
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match heard.recv_timeout(left) {
+            Ok((i, answer)) => answers[i] = answer,
+            // Out of time, or every folder answered.
+            Err(_) => break,
+        }
+    }
+    reading.give_up();
+    answers
+}
+
+// Paths whose read is still blocked past its deadline, each with the call that left it there.
+static STUCK: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+
+fn stuck_paths() -> MutexGuard<'static, Vec<(PathBuf, u64)>> {
+    STUCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The path one call's worker thread is reading. Past the deadline that path is marked stuck,
+/// and no later call reads it until the read ends, so a dead mount holds one thread, not one
+/// per Try Again. Lock STUCK before `now`.
+#[derive(Clone)]
+struct Reading {
+    call: u64,
+    now: Arc<Mutex<Option<PathBuf>>>,
+}
+
+/// Ends the read when dropped, even when the read panics.
+struct Reader(Reading);
+
+impl Reading {
+    fn new() -> Reading {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Reading {
+            call: NEXT.fetch_add(1, Ordering::SeqCst),
+            now: Arc::default(),
+        }
+    }
+
+    fn now(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// None while `path` is still stuck in an earlier read.
+    fn start(&self, path: &Path) -> Option<Reader> {
+        let stuck = stuck_paths();
+        if stuck.iter().any(|(p, _)| p == path) {
+            return None;
+        }
+        *self.now() = Some(path.to_path_buf());
+        Some(Reader(self.clone()))
+    }
+
+    /// True when a read was still going, which is now marked stuck.
+    fn give_up(&self) -> bool {
+        let mut stuck = stuck_paths();
+        let Some(path) = self.now().clone() else {
+            return false;
+        };
+        stuck.push((path, self.call));
+        true
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let mut stuck = stuck_paths();
+        if let Some(path) = self.0.now().take() {
+            stuck.retain(|(p, call)| *call != self.0.call || *p != path);
+        }
+    }
+}
+
 /// Breadth-first, so a Markdown file near the top is found fast. Uses the listing's rules.
+/// None when it cannot tell: the budget ran out, or a folder could not be read.
 pub(crate) fn holds_markdown(dir: &Path, budget: &mut Budget) -> Option<bool> {
     let mut queue = VecDeque::from([dir.to_path_buf()]);
+    let mut unread = false;
     while let Some(folder) = queue.pop_front() {
         if budget.spent() {
             return None;
         }
-        // A folder that cannot be read holds nothing Lintel could open.
+        // It is shown, so expanding it gives the error with Try Again (spec item 7).
         let Ok(read) = fs::read_dir(&folder) else {
+            unread = true;
             continue;
         };
         for entry in read {
@@ -181,7 +323,7 @@ pub(crate) fn holds_markdown(dir: &Path, budget: &mut Budget) -> Option<bool> {
             }
         }
     }
-    Some(false)
+    (!unread).then_some(false)
 }
 
 /// The entry as a listing shows it, or None when it is left out.
@@ -332,6 +474,8 @@ mod tests {
     use serde_json::json;
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::thread;
     use tauri::async_runtime::block_on;
 
@@ -348,6 +492,23 @@ mod tests {
     fn write(path: PathBuf) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "# x\n").unwrap();
+    }
+
+    fn empty() -> Result<FolderListing, UiError> {
+        Ok(FolderListing {
+            entries: Vec::new(),
+            truncated: false,
+        })
+    }
+
+    /// Root reads a mode-000 folder anyway, so a test of one proves nothing there.
+    #[cfg(unix)]
+    fn running_as_root(locked: &Path) -> bool {
+        let root = fs::read_dir(locked).is_ok();
+        if root {
+            eprintln!("skipped: running as root, which reads {}", locked.display());
+        }
+        root
     }
 
     fn list(dir: &Path) -> FolderListing {
@@ -463,9 +624,10 @@ mod tests {
             holds_markdown(&dir, &mut Budget::new(CHECK_BUDGET, 1)),
             None
         );
+        // A folder it cannot read may hold Markdown, so it cannot tell (spec item 7, Errors).
         assert_eq!(
             holds_markdown(&dir.join("one/two/a.md"), &mut Budget::new(CHECK_BUDGET, 9)),
-            Some(false)
+            None
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -507,15 +669,14 @@ mod tests {
         let locked = dir.join("locked");
         write(locked.join("a.md"));
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-        // Root reads it anyway, so the test proves nothing there.
-        let root = fs::read_dir(&locked).is_ok();
+        if running_as_root(&locked) {
+            return;
+        }
 
         let answer = block_on(list_folder(locked.to_str().unwrap().to_owned()));
 
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-        if !root {
-            assert_eq!(answer, Err(unreadable("locked")));
-        }
+        assert_eq!(answer, Err(unreadable("locked")));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -670,6 +831,244 @@ mod tests {
 
         assert_eq!(kinds, [PathKind::Folder, PathKind::Unknown]);
         assert!(started.elapsed() < CHECK_BUDGET + Duration::from_millis(500));
+    }
+
+    // Ruling 35 F1: a dead mount among the sub-folders must not time out the parent.
+    #[test]
+    fn a_blocked_sub_folder_check_does_not_hold_up_its_parent() {
+        let dir = temp_dir("folders-blocked-check");
+        fs::create_dir_all(dir.join("a-empty")).unwrap();
+        fs::create_dir_all(dir.join("b-stuck")).unwrap();
+        fs::create_dir_all(dir.join("c-after")).unwrap();
+        let (release, wait) = mpsc::channel::<()>();
+        let blocking = move |path: &Path, budget: &mut Budget| {
+            if path.ends_with("b-stuck") {
+                let _ = wait.recv_timeout(Duration::from_secs(3));
+            }
+            holds_markdown(path, budget)
+        };
+        let started = Instant::now();
+
+        let listing = list_checked(
+            &dir,
+            Budget::new(CHECK_BUDGET, ENTRY_BUDGET),
+            LIST_CAP,
+            &RealLinks,
+            blocking,
+        )
+        .unwrap();
+
+        assert!(started.elapsed() < CHECK_BUDGET + Duration::from_millis(500));
+        assert_eq!(names(&listing), ["b-stuck", "c-after"]);
+
+        // Ruling 35 F4: while that check is stuck, no later listing reads the folder again.
+        let checked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&checked);
+        let recording = move |path: &Path, budget: &mut Budget| {
+            record
+                .lock()
+                .unwrap()
+                .push(path.file_name().unwrap().to_owned());
+            holds_markdown(path, budget)
+        };
+        let again = list_checked(
+            &dir,
+            Budget::new(CHECK_BUDGET, ENTRY_BUDGET),
+            LIST_CAP,
+            &RealLinks,
+            recording,
+        )
+        .unwrap();
+
+        assert_eq!(names(&again), ["b-stuck"]);
+        assert_eq!(*checked.lock().unwrap(), ["a-empty", "c-after"]);
+        release.send(()).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // Ruling 35 F4: a dead mount holds one thread, not one per Try Again.
+    #[test]
+    fn a_listing_still_stuck_answers_at_once_without_a_new_thread() {
+        let (release, wait) = mpsc::channel::<()>();
+        let first = list_within(
+            "/stuck/again".into(),
+            Duration::from_millis(100),
+            move |_| {
+                let _ = wait.recv_timeout(Duration::from_secs(3));
+                empty()
+            },
+        );
+        assert_eq!(first, Err(timed_out("again")));
+        let called = Arc::new(AtomicBool::new(false));
+        let call = Arc::clone(&called);
+        let started = Instant::now();
+
+        let second = list_within("/stuck/again".into(), Duration::from_secs(1), move |_| {
+            call.store(true, Ordering::SeqCst);
+            empty()
+        });
+
+        assert_eq!(second, Err(timed_out("again")));
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(!called.load(Ordering::SeqCst));
+        release.send(()).unwrap();
+        // Once the stuck read ends, the path is read again.
+        let freed = Instant::now();
+        while list_within("/stuck/again".into(), Duration::from_secs(1), |_| empty()) != empty() {
+            assert!(freed.elapsed() < Duration::from_secs(5), "never freed");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // Ruling 35 F2: an unreadable sub-folder is shown, so expanding it gives its error.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_sub_folder_is_shown() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("folders-locked-sub");
+        write(dir.join("locked/a.md"));
+        write(dir.join("outer/inner/a.md"));
+        fs::create_dir_all(dir.join("plain")).unwrap();
+        let locked = [dir.join("locked"), dir.join("outer/inner")];
+        for folder in &locked {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        if running_as_root(&locked[0]) {
+            return;
+        }
+
+        let listing = list(&dir);
+
+        for folder in &locked {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(names(&listing), ["locked", "outer"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // known-issues.md tells users Lintel stops waiting after 5 seconds.
+    #[test]
+    fn list_folder_stops_waiting_after_five_seconds() {
+        assert_eq!(LIST_TIMEOUT, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn list_folder_checks_sub_folders_with_the_real_budget() {
+        let dir = temp_dir("folders-command");
+        write(dir.join("a.md"));
+        fs::create_dir_all(dir.join("empty")).unwrap();
+
+        let listing = block_on(list_folder(dir.to_str().unwrap().to_owned())).unwrap();
+
+        assert_eq!(names(&listing), ["a.md"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_path_below_a_file_is_missing() {
+        let dir = temp_dir("folders-below-file");
+        write(dir.join("a.md"));
+
+        assert_eq!(path_kind(&dir.join("a.md/inner")), PathKind::Missing);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // A saved folder under a locked parent must not be dropped from recents as gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_behind_a_locked_folder_is_unknown() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("folders-kind-locked");
+        write(dir.join("locked/a.md"));
+        fs::set_permissions(dir.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+        if running_as_root(&dir.join("locked")) {
+            return;
+        }
+
+        let kind = path_kind(&dir.join("locked/a.md"));
+
+        fs::set_permissions(dir.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(kind, PathKind::Unknown);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_listing_that_panics_is_unreadable() {
+        let answer = list_within("/x/boom".into(), Duration::from_secs(1), |_| panic!("boom"));
+
+        assert_eq!(answer, Err(unreadable("boom")));
+    }
+
+    #[test]
+    fn a_command_whose_work_panics_answers_unreadable_or_unknown() {
+        let listing = block_on(list_off_the_runtime("/x/boom".into(), |_| panic!("boom")));
+        let kinds = block_on(classify_off_the_runtime(
+            vec!["/a".into(), "/b".into()],
+            |_| panic!("boom"),
+        ));
+
+        assert_eq!(listing, Err(unreadable("boom")));
+        assert_eq!(kinds, [PathKind::Unknown, PathKind::Unknown]);
+    }
+
+    #[test]
+    fn folders_come_first_and_count_towards_the_cap() {
+        let dir = temp_dir("folders-cap-folders");
+        for name in ["f1", "f2", "f3"] {
+            write(dir.join(name).join("x.md"));
+        }
+        write(dir.join("z.md"));
+
+        let listing =
+            list_with(&dir, Budget::new(CHECK_BUDGET, ENTRY_BUDGET), 2, &RealLinks).unwrap();
+
+        assert_eq!(names(&listing), ["f1", "f2"]);
+        assert!(listing.truncated);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn exactly_the_cap_is_not_truncated() {
+        let dir = temp_dir("folders-cap-exact");
+        for i in 0..3 {
+            write(dir.join(format!("{i}.md")));
+        }
+
+        let listing =
+            list_with(&dir, Budget::new(CHECK_BUDGET, ENTRY_BUDGET), 3, &RealLinks).unwrap();
+
+        assert_eq!(listing.entries.len(), 3);
+        assert!(!listing.truncated);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sub_folders_are_checked_in_name_order() {
+        let dir = temp_dir("folders-order");
+        for name in ["c", "a", "b"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        let checked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&checked);
+        let recording = move |path: &Path, budget: &mut Budget| {
+            record
+                .lock()
+                .unwrap()
+                .push(path.file_name().unwrap().to_owned());
+            holds_markdown(path, budget)
+        };
+
+        list_checked(
+            &dir,
+            Budget::new(CHECK_BUDGET, ENTRY_BUDGET),
+            LIST_CAP,
+            &RealLinks,
+            recording,
+        )
+        .unwrap();
+
+        assert_eq!(*checked.lock().unwrap(), ["a", "b", "c"]);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
