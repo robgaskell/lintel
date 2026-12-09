@@ -44,7 +44,7 @@ import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateSt
 import { handleCloseRequested } from './lib/os/window';
 import { syncWindowTitle } from './lib/os/windowTitle';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
-import { eventModule, updateState } from './test/fakes';
+import { eventModule, fakeStore, updateState } from './test/fakes';
 import { cssRule, readSource } from './test/source';
 import { focusArea } from './lib/os/areas';
 import { applyTheme } from './lib/theme/theme';
@@ -179,7 +179,10 @@ vi.mock('./lib/os/open', () => ({
   openPaths: vi.fn(async () => {}),
   newUntitled: vi.fn(),
   largeFileNotices: new Set(),
+  requireWorkspace: () => ({ toJSON: () => ({ grid: 'saved' }), panelIdsInOrder: () => [] }),
 }));
+// Only the real session test below reaches the store.
+vi.mock('@tauri-apps/plugin-store', () => import('./test/fakes').then((f) => f.storeModule));
 vi.mock('./lib/docs/store.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/docs/store.svelte')>()),
   setWatchFailureReporter: vi.fn(),
@@ -3574,6 +3577,29 @@ describe('App Open Folder and Close Folder (sidebar spec item 6)', () => {
     flushSync();
     expect(docs.has(a.id)).toBe(true);
     expect(container.querySelector('.files .note')?.textContent?.trim()).toBe('No folder open.');
+  });
+
+  it('writes the folder to session.json 1 s after it opens, and none 1 s after it closes (Ruling 64)', async () => {
+    const real = await vi.importActual<typeof import('./lib/os/session')>('./lib/os/session');
+    vi.mocked(restoreWindow).mockImplementationOnce(real.restoreWindow);
+    vi.mocked(scheduleWindowSave).mockImplementation(real.scheduleWindowSave);
+    onTestFinished(() => void vi.mocked(scheduleWindowSave).mockReset());
+    const stored = () => fakeStore('session.json').data.get('window:main') as { folder?: string | null } | undefined;
+    render(App);
+    await vi.waitFor(() => expect(restoreAllWindows).toHaveBeenCalled());
+    vi.useFakeTimers();
+
+    sidebar.folder = '/notes';
+    flushSync();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(stored()?.folder).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stored()?.folder).toBe('/notes');
+
+    closeFolder();
+    flushSync();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stored()?.folder).toBeNull();
   });
 
   it('saves the session when a folder opens or closes (Ruling 58)', async () => {

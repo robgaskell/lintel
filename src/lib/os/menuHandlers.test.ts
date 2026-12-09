@@ -334,6 +334,32 @@ describe('makeMenuHandlers', () => {
     expect(message).not.toHaveBeenCalled();
   });
 
+  // Ruling 96: on macOS the shared menu bar can take a click before this window's rebuild.
+  it('leaves the folder alone on macOS when this window is not focused', async () => {
+    mainWindow.isFocused.mockResolvedValue(false);
+    const h = makeMenuHandlers(deps());
+
+    await h.openFolder();
+    h.closeFolder();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(chooseFolder).not.toHaveBeenCalled();
+    expect(closeFolder).not.toHaveBeenCalled();
+  });
+
+  it('acts on Windows and Linux even when isFocused says no (Ruling 17)', async () => {
+    vi.mocked(isMac).mockReturnValue(false);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+    mainWindow.isFocused.mockResolvedValue(false);
+    const h = makeMenuHandlers(deps());
+
+    await h.openFolder();
+    h.closeFolder();
+
+    await vi.waitFor(() => expect(closeFolder).toHaveBeenCalledOnce());
+    expect(chooseFolder).toHaveBeenCalledOnce();
+  });
+
   it('shows a failed Open Folder… in a dialog', async () => {
     vi.mocked(chooseFolder).mockRejectedValueOnce(new Error('no picker'));
 

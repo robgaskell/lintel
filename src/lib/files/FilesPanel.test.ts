@@ -8,6 +8,7 @@ import type { UiError } from '../i18n/uiError';
 import { listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import FilesPanel from './FilesPanel.svelte';
+import { closeFolder } from './folder';
 import { findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
@@ -177,6 +178,41 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
     flushSync();
     expect(sidebar.folder).toBeNull();
     expect(container.querySelector('.note')?.textContent?.trim()).toBe('No folder open.');
+  });
+
+  // The button goes with the folder; focus would fall to the page (Ruling 64).
+  it('moves focus from the gone folder\'s Close Folder to Open Folder…', async () => {
+    const { getByRole } = await showFolder('/home/me/gone');
+    const close = getByRole('button', { name: 'Close Folder' });
+    close.focus();
+
+    await fireEvent.click(close);
+    await settle();
+
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Open Folder…' }));
+  });
+
+  it('moves focus from a tree row to Open Folder… when File > Close Folder closes the folder', async () => {
+    const { container, getByRole } = await showFolder('/home/me/notes');
+    container.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]')!.focus();
+
+    closeFolder();
+    await settle();
+
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Open Folder…' }));
+  });
+
+  it('leaves focus where it was when the folder closes with focus outside the panel', async () => {
+    const outside = document.body.appendChild(document.createElement('button'));
+    onTestFinished(() => outside.remove());
+    const { getByRole } = await showFolder('/home/me/gone');
+    outside.focus();
+
+    await fireEvent.click(getByRole('button', { name: 'Close Folder' }));
+    await settle();
+
+    expect(sidebar.folder).toBeNull();
+    expect(document.activeElement).toBe(outside);
   });
 
   it.each([

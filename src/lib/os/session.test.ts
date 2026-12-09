@@ -679,6 +679,45 @@ describe('restoring the folder (sidebar spec item 12)', () => {
   });
 });
 
+describe('a folder opened while the restore runs (Ruling 64)', () => {
+  it('stays open when the session saved no folder', async () => {
+    let checked = () => {};
+    vi.mocked(pathsExist).mockImplementationOnce((paths) => new Promise((resolve) => (checked = () => resolve(paths.map(() => true)))));
+    store().data.set('version', 1);
+    store().data.set('window:w-r1', session({ 'id-a': { path: '/a.md', pinned: false, mode: 'edit', topLine: 1 } }, { label: 'w-r1' }));
+
+    const restoring = restoreWindow('w-r1');
+    await vi.waitFor(() => expect(pathsExist).toHaveBeenCalled());
+    sidebar.folder = '/mine';
+    setTreeRoot('/mine');
+    checked();
+    const result = await restoring;
+
+    expect(sidebar.folder).toBe('/mine');
+    expect(folderTree.current?.root).toBe('/mine');
+    expect(result.missingFolder).toBeUndefined();
+  });
+
+  it('wins over the saved folder', async () => {
+    let classified = () => {};
+    vi.mocked(classifyPaths).mockImplementationOnce((paths) => new Promise((resolve) => (classified = () => resolve(paths.map(() => 'folder')))));
+    store().data.set('version', 1);
+    store().data.set('window:w-r2', session({}, { label: 'w-r2', folder: '/notes' }));
+
+    const restoring = restoreWindow('w-r2');
+    await vi.waitFor(() => expect(classifyPaths).toHaveBeenCalled());
+    sidebar.folder = '/mine';
+    setTreeRoot('/mine');
+    classified();
+    await restoring;
+
+    expect(sidebar.folder).toBe('/mine');
+    expect(folderTree.current?.root).toBe('/mine');
+    expect(listFolder).not.toHaveBeenCalledWith('/notes');
+    expect(workspace.fromJSON).toHaveBeenCalledWith(fakeLayout);
+  });
+});
+
 describe('saving a window with a folder and no tabs (sidebar spec item 12)', () => {
   it('keeps the key of a window other than main that has a folder', async () => {
     store().data.set('version', 1);

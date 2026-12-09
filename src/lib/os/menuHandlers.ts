@@ -132,14 +132,26 @@ export function makeMenuHandlers({
   // ignores focus for a minimised window, so it is unminimised and shown too (Ruling 156).
   function inMain(action: () => void | Promise<void>): () => Promise<void> {
     return guarded(async () => {
-      if (await focusedSettingsWindow()) {
-        const main = currentWindow();
-        await main.unminimize();
-        await main.show();
-        await main.setFocus();
-      }
+      if (await focusedSettingsWindow()) await bringForward();
       await action();
     });
+  }
+
+  // As inMain, for this window's own folder. The shared macOS menu bar can take a click
+  // before this window's rebuild (Ruling 96); elsewhere isFocused can be wrong (Ruling 17).
+  function inThisWindow(action: () => void | Promise<void>): () => Promise<void> {
+    return guarded(async () => {
+      if (await focusedSettingsWindow()) await bringForward();
+      else if (isMac() && !(await currentWindow().isFocused())) return;
+      await action();
+    });
+  }
+
+  async function bringForward() {
+    const main = currentWindow();
+    await main.unminimize();
+    await main.show();
+    await main.setFocus();
   }
 
   // The native item flips its own tick on click; setting it keeps the two in step.
@@ -179,8 +191,8 @@ export function makeMenuHandlers({
     quit: guarded(() => quitApp(workspace)),
     newDoc: inMain(newUntitled),
     open: inMain(chooseFiles),
-    openFolder: inMain(chooseFolder),
-    closeFolder: inMain(closeFolder),
+    openFolder: inThisWindow(chooseFolder),
+    closeFolder: inThisWindow(closeFolder),
     openRecent: (path) => inMain(() => openRecent(path))(),
     clearRecent: guarded(clearRecent),
     save: forDoc(() => saveActive(false)),

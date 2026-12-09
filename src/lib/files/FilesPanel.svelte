@@ -29,6 +29,14 @@
   const tree = $derived(folderTree.current?.root === sidebar.folder ? folderTree.current : null);
   let panel = $state<HTMLElement>();
 
+  // Closing the folder removes what had focus, so focus moves on to Open Folder… (Ruling 64).
+  // Pre: the old tree is still drawn, so focus inside it can be seen.
+  $effect.pre(() => {
+    if (sidebar.folder !== null) return;
+    const hadFocus = untrack(() => panel?.contains(document.activeElement) ?? false);
+    if (hadFocus) void tick().then(() => panel?.querySelector<HTMLElement>('[data-sidebar-stop]')?.focus());
+  });
+
   // Focus leaves the vanished button for the tree, else the header (Ruling 42).
   async function retryRoot(event: MouseEvent) {
     const hadFocus = event.currentTarget === document.activeElement;
