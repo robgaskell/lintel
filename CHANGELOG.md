@@ -9,6 +9,8 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 
 - Screen readers now name each editor and preview after its file, such as "notes.md, Markdown source" and "notes.md, preview". A second view of the same file adds "view 2", and the names follow Save As.
@@ -196,7 +198,8 @@ an early preview.
 - Light and dark themes.
 - A daily check for updates, which you can turn off in Settings > Updates.
 
-[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/robgaskell/lintel/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/robgaskell/lintel/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/robgaskell/lintel/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/robgaskell/lintel/compare/v0.2.1...v0.2.2
