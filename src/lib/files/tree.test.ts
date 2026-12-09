@@ -807,6 +807,50 @@ describe('changes made outside Lintel (sidebar spec item 9)', () => {
     expect(listedPaths()).toEqual(['/notes', '/notes/drafts']);
   });
 
+  // Ruling 90: a build writing many files must not re-list a folder for every batch.
+  it('lists a folder at most twice for 50 changes during a slow listing', async () => {
+    await openDrafts();
+    const slow = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => slow.promise);
+    const drafts = () => vi.mocked(listFolder).mock.calls.filter(([path]) => path === '/notes/drafts').length;
+
+    const done = Array.from({ length: 50 }, (_, i) => applyFolderChange(change([`/notes/drafts/build-${i}.md`])));
+    slow.resolve(structuredClone(LISTINGS['/notes/drafts']!));
+    await Promise.all(done);
+    await settle();
+
+    expect(drafts()).toBeLessThanOrEqual(2);
+    expect(drafts()).toBeGreaterThanOrEqual(1);
+  });
+
+  it('lists again after the slow listing, so a change made during it shows', async () => {
+    await openDrafts();
+    const slow = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => slow.promise);
+    const first = applyFolderChange(change(['/notes/drafts/a.md']));
+    const second = applyFolderChange(change(['/notes/drafts/new.md']));
+    LISTINGS['/notes/drafts']!.entries.push(file('/notes/drafts', 'new.md'));
+    onTestFinished(() => void LISTINGS['/notes/drafts']!.entries.pop());
+
+    slow.resolve(listing([]));
+    await Promise.all([first, second]);
+
+    expect(names(node('/notes/drafts').children)).toContain('new.md');
+  });
+
+  it('keeps the root gone when a listing asked before the delete lands after it', async () => {
+    await openNotes();
+    const late = deferred<FolderListing>();
+    vi.mocked(listFolder).mockImplementationOnce(() => late.promise);
+    const asked = listChildren(null);
+
+    await applyFolderChange(change(['/notes'], { rootGone: true }));
+    late.resolve(structuredClone(LISTINGS['/notes']!));
+    await asked;
+
+    expect(folderTree.current?.rootGone).toBe(true);
+  });
+
   it('marks the root gone', async () => {
     await openNotes();
 

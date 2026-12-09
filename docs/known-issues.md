@@ -122,11 +122,13 @@ on macOS, may send no change events. Its tree in Files does not update by itself
 and expand a folder to refresh it. A folder opened by a UNC path (`\\server\share`) is not
 watched at all; its tree updates each time you return to its window.
 
-## Linux: a very large folder updates only when you return to the window
+## Linux: a folder with many sub-folders updates only when you return to the window
 
-Linux limits how many folders one user can watch. If the open folder holds more folders than
-that limit allows, Lintel says it is too large to watch, and updates its tree each time you
-return to its window.
+Linux limits how many folders one user can watch, and Lintel watches every folder inside the
+open folder. That includes folders Files does not show, such as `.git` and `node_modules`, so a
+small project with a large `node_modules` can use up the limit. Lintel then says the folder is
+too large to watch, and updates its tree each time you return to its window. Each window with
+the folder open uses its own share of the limit.
 
 ## A network folder that stops answering can leave a read stuck
 

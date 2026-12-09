@@ -144,20 +144,42 @@ export async function applyFolderChange(change: FolderChange): Promise<void> {
   const tree = folderTree.current;
   if (tree === null || tree.root !== change.root) return;
   if (change.rootGone) {
+    // A root listing asked before the delete must not land after it (Ruling 90).
+    asked.delete(tree);
     tree.rootGone = true;
     tree.rootError = null;
     return;
   }
   if (change.rescan) return relistAll();
   const holders = new Set(change.paths.map((path) => deepestListed(tree.root, path)));
-  await Promise.all([...holders].map((node) => listChildren(node)));
+  await Promise.all([...holders].map((node) => listAgain(tree, node)));
 }
 
 /** Lists the root and every listed folder again: for a rescan, and on focus when the folder is not watched. */
 export async function relistAll(): Promise<void> {
-  if (folderTree.current === null) return;
+  const tree = folderTree.current;
+  if (tree === null) return;
   const listed = [...byPath.values()].filter((node) => node.children !== null);
-  await Promise.all([listChildren(null), ...listed.map((node) => listChildren(node))]);
+  await Promise.all([listAgain(tree, null), ...listed.map((node) => listAgain(tree, node))]);
+}
+
+// The listing of each folder (or the tree, for its root) waiting for the one under way.
+const queued = new WeakMap<object, Promise<void>>();
+
+// At most one listing under way and one waiting per folder, so a burst of changes, as from a
+// build writing many files, costs two listings (Ruling 90).
+function listAgain(tree: FolderTree, node: TreeNode | null): Promise<void> {
+  const key: object = node ?? tree;
+  const waiting = queued.get(key);
+  if (waiting) return waiting;
+  const running = underWay.get(key);
+  if (!running) return listChildren(node);
+  const next = running.then(() => {
+    queued.delete(key);
+    return folderTree.current === tree ? listChildren(node) : undefined;
+  });
+  queued.set(key, next);
+  return next;
 }
 
 /** Two leading separators in any mix, as files.rs's is_network_path: such a folder is never watched (spec item 7). */

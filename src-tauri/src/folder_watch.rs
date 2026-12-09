@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::Duration;
 
-use notify::{EventKindMask, RecommendedWatcher, RecursiveMode};
+use notify::event::ModifyKind;
+use notify::{EventKind, EventKindMask, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{new_debouncer_opt, Config, DebounceEventResult, NoCache};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State, Window};
@@ -122,7 +123,7 @@ impl FolderWatches {
             debouncer: None,
         };
         let old = lock(&self.entries).insert(label.to_owned(), entry);
-        drop_off_thread(old);
+        drop_off_thread(old.and_then(|entry| entry.debouncer));
         (!network).then(|| SetUp {
             entries: Arc::clone(&self.entries),
             sink: Arc::clone(&self.sink),
@@ -135,7 +136,7 @@ impl FolderWatches {
     /// Ends the window's watch: on Close Folder, and when the window closes.
     pub fn drop_window(&self, label: &str) {
         let old = lock(&self.entries).remove(label);
-        drop_off_thread(old);
+        drop_off_thread(old.and_then(|entry| entry.debouncer));
     }
 }
 
@@ -219,12 +220,17 @@ impl SetUp {
             let signal = match result {
                 Ok(events) => {
                     let rescan = events.iter().any(|e| e.event.need_rescan());
-                    let paths = events.into_iter().flat_map(|e| e.event.paths).collect();
+                    let paths = events
+                        .into_iter()
+                        .filter(|e| changes_names(&e.event.kind))
+                        .flat_map(|e| e.event.paths)
+                        .collect();
                     change_for(&root, paths, rescan).map(FolderSignal::Changed)
                 }
                 // One notice per folder opened (spec item 9).
                 Err(errors) if !failed => {
                     failed = true;
+                    stop_watching(&entries, &label, generation);
                     errors.first().map(|err| {
                         FolderSignal::Failed(FolderWatchFailed {
                             root: root.to_string_lossy().into_owned(),
@@ -250,10 +256,30 @@ fn is_current(entries: &Weak<Entries>, label: &str, generation: u64) -> bool {
 }
 
 // Dropping an OS watch joins its thread, which can wait on a slow disk.
-fn drop_off_thread(entry: Option<FolderWatch>) {
-    if let Some(debouncer) = entry.and_then(|entry| entry.debouncer) {
+fn drop_off_thread(debouncer: Option<Box<dyn Send>>) {
+    if let Some(debouncer) = debouncer {
         thread::spawn(move || drop(debouncer));
     }
+}
+
+// A watch that fails after it started stops, so the window re-lists on focus (spec item 9).
+fn stop_watching(entries: &Weak<Entries>, label: &str, generation: u64) {
+    let Some(entries) = entries.upgrade() else {
+        return;
+    };
+    let debouncer = lock(&entries)
+        .get_mut(label)
+        .filter(|entry| entry.generation == generation)
+        .and_then(|entry| entry.debouncer.take());
+    drop_off_thread(debouncer);
+}
+
+// A listing shows names only, so a change to content or metadata cannot change it.
+fn changes_names(kind: &EventKind) -> bool {
+    !matches!(
+        kind,
+        EventKind::Access(_) | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+    )
 }
 
 fn start_os_watch(root: &Path, handler: Handler) -> notify::Result<Box<dyn Send>> {
@@ -333,7 +359,11 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use notify::{RecursiveMode, Watcher as _};
+    use notify::event::{
+        AccessKind, CreateKind, DataChange, Flag, MetadataKind, ModifyKind, RemoveKind, RenameMode,
+    };
+    use notify::{EventKind, RecursiveMode, Watcher as _};
+    use notify_debouncer_full::DebouncedEvent;
     use tauri::test::{mock_builder, MockRuntime};
     use tauri::{Manager, WindowEvent};
 
@@ -369,31 +399,52 @@ mod tests {
         }
     }
 
-    /// A fake start: a root ending in `slow` waits for `release`, one ending in `full` hits
-    /// the watch limit, one ending in `broken` fails otherwise. Every start is logged.
+    /// A fake start: a root holding `slow` waits for `release`, one holding `full` hits the
+    /// watch limit, one holding `broken` fails otherwise. Each start is logged, and its event
+    /// handler kept by root, so a test can hand it events.
     struct Fake {
         log: Log,
         release: Sender<()>,
+        handlers: Arc<Mutex<HashMap<String, Handler>>>,
+    }
+
+    impl Fake {
+        fn handle(&self, root: &Path, result: DebounceEventResult) {
+            let root = path_str(root);
+            let mut handler = lock(&self.handlers)
+                .remove(&root)
+                .expect("a handler for the root");
+            handler(result);
+            lock(&self.handlers).insert(root, handler);
+        }
     }
 
     fn fake_start() -> (Start, Fake) {
         let log: Log = Arc::default();
+        let handlers: Arc<Mutex<HashMap<String, Handler>>> = Arc::default();
         let (release, held) = mpsc::channel::<()>();
         let held = Mutex::new(held);
         let starts = Arc::clone(&log);
-        let start: Start = Arc::new(move |root: &Path, _: Handler| {
+        let kept = Arc::clone(&handlers);
+        let start: Start = Arc::new(move |root: &Path, handler: Handler| {
             let root = root.to_string_lossy().into_owned();
             lock(&starts).push(format!("started {root}"));
-            if root.ends_with("slow") {
+            lock(&kept).insert(root.clone(), handler);
+            if root.contains("slow") {
                 lock(&held)
                     .recv_timeout(STUCK)
                     .expect("the test released the set-up");
             }
-            if root.ends_with("full") {
-                return Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch));
-            }
-            if root.ends_with("broken") {
-                return Err(notify::Error::generic("the disk said no"));
+            let failure = if root.contains("full") {
+                Some(notify::Error::new(notify::ErrorKind::MaxFilesWatch))
+            } else if root.contains("broken") {
+                Some(notify::Error::generic("the disk said no"))
+            } else {
+                None
+            };
+            if let Some(err) = failure {
+                lock(&starts).push(format!("failed {root}"));
+                return Err(err);
             }
             let fake = FakeWatch {
                 root,
@@ -401,7 +452,25 @@ mod tests {
             };
             Ok(Box::new(fake) as Box<dyn Send>)
         });
-        (start, Fake { log, release })
+        (
+            start,
+            Fake {
+                log,
+                release,
+                handlers,
+            },
+        )
+    }
+
+    fn event(kind: EventKind, path: &Path) -> DebouncedEvent {
+        let event = notify::Event::new(kind).add_path(path.to_path_buf());
+        DebouncedEvent::new(event, Instant::now())
+    }
+
+    fn no_signal(heard: &Heard) {
+        if let Ok(signal) = heard.recv_timeout(Duration::from_millis(300)) {
+            panic!("expected nothing, got {signal:?}");
+        }
     }
 
     fn real_start() -> Start {
@@ -579,6 +648,8 @@ mod tests {
             args.contains(concat!("with_follow_symlinks", "(false)")),
             "{args}"
         );
+        // ALL adds access events: on Linux, listing a folder would report it changed (Ruling 88).
+        assert!(args.contains(concat!("EventKindMask", "::CORE")), "{args}");
 
         let command = code
             .find(concat!("fn ", "watch_folder"))
@@ -976,5 +1047,177 @@ mod tests {
         labels.sort();
         assert_eq!(labels, ["main", "w-1"]);
         remove(&root);
+    }
+
+    // Spec item 9 follows adds, removes and renames; a listing shows no content (Ruling 90).
+    #[test]
+    fn content_only_changes_send_nothing() {
+        let root = temp_dir("folder-watch");
+        let (start, fake) = fake_start();
+        let (app, heard) = app(start);
+        window(&app, "main");
+        watch_now(&app, "main", &root);
+        let (a, b, c) = (root.join("a.md"), root.join("b.md"), root.join("c.md"));
+
+        fake.handle(
+            &root,
+            Ok(vec![
+                event(EventKind::Modify(ModifyKind::Data(DataChange::Content)), &a),
+                event(
+                    EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+                    &a,
+                ),
+                event(EventKind::Access(AccessKind::Any), &root),
+            ]),
+        );
+        no_signal(&heard);
+        fake.handle(
+            &root,
+            Ok(vec![
+                event(EventKind::Create(CreateKind::File), &a),
+                event(EventKind::Modify(ModifyKind::Name(RenameMode::Any)), &b),
+                event(EventKind::Remove(RemoveKind::Any), &c),
+            ]),
+        );
+
+        let (label, signal) = heard
+            .recv_timeout(WAIT)
+            .expect("the add, rename and delete");
+        let FolderSignal::Changed(change) = signal else {
+            panic!("expected a change, got {signal:?}");
+        };
+        assert_eq!(label, "main");
+        assert_eq!(change.paths, [path_str(&a), path_str(&b), path_str(&c)]);
+        remove(&root);
+    }
+
+    // An inotify queue overflow arrives as a Rescan flag with no paths.
+    #[test]
+    fn a_rescan_flag_asks_for_a_rescan() {
+        let root = temp_dir("folder-watch");
+        let (start, fake) = fake_start();
+        let (app, heard) = app(start);
+        window(&app, "main");
+        watch_now(&app, "main", &root);
+
+        let overflow = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        fake.handle(
+            &root,
+            Ok(vec![DebouncedEvent::new(overflow, Instant::now())]),
+        );
+
+        let (_, signal) = heard.recv_timeout(WAIT).expect("a rescan");
+        let FolderSignal::Changed(change) = signal else {
+            panic!("expected a change, got {signal:?}");
+        };
+        assert!(change.rescan && change.paths.is_empty(), "{change:?}");
+        remove(&root);
+    }
+
+    #[test]
+    fn a_replaced_watch_sends_nothing_more() {
+        let (a, b) = (temp_dir("folder-watch"), temp_dir("folder-watch"));
+        let (start, fake) = fake_start();
+        let (app, heard) = app(start);
+        window(&app, "main");
+        watch_now(&app, "main", &a);
+        watch_now(&app, "main", &b);
+
+        fake.handle(
+            &a,
+            Ok(vec![event(
+                EventKind::Create(CreateKind::File),
+                &a.join("x.md"),
+            )]),
+        );
+
+        no_signal(&heard);
+        remove(&a);
+        remove(&b);
+    }
+
+    #[test]
+    fn a_watch_that_fails_later_says_so_once_and_stops_watching() {
+        let root = temp_dir("folder-watch");
+        let (start, fake) = fake_start();
+        let (app, heard) = app(start);
+        window(&app, "main");
+        watch_now(&app, "main", &root);
+
+        fake.handle(
+            &root,
+            Err(vec![notify::Error::generic("the share went away")]),
+        );
+        fake.handle(&root, Err(vec![notify::Error::generic("still gone")]));
+
+        let (_, signal) = heard.recv_timeout(WAIT).expect("a failure");
+        let FolderSignal::Failed(failure) = signal else {
+            panic!("expected a failure, got {signal:?}");
+        };
+        assert_eq!(failure.error.code, "folders.watchFailed");
+        assert_eq!(failure.error.args["reason"], "the share went away");
+        no_signal(&heard);
+        assert_eq!(entry(&app, "main"), Some((path_str(&root), false)));
+        wait_until("the failed watch is dropped", || {
+            logged(&fake.log, &format!("dropped {}", path_str(&root)))
+        });
+        remove(&root);
+    }
+
+    #[test]
+    fn a_set_up_that_fails_after_it_was_overtaken_sends_nothing() {
+        let b = temp_dir("folder-watch");
+        let (start, fake) = fake_start();
+        let (app, heard) = app(start);
+        window(&app, "main");
+
+        watch(&app, "main", "/a/slow-broken");
+        wait_until("the slow set-up began", || {
+            logged(&fake.log, "started /a/slow-broken")
+        });
+        watch_now(&app, "main", &b);
+        fake.release.send(()).unwrap();
+
+        wait_until("the late set-up failed", || {
+            logged(&fake.log, "failed /a/slow-broken")
+        });
+        no_signal(&heard);
+        remove(&b);
+    }
+
+    #[test]
+    fn a_set_up_overtaken_before_it_began_starts_no_watch() {
+        let (start, fake) = fake_start();
+        let (send, _heard) = mpsc::channel();
+        let watches = FolderWatches::new(Sent(Mutex::new(send)), start);
+
+        let first = watches.begin("main", "/a".to_owned()).unwrap();
+        watches.begin("main", "/b".to_owned()).unwrap().run();
+        first.run();
+
+        assert_eq!(*lock(&fake.log), ["started /b"]);
+    }
+
+    #[test]
+    fn deleting_the_watched_root_reports_it_gone() {
+        let root = temp_dir("folder-watch");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub").join("a.md"), "a").unwrap();
+        settle(&root);
+        let (app, heard) = app(real_start());
+        window(&app, "main");
+        watch_now(&app, "main", &root);
+
+        fs::remove_dir_all(&root).unwrap();
+
+        let started = Instant::now();
+        loop {
+            let left = WAIT.saturating_sub(started.elapsed());
+            match heard.recv_timeout(left) {
+                Ok((_, FolderSignal::Changed(change))) if change.root_gone => break,
+                Ok(_) => {}
+                Err(_) => panic!("no root_gone within {WAIT:?}"),
+            }
+        }
     }
 }
