@@ -11,7 +11,7 @@ const headings: Heading[] = [
 ];
 
 function outline(activeLine: number, onPick = vi.fn()) {
-  const view = render(Outline, { headings, activeLine, onPick });
+  const view = render(Outline, { title: 'a.md', headings, activeLine, onPick });
   const nav = within(view.container).getByRole('navigation', { name: 'Outline' });
   const links = within(nav).getAllByRole('link');
   return { ...view, links, onPick };
@@ -28,7 +28,7 @@ describe('Outline', () => {
 
   it('names each row by its text and heading level', () => {
     const goals: Heading[] = [{ level: 2, text: 'Goals', id: 'h-goals', line: 3 }];
-    const view = render(Outline, { headings: goals, activeLine: 3, onPick: vi.fn() });
+    const view = render(Outline, { title: 'a.md', headings: goals, activeLine: 3, onPick: vi.fn() });
 
     expect(within(view.container).getByRole('link', { name: 'Goals, heading level 2' }).textContent).toBe('Goals');
   });
@@ -38,7 +38,7 @@ describe('Outline', () => {
     ['en', 'Outline'],
     ['de', 'Gliederung'],
     ['xx', 'Überblick'],
-  ])("names the outline and each row with the words they show, in '%s'", (tag, shown) => {
+  ])("names the outline, and each row with the words it shows, in '%s'", (tag, name) => {
     registerLanguage({
       tag: 'xx',
       nativeName: 'xx',
@@ -46,22 +46,35 @@ describe('Outline', () => {
     });
     setUiLanguage(tag);
     onTestFinished(() => setUiLanguage('en'));
-    const view = render(Outline, { headings, activeLine: 1, onPick: vi.fn(), onCollapse: vi.fn() });
+    const view = render(Outline, { title: 'a.md', headings, activeLine: 1, onPick: vi.fn() });
     const nav = view.container.querySelector('nav')!;
-    const label = nav.querySelector('.label')!.textContent!.trim();
 
-    expect(label).toBe(shown);
-    expect(nav.getAttribute('aria-label')!.toLowerCase()).toContain(label.toLowerCase());
+    expect(nav.getAttribute('aria-label')).toBe(name);
     for (const row of within(nav).getAllByRole('link')) {
       expect(row.getAttribute('aria-label')!.toLowerCase()).toContain(row.textContent!.toLowerCase());
     }
+  });
+
+  it("heads the list with the tab's title, as given (sidebar spec item 4)", () => {
+    const view = render(Outline, { title: 'chapter-10.md', headings, activeLine: 1, onPick: vi.fn() });
+    expect(view.container.querySelector('nav .label')?.textContent?.trim()).toBe('chapter-10.md');
+  });
+
+  it('heads an outline with no headings too', () => {
+    const view = render(Outline, { title: 'notes.md', headings: [], activeLine: 1, onPick: vi.fn() });
+    expect(view.container.querySelector('nav .label')?.textContent?.trim()).toBe('notes.md');
+  });
+
+  it('has no Collapse button: folding is the sidebar\'s (sidebar spec item 4)', () => {
+    const view = render(Outline, { title: 'a.md', headings, activeLine: 1, onPick: vi.fn() });
+    expect(view.container.querySelector('button')).toBeNull();
   });
 
   // Ruling 169: a title on every row made a screen reader read the heading twice.
   describe('a row title', () => {
     function hover(scrollWidth: number) {
       const goals: Heading[] = [{ level: 2, text: 'Goals', id: 'h-goals', line: 3 }];
-      const view = render(Outline, { headings: goals, activeLine: 3, onPick: vi.fn() });
+      const view = render(Outline, { title: 'a.md', headings: goals, activeLine: 3, onPick: vi.fn() });
       const row = within(view.container).getByRole('link');
       Object.defineProperty(row, 'clientWidth', { configurable: true, value: 100 });
       Object.defineProperty(row, 'scrollWidth', { configurable: true, value: scrollWidth });
@@ -172,7 +185,7 @@ describe('Outline', () => {
         get: () => (reads.add(i), `Section ${i}`),
       }) as Heading;
     });
-    const view = render(Outline, { headings: many, activeLine: 1, onPick: vi.fn() });
+    const view = render(Outline, { title: 'a.md', headings: many, activeLine: 1, onPick: vi.fn() });
     reads.clear();
 
     await view.rerender({ activeLine: 41 });
@@ -189,14 +202,14 @@ describe('Outline', () => {
       id: `h-s${i}`,
       line: i + 1,
     }));
-    const view = render(Outline, { headings: many, activeLine: 1, onPick: vi.fn() });
+    const view = render(Outline, { title: 'a.md', headings: many, activeLine: 1, onPick: vi.fn() });
 
     expect(view.container.querySelectorAll('a')).toHaveLength(5000);
     expect(view.getByText('… 3 more headings')).toBeTruthy();
   });
 
   it('says so when the document has no headings', () => {
-    const { getByText } = render(Outline, { headings: [], activeLine: 1, onPick: vi.fn() });
+    const { getByText } = render(Outline, { title: 'a.md', headings: [], activeLine: 1, onPick: vi.fn() });
     expect(getByText('No headings')).toBeTruthy();
   });
 });

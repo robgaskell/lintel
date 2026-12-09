@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view';
 import { handlers } from '../../test/menu';
 import { outlineSources } from '../layout/outline.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
-import WindowOutline from '../layout/WindowOutline.svelte';
+import WindowSidebar from '../layout/WindowSidebar.svelte';
 import EmptyState from '../ui/EmptyState.svelte';
 import StatusBar from '../ui/StatusBar.svelte';
 import WindowToolbar from '../ui/WindowToolbar.svelte';
@@ -45,7 +45,7 @@ function windowParts({
   const work = app.appendChild(document.createElement('div'));
   work.className = 'work';
   sidebar.visible = outlineShown;
-  parts.push(mount(WindowOutline, { target: work, props: { panelId } }));
+  parts.push(mount(WindowSidebar, { target: work, props: { panelId } }));
 
   const dock = work.appendChild(document.createElement('main'));
   dock.className = 'dock';
@@ -102,10 +102,13 @@ function windowParts({
 const focused = () => document.activeElement;
 const button = (name: string) => screen.getByRole('button', { name });
 const heading = (name: string) => screen.getByRole('link', { name });
+const tab = (name: string) => screen.getByRole('tab', { name });
+const stripButton = (name: string) => screen.getByRole('button', { name, current: true });
 
 beforeEach(() => {
   sidebar.visible = true;
   sidebar.folded = false;
+  sidebar.mode = 'outline';
   outlineSources.clear();
   outlineSources.set(PANEL, { headings: [{ level: 1, text: 'Intro', id: 'intro', line: 1 }], activeLine: 1, pick: () => {} });
 });
@@ -181,29 +184,45 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(heading('Goals, heading level 2'));
   });
 
-  it('stops on Collapse Outline when the outline has no headings (Ruling 120)', () => {
+  it('stops on the selected mode tab when the outline has no headings (sidebar spec item 17, Ruling 10)', () => {
     outlineSources.set(PANEL, { headings: [], activeLine: 1, pick: () => {} });
     const { view, previous } = windowParts();
     view.contentDOM.focus();
 
     previous();
 
-    expect(focused()).toBe(button('Collapse Outline'));
+    expect(focused()).toBe(tab('Outline'));
   });
 
-  it('stops on the expand button while the outline is collapsed', () => {
+  it('stops on the selected mode tab in Files, which has no folder yet', () => {
+    sidebar.mode = 'files';
+    const { next } = windowParts();
+    button('New').focus();
+
+    next();
+
+    expect(focused()).toBe(tab('Files'));
+  });
+
+  it("goes from the toolbar to the strip's button for the current mode while folded", () => {
     sidebar.folded = true;
-    const { view, previous } = windowParts();
-    view.contentDOM.focus();
+    const { view, next, previous } = windowParts();
+    button('New').focus();
 
+    next();
+    expect(focused()).toBe(stripButton('Outline'));
+    next();
+    expect(focused()).toBe(view.contentDOM);
+
+    sidebar.mode = 'files';
+    flushSync();
     previous();
-
-    expect(focused()).toBe(button('Expand Outline'));
+    expect(focused()).toBe(stripButton('Files'));
   });
 
   it('stops on the preview in Read, where the editor is inert (Ruling 103)', () => {
     const { preview, next, previous } = windowParts({ mode: 'read' });
-    button('Collapse Outline').focus();
+    tab('Outline').focus();
 
     next();
     expect(focused()).toBe(preview());
@@ -214,7 +233,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
   it('stops on the render error in Read when the preview could not be shown (Ruling 106)', () => {
     const { preview, next } = windowParts({ mode: 'read', renderError: true });
-    button('Collapse Outline').focus();
+    tab('Outline').focus();
 
     next();
 
@@ -224,7 +243,7 @@ describe('focusArea (F6, spec item 8)', () => {
 
   it('stops on the editor in Split', () => {
     const { view, next } = windowParts({ mode: 'split' });
-    button('Collapse Outline').focus();
+    tab('Outline').focus();
 
     next();
 
@@ -242,9 +261,23 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(heading('Intro, heading level 1'));
   });
 
-  it('counts the outline edge as the outline', () => {
+  it.each([
+    ['the edge', () => screen.getByRole('separator', { name: 'Resize sidebar' })],
+    ['the mode bar', () => tab('Outline')],
+    ['Fold Sidebar', () => button('Fold Sidebar')],
+  ])('counts %s as the sidebar, so F6 moves on to the document', (_name, start) => {
     const { view, next } = windowParts();
-    screen.getByRole('separator', { name: 'Resize Outline' }).focus();
+    start().focus();
+
+    next();
+
+    expect(focused()).toBe(view.contentDOM);
+  });
+
+  it.each(['Files', 'Unfold Sidebar'])('counts the strip (%s) as the sidebar, so F6 moves on to the document', (name) => {
+    sidebar.folded = true;
+    const { view, next } = windowParts();
+    button(name).focus();
 
     next();
 
@@ -261,7 +294,7 @@ describe('focusArea (F6, spec item 8)', () => {
     expect(focused()).toBe(view.contentDOM);
   });
 
-  it('stops on Open a file in an empty window, as the shown view (Ruling 121)', () => {
+  it('stops on Open a file in an empty window, as the shown view, with the sidebar before it (Ruling 121)', () => {
     const { next, previous } = windowParts({ empty: true });
     (document.activeElement as HTMLElement | null)?.blur();
 
@@ -272,9 +305,11 @@ describe('focusArea (F6, spec item 8)', () => {
     next();
     expect(focused()).toBe(button('New'));
     next();
+    expect(focused()).toBe(tab('Outline'));
+    next();
     expect(focused()).toBe(button('Open a file'));
     previous();
-    expect(focused()).toBe(button('New'));
+    expect(focused()).toBe(tab('Outline'));
   });
 
   it("counts the empty state's other controls as the document too (Ruling 121)", () => {

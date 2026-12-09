@@ -221,3 +221,107 @@ describe("an image box's reason (Ruling 133)", () => {
     });
   }
 });
+
+// Ruling 11: every sidebar text token meets 4.5:1 on each background it sits on. The tokens are
+// read from the components, so what is checked is what is drawn.
+describe('the sidebar in each default palette (sidebar spec item 18)', () => {
+  const tokens = source('src/lib/theme/tokens.css');
+  const sidebarCss = styleOf('src/lib/layout/WindowSidebar.svelte');
+  const outlineCss = styleOf('src/lib/ui/Outline.svelte');
+  const tokenIn = (css: string, selector: string, property: string) =>
+    new RegExp(`(?:^|[;\\s])${property}:\\s*var\\((--[\\w-]+)\\)`).exec(ruleFor(css, selector))?.[1] ??
+    `missing ${property} of ${selector}`;
+
+  // The palette's own value, else followed through tokens.css's var() chain for that theme.
+  function colour(name: string, resolved: ResolvedTheme, v: Record<string, string>): string {
+    if (v[name]) return v[name];
+    const rules = [...(resolved === 'dark' ? [ruleFor(tokens, ":root[data-theme='dark']")] : []), ruleFor(tokens, ':root')];
+    for (const rule of rules) {
+      const value = new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+);`).exec(rule)?.[1]?.trim();
+      if (!value) continue;
+      const alias = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
+      return alias ? colour(alias, resolved, v) : value;
+    }
+    return `unknown ${name}`;
+  }
+
+  const bg = tokenIn(sidebarCss, '.sidebar', 'background');
+  const hover = tokenIn(outlineCss, '.row:hover', 'background');
+  const active = tokenIn(outlineCss, '.row.active', 'background');
+  const switchBg = tokenIn(sidebarCss, '.tabs', 'background');
+  const switchOn = tokenIn(sidebarCss, "[role='tab'][aria-selected='true']", 'background');
+  const stripOn = tokenIn(sidebarCss, ".strip button[aria-current='true']", 'background');
+
+  function sidebarPairs(): Pair[] {
+    const pairs: Pair[] = [];
+    const add = (what: string, fore: string, backs: string[], needed: 3 | 4.5) => {
+      for (const back of backs) pairs.push({ pair: `${what} (${fore} on ${back})`, fore, back, needed });
+    };
+    for (const selector of ['.row', '.level-1', '.level-2']) {
+      add(`row text ${selector}`, tokenIn(outlineCss, selector, 'color'), [bg], 4.5);
+    }
+    add('hovered row text', tokenIn(outlineCss, '.row:hover', 'color'), [hover], 4.5);
+    add('selected-row text', tokenIn(outlineCss, '.row.active', 'color'), [bg, active], 4.5);
+    add('outline header', tokenIn(outlineCss, '.label', 'color'), [bg], 4.5);
+    add('outline help', tokenIn(outlineCss, '.empty', 'color'), [bg], 4.5);
+    for (const path of ['src/lib/layout/OutlinePanel.svelte', 'src/lib/files/FilesPanel.svelte']) {
+      add(`help line in ${path}`, tokenIn(styleOf(path), '.note', 'color'), [bg], 4.5);
+    }
+    add('mode-tab text', tokenIn(sidebarCss, "[role='tab']", 'color'), [switchBg, switchOn], 4.5);
+    add('selected mode-tab text', tokenIn(sidebarCss, "[role='tab'][aria-selected='true']", 'color'), [switchBg, switchOn], 4.5);
+    add('inline error text', '--sidebar-error', [bg], 4.5);
+    add('focus outline', '--accent', [bg, active], 3);
+    add('strip icon', tokenIn(sidebarCss, '.strip button', 'color'), [bg], 3);
+    add('current strip icon', tokenIn(sidebarCss, ".strip button[aria-current='true']", 'color'), [stripOn], 3);
+    return pairs;
+  }
+
+  // --hover is a see-through rgba(); it is seen over the sidebar.
+  function solid(name: string, resolved: ResolvedTheme, v: Record<string, string>): string {
+    const value = colour(name, resolved, v);
+    const m = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(value);
+    if (!m) return value;
+    const base = colour(bg, resolved, v);
+    const alpha = Number(m[4]);
+    const mix = (i: number) => {
+      const under = parseInt(base.slice(1 + 2 * i, 3 + 2 * i), 16);
+      return Math.round(Number(m[i + 1]) * alpha + under * (1 - alpha)).toString(16).padStart(2, '0');
+    };
+    return `#${mix(0)}${mix(1)}${mix(2)}`;
+  }
+
+  function shortfalls(resolved: ResolvedTheme, v: Record<string, string>): string[] {
+    return sidebarPairs()
+      .map((p) => ({ ...p, ratio: contrastRatio(solid(p.fore, resolved, v), solid(p.back, resolved, v)) }))
+      .filter((p) => !(p.ratio >= p.needed))
+      .map((p) => `${p.pair}: ${p.ratio.toFixed(2)} to 1, needs ${p.needed} to 1`);
+  }
+
+  it('draws on the sidebar tokens', () => {
+    expect([bg, hover, active, switchBg, switchOn, stripOn]).toEqual([
+      '--sidebar-bg',
+      '--sidebar-row-hover',
+      '--sidebar-active',
+      '--sidebar-switch-bg',
+      '--sidebar-switch-on',
+      '--sidebar-switch-on',
+    ]);
+  });
+
+  for (const resolved of ['light', 'dark'] as const) {
+    it(`meets every threshold in ${resolved}`, () => {
+      const v = cssVariables(DEFAULT_SETTINGS as Settings, resolved);
+      for (const p of sidebarPairs()) {
+        expect(solid(p.fore, resolved, v), p.pair).toMatch(/^#[0-9a-fA-F]{6}$/);
+        expect(solid(p.back, resolved, v), p.pair).toMatch(/^#[0-9a-fA-F]{6}$/);
+      }
+      expect(shortfalls(resolved, v)).toEqual([]);
+    });
+  }
+
+  it('fails a planted low-contrast value', () => {
+    const v = cssVariables(DEFAULT_SETTINGS as Settings, 'light');
+    expect(shortfalls('light', { ...v, '--muted': v['--chrome'] })).not.toEqual([]);
+    expect(shortfalls('dark', { ...cssVariables(DEFAULT_SETTINGS as Settings, 'dark'), '--accent-tint': '#888888' })).not.toEqual([]);
+  });
+});

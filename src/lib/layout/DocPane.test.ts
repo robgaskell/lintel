@@ -72,6 +72,7 @@ beforeEach(() => {
   largeFileNotices.clear();
   sidebar.visible = true;
   sidebar.folded = false;
+  sidebar.mode = 'outline';
   settings.showToolbar = true;
 });
 
@@ -807,7 +808,7 @@ describe('DocPane scroll sync', () => {
   });
 });
 
-// The column's own tests, with a pane beside it, are in WindowOutline.test.ts.
+// The column's own tests, with a pane beside it, are in WindowSidebar.test.ts.
 describe('DocPane outline source', () => {
   const src = '# A\n\nb\n\n## C\n\nd\n\n### E\n\nf\n';
   const headingsOf = (id: string) => outlineSources.get(id)?.headings.map((h) => h.text);
@@ -846,6 +847,44 @@ describe('DocPane outline source', () => {
     sidebar.visible = true;
     flushSync();
     expect(headingsOf(doc.id)).toEqual(['A', 'C', 'E']);
+  });
+
+  it('extracts no Edit-mode headings in Files, then extracts at once in Outline (sidebar spec item 4)', () => {
+    vi.useFakeTimers();
+    sidebar.mode = 'files';
+    const { doc } = pane('edit', src);
+
+    vi.advanceTimersByTime(1000);
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual([]);
+
+    sidebar.mode = 'outline';
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual(['A', 'C', 'E']);
+  });
+
+  it.each<[string, () => void, () => void]>([
+    ['the mode is Files', () => void (sidebar.mode = 'files'), () => void (sidebar.mode = 'outline')],
+    ['folded', () => void (sidebar.folded = true), () => void (sidebar.folded = false)],
+    ['hidden', () => void (sidebar.visible = false), () => void (sidebar.visible = true)],
+  ])('stops extracting Edit-mode headings after edits when %s, and runs again in Outline', (_name, leave, back) => {
+    vi.useFakeTimers();
+    const { doc } = pane('edit', src);
+    vi.advanceTimersByTime(150);
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual(['A', 'C', 'E']);
+
+    leave();
+    flushSync();
+    doc.text = '# Z\n';
+    flushSync();
+    vi.advanceTimersByTime(1000);
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual(['A', 'C', 'E']);
+
+    back();
+    flushSync();
+    expect(headingsOf(doc.id)).toEqual(['Z']);
   });
 
   it('still waits for the debounce when a tab opens with the column shown (Ruling 119)', () => {
@@ -1526,7 +1565,7 @@ describe('focus line (spec item 3)', () => {
     // CodeMirror's own .cm-panels is 300; Lintel's theme brings it down.
     const panels = Number(readSource('src/lib/theme/editorTheme.ts').match(/'\.cm-panels': \{[^}]*zIndex: '(\d+)'/)?.[1]);
     expect(line).toBeGreaterThan(panels);
-    const outlineEdge = z(readSource('src/lib/layout/WindowOutline.svelte').match(/\.edge \{([^}]*)\}/)![1]);
+    const outlineEdge = z(readSource('src/lib/layout/WindowSidebar.svelte').match(/\.edge \{([^}]*)\}/)![1]);
     expect(line).toBeLessThan(outlineEdge);
   });
 
@@ -1536,7 +1575,7 @@ describe('focus line (spec item 3)', () => {
     const card = Number(readSource('src/lib/theme/editorTheme.ts').match(/'\.cm-tooltip': \{[^}]*zIndex: '(\d+)'/)?.[1]);
     expect(card).toBeGreaterThan(z(ruleFor('.editor-host:focus-within::before')));
     expect(card).toBeGreaterThan(10);
-    const outlineEdge = z(readSource('src/lib/layout/WindowOutline.svelte').match(/\.edge \{([^}]*)\}/)![1]);
+    const outlineEdge = z(readSource('src/lib/layout/WindowSidebar.svelte').match(/\.edge \{([^}]*)\}/)![1]);
     expect(card).toBeLessThan(outlineEdge);
   });
 

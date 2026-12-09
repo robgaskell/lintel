@@ -30,7 +30,7 @@
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { sidebar } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
-  import WindowOutline from './lib/layout/WindowOutline.svelte';
+  import WindowSidebar from './lib/layout/WindowSidebar.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
   import type { LintIssue } from './lib/lint/lint';
   import { relint } from './lib/lint/lintExtension';
@@ -590,9 +590,20 @@
     />
   {/if}
   <div class="work">
-    <!-- One column left of every group, full height (spec item 7). -->
-    <WindowOutline panelId={activePanelId} />
-    <main class="dock" bind:this={host}></main>
+    <!-- One sidebar left of every group, full height, also with no tabs (sidebar spec item 1). -->
+    <WindowSidebar panelId={activePanelId} />
+    <!-- The empty state covers only this box, never the sidebar. -->
+    <div class="main-area">
+      <main class="dock" bind:this={host}></main>
+      {#if docs.size === 0 && handlers}
+        <EmptyState
+          {recent}
+          onOpen={handlers.open}
+          onNew={handlers.newDoc}
+          onOpenRecent={handlers.openRecent}
+        />
+      {/if}
+    </div>
     {#if lintListOpen && issues}
       <LintList
         {issues}
@@ -601,14 +612,6 @@
         onFixAll={fixAllActive}
         onGoTo={goToIssue}
         onClose={(from) => closeLintList(from === 'outside' ? 'view' : 'opener')}
-      />
-    {/if}
-    {#if docs.size === 0 && handlers}
-      <EmptyState
-        {recent}
-        onOpen={handlers.open}
-        onNew={handlers.newDoc}
-        onOpenRecent={handlers.openRecent}
       />
     {/if}
   </div>
@@ -665,7 +668,14 @@
     min-height: 0;
   }
 
-  /* dockview follows its own size, so the column's width needs no relayout call. */
+  .main-area {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* dockview follows its own size, so the sidebar's width needs no relayout call. */
   .dock {
     flex: 1;
     min-width: 0;

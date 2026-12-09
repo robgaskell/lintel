@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Changed
+
+- The outline down the side of the window is now the Outline view of a sidebar. The sidebar stays when no document is open, and it folds to a narrow strip.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

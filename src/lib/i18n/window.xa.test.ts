@@ -324,6 +324,7 @@ beforeEach(() => {
   sidebar.visible = true;
   sidebar.folded = false;
   sidebar.width = 210;
+  sidebar.mode = 'outline';
   outlineSources.clear();
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   syncWindowTitle('Lintel');
@@ -367,14 +368,15 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     flushSync();
 
     expect(container.querySelector('.banner')).not.toBeNull();
-    expect(container.querySelector('.outline-column nav')).not.toBeNull();
+    expect(container.querySelector('.sidebar nav .label')?.textContent).toContain(FIXTURE_NAME);
+    expect(container.querySelector('.sidebar [role="tablist"]')).not.toBeNull();
     expect(container.querySelector('.formatting')).not.toBeNull();
     scanned(container);
     expect(leaks(container)).toEqual([]);
     expect(lastTitle()).toMatch(/^⟦fixture-name\.md — Lintel~+⟧$/);
   });
 
-  it('shows Read, the find bar, the collapsed outline and the remote-images banner only from the catalog', async () => {
+  it('shows Read, the find bar, the folded sidebar and the remote-images banner only from the catalog', async () => {
     const { container } = await openWindow({ raw: `![${FIXTURE_TEXT}](https://example.com/a.png)`, mode: 'read' });
     sidebar.folded = true;
     setUiLanguage('en-XA');
@@ -385,7 +387,7 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
 
     expect(container.querySelector('.find-bar')).not.toBeNull();
     expect(container.querySelector('.remote-images')).not.toBeNull();
-    expect(container.querySelector('.outline-column button.expand')).not.toBeNull();
+    expect(container.querySelectorAll('.sidebar .strip button')).toHaveLength(3);
     scanned(container);
     expect(leaks(container)).toEqual([]);
   });
@@ -400,9 +402,30 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     flushSync();
 
     expect(container.querySelector('.update-banner')).not.toBeNull();
+    expect(container.querySelector('.sidebar [role="tabpanel"]')?.textContent).toMatch(/^\s*⟦Open a document to see its outline\.~+⟧\s*$/u);
     scanned(container);
     expect(leaks(container)).toEqual([]);
     expect(lastTitle()).toMatch(/^⟦Lintel~+⟧$/);
+  });
+
+  it('shows the sidebar in Files, open and folded, only from the catalog (sidebar spec item 16)', async () => {
+    sidebar.mode = 'files';
+    // Another test's recent files would show as data in the empty state.
+    vi.mocked(knownRecent).mockResolvedValue([]);
+    vi.mocked(getRecent).mockResolvedValue([]);
+    const { container } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('.empty-state')).not.toBeNull());
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(container.querySelector('.sidebar [role="tabpanel"]')?.textContent).toMatch(/^\s*⟦No folder open\.~+⟧\s*$/u);
+    scanned(container);
+    expect(leaks(container)).toEqual([]);
+
+    sidebar.folded = true;
+    flushSync();
+    expect(container.querySelector('.sidebar .strip')).not.toBeNull();
+    expect(leaks(container)).toEqual([]);
   });
 
   it('shows the front matter card, an outline row, a refused image, a find count and an empty lint list only from the catalog', async () => {
@@ -419,7 +442,7 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     await fireEvent.input(container.querySelector<HTMLInputElement>('.find-bar input')!, { target: { value: 'content' } });
 
     expect(container.querySelector('.front-matter')).not.toBeNull();
-    expect(container.querySelector('.outline-column .row')).not.toBeNull();
+    expect(container.querySelector('.sidebar .row')).not.toBeNull();
     expect(container.querySelector('.image-alt-reason:not(.sr-only)')).not.toBeNull();
     expect(container.querySelector('.find-bar .count')?.textContent).toMatch(/^⟦1 of \d+~+⟧$/u);
     expect(container.querySelector('#lint-list .row')).toBeNull();
@@ -437,7 +460,7 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
       onClose: vi.fn(),
     });
     const headings = Array.from({ length: 5001 }, (_, i) => ({ level: 1 as const, text: FIXTURE_TEXT, id: `h-${i}`, line: i + 1 }));
-    const nav = render(Outline, { headings, activeLine: 1, onPick: vi.fn() });
+    const nav = render(Outline, { title: FIXTURE_NAME, headings, activeLine: 1, onPick: vi.fn() });
 
     for (const { container } of [lint, nav]) {
       expect(container.querySelector('.more')?.textContent).toMatch(/⟦.*1.*~+⟧/u);

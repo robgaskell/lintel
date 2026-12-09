@@ -394,9 +394,9 @@ or type. Read shows the same text in the preview.
 - Windows High Contrast themes.
 - Underlined access keys in the menus on Windows and Linux.
 
-### The outline's edge is a narrow drag target
+### The sidebar's edge is a narrow drag target
 
-The edge you drag to resize the outline is 4 px wide, and there is no way to resize it with
+The edge you drag to resize the sidebar is 4 px wide, and there is no way to resize it with
 single clicks. From the keyboard, press Tab until the edge has focus, then use the Left and
 Right Arrow keys.
 

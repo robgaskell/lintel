@@ -100,24 +100,24 @@ describe('t', () => {
     i18n.registerLanguage(fixture(DE, {}));
     i18n.setUiLanguage(DE);
 
-    expect(i18n.t('a11y.outlineWidth', { px: 1234 })).toBe('1.234 pixels');
+    expect(i18n.t('a11y.sidebarWidth', { px: 1234 })).toBe('1.234 pixels');
   });
 
   it('keeps a number format for each language', () => {
     i18n.registerLanguage(fixture(DE, {}));
 
-    expect(i18n.t('a11y.outlineWidth', { px: 1234 })).toBe('1,234 pixels');
+    expect(i18n.t('a11y.sidebarWidth', { px: 1234 })).toBe('1,234 pixels');
     i18n.setUiLanguage(DE);
-    expect(i18n.t('a11y.outlineWidth', { px: 1234 })).toBe('1.234 pixels');
+    expect(i18n.t('a11y.sidebarWidth', { px: 1234 })).toBe('1.234 pixels');
   });
 
   it('makes one number format per language, not one per call', () => {
     const made = vi.spyOn(Intl, 'NumberFormat');
     onTestFinished(() => made.mockRestore());
 
-    i18n.t('a11y.outlineWidth', { px: 1 });
-    i18n.t('a11y.outlineWidth', { px: 2 });
-    i18n.plural('a11y.outlineWidth', 3);
+    i18n.t('a11y.sidebarWidth', { px: 1 });
+    i18n.t('a11y.sidebarWidth', { px: 2 });
+    i18n.plural('a11y.sidebarWidth', 3);
 
     expect(made).toHaveBeenCalledTimes(1);
   });

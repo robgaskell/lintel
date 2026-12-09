@@ -296,17 +296,18 @@
 
   // The preview's render carries headings; Edit mode extracts its own (Ruling 107), debounced
   // and never while the tab is hidden, so opening a tab does not wait on it (Ruling 119).
-  // Nor while the column is hidden or collapsed; showing it extracts at once.
+  // Nor while the outline is not shown: sidebar hidden, folded or in Files. Showing it extracts at once.
   let extracted = $state.raw<Heading[]>([]);
   let extractedText: string | null = null;
-  let columnOpen = untrack(() => sidebar.visible && !sidebar.folded);
+  const outlineShown = () => sidebar.visible && !sidebar.folded && sidebar.mode === 'outline';
+  let columnOpen = untrack(outlineShown);
   let seenSource: unknown = null;
   $effect(() => {
     const source = textSource(doc);
     // An edit waits for the debounce to read the text; any other change may take it now.
     const edited = source !== seenSource;
     seenSource = source;
-    const open = sidebar.visible && !sidebar.folded;
+    const open = outlineShown();
     const justOpened = open && !columnOpen;
     columnOpen = open;
     if (!open || doc.mode !== 'edit' || paneHidden) return;

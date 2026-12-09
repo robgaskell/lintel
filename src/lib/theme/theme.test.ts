@@ -410,11 +410,15 @@ describe('app.css', () => {
     expect(builtAppCss).toContain("--preview-code-keyword: #1d4ed8;");
   });
 
-  it('puts the tab strip, outline, toolbar and status bar on the chrome tone', () => {
+  it('puts the tab strip, sidebar, toolbar and status bar on the chrome tone', () => {
     const tokens = all.find((b) => b.selector.split(',')[0] === ':root')!.decls;
     expect(tokens['--tab-strip']).toBe('var(--chrome)');
-    expect(tokens['--outline-bg']).toBe('var(--chrome)');
-    expect(tokens['--outline-active']).toBe('var(--accent-tint)');
+    expect(tokens['--sidebar-bg']).toBe('var(--chrome)');
+    expect(tokens['--sidebar-active']).toBe('var(--accent-tint)');
+    expect(tokens['--sidebar-switch-bg']).toBe('var(--inset)');
+    expect(tokens['--sidebar-switch-on']).toBe('var(--accent-tint)');
+    expect(tokens['--sidebar-row-hover']).toBe('var(--toolbar-hover)');
+    expect(tokens['--sidebar-error']).toBe('var(--spell-error)');
     expect(tokens['--mode-selected-bg']).toBe('var(--accent-tint)');
     expect(tokens['--toolbar-border']).toBe('var(--border)');
     expect(toolbarSource).toMatch(/\.toolbar \{[^}]*background: var\(--chrome\)/);

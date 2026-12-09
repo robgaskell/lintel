@@ -1008,13 +1008,13 @@ describe('App with several windows (M4.3)', () => {
   });
 });
 
-describe('App outline column (v0.2 items 7, 8)', () => {
-  const column = (container: HTMLElement) => container.querySelector<HTMLElement>('.outline-column');
+describe('App sidebar (v0.2 items 7, 8; sidebar spec item 1)', () => {
+  const column = (container: HTMLElement) => container.querySelector<HTMLElement>('.sidebar');
   function headings(id: string, text: string) {
     outlineSources.set(id, { headings: [{ level: 1, text, id: 'h', line: 1 }], activeLine: 1, pick: vi.fn() });
   }
 
-  it("puts the column first in the work area, left of the dock, for the active tab's headings", () => {
+  it("puts the sidebar first in the work area, left of the dock, for the active tab's headings", () => {
     const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
     const b = createDoc({ path: '/b.md', raw: '# B\n', hash: 'h', mode: 'edit' });
     headings(a.id, 'A');
@@ -1024,18 +1024,36 @@ describe('App outline column (v0.2 items 7, 8)', () => {
 
     const work = container.querySelector('.work')!;
     expect(work.firstElementChild).toBe(column(container));
-    expect(column(container)?.nextElementSibling?.classList.contains('dock')).toBe(true);
+    expect(column(container)?.nextElementSibling?.firstElementChild?.classList.contains('dock')).toBe(true);
     expect(column(container)?.textContent).toContain('A');
 
     setActive(b.id);
     expect(column(container)?.textContent).toContain('B');
   });
 
-  it('shows no column in an empty window, so the empty state stays centred (Ruling 9 of the v0.2 ledger)', async () => {
+  // Replaces Ruling 9 of the v0.2 ledger, which hid the column in an empty window.
+  it('keeps the sidebar in an empty window, with the empty state wholly right of it (frames 3, 4)', async () => {
     const { container, getByRole } = render(App);
     await vi.waitFor(() => expect(getByRole('button', { name: 'Open a file' })).toBeTruthy());
 
-    expect(column(container)).toBeNull();
+    const side = column(container)!;
+    expect(side).not.toBeNull();
+    expect(side.textContent).toContain('Open a document to see its outline.');
+    const empty = container.querySelector('.empty-state')!;
+    const wrapper = side.nextElementSibling!;
+    expect(empty.parentElement).toBe(wrapper);
+    expect(wrapper.parentElement?.classList.contains('work')).toBe(true);
+    expect(wrapper.querySelector('.dock')).not.toBeNull();
+    expect(side.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(side.contains(empty)).toBe(false);
+  });
+
+  it('gives the dock and the empty state one box that takes the rest of the row', () => {
+    const css = readSource('src/App.svelte').replace(/\r\n/g, '\n');
+    const rule = cssRule(css, '.main-area');
+    expect(rule).toMatch(/position: relative;/);
+    expect(rule).toMatch(/flex: 1;/);
+    expect(rule).toMatch(/min-width: 0;/);
   });
 
   it('starts at the top of the work area with the toolbar hidden too', () => {
@@ -1049,23 +1067,23 @@ describe('App outline column (v0.2 items 7, 8)', () => {
     expect(container.querySelector('.work')?.firstElementChild).toBe(column(container));
   });
 
-  it('keeps Outline pressed while the column is collapsed (Ruling 9 of the v0.2 ledger)', async () => {
+  it('keeps Outline pressed while the sidebar is folded (Ruling 9 of the v0.2 ledger)', async () => {
     const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
     headings(a.id, 'A');
     fake.active = a.id;
     const { container, getByRole } = render(App);
     await vi.waitFor(() => expect(container.querySelector('[role="toolbar"][aria-label="Window"]')).not.toBeNull());
 
-    await fireEvent.click(getByRole('button', { name: 'Collapse Outline' }));
+    await fireEvent.click(getByRole('button', { name: 'Fold Sidebar' }));
 
-    expect(getByRole('button', { name: 'Expand Outline' })).toBeTruthy();
+    expect(getByRole('button', { name: 'Unfold Sidebar' })).toBeTruthy();
     const pressed = container.querySelector('[aria-label="Window"] button[aria-label="Outline"]');
     expect(pressed?.getAttribute('aria-pressed')).toBe('true');
   });
 });
 
 describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
-  const column = () => document.querySelector<HTMLElement>('.app .outline-column');
+  const column = () => document.querySelector<HTMLElement>('.app .sidebar');
   const link = (text: string) => [...(column()?.querySelectorAll('a') ?? [])].find((a) => a.textContent === text);
   const settle = async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1100,9 +1118,9 @@ describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
 
     const outlines = container.querySelectorAll('nav[aria-label="Outline"]');
     expect(outlines).toHaveLength(1);
-    const col = outlines[0].closest('.outline-column')!;
+    const col = outlines[0].closest('.sidebar')!;
     expect(col.parentElement?.classList.contains('work')).toBe(true);
-    expect(col.nextElementSibling?.classList.contains('dock')).toBe(true);
+    expect(col.nextElementSibling?.firstElementChild?.classList.contains('dock')).toBe(true);
     expect(col.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('Window');
     expect(col.closest('[data-doc-pane], .dv-groupview')).toBeNull();
   });
@@ -2589,7 +2607,7 @@ describe('App with two panels of one doc (M4.1)', () => {
     outlineSources.set(panel2, outlineOf('Second view'));
     fake.active = a.id;
     const { container } = render(App);
-    const column = () => container.querySelector('.outline-column')?.textContent;
+    const column = () => container.querySelector('.sidebar')?.textContent;
 
     expect(statusText(container)).toContain('Ln 1, Col 2 · 2 words · Saved');
     expect(column()).toContain('First view');

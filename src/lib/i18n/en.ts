@@ -30,7 +30,7 @@ export const en = {
   'a11y.statusBar': 'Status bar',
   'a11y.focusNextArea': 'Focus Next Area',
   'a11y.focusPreviousArea': 'Focus Previous Area',
-  'a11y.outlineWidth': '{px} pixels',
+  'a11y.sidebarWidth': '{px} pixels',
   // A diagram's name when its source has no accTitle line.
   'a11y.diagram': 'Diagram',
   // An image box's reason in print and export, which must not name a local path (Ruling 133).
@@ -513,11 +513,17 @@ export const en = {
   'lintList.fixLabel': 'Fix {rule} on line {line}',
   // Rows past the first 500.
   'lintList.more': { one: 'and {n} more', other: 'and {n} more' },
+  // The sidebar's frame: its mode tabs, the fold buttons and its edge.
+  'sidebar.modes': 'Sidebar view',
+  'sidebar.files': 'Files',
+  'sidebar.outline': 'Outline',
+  'sidebar.fold': 'Fold Sidebar',
+  'sidebar.unfold': 'Unfold Sidebar',
+  'sidebar.resize': 'Resize sidebar',
+  'files.noFolder': 'No folder open.',
   'outline.title': 'Outline',
-  'outline.collapse': 'Collapse Outline',
-  'outline.expand': 'Expand Outline',
-  'outline.resize': 'Resize Outline',
   'outline.noHeadings': 'No headings',
+  'outline.noDocument': 'Open a document to see its outline.',
   // Rows past the first 5,000.
   'outline.moreHeadings': { one: '… {n} more heading', other: '… {n} more headings' },
   // The find bar in Read. Both numbers are counts, so both are grouped (Ruling 56).
