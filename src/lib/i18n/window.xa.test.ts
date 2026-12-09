@@ -445,7 +445,7 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     expect(leaks(container)).toEqual([]);
   });
 
-  it('shows Files with a folder, a failed sub-folder, the cap row, an empty folder and a gone folder only from the catalog (sidebar spec item 16)', async () => {
+  it('shows Files with a folder, a failed sub-folder, the cap row, an empty folder, a root error and a gone folder only from the catalog (sidebar spec item 16)', async () => {
     const listings: Record<string, FolderListing> = {
       [FIXTURE_FOLDER]: {
         entries: [
@@ -455,10 +455,11 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
         truncated: true,
       },
     };
+    let rootFailure = 'folders.timedOut';
     vi.mocked(listFolder).mockImplementation(async (path) => {
       const found = listings[path];
       if (found) return structuredClone(found);
-      throw { code: path === FIXTURE_FOLDER ? 'folders.notFound' : 'folders.unreadable', args: { name: 'fixture-dir' }, message: 'Rust English' };
+      throw { code: path === FIXTURE_FOLDER ? rootFailure : 'folders.unreadable', args: { name: 'fixture-dir' }, message: 'Rust English' };
     });
     vi.mocked(knownRecent).mockResolvedValue([]);
     vi.mocked(getRecent).mockResolvedValue([]);
@@ -478,11 +479,18 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
 
     listings[FIXTURE_FOLDER] = { entries: [], truncated: false };
     setTreeRoot(FIXTURE_FOLDER);
-    await vi.waitFor(() => expect(container.querySelector('.sidebar .note')).not.toBeNull());
+    await vi.waitFor(() => expect(container.querySelector('.sidebar .note')?.textContent).toMatch(/⟦No Markdown files in this folder\.~+⟧/u));
     flushSync();
     expect(leaks(container)).toEqual([]);
 
     delete listings[FIXTURE_FOLDER];
+    setTreeRoot(FIXTURE_FOLDER);
+    await vi.waitFor(() => expect(container.querySelector('.sidebar .error button')).not.toBeNull());
+    flushSync();
+    expect(container.querySelector('.sidebar [role="tree"]')).toBeNull();
+    expect(leaks(container)).toEqual([]);
+
+    rootFailure = 'folders.notFound';
     setTreeRoot(FIXTURE_FOLDER);
     await vi.waitFor(() => expect(container.querySelector('.sidebar .note')?.textContent).toMatch(/⟦This folder is no longer there\.~+⟧/u));
     flushSync();

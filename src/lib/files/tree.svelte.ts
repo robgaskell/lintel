@@ -8,39 +8,49 @@ export interface TreeNode {
   children: TreeNode[] | null; // null: not listed yet
   expanded: boolean;
   truncated: boolean; // the listing hit the 5,000 cap
-  error: UiError | null; // shown inline with Try Again
+  error: UiError | null; // shown as a row with Try Again, in place of the children
 }
 
 export interface FolderTree {
   root: string; // = sidebar.folder
   top: TreeNode[] | null; // null: not listed yet
-  truncated: boolean; // the root's listing hit the cap
+  truncated: boolean; // the root's listing hit the cap (Ruling 42)
   rootError: UiError | null;
   rootGone: boolean;
   madeHere: Set<string>; // folders made with New Folder (M3.1), listed even with no Markdown
   watchFallback: boolean; // re-list on focus (M2.7)
 }
 
-/** A row as drawn and walked by keys; built from the tree each time, never stored. */
-export interface TreeRow {
-  node: TreeNode;
+interface RowPlace {
   level: number;
   setSize: number;
   posInSet: number;
   parent: TreeNode | null;
 }
 
+/**
+ * A row as drawn and walked by keys; built from the tree each time, never stored.
+ * 'error' stands in for a folder's children when its listing failed; 'more' ends a capped listing.
+ */
+export type TreeRow =
+  | (RowPlace & { kind: 'entry'; node: TreeNode })
+  | (RowPlace & { kind: 'error'; error: UiError; parent: TreeNode })
+  | (RowPlace & { kind: 'more' });
+
 /** This window's tree. Each window has its own webview, so module state is per window. */
 export const folderTree: { current: FolderTree | null } = $state({ current: null });
 
+// Every listed node by its path, kept with the listings, so findNode never walks the tree.
+let byPath = new Map<string, TreeNode>();
+
 // The newest listing asked of each folder (or of the tree, for its root). A listing whose
 // number is no longer here answers too late and is dropped (Ruling 41).
-let asked = new WeakMap<object, number>();
+const asked = new WeakMap<object, number>();
 let lastAsk = 0;
 
 /** Replaces the tree with one for `root`, and lists its top level. */
 export function setTreeRoot(root: string | null): void {
-  asked = new WeakMap();
+  byPath = new Map();
   folderTree.current =
     root === null
       ? null
@@ -48,7 +58,10 @@ export function setTreeRoot(root: string | null): void {
   if (root !== null) void listChildren(null);
 }
 
-/** Lists `node`'s folder one level deep, or the root for null. A failure is kept, never thrown. */
+/**
+ * Lists `node`'s folder one level deep, or the root for null. A failure is kept as the error,
+ * never thrown, and the last listing stays so its open sub-folders come back after Try Again.
+ */
 export async function listChildren(node: TreeNode | null): Promise<void> {
   const tree = folderTree.current;
   if (tree === null) return;
@@ -63,18 +76,22 @@ export async function listChildren(node: TreeNode | null): Promise<void> {
   } catch (err) {
     failure = asUiError(err);
   }
+  // A listing from a replaced tree still passes the ask check, so the tree check drops it.
   if (folderTree.current !== tree || asked.get(key) !== ask) return;
-  asked.delete(key);
 
-  if (node === null) {
-    tree.top = listing && merge(tree.top, listing.entries);
-    tree.truncated = listing?.truncated ?? false;
+  const holder = node ?? tree;
+  if (listing) {
+    if (node) node.children = relist(node.children, listing.entries);
+    else tree.top = relist(tree.top, listing.entries);
+    // Read back: storing made each new node a $state proxy, and the index must hold that.
+    for (const child of (node ? node.children : tree.top) ?? []) byPath.set(child.entry.path, child);
+    holder.truncated = listing.truncated;
+  }
+  if (node) {
+    node.error = failure;
+  } else {
     tree.rootGone = failure?.code === 'folders.notFound';
     tree.rootError = tree.rootGone ? null : failure;
-  } else {
-    node.children = listing && merge(node.children, listing.entries);
-    node.truncated = listing?.truncated ?? false;
-    node.error = failure;
   }
 }
 
@@ -91,19 +108,23 @@ export async function toggleFolder(node: TreeNode): Promise<void> {
 }
 
 export function collapseAll(): void {
-  walk((node) => {
+  for (const node of byPath.values()) {
     node.expanded = false;
     asked.delete(node);
-  });
+  }
 }
 
-/** The listed node at `path`, or null when no listed folder holds it. */
+/** The listed node at `path`, or null when no listing holds it. */
 export function findNode(path: string): TreeNode | null {
-  let found: TreeNode | null = null;
-  walk((node) => {
-    if (found === null && node.entry.path === path) found = node;
-  });
-  return found;
+  return byPath.get(path) ?? null;
+}
+
+/** Puts every listing in the order of `tag`, for a new UI language. */
+export function sortTree(tag: string): void {
+  const tree = folderTree.current;
+  if (tree === null) return;
+  tree.top = sortedNodes(tree.top, tag);
+  for (const node of byPath.values()) node.children = sortedNodes(node.children, tag);
 }
 
 const collators = new Map<string, Intl.Collator>();
@@ -120,19 +141,23 @@ export function compareNames(a: string, b: string, tag: string): number {
 
 /** Folders first, then files, each in compareNames order. Rust sends entries in no set order. */
 export function sortEntries(entries: readonly FolderEntry[], tag: string): FolderEntry[] {
-  return [...entries].sort((a, b) => (a.kind === b.kind ? compareNames(a.name, b.name, tag) : a.kind === 'folder' ? -1 : 1));
+  return [...entries].sort(byKindThenName(tag));
 }
 
-/** The rows a user can see: every listed node whose ancestors are all open. */
+/** The rows a user can see: every listed node whose ancestors are all open, with error and cap rows. */
 export function visibleRows(tree: FolderTree): TreeRow[] {
   const rows: TreeRow[] = [];
-  const add = (nodes: readonly TreeNode[], level: number, parent: TreeNode | null) => {
+  const add = (nodes: readonly TreeNode[], truncated: boolean, level: number, parent: TreeNode | null) => {
+    const setSize = nodes.length + (truncated ? 1 : 0);
     nodes.forEach((node, i) => {
-      rows.push({ node, level, setSize: nodes.length, posInSet: i + 1, parent });
-      if (node.expanded && node.error === null && node.children) add(node.children, level + 1, node);
+      rows.push({ kind: 'entry', node, level, setSize, posInSet: i + 1, parent });
+      if (!node.expanded) return;
+      if (node.error) rows.push({ kind: 'error', error: node.error, level: level + 1, setSize: 1, posInSet: 1, parent: node });
+      else if (node.children) add(node.children, node.truncated, level + 1, node);
     });
+    if (truncated) rows.push({ kind: 'more', level, setSize, posInSet: setSize, parent });
   };
-  add(tree.top ?? [], 1, null);
+  add(tree.top ?? [], tree.truncated, 1, null);
   return rows;
 }
 
@@ -142,27 +167,37 @@ export function folderName(path: string): string {
   return name === undefined || /^[A-Za-z]:$/.test(name) ? path : name;
 }
 
+function byKindThenName(tag: string) {
+  return (a: FolderEntry, b: FolderEntry) => (a.kind === b.kind ? compareNames(a.name, b.name, tag) : a.kind === 'folder' ? -1 : 1);
+}
+
 // A sub-folder listed before keeps its node, so its open state and children survive a re-list.
-function merge(old: readonly TreeNode[] | null, entries: readonly FolderEntry[]): TreeNode[] {
+// What the listing dropped leaves the index, with everything under it.
+function relist(old: readonly TreeNode[] | null, entries: readonly FolderEntry[]): TreeNode[] {
   const kept = new Map((old ?? []).map((node) => [node.entry.path, node]));
-  return sortEntries(entries, uiLanguage.tag).map((entry) => {
+  const now = sortEntries(entries, uiLanguage.tag).map((entry): TreeNode => {
     const node = kept.get(entry.path);
     if (node && node.entry.kind === entry.kind) {
+      kept.delete(entry.path);
       node.entry = entry;
       return node;
     }
     return { entry, children: null, expanded: false, truncated: false, error: null };
   });
+  for (const gone of kept.values()) forget(gone);
+  return now;
 }
 
-function walk(visit: (node: TreeNode) => void): void {
-  const visitAll = (nodes: readonly TreeNode[] | null) => {
-    for (const node of nodes ?? []) {
-      visit(node);
-      visitAll(node.children);
-    }
-  };
-  visitAll(folderTree.current?.top ?? null);
+function forget(node: TreeNode): void {
+  byPath.delete(node.entry.path);
+  for (const child of node.children ?? []) forget(child);
+}
+
+function sortedNodes(nodes: TreeNode[] | null, tag: string): TreeNode[] | null {
+  if (nodes === null) return null;
+  const order = byKindThenName(tag);
+  const sorted = [...nodes].sort((a, b) => order(a.entry, b.entry));
+  return sorted.every((node, i) => node === nodes[i]) ? nodes : sorted;
 }
 
 // Rust rejects with a UiError; anything else still needs text to show.

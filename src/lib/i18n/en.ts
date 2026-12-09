@@ -531,6 +531,8 @@ export const en = {
   'files.tree': 'Files in {name}',
   'files.collapseAll': 'Collapse All',
   'files.tryAgain': 'Try Again',
+  // The description of a tree row that says a folder could not be listed.
+  'files.tryAgainHint': 'Press Enter to try again.',
   'files.moreNotShown': 'More items not shown.',
   'files.noMarkdown': 'No Markdown files in this folder.',
   'files.rootGone': 'This folder is no longer there.',

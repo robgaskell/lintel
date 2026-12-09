@@ -282,6 +282,8 @@ describe('the sidebar in each default palette (sidebar spec item 18)', () => {
     add('tree inline error text', tokenIn(treeCss, '.error', 'color'), [bg], 4.5);
     add('Try Again text', tokenIn(treeCss, '.error button', 'color'), [tokenIn(treeCss, '.error button', 'background'), tokenIn(treeCss, '.error button:hover', 'background')], 4.5);
     add('Files header', tokenIn(filesCss, '.name', 'color'), [bg], 4.5);
+    add('root error text', tokenIn(filesCss, '.error', 'color'), [bg], 4.5);
+    add('root Try Again text', tokenIn(filesCss, '.error button', 'color'), [tokenIn(filesCss, '.error button', 'background'), tokenIn(filesCss, '.error button:hover', 'background')], 4.5);
     add('Collapse All icon', tokenIn(filesCss, '.head button', 'color'), [bg, tokenIn(filesCss, '.head button:hover', 'background')], 3);
     add('focus outline in the tree', '--accent', [treeActive], 3);
     add('focus outline', '--accent', [bg, active, switchOn], 3);

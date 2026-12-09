@@ -474,6 +474,7 @@ const messages: Required<Translation> = {
   'files.tree': 'Dateien in {name}',
   'files.collapseAll': 'Alle einklappen',
   'files.tryAgain': 'Erneut versuchen',
+  'files.tryAgainHint': 'Drücken Sie die Eingabetaste, um es erneut zu versuchen.',
   'files.moreNotShown': 'Weitere Einträge werden nicht angezeigt.',
   'files.noMarkdown': 'Keine Markdown-Dateien in diesem Ordner.',
   'files.rootGone': 'Diesen Ordner gibt es nicht mehr.',

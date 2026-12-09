@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
-  import { t } from '../i18n/index.svelte';
+  import { tick, untrack } from 'svelte';
+  import { t, uiLanguage } from '../i18n/index.svelte';
+  import { uiErrorText } from '../i18n/uiError';
   import { sidebar } from '../layout/sidebar.svelte';
   import FileTree from './FileTree.svelte';
-  import { collapseAll, folderName, folderTree, setTreeRoot } from './tree.svelte';
+  import { collapseAll, folderName, folderTree, listChildren, setTreeRoot, sortTree } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.
   let {}: { panelId: string | null } = $props();
@@ -14,30 +15,59 @@
     if (untrack(() => folderTree.current?.root ?? null) !== folder) setTreeRoot(folder);
   });
 
+  $effect(() => {
+    const tag = uiLanguage.tag;
+    untrack(() => sortTree(tag));
+  });
+
   const tree = $derived(folderTree.current?.root === sidebar.folder ? folderTree.current : null);
+  let panel = $state<HTMLElement>();
+
+  // Focus leaves the vanished button for the tree, else the header (Ruling 42).
+  async function retryRoot(event: MouseEvent) {
+    const hadFocus = event.currentTarget === document.activeElement;
+    await listChildren(null);
+    await tick();
+    if (!hadFocus) return;
+    const target = panel?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]') ?? panel?.querySelector<HTMLElement>('.head button');
+    target?.focus();
+  }
 </script>
 
-{#if sidebar.folder === null}
-  <p class="note">{t('files.noFolder')}</p>
-{:else}
-  <div class="head">
-    <span class="name" title={sidebar.folder}>{folderName(sidebar.folder)}</span>
-    {#if !tree?.rootGone}
+<div class="files" bind:this={panel}>
+  {#if sidebar.folder === null}
+    <p class="note">{t('files.noFolder')}</p>
+  {:else}
+    <div class="head">
+      <span class="name" title={sidebar.folder}>{folderName(sidebar.folder)}</span>
       <button type="button" aria-label={t('files.collapseAll')} title={t('files.collapseAll')} onclick={collapseAll}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 12h8"></path></svg>
       </button>
+    </div>
+    {#if tree?.rootGone}
+      <p class="note">{t('files.rootGone')}</p>
+    {:else if tree?.rootError}
+      <!-- In place of the tree; with no tree, Try Again is a plain button (Ruling 39). -->
+      <div class="error">
+        <p>{uiErrorText(tree.rootError)}</p>
+        <button type="button" onclick={retryRoot}>{t('files.tryAgain')}</button>
+      </div>
+    {:else if tree?.top?.length === 0}
+      <p class="note">{t('files.noMarkdown')}</p>
+    {:else if tree?.top}
+      <FileTree {tree} />
     {/if}
-  </div>
-  {#if tree?.rootGone}
-    <p class="note">{t('files.rootGone')}</p>
-  {:else if tree?.top?.length === 0}
-    <p class="note">{t('files.noMarkdown')}</p>
-  {:else if tree}
-    <FileTree {tree} />
   {/if}
-{/if}
+</div>
 
 <style>
+  .files {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
   .note {
     margin: 0;
     padding: 10px 14px;
@@ -86,5 +116,39 @@
   .head button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
+  }
+
+  .error {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 4px 14px 8px;
+    color: var(--sidebar-error);
+    font-size: 12.5px;
+  }
+
+  .error p {
+    margin: 0;
+  }
+
+  .error button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 10px;
+    border: 1px solid var(--control-border);
+    border-radius: 6px;
+    background: var(--inset);
+    color: var(--text);
+    font: inherit;
+  }
+
+  .error button:hover {
+    background: var(--sidebar-row-hover);
+  }
+
+  .error button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 </style>

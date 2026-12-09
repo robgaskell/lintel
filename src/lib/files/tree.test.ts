@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { UiError } from '../i18n/uiError';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { listFolder } from '../ipc';
 import {
   collapseAll,
@@ -10,6 +12,7 @@ import {
   listChildren,
   setTreeRoot,
   sortEntries,
+  sortTree,
   toggleFolder,
   visibleRows,
   type TreeNode,
@@ -46,6 +49,7 @@ function deferred<T>() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const names = (nodes: readonly TreeNode[] | null | undefined) => nodes?.map((node) => node.entry.name);
 const node = (path: string) => findNode(path)!;
+const shape2 = (rows: ReturnType<typeof visibleRows>) => rows.map((row) => (row.kind === 'entry' ? row.node.entry.name : row.kind));
 
 async function openNotes() {
   setTreeRoot('/notes');
@@ -204,7 +208,7 @@ describe('lazy listing (sidebar spec item 7)', () => {
     collapseAll();
 
     expect([node('/notes/drafts'), node('/notes/drafts/old'), node('/notes/journal')].map((n) => n.expanded)).toEqual([false, false, false]);
-    expect(visibleRows(folderTree.current!).map((row) => row.node.entry.name)).toEqual(['drafts', 'journal', 'README.md', 'todo.md']);
+    expect(shape2(visibleRows(folderTree.current!))).toEqual(['drafts', 'journal', 'README.md', 'todo.md']);
   });
 
   it('finds a listed node by its path, and nothing for a path not listed', async () => {
@@ -223,22 +227,175 @@ describe('lazy listing (sidebar spec item 7)', () => {
 });
 
 describe('visible rows (sidebar spec item 8)', () => {
+  const shape = (rows: ReturnType<typeof visibleRows>) =>
+    rows.map((row) => [row.kind === 'entry' ? row.node.entry.name : row.kind, row.level, row.setSize, row.posInSet, row.parent?.entry.name ?? null]);
+
   it('gives each shown row its level, set size, position and parent', async () => {
     await openNotes();
     await toggleFolder(node('/notes/drafts'));
     await toggleFolder(node('/notes/journal'));
     await toggleFolder(node('/notes/journal'));
 
-    const drafts = node('/notes/drafts');
-    expect(visibleRows(folderTree.current!).map(({ node: n, level, setSize, posInSet, parent }) => [n.entry.name, level, setSize, posInSet, parent])).toEqual([
+    expect(shape(visibleRows(folderTree.current!))).toEqual([
       ['drafts', 1, 4, 1, null],
-      ['old', 2, 3, 1, drafts],
-      ['chapter-2.md', 2, 3, 2, drafts],
-      ['chapter-10.md', 2, 3, 3, drafts],
+      ['old', 2, 3, 1, 'drafts'],
+      ['chapter-2.md', 2, 3, 2, 'drafts'],
+      ['chapter-10.md', 2, 3, 3, 'drafts'],
       ['journal', 1, 4, 2, null],
       ['README.md', 1, 4, 3, null],
       ['todo.md', 1, 4, 4, null],
     ]);
+    expect(visibleRows(folderTree.current!)[1]!.parent).toBe(node('/notes/drafts'));
+  });
+
+  it('ends a capped listing with a cap row counted in its set, at the root and in a folder', async () => {
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([folder('/big', 'sub'), file('/big', 'a.md')], true));
+    setTreeRoot('/big');
+    await settle();
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([file('/big/sub', 'x.md')], true));
+    await toggleFolder(node('/big/sub'));
+
+    expect(shape(visibleRows(folderTree.current!))).toEqual([
+      ['sub', 1, 3, 1, null],
+      ['x.md', 2, 2, 1, 'sub'],
+      ['more', 2, 2, 2, 'sub'],
+      ['a.md', 1, 3, 2, null],
+      ['more', 1, 3, 3, null],
+    ]);
+  });
+
+  it('shows a failed listing as one error row in place of the children', async () => {
+    await openNotes();
+    const failure = uiError('folders.unreadable', 'drafts');
+    vi.mocked(listFolder).mockRejectedValueOnce(failure);
+    await toggleFolder(node('/notes/drafts'));
+
+    const rows = visibleRows(folderTree.current!);
+    expect(shape(rows).slice(0, 3)).toEqual([
+      ['drafts', 1, 4, 1, null],
+      ['error', 2, 1, 1, 'drafts'],
+      ['journal', 1, 4, 2, null],
+    ]);
+    expect(rows[1]).toMatchObject({ kind: 'error', error: failure });
+  });
+});
+
+describe('a listing that fails after it worked (sidebar spec item 7)', () => {
+  it('keeps the children and open sub-folders, and shows only the error row until Try Again works', async () => {
+    await openNotes();
+    await toggleFolder(node('/notes/drafts'));
+    await toggleFolder(node('/notes/drafts/old'));
+    vi.mocked(listFolder).mockRejectedValueOnce(uiError('folders.timedOut', 'drafts'));
+
+    await listChildren(node('/notes/drafts'));
+
+    expect(names(node('/notes/drafts').children)).toEqual(['old', 'chapter-2.md', 'chapter-10.md']);
+    expect(shape2(visibleRows(folderTree.current!)).slice(0, 3)).toEqual(['drafts', 'error', 'journal']);
+
+    await listChildren(node('/notes/drafts'));
+    expect(node('/notes/drafts/old').expanded).toBe(true);
+    expect(shape2(visibleRows(folderTree.current!)).slice(0, 5)).toEqual(['drafts', 'old', 'a.md', 'chapter-2.md', 'chapter-10.md']);
+  });
+
+  it('keeps the top level and its open folders when the root fails to list again', async () => {
+    await openNotes();
+    await toggleFolder(node('/notes/drafts'));
+    vi.mocked(listFolder).mockRejectedValueOnce(uiError('folders.timedOut', 'notes'));
+
+    await listChildren(null);
+    expect(folderTree.current!.rootError?.code).toBe('folders.timedOut');
+    expect(names(folderTree.current!.top)).toEqual(['drafts', 'journal', 'README.md', 'todo.md']);
+
+    await listChildren(null);
+    expect(folderTree.current!.rootError).toBeNull();
+    expect(node('/notes/drafts').expanded).toBe(true);
+  });
+
+  it('drops the cap row when a capped listing comes back whole, at the root and in a folder', async () => {
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([folder('/big', 'sub')], true));
+    setTreeRoot('/big');
+    await settle();
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([file('/big/sub', 'x.md')], true));
+    await toggleFolder(node('/big/sub'));
+
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([folder('/big', 'sub')], false));
+    await listChildren(null);
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([file('/big/sub', 'x.md')], false));
+    await listChildren(node('/big/sub'));
+
+    expect(folderTree.current!.truncated).toBe(false);
+    expect(node('/big/sub').truncated).toBe(false);
+  });
+});
+
+describe('findNode by its index (sidebar spec item 7)', () => {
+  it('finds a listed node inside a collapsed folder, and never walks the tree', async () => {
+    await openNotes();
+    await toggleFolder(node('/notes/drafts'));
+    await toggleFolder(node('/notes/drafts/old'));
+    await toggleFolder(node('/notes/drafts'));
+
+    expect(findNode('/notes/drafts/old/a.md')?.entry.name).toBe('a.md');
+
+    // Planted without a listing, so only a walk could find them.
+    const ghost = (path: string): TreeNode => ({ entry: { name: 'ghost.md', path, kind: 'file', link: false }, children: null, expanded: false, truncated: false, error: null });
+    node('/notes/drafts').children!.push(ghost('/notes/drafts/ghost.md'));
+    folderTree.current!.top!.push(ghost('/notes/ghost.md'));
+    expect(findNode('/notes/drafts/ghost.md')).toBeNull();
+    expect(findNode('/notes/ghost.md')).toBeNull();
+  });
+
+  it('forgets a node, and everything under it, once a listing no longer has it', async () => {
+    await openNotes();
+    await toggleFolder(node('/notes/drafts'));
+    await toggleFolder(node('/notes/drafts/old'));
+    LISTINGS['/notes/drafts'] = listing([file('/notes/drafts', 'chapter-2.md')]);
+    onTestFinished(() => {
+      LISTINGS['/notes/drafts'] = listing([file('/notes/drafts', 'chapter-10.md'), folder('/notes/drafts', 'old'), file('/notes/drafts', 'chapter-2.md')]);
+    });
+
+    await listChildren(node('/notes/drafts'));
+
+    expect(findNode('/notes/drafts/chapter-2.md')).not.toBeNull();
+    expect(findNode('/notes/drafts/chapter-10.md')).toBeNull();
+    expect(findNode('/notes/drafts/old')).toBeNull();
+    expect(findNode('/notes/drafts/old/a.md')).toBeNull();
+  });
+
+  it('forgets every node when the root changes', async () => {
+    await openNotes();
+    setTreeRoot('/other');
+    expect(findNode('/notes/drafts')).toBeNull();
+  });
+});
+
+describe('order and the UI language (sidebar spec item 7)', () => {
+  // Swedish puts ä after z; English puts it with a.
+  registerLanguage({ tag: 'sv', nativeName: 'Svenska', messages: en });
+  const nordic = listing([file('/n', 'z.md'), file('/n', 'ä.md')]);
+
+  it('sorts a listing with the UI language', async () => {
+    setUiLanguage('sv');
+    onTestFinished(() => setUiLanguage('en'));
+    vi.mocked(listFolder).mockResolvedValueOnce(structuredClone(nordic));
+    setTreeRoot('/n');
+    await settle();
+    expect(names(folderTree.current!.top)).toEqual(['z.md', 'ä.md']);
+  });
+
+  it('sorts shown listings again for a new UI language', async () => {
+    vi.mocked(listFolder).mockResolvedValueOnce(listing([folder('/n', 'sub'), file('/n', 'z.md'), file('/n', 'ä.md')]));
+    setTreeRoot('/n');
+    await settle();
+    vi.mocked(listFolder).mockResolvedValueOnce(structuredClone({ entries: [file('/n/sub', 'z.md'), file('/n/sub', 'ä.md')], truncated: false }));
+    await toggleFolder(node('/n/sub'));
+    await toggleFolder(node('/n/sub'));
+    expect(names(folderTree.current!.top)).toEqual(['sub', 'ä.md', 'z.md']);
+
+    sortTree('sv');
+
+    expect(names(folderTree.current!.top)).toEqual(['sub', 'z.md', 'ä.md']);
+    expect(names(node('/n/sub').children)).toEqual(['z.md', 'ä.md']);
   });
 });
 

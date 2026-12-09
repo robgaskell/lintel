@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { message } from '@tauri-apps/plugin-dialog';
-import { setUiLanguage } from '../i18n/index.svelte';
+import { en } from '../i18n/en';
+import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
 import { listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
@@ -145,6 +146,56 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
     expect(container.querySelector('.error')).toBeNull();
     expect(container.querySelector('[role="tree"]')).not.toBeNull();
     expect(message).not.toHaveBeenCalled();
+  });
+
+  it('moves focus from a root Try Again to the tree once it lists (Ruling 42)', async () => {
+    vi.mocked(listFolder).mockRejectedValueOnce(failure('folders.timedOut', 'notes'));
+    const { container, getByRole } = await showFolder('/home/me/notes');
+    const button = getByRole('button', { name: 'Try Again' });
+    button.focus();
+
+    await fireEvent.click(button);
+    await settle();
+    flushSync();
+
+    expect(document.activeElement).toBe(container.querySelector('[role="tree"] [tabindex="0"]'));
+    expect(document.activeElement?.getAttribute('role')).toBe('treeitem');
+  });
+
+  it('moves focus from a root Try Again to the header when there is still no tree (Ruling 42)', async () => {
+    vi.mocked(listFolder).mockRejectedValueOnce(failure('folders.timedOut', 'notes')).mockRejectedValueOnce(failure('folders.notFound', 'notes'));
+    const { getByRole } = await showFolder('/home/me/notes');
+    const button = getByRole('button', { name: 'Try Again' });
+    button.focus();
+
+    await fireEvent.click(button);
+    await settle();
+    flushSync();
+
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Collapse All' }));
+  });
+
+  it('makes the root Try Again at least 24 by 24 px', async () => {
+    vi.mocked(listFolder).mockRejectedValueOnce(failure('folders.timedOut', 'notes'));
+    const { getByRole } = await showFolder('/home/me/notes');
+    const style = getComputedStyle(getByRole('button', { name: 'Try Again' }));
+    expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
+    expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+  });
+
+  it('sorts the shown rows again when the UI language changes', async () => {
+    // Swedish puts ä after z; English puts it with a.
+    registerLanguage({ tag: 'sv', nativeName: 'Svenska', messages: en });
+    onTestFinished(() => setUiLanguage('en'));
+    listings['/home/me/notes'] = { entries: [file('/home/me/notes', 'z.md'), file('/home/me/notes', 'ä.md')], truncated: false };
+    const { container } = await showFolder('/home/me/notes');
+    const shown = () => [...container.querySelectorAll('[role="treeitem"] .name')].map((el) => el.textContent);
+    expect(shown()).toEqual(['ä.md', 'z.md']);
+
+    setUiLanguage('sv');
+    flushSync();
+
+    expect(shown()).toEqual(['z.md', 'ä.md']);
   });
 
   it('makes Collapse All at least 24 by 24 px', async () => {
