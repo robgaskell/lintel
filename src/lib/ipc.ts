@@ -201,9 +201,17 @@ export function handoffStatus(since: number): Promise<HandoffStatus> {
   return invoke<HandoffStatus>('handoff_status', { since });
 }
 
-/** Marks this window ready for files opened from outside; resolves to those sent before any was. */
-export function frontendReady(): Promise<string[]> {
-  return invoke<string[]>('frontend_ready');
+/** Files and a folder opened from outside Lintel: argv, a second launch, Finder. */
+export interface OpenFilesEvent {
+  paths: string[];
+  folder: string | null;
+  /** Folders after the first; a window opens one (sidebar spec item 6). */
+  folders_not_opened: number;
+}
+
+/** Marks this window ready for files opened from outside; resolves to what was sent before any was. */
+export function frontendReady(): Promise<OpenFilesEvent> {
+  return invoke<OpenFilesEvent>('frontend_ready');
 }
 
 export const SPELL_LANGS = ['en-GB', 'en-US'] as const;

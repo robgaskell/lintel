@@ -4,7 +4,16 @@ import type { EditorView } from '@codemirror/view';
 import { listen } from '@tauri-apps/api/event';
 import { Window } from '@tauri-apps/api/window';
 import { message } from '@tauri-apps/plugin-dialog';
-import { claimPath, frontendReady, normalizePath, pathsExist, readTextFile, releasePath } from '../ipc';
+import {
+  claimPath,
+  classifyPaths,
+  frontendReady,
+  normalizePath,
+  readTextFile,
+  releasePath,
+  type OpenFilesEvent,
+} from '../ipc';
+import { openFolder } from '../files/folder';
 import { createDoc, docs, isDirty, untitledCounter, type DocState } from '../docs/store.svelte';
 import { closeFollower, followDoc } from '../editor/docState';
 import { editorExtensions, runHistoryCommand } from '../editor/setup';
@@ -68,9 +77,10 @@ vi.mock('../ipc', () => ({
   transferPath: vi.fn(async () => 1),
   completeHandoff: vi.fn(async () => true),
   cancelHandoff: vi.fn(async () => true),
-  frontendReady: vi.fn(async () => []),
-  pathsExist: vi.fn(async (paths: string[]) => paths.map(() => true)),
+  frontendReady: vi.fn(async () => ({ paths: [], folder: null, folders_not_opened: 0 })),
+  classifyPaths: vi.fn(async (paths: string[]) => paths.map(() => 'file')),
 }));
+vi.mock('../files/folder', () => ({ openFolder: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (event: string, handler: Handler) => {
     fake.listeners.set(event, handler);
@@ -128,9 +138,11 @@ beforeEach(() => {
   vi.mocked(releasePath).mockReset();
   vi.mocked(releasePath).mockResolvedValue();
   vi.mocked(frontendReady).mockReset();
-  vi.mocked(frontendReady).mockResolvedValue([]);
-  vi.mocked(pathsExist).mockReset();
-  vi.mocked(pathsExist).mockImplementation(async (paths) => paths.map(() => true));
+  vi.mocked(frontendReady).mockResolvedValue(sent([]));
+  vi.mocked(classifyPaths).mockReset();
+  vi.mocked(classifyPaths).mockImplementation(async (paths) => paths.map(() => 'file'));
+  vi.mocked(openFolder).mockReset();
+  vi.mocked(openFolder).mockResolvedValue();
   vi.mocked(Window.getByLabel).mockClear();
   for (const fn of Object.values(fake.owner)) fn.mockClear();
   fake.owner.isMinimized.mockResolvedValue(false);
@@ -141,6 +153,10 @@ beforeEach(() => {
   vi.mocked(currentPlatform).mockReturnValue('macos');
   setWorkspace(workspace as unknown as Workspace);
 });
+
+function sent(paths: string[], folder: string | null = null, notOpened = 0): OpenFilesEvent {
+  return { paths, folder, folders_not_opened: notOpened };
+}
 
 // The next claim finds the file in w-1, whose window answers whether it shows it.
 function ownedElsewhere(shown: boolean | null) {
@@ -488,7 +504,7 @@ describe('openPaths and focus (Ruling 229)', () => {
 
 describe('listenForOpenFiles (Ruling 230)', () => {
   it('listens to this window before it reports ready, then opens the files sent before', async () => {
-    vi.mocked(frontendReady).mockResolvedValue(['/queued.md']);
+    vi.mocked(frontendReady).mockResolvedValue(sent(['/queued.md']));
 
     listenForOpenFiles();
 
@@ -507,11 +523,77 @@ describe('listenForOpenFiles (Ruling 230)', () => {
     await vi.waitFor(() => expect(frontendReady).toHaveBeenCalled());
     ownedElsewhere(true);
 
-    fake.listeners.get(OPEN_FILES)!({ payload: { paths: ['/a.md', '/b.md'] } });
+    fake.listeners.get(OPEN_FILES)!({ payload: sent(['/a.md', '/b.md']) });
 
     await vi.waitFor(() => expect(docs.size).toBe(1));
     expect([...docs.values()][0].path).toBe('/b.md');
     expect(Window.getByLabel).not.toHaveBeenCalled();
+  });
+});
+
+describe('folders from outside Lintel (sidebar spec item 6)', () => {
+  const shown = vi.fn();
+  beforeEach(() => {
+    shown.mockReset();
+    setOpenNoticeShower(shown);
+  });
+
+  it('opens the folder and the files sent before ready, and counts the folders not opened', async () => {
+    vi.mocked(frontendReady).mockResolvedValue(sent(['/a.md'], '/notes', 2));
+
+    listenForOpenFiles();
+
+    await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+    expect(openFolder).toHaveBeenCalledExactlyOnceWith('/notes', { fromOutside: true });
+    expect([...docs.values()].map((d) => d.path)).toEqual(['/a.md']);
+    expect(shown).toHaveBeenCalledExactlyOnceWith({
+      text: 'Lintel opens one folder per window. 2 folders were not opened.',
+      details: null,
+    });
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('opens a folder Rust sends later, and says "1 folder" for one', async () => {
+    listenForOpenFiles();
+    await vi.waitFor(() => expect(frontendReady).toHaveBeenCalled());
+
+    fake.listeners.get(OPEN_FILES)!({ payload: sent([], '/notes', 1) });
+
+    await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+    expect(openFolder).toHaveBeenCalledExactlyOnceWith('/notes', { fromOutside: true });
+    expect(shown.mock.calls[0][0].text).toBe('Lintel opens one folder per window. 1 folder was not opened.');
+  });
+
+  it('opens no folder and shows nothing when none was sent', async () => {
+    vi.mocked(frontendReady).mockResolvedValue(sent(['/a.md']));
+    listenForOpenFiles();
+    await vi.waitFor(() => expect(docs.size).toBe(1));
+    expect(openFolder).not.toHaveBeenCalled();
+    expect(shown).not.toHaveBeenCalled();
+  });
+
+  it('reports a folder that fails, the files that fail and the folders not opened in one status-bar notice', async () => {
+    vi.mocked(openFolder).mockRejectedValue({ code: 'folders.notAFolder', args: { name: 'notes' }, message: 'm' });
+    read.mockRejectedValue({ code: 'files.notUtf8', args: {}, message: 'm' });
+    vi.mocked(frontendReady).mockResolvedValue(sent(['/x/bad.bin'], '/notes', 1));
+
+    listenForOpenFiles();
+
+    await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+    expect(shown).toHaveBeenCalledExactlyOnceWith({
+      text: 'Could not open /notes: notes is not a folder. Lintel opens one folder per window. 1 folder was not opened. Could not open 1 file: bad.bin',
+      details: 'Could not open /x/bad.bin: Lintel opens UTF-8 text files only.',
+    });
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('counts the folders with the language\'s plural forms', async () => {
+    inPseudoLanguage();
+    vi.mocked(frontendReady).mockResolvedValue(sent([], '/notes', 3));
+    listenForOpenFiles();
+    await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+    expect(shown.mock.calls[0][0].text).toMatch(WRAPPED);
+    expect(shown.mock.calls[0][0].text).toContain('3');
   });
 });
 
@@ -570,7 +652,7 @@ describe('openPaths from outside Lintel (Ruling 238)', () => {
   it('reports ready again when asked, and opens the files kept meanwhile (Ruling 242)', async () => {
     listenForOpenFiles();
     await vi.waitFor(() => expect(frontendReady).toHaveBeenCalledOnce());
-    vi.mocked(frontendReady).mockResolvedValueOnce(['/kept.md']);
+    vi.mocked(frontendReady).mockResolvedValueOnce(sent(['/kept.md']));
 
     readyForOpenFilesAgain();
 
@@ -585,17 +667,53 @@ describe('listenForDrops (Ruling 232)', () => {
     fake.drop!({ payload });
   }
 
-  it('opens dropped files and skips folders', async () => {
-    vi.mocked(pathsExist).mockResolvedValue([true, false, true]);
+  it('opens dropped files, skips missing ones, and tries one it could not check', async () => {
+    vi.mocked(classifyPaths).mockResolvedValue(['file', 'missing', 'unknown']);
     listenForDrops();
     await vi.waitFor(() => expect(fake.drop).not.toBeNull());
 
-    drop({ type: 'drop', paths: ['/a.md', '/folder', '/notes.txt'], position: { x: 0, y: 0 } });
+    drop({ type: 'drop', paths: ['/a.md', '/gone.md', '/notes.txt'], position: { x: 0, y: 0 } });
 
     await vi.waitFor(() => expect(docs.size).toBe(2));
-    expect(pathsExist).toHaveBeenCalledWith(['/a.md', '/folder', '/notes.txt']);
+    expect(classifyPaths).toHaveBeenCalledWith(['/a.md', '/gone.md', '/notes.txt']);
     expect([...docs.values()].map((d) => d.path)).toEqual(['/a.md', '/notes.txt']);
-    expect(read).not.toHaveBeenCalledWith('/folder');
+    expect(read).not.toHaveBeenCalledWith('/gone.md');
+    expect(openFolder).not.toHaveBeenCalled();
+  });
+
+  it('opens the file and the first folder of a drop here, and counts the other folder in the status bar', async () => {
+    const shown = vi.fn();
+    setOpenNoticeShower(shown);
+    vi.mocked(classifyPaths).mockResolvedValue(['folder', 'file', 'folder']);
+    listenForDrops();
+    await vi.waitFor(() => expect(fake.drop).not.toBeNull());
+
+    drop({ type: 'drop', paths: ['/notes', '/a.md', '/other'], position: { x: 0, y: 0 } });
+
+    await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+    expect([...docs.values()].map((d) => d.path)).toEqual(['/a.md']);
+    expect(read).not.toHaveBeenCalledWith('/notes');
+    expect(openFolder).toHaveBeenCalledExactlyOnceWith('/notes', { fromOutside: true });
+    expect(shown).toHaveBeenCalledExactlyOnceWith({
+      text: 'Lintel opens one folder per window. 1 folder was not opened.',
+      details: null,
+    });
+    expect(messageDialog).not.toHaveBeenCalled();
+  });
+
+  it('reports a dropped folder that fails in the status bar, not a dialog', async () => {
+    const shown = vi.fn();
+    setOpenNoticeShower(shown);
+    vi.mocked(classifyPaths).mockResolvedValue(['folder']);
+    vi.mocked(openFolder).mockRejectedValue({ code: 'folders.notAFolder', args: { name: 'notes' }, message: 'm' });
+    listenForDrops();
+    await vi.waitFor(() => expect(fake.drop).not.toBeNull());
+
+    drop({ type: 'drop', paths: ['/notes'], position: { x: 0, y: 0 } });
+
+    await vi.waitFor(() => expect(shown).toHaveBeenCalled());
+    expect(shown).toHaveBeenCalledExactlyOnceWith({ text: 'Could not open /notes: notes is not a folder.', details: null });
+    expect(messageDialog).not.toHaveBeenCalled();
   });
 
   it('reports every file of a drop that failed in one dialog', async () => {
@@ -656,7 +774,7 @@ describe('listenForDrops (Ruling 232)', () => {
     drop({ type: 'drop', paths: [], position: { x: 0, y: 0 } });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(pathsExist).not.toHaveBeenCalled();
+    expect(classifyPaths).not.toHaveBeenCalled();
     expect(docs.size).toBe(0);
   });
 });

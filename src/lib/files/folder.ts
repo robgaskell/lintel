@@ -4,7 +4,7 @@ import { activeDocId } from '../editor/views';
 import { t } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
 import { classifyPaths, normalizePath } from '../ipc';
-import { revealSidebar, sidebar } from '../layout/sidebar.svelte';
+import { revealSidebar, showSidebar, sidebar } from '../layout/sidebar.svelte';
 import type { Platform } from '../os/platform';
 import { forgetRecentFolder, recordRecentFolder } from '../os/recent';
 import { folderName, setTreeRoot } from './tree.svelte';
@@ -15,14 +15,18 @@ import type { PathKind } from './types';
 /**
  * Makes `path` this window's folder, in place of any other (D4), and lists it afresh. Unless
  * `keepView`, shows Files and records a recent folder. With `keepView` (session restore) the
- * path is taken as saved: normalize_path can block on a dead mount (Ruling 57).
+ * path is taken as saved: normalize_path can block on a dead mount (Ruling 57). With
+ * `fromOutside` (argv, Finder, a drop) focus stays where it is (Ruling 79).
  */
-export async function openFolder(path: string, opts: { keepView?: boolean } = {}): Promise<void> {
-  if (opts.keepView) return showFolder(path, false);
+export async function openFolder(
+  path: string,
+  opts: { keepView?: boolean; fromOutside?: boolean } = {},
+): Promise<void> {
+  if (opts.keepView) return showFolder(path, 'keep');
   const folder = await normalizePath(path);
   // normalize_path accepts a file too (Ruling 74).
   if ((await kindOf(folder)) === 'file') throw folderError('file', folder);
-  await showFolder(folder, true);
+  await showFolder(folder, opts.fromOutside ? 'show' : 'reveal');
 }
 
 /**
@@ -35,14 +39,16 @@ export async function openRecentFolder(path: string): Promise<void> {
     await forgetRecentFolder(path);
     throw folderError(kind, path);
   }
-  await showFolder(path, true);
+  await showFolder(path, 'reveal');
 }
 
-async function showFolder(folder: string, reveal: boolean): Promise<void> {
+// 'reveal' also moves focus into Files; 'keep' leaves the sidebar and recent folders alone.
+async function showFolder(folder: string, view: 'keep' | 'show' | 'reveal'): Promise<void> {
   sidebar.folder = folder;
   setTreeRoot(folder);
-  if (!reveal) return;
-  revealSidebar('files');
+  if (view === 'keep') return;
+  if (view === 'reveal') revealSidebar('files');
+  else showSidebar('files');
   await recordRecentFolder(folder);
 }
 

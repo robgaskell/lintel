@@ -395,6 +395,10 @@ const messages: Required<Translation> = {
     one: '{n} Datei konnte nicht geöffnet werden: {names}',
     other: '{n} Dateien konnten nicht geöffnet werden: {names}',
   },
+  'notice.foldersNotOpened': {
+    one: 'Lintel öffnet einen Ordner pro Fenster. {n} Ordner wurde nicht geöffnet.',
+    other: 'Lintel öffnet einen Ordner pro Fenster. {n} Ordner wurden nicht geöffnet.',
+  },
   'notice.missingFromSession': {
     one: '{n} Datei der letzten Sitzung wurde nicht gefunden',
     other: '{n} Dateien der letzten Sitzung wurden nicht gefunden',

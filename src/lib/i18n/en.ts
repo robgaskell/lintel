@@ -442,6 +442,10 @@ export const en = {
 
   // Status bar notices. `{names}` lists file names, joined by commas.
   'notice.couldNotOpenFiles': { one: 'Could not open {n} file: {names}', other: 'Could not open {n} files: {names}' },
+  'notice.foldersNotOpened': {
+    one: 'Lintel opens one folder per window. {n} folder was not opened.',
+    other: 'Lintel opens one folder per window. {n} folders were not opened.',
+  },
   'notice.missingFromSession': {
     one: '{n} file from last session was not found',
     other: '{n} files from last session were not found',

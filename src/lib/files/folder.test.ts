@@ -50,6 +50,16 @@ describe('openFolder (sidebar spec item 6)', () => {
     expect([...docs.keys()]).toEqual([a.id, b.id]);
   });
 
+  it('from outside Lintel shows, unfolds and selects Files but leaves focus where it is (Ruling 79)', async () => {
+    Object.assign(sidebar, { visible: false, folded: true, mode: 'outline', folder: null });
+
+    await openFolder('/notes', { fromOutside: true });
+
+    expect(sidebar).toMatchObject({ visible: true, folded: false, mode: 'files', folder: '/notes' });
+    expect(sidebarFocus.wanted).toBe(false);
+    expect(recentFolders()).toEqual(['/notes']);
+  });
+
   it('opens the normalised path', async () => {
     vi.mocked(normalizePath).mockResolvedValueOnce('/Users/me/notes');
 

@@ -1111,8 +1111,8 @@ mod tests {
             on_doc_window_event(&w1, &WindowEvent::Destroyed);
             open_queue::open_from_outside(app.handle(), vec!["/b.md".to_owned()]);
 
-            assert_eq!(*in_w1.lock().unwrap(), [r#"{"paths":["/a.md"]}"#]);
-            assert_eq!(*in_main.lock().unwrap(), [r#"{"paths":["/b.md"]}"#]);
+            assert_eq!(*in_w1.lock().unwrap(), [r#"{"paths":["/a.md"],"folder":null,"folders_not_opened":0}"#]);
+            assert_eq!(*in_main.lock().unwrap(), [r#"{"paths":["/b.md"],"folder":null,"folders_not_opened":0}"#]);
         }
     }
 }

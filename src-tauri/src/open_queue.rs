@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window, WindowEvent};
@@ -14,9 +15,25 @@ const MAIN: &str = "main";
 /// In the app data folder: paths opened while an update installed, for the next launch.
 const HELD_FILE: &str = "open-after-update.json";
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// A window opens one folder; any others are only counted (spec item 6).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct OpenFilesEvent {
     pub paths: Vec<String>,
+    pub folder: Option<String>,
+    pub folders_not_opened: u32,
+}
+
+impl OpenFilesEvent {
+    fn add(&mut self, files: Vec<String>, folders: Vec<String>) {
+        self.paths.extend(files);
+        for folder in folders {
+            if self.folder.is_none() {
+                self.folder = Some(folder);
+            } else {
+                self.folders_not_opened += 1;
+            }
+        }
+    }
 }
 
 /// Paths opened from outside Lintel. They wait here until a window can open them, as macOS
@@ -24,15 +41,17 @@ pub struct OpenFilesEvent {
 #[derive(Default)]
 pub struct OpenQueue {
     ready: HashSet<String>,
-    pending: Vec<String>,
+    pending: OpenFilesEvent,
     last_focused: Option<String>,
     held: Option<Held>,
 }
 
-/// Paths kept while an update installs, and the file that keeps them past a relaunch.
+/// Paths kept while an update installs, and the file that keeps them past a relaunch. They
+/// keep their split, so `release` never checks the disk under the queue's lock (Ruling 77).
 struct Held {
     file: PathBuf,
-    paths: Vec<String>,
+    files: Vec<String>,
+    folders: Vec<String>,
 }
 
 /// Sends `OpenFilesEvent`s; a trait so the queue can be tested without an app.
@@ -49,28 +68,41 @@ impl<R: Runtime> OpenFilesEmitter for AppHandle<R> {
 }
 
 impl OpenQueue {
-    /// Sends `paths` to the window that should open them, or keeps them until one is ready.
-    pub fn push(&mut self, paths: Vec<String>, emitter: &impl OpenFilesEmitter) {
-        if paths.is_empty() {
+    /// Sends `files` and `folders`, as `split_folders` gives them, to the window that should
+    /// open them, or keeps them until one is ready.
+    pub fn push(
+        &mut self,
+        files: Vec<String>,
+        folders: Vec<String>,
+        emitter: &impl OpenFilesEmitter,
+    ) {
+        if files.is_empty() && folders.is_empty() {
             return;
         }
         if let Some(held) = &mut self.held {
-            held.paths.extend(paths);
-            if let Err(err) = save_held(&held.file, &held.paths) {
+            held.files.extend(files);
+            held.folders.extend(folders);
+            // The next launch splits them again.
+            let paths = [held.files.as_slice(), held.folders.as_slice()].concat();
+            if let Err(err) = save_held(&held.file, &paths) {
                 eprintln!("Could not keep the files opened during the update: {err}");
             }
             return;
         }
         match self.target() {
-            Some(label) => emitter.open_files(&label, OpenFilesEvent { paths }),
-            None => self.pending.extend(paths),
+            Some(label) => {
+                let mut event = OpenFilesEvent::default();
+                event.add(files, folders);
+                emitter.open_files(&label, event);
+            }
+            None => self.pending.add(files, folders),
         }
     }
 
     /// Marks `label` ready and hands it every path kept so far. Settings opens no files.
-    pub fn ready(&mut self, label: &str) -> Vec<String> {
+    pub fn ready(&mut self, label: &str) -> OpenFilesEvent {
         if label == SETTINGS {
-            return Vec::new();
+            return OpenFilesEvent::default();
         }
         self.ready.insert(label.to_owned());
         std::mem::take(&mut self.pending)
@@ -81,7 +113,8 @@ impl OpenQueue {
     pub fn hold(&mut self, file: PathBuf) {
         self.held.get_or_insert(Held {
             file,
-            paths: Vec::new(),
+            files: Vec::new(),
+            folders: Vec::new(),
         });
     }
 
@@ -89,7 +122,7 @@ impl OpenQueue {
     pub fn release(&mut self, emitter: &impl OpenFilesEmitter) {
         if let Some(held) = self.held.take() {
             let _ = std::fs::remove_file(&held.file);
-            self.push(held.paths, emitter);
+            self.push(held.files, held.folders, emitter);
         }
     }
 
@@ -183,32 +216,46 @@ pub fn release<R: Runtime>(app: &AppHandle<R>) {
     lock(&app.state::<Mutex<OpenQueue>>()).release(app);
 }
 
-/// Opens `paths` from outside Lintel, skipping folders (Ruling 238). Nothing here shows or
-/// focuses a window (Ruling 229).
+/// Opens `paths` from outside Lintel: files and a folder (spec item 6). Nothing here shows
+/// or focuses a window (Ruling 229).
 pub fn open_from_outside<R: Runtime>(app: &AppHandle<R>, paths: Vec<String>) {
-    let paths = without_folders(paths);
-    lock(&app.state::<Mutex<OpenQueue>>()).push(paths, app);
+    // Checked before the lock: a check may take the whole budget.
+    let (files, folders) = split_folders(paths);
+    lock(&app.state::<Mutex<OpenQueue>>()).push(files, folders, app);
 }
 
-// A path whose check runs out of time is kept; opening it then reports what is wrong.
-fn without_folders(paths: Vec<String>) -> Vec<String> {
-    let keep = files::check_within(paths.clone(), files::CHECK_BUDGET, |path| {
-        !path.is_absolute() || !path.is_dir()
-    });
-    paths
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(path, keep)| keep.then_some(path))
-        .collect()
+/// Files, then folders, each in the order given. A relative path or one whose check runs out
+/// of time goes with the files; opening it then reports what is wrong.
+fn split_folders(paths: Vec<String>) -> (Vec<String>, Vec<String>) {
+    split_folders_with(
+        paths,
+        |path| path.is_absolute() && path.is_dir(),
+        files::CHECK_BUDGET,
+    )
 }
 
-/// Called by a document window once it listens for `OPEN_FILES`. Returns the paths that
-/// were opened before any window was ready; later windows get none.
+fn split_folders_with<F>(
+    paths: Vec<String>,
+    is_folder: F,
+    budget: Duration,
+) -> (Vec<String>, Vec<String>)
+where
+    F: Fn(&Path) -> bool + Send + 'static,
+{
+    let is_file = files::check_within(paths.clone(), budget, move |path| !is_folder(path));
+    let (files, folders): (Vec<_>, Vec<_>) =
+        paths.into_iter().zip(is_file).partition(|(_, file)| *file);
+    let strip = |pairs: Vec<(String, bool)>| pairs.into_iter().map(|(path, _)| path).collect();
+    (strip(files), strip(folders))
+}
+
+/// Called by a document window once it listens for `OPEN_FILES`. Returns what was opened
+/// before any window was ready; later windows get nothing.
 #[tauri::command]
 pub fn frontend_ready<R: Runtime>(
     window: Window<R>,
     queue: State<'_, Mutex<OpenQueue>>,
-) -> Vec<String> {
+) -> OpenFilesEvent {
     lock(&queue).ready(window.label())
 }
 
@@ -224,16 +271,23 @@ mod tests {
     use std::cell::RefCell;
 
     #[derive(Default)]
-    struct Sent(RefCell<Vec<(String, Vec<String>)>>);
+    struct Sent(RefCell<Vec<(String, OpenFilesEvent)>>);
 
     impl OpenFilesEmitter for Sent {
         fn open_files(&self, label: &str, event: OpenFilesEvent) {
-            self.0.borrow_mut().push((label.to_owned(), event.paths));
+            self.0.borrow_mut().push((label.to_owned(), event));
         }
     }
 
     impl Sent {
         fn take(&self) -> Vec<(String, Vec<String>)> {
+            self.take_events()
+                .into_iter()
+                .map(|(label, event)| (label, event.paths))
+                .collect()
+        }
+
+        fn take_events(&self) -> Vec<(String, OpenFilesEvent)> {
             std::mem::take(&mut self.0.borrow_mut())
         }
     }
@@ -247,8 +301,8 @@ mod tests {
         queue.ready(MAIN);
 
         queue.hold(file.clone());
-        queue.push(paths(&["/a.md"]), &sent);
-        queue.push(paths(&["/b.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
+        queue.push(paths(&["/b.md"]), Vec::new(), &sent);
 
         assert!(sent.take().is_empty());
         let kept: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
@@ -257,7 +311,7 @@ mod tests {
         queue.release(&sent);
         assert_eq!(sent.take(), [("main".to_owned(), paths(&["/a.md", "/b.md"]))]);
         assert!(!file.exists() && !queue.is_held());
-        queue.push(paths(&["/c.md"]), &sent);
+        queue.push(paths(&["/c.md"]), Vec::new(), &sent);
         assert_eq!(sent.take(), [("main".to_owned(), paths(&["/c.md"]))]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -325,11 +379,11 @@ mod tests {
         queue.window_event("w-1", &WindowEvent::Focused(true), Some("w-1".to_owned()));
 
         queue.closing("w-1");
-        queue.push(paths(&["/a.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
         assert_eq!(sent.take(), [("main".to_owned(), paths(&["/a.md"]))]);
 
         queue.ready("w-1");
-        queue.push(paths(&["/b.md"]), &sent);
+        queue.push(paths(&["/b.md"]), Vec::new(), &sent);
         assert_eq!(sent.take(), [("w-1".to_owned(), paths(&["/b.md"]))]);
     }
 
@@ -344,14 +398,14 @@ mod tests {
     }
 
     #[test]
-    fn folders_are_skipped() {
-        let dir = std::env::temp_dir().join(format!("lintel-open-{}", std::process::id()));
+    fn folders_are_split_from_files_and_relative_or_missing_paths_count_as_files() {
+        let dir = crate::test_support::temp_dir("split-folders");
         std::fs::create_dir_all(dir.join("folder")).unwrap();
         let file = dir.join("a.md");
         std::fs::write(&file, "x").unwrap();
         let given = |p: &Path| p.to_string_lossy().into_owned();
 
-        let kept = without_folders(vec![
+        let (files, folders) = split_folders(vec![
             given(&dir.join("folder")),
             given(&file),
             given(&dir.join("missing.md")),
@@ -359,14 +413,127 @@ mod tests {
         ]);
 
         assert_eq!(
-            kept,
+            files,
             [
                 given(&file),
                 given(&dir.join("missing.md")),
                 "relative.md".to_owned()
             ]
         );
+        assert_eq!(folders, [given(&dir.join("folder"))]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // Spec item 6: a path whose check runs out of time is treated as a file.
+    #[test]
+    fn a_path_whose_check_runs_out_of_time_goes_with_the_files() {
+        let started = std::time::Instant::now();
+
+        let (files, folders) = split_folders_with(
+            paths(&["/a.md", "/notes", "/other", "/slow"]),
+            |path| {
+                if path == Path::new("/slow") {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                path != Path::new("/a.md")
+            },
+            Duration::from_millis(50),
+        );
+
+        assert_eq!(files, ["/a.md", "/slow"]);
+        assert_eq!(folders, ["/notes", "/other"]);
+        assert!(started.elapsed() < Duration::from_millis(400));
+    }
+
+    #[test]
+    fn before_any_window_is_ready_the_first_folder_waits_and_later_ones_are_counted() {
+        let mut queue = OpenQueue::default();
+        let sent = Sent::default();
+
+        queue.push(paths(&["/a.md"]), paths(&["/notes", "/other"]), &sent);
+        assert_eq!(
+            queue.ready("main"),
+            OpenFilesEvent {
+                paths: paths(&["/a.md"]),
+                folder: Some("/notes".to_owned()),
+                folders_not_opened: 1,
+            }
+        );
+
+        let mut queue = OpenQueue::default();
+        queue.push(Vec::new(), paths(&["/notes"]), &sent);
+        queue.push(paths(&["/b.md"]), paths(&["/later"]), &sent);
+        assert_eq!(
+            queue.ready("main"),
+            OpenFilesEvent {
+                paths: paths(&["/b.md"]),
+                folder: Some("/notes".to_owned()),
+                folders_not_opened: 1,
+            }
+        );
+        assert!(sent.take().is_empty());
+    }
+
+    #[test]
+    fn a_folder_goes_with_the_files_to_the_window_that_gets_them() {
+        let mut queue = OpenQueue::default();
+        let sent = Sent::default();
+        queue.ready("main");
+        queue.ready("w-1");
+        queue.window_event("w-1", &WindowEvent::Focused(true), Some("w-1".to_owned()));
+
+        queue.push(paths(&["/a.md"]), paths(&["/notes", "/x", "/y"]), &sent);
+        queue.push(Vec::new(), paths(&["/only"]), &sent);
+
+        assert_eq!(
+            sent.take_events(),
+            [
+                (
+                    "w-1".to_owned(),
+                    OpenFilesEvent {
+                        paths: paths(&["/a.md"]),
+                        folder: Some("/notes".to_owned()),
+                        folders_not_opened: 2,
+                    }
+                ),
+                (
+                    "w-1".to_owned(),
+                    OpenFilesEvent {
+                        paths: Vec::new(),
+                        folder: Some("/only".to_owned()),
+                        folders_not_opened: 0,
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_opened_while_an_update_installs_is_kept_in_the_file_and_opens_if_it_fails() {
+        let dir = crate::test_support::temp_dir("held-folder");
+        let file = dir.join(HELD_FILE);
+        let sent = Sent::default();
+        let mut queue = OpenQueue::default();
+        queue.ready(MAIN);
+
+        queue.hold(file.clone());
+        queue.push(paths(&["/a.md"]), paths(&["/notes"]), &sent);
+
+        assert!(sent.take().is_empty());
+        assert_eq!(take_held(&file), paths(&["/a.md", "/notes"]));
+        queue.release(&sent);
+        assert_eq!(
+            sent.take_events(),
+            [(
+                "main".to_owned(),
+                OpenFilesEvent {
+                    paths: paths(&["/a.md"]),
+                    folder: Some("/notes".to_owned()),
+                    folders_not_opened: 0,
+                }
+            )]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -390,13 +557,13 @@ mod tests {
     fn paths_pushed_before_ready_are_handed_over_exactly_once() {
         let mut queue = OpenQueue::default();
         let sent = Sent::default();
-        queue.push(paths(&["/a.md"]), &sent);
-        queue.push(paths(&["/b.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
+        queue.push(paths(&["/b.md"]), Vec::new(), &sent);
         assert!(sent.take().is_empty(), "nothing is ready to hear them");
 
-        assert_eq!(queue.ready("main"), ["/a.md", "/b.md"]);
-        assert!(queue.ready("main").is_empty());
-        assert!(queue.ready("w-1").is_empty());
+        assert_eq!(queue.ready("main").paths, ["/a.md", "/b.md"]);
+        assert_eq!(queue.ready("main"), OpenFilesEvent::default());
+        assert_eq!(queue.ready("w-1"), OpenFilesEvent::default());
         assert!(sent.take().is_empty());
     }
 
@@ -406,10 +573,10 @@ mod tests {
         let sent = Sent::default();
         queue.ready("main");
 
-        queue.push(paths(&["/a.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
 
         assert_eq!(sent.take(), [("main".to_owned(), paths(&["/a.md"]))]);
-        assert!(queue.ready("w-1").is_empty(), "nothing was kept");
+        assert_eq!(queue.ready("w-1"), OpenFilesEvent::default(), "nothing was kept");
     }
 
     #[test]
@@ -417,7 +584,7 @@ mod tests {
         let mut queue = OpenQueue::default();
         let sent = Sent::default();
         queue.ready("main");
-        queue.push(Vec::new(), &sent);
+        queue.push(Vec::new(), Vec::new(), &sent);
         assert!(sent.take().is_empty());
     }
 
@@ -425,13 +592,13 @@ mod tests {
     fn settings_is_never_ready_and_takes_no_paths() {
         let mut queue = OpenQueue::default();
         let sent = Sent::default();
-        queue.push(paths(&["/a.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
 
-        assert!(queue.ready(SETTINGS).is_empty());
-        queue.push(paths(&["/b.md"]), &sent);
+        assert_eq!(queue.ready(SETTINGS), OpenFilesEvent::default());
+        queue.push(paths(&["/b.md"]), Vec::new(), &sent);
 
         assert!(sent.take().is_empty());
-        assert_eq!(queue.ready("main"), ["/a.md", "/b.md"]);
+        assert_eq!(queue.ready("main").paths, ["/a.md", "/b.md"]);
     }
 
     #[test]
@@ -442,7 +609,7 @@ mod tests {
         queue.ready("w-1");
         queue.window_event("w-1", &WindowEvent::Focused(true), Some("w-1".to_owned()));
 
-        queue.push(paths(&["/a.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
 
         assert_eq!(sent.take(), [("w-1".to_owned(), paths(&["/a.md"]))]);
     }
@@ -455,7 +622,7 @@ mod tests {
         queue.ready("main");
         queue.window_event("w-2", &WindowEvent::Focused(true), Some("w-2".to_owned()));
 
-        queue.push(paths(&["/a.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
 
         assert_eq!(sent.take(), [("main".to_owned(), paths(&["/a.md"]))]);
     }
@@ -469,13 +636,13 @@ mod tests {
         queue.window_event("w-1", &WindowEvent::Focused(true), Some("w-1".to_owned()));
         queue.window_event("w-1", &WindowEvent::Destroyed, Some("w-2".to_owned()));
 
-        queue.push(paths(&["/a.md"]), &sent);
+        queue.push(paths(&["/a.md"]), Vec::new(), &sent);
         assert_eq!(sent.take(), [("w-2".to_owned(), paths(&["/a.md"]))]);
 
         queue.window_event("w-2", &WindowEvent::Destroyed, None);
-        queue.push(paths(&["/b.md"]), &sent);
+        queue.push(paths(&["/b.md"]), Vec::new(), &sent);
         assert!(sent.take().is_empty(), "no window is left to send to");
-        assert_eq!(queue.ready("w-3"), ["/b.md"]);
+        assert_eq!(queue.ready("w-3").paths, ["/b.md"]);
     }
 
     mod in_the_app {
@@ -506,10 +673,10 @@ mod tests {
             let main = app.get_webview_window("main").unwrap().as_ref().window();
 
             open_from_outside(app.handle(), paths(&["/a.md"]));
-            assert_eq!(frontend_ready(main, app.state()), ["/a.md"]);
+            assert_eq!(frontend_ready(main, app.state()).paths, ["/a.md"]);
             open_from_outside(app.handle(), paths(&["/b.md"]));
 
-            assert_eq!(*heard[0].lock().unwrap(), [r#"{"paths":["/b.md"]}"#]);
+            assert_eq!(*heard[0].lock().unwrap(), [r#"{"paths":["/b.md"],"folder":null,"folders_not_opened":0}"#]);
             assert!(heard[1].lock().unwrap().is_empty());
         }
     }

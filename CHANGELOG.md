@@ -14,6 +14,7 @@ Each version's section becomes the notes of its GitHub release. See
 - View > Files (Cmd+Shift+E on macOS, Ctrl+Shift+E on Windows and Linux) and View > Outline (Cmd+Shift+O or Ctrl+Shift+O) show the sidebar in that view and move focus into it.
 - Files shows the open folder as a tree you can use with the keyboard and a screen reader. It highlights the active tab's file, opening the folders above it, and shows ● after a file with unsaved changes.
 - File > Open Folder… and recent folders. Open Folder… opens a folder in the sidebar's Files view, in place of any folder already open. File > Close Folder closes it. Open tabs stay either way, and the folder comes back when Lintel restarts. File > Open Recent, and Files when no folder is open, list the last 5 folders you opened; Clear Menu clears them along with the recent files.
+- Folders opened from the command line (`lintel ~/notes`), a second launch or a drop on a window now open in the sidebar's Files view, with any files given alongside. A window opens one folder; the status bar says how many others were not opened.
 
 ### Changed
 

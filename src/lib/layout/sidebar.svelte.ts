@@ -63,10 +63,15 @@ export const sidebarFocus = $state({ wanted: false });
 
 /** Shows, unfolds and selects `mode`, then moves focus to that mode's stop (spec item 3). */
 export function revealSidebar(mode: SidebarMode): void {
+  showSidebar(mode);
+  sidebarFocus.wanted = true;
+}
+
+/** As revealSidebar, but focus stays put: an open from outside never takes it (Ruling 79). */
+export function showSidebar(mode: SidebarMode): void {
   sidebar.visible = true;
   sidebar.folded = false;
   sidebar.mode = mode;
-  sidebarFocus.wanted = true;
 }
 
 export function setSidebarFolded(folded: boolean): void {
