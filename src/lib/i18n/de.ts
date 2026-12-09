@@ -331,6 +331,10 @@ const messages: Required<Translation> = {
   'errors.folders.unreadable': 'Der Ordner {name} konnte nicht gelesen werden.',
   'errors.folders.notAFolder': '{name} ist kein Ordner.',
   'errors.folders.timedOut': 'Der Ordner {name} hat zu lange nicht geantwortet.',
+  'errors.folders.watchLimit':
+    'Dieser Ordner ist zu groß, um ihn zu überwachen. Lintel aktualisiert die Liste, wenn Sie zum Fenster zurückkehren.',
+  'errors.folders.watchFailed':
+    'Lintel kann diesen Ordner nicht auf Änderungen überwachen ({reason}). Die Liste wird aktualisiert, wenn Sie zum Fenster zurückkehren.',
   'errors.lintConfig.timedOut': 'Die Suche nach einer Lint-Konfiguration hat zu lange gedauert.',
   'errors.lintConfig.crashed': 'Die Suche nach einer Lint-Konfiguration ist unerwartet fehlgeschlagen.',
   'errors.lintConfig.notRead': 'Die Datei konnte nicht gelesen werden: {reason}',

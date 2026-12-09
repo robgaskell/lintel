@@ -2,6 +2,7 @@ mod appearance;
 #[cfg(any(windows, test))]
 mod browser_keys;
 mod files;
+mod folder_watch;
 mod folders;
 mod lint_config;
 mod menu_popup;
@@ -58,6 +59,7 @@ pub fn run() {
         .on_window_event(windows::on_doc_window_event)
         .setup(|app| {
             app.manage(watch::Watcher::for_app(app.handle().clone()));
+            app.manage(folder_watch::FolderWatches::for_app(app.handle().clone()));
             let args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
             setup_app(app, args, std::env::current_dir().ok());
             Ok(())
@@ -71,6 +73,8 @@ pub fn run() {
             files::write_binary_file,
             folders::list_folder,
             folders::classify_paths,
+            folder_watch::watch_folder,
+            folder_watch::unwatch_folder,
             remote::fetch_remote_image,
             windows::claim_path,
             windows::release_path,
@@ -803,13 +807,13 @@ mod tests {
     }
 
     #[test]
-    fn only_document_windows_may_list_folders() {
+    fn only_document_windows_may_list_and_watch_folders() {
         let main: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         let settings: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/settings.json")).unwrap();
         let build = include_str!("../build.rs");
-        for command in ["list_folder", "classify_paths"] {
+        for command in ["list_folder", "classify_paths", "watch_folder", "unwatch_folder"] {
             assert!(build.contains(&format!("\"{command}\"")), "{command} in build.rs");
             let permission = serde_json::json!(format!("allow-{}", command.replace('_', "-")));
             assert!(main["permissions"].as_array().unwrap().contains(&permission), "{permission}");

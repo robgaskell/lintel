@@ -2,11 +2,12 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { docs } from '../docs/store.svelte';
 import { activeDocId } from '../editor/views';
 import { t } from '../i18n/index.svelte';
-import type { UiError } from '../i18n/uiError';
-import { classifyPaths, normalizePath } from '../ipc';
+import { uiErrorText, type UiError } from '../i18n/uiError';
+import { classifyPaths, normalizePath, unwatchFolder, watchFolder } from '../ipc';
 import { revealSidebar, showSidebar, sidebar } from '../layout/sidebar.svelte';
 import type { Platform } from '../os/platform';
 import { forgetRecentFolder, recordRecentFolder } from '../os/recent';
+import { folderWatchFailed } from './folderEvents';
 import { folderName, setTreeRoot } from './tree.svelte';
 import type { PathKind } from './types';
 
@@ -59,6 +60,7 @@ export async function openRecentFolder(path: string): Promise<void> {
 async function showFolder(folder: string, view: 'keep' | 'show' | 'reveal'): Promise<void> {
   sidebar.folder = folder;
   setTreeRoot(folder);
+  watch(folder);
   if (view === 'keep') return;
   if (view === 'reveal') revealSidebar('files');
   else showSidebar('files');
@@ -83,11 +85,21 @@ function folderError(kind: 'missing' | 'file', path: string): UiError {
     : { code: 'folders.notFound', args: { name }, message: t('errors.folders.notFound', { name }) };
 }
 
-/** Tabs stay open. M2.7 stops the folder's watch here. */
+// Rust answers at once; a watch that cannot start is reported by an event (spec item 9).
+function watch(folder: string): void {
+  watchFolder(folder).catch((err) => {
+    const reason = uiErrorText(err);
+    const error = { code: 'folders.watchFailed', args: { reason }, message: t('errors.folders.watchFailed', { reason }) };
+    folderWatchFailed({ root: folder, error });
+  });
+}
+
+/** Tabs stay open. */
 export function closeFolder(): void {
   generation++;
   sidebar.folder = null;
   setTreeRoot(null);
+  unwatchFolder().catch((err) => console.error('Could not stop watching the folder:', err));
 }
 
 /** `path` with the home folder as `~` on macOS and Linux; Windows shows paths as they are (spec item 5). */

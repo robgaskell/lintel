@@ -112,6 +112,22 @@ Windows, if the folder of an open document is renamed (and probably if it is mov
 Recycle Bin), the tab shows "Deleted on disk" only after something else changes in that
 folder.
 
+The Files tree in the sidebar is affected the same way. If the open folder itself is deleted
+and put back, or renamed, the tree may not show it until you open the folder again.
+
+## Network folders that are not UNC paths may not update
+
+A folder on a network mount that is not a UNC path, such as NFS, or SMB under `/Volumes`
+on macOS, may send no change events. Its tree in Files does not update by itself. Collapse
+and expand a folder to refresh it. A folder opened by a UNC path (`\\server\share`) is not
+watched at all; its tree updates each time you return to its window.
+
+## Linux: a very large folder updates only when you return to the window
+
+Linux limits how many folders one user can watch. If the open folder holds more folders than
+that limit allows, Lintel says it is too large to watch, and updates its tree each time you
+return to its window.
+
 ## A network folder that stops answering can leave a read stuck
 
 If a network folder's server stops answering while Lintel lists it, Lintel stops waiting

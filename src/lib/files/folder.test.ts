@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { open } from '@tauri-apps/plugin-dialog';
 import { createDoc, docs } from '../docs/store.svelte';
 import { setActiveDocSource } from '../editor/views';
-import { classifyPaths, listFolder, normalizePath } from '../ipc';
+import { classifyPaths, listFolder, normalizePath, unwatchFolder, watchFolder } from '../ipc';
 import { sidebar, sidebarFocus } from '../layout/sidebar.svelte';
 import { fakeStore, resetFakes } from '../../test/fakes';
 import { chooseFolder, closeFolder, openFolder, openRecentFolder, shortHome } from './folder';
@@ -14,6 +14,8 @@ vi.mock('../ipc', () => ({
   listFolder: vi.fn(async () => ({ entries: [], truncated: false })),
   normalizePath: vi.fn(async (path: string) => path),
   classifyPaths: vi.fn(async (paths: string[]) => paths.map(() => 'folder')),
+  watchFolder: vi.fn(async () => {}),
+  unwatchFolder: vi.fn(async () => {}),
 }));
 
 let active: string | null = null;
@@ -293,5 +295,32 @@ describe('openRecentFolder (sidebar spec item 13)', () => {
 
     expect(sidebar.folder).toBe('/work');
     expect(recentFolders()).toEqual(['/work', '/notes']);
+  });
+});
+
+describe('watching the open folder (sidebar spec item 9)', () => {
+  it('watches a folder opened, a recent folder, and one restored from the session', async () => {
+    await openFolder('/a');
+    await openRecentFolder('/b');
+    await openFolder('/c', { keepView: true });
+
+    expect(vi.mocked(watchFolder).mock.calls).toEqual([['/a'], ['/b'], ['/c']]);
+  });
+
+  it('stops watching on Close Folder', async () => {
+    await openFolder('/a');
+
+    closeFolder();
+
+    expect(unwatchFolder).toHaveBeenCalledOnce();
+  });
+
+  it('re-lists on focus when Rust cannot be asked to watch', async () => {
+    vi.mocked(watchFolder).mockRejectedValueOnce(new Error('no answer'));
+
+    await openFolder('/a');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(folderTree.current?.watchFallback).toBe(true);
   });
 });

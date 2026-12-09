@@ -373,6 +373,9 @@ export const en = {
   'errors.folders.unreadable': 'Could not read the folder {name}.',
   'errors.folders.notAFolder': '{name} is not a folder.',
   'errors.folders.timedOut': 'The folder {name} took too long to answer.',
+  'errors.folders.watchLimit': 'This folder is too large to watch. Lintel updates the list when you return to the window.',
+  'errors.folders.watchFailed':
+    'Lintel cannot watch this folder for changes ({reason}). It updates the list when you return to the window.',
   'errors.lintConfig.timedOut': 'Looking for a lint config took too long.',
   'errors.lintConfig.crashed': 'Looking for a lint config failed unexpectedly.',
   'errors.lintConfig.notRead': 'Could not read the file: {reason}',

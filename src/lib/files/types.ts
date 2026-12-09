@@ -1,5 +1,7 @@
 // What Rust's folders.rs and folder_watch.rs send, as serde names the fields.
 
+import type { UiError } from '../i18n/uiError';
+
 export type EntryKind = 'file' | 'folder';
 
 export interface FolderEntry {
@@ -32,6 +34,12 @@ export interface PathMove {
 
 export interface PathsMoved {
   moves: PathMove[];
+}
+
+/** Rust's folder-watch-failed payload. */
+export interface FolderWatchFailed {
+  root: string;
+  error: UiError;
 }
 
 export interface FolderChange {

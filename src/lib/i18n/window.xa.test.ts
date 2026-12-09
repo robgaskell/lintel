@@ -196,6 +196,8 @@ vi.mock('../ipc', async (importOriginal) => ({
   listFolder: vi.fn(),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
+  watchFolder: vi.fn(async () => {}),
+  unwatchFolder: vi.fn(async () => {}),
 }));
 // Fix and Fix all reach markdownlint only through this module; the lint source is stubbed (Rulings 23, 275).
 vi.mock('../lint/lint', () => ({ fixAll: vi.fn(), fixOne: vi.fn() }));

@@ -24,6 +24,8 @@
     "allow-write-binary-file",
     "allow-list-folder",
     "allow-classify-paths",
+    "allow-watch-folder",
+    "allow-unwatch-folder",
     "allow-fetch-remote-image",
     "allow-claim-path",
     "allow-release-path",

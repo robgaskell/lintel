@@ -27,7 +27,8 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-  import { clearSelection, folderTree, revealPath } from './lib/files/tree.svelte';
+  import { listenForFolderChanges } from './lib/files/folderEvents';
+  import { clearSelection, folderTree, relistAll, revealPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { revealSidebar, sidebar } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
@@ -438,6 +439,7 @@
     // Before any doc arrives, so each one's lint config is looked up (Ruling 284).
     const stopConfigs = followDocConfigs();
     const fileEvents = listenForFileEvents(label);
+    const stopFolderEvents = listenForFolderChanges(label, (text) => showNotice(text));
     // Last: it tells the window that opened this one that it can hand a doc over.
     const stopAdoption = listenForAdoption(fileEvents.ready);
     const stopDrops = listenForDrops();
@@ -578,6 +580,8 @@
       if (!focused) return;
       takeAppMenu();
       void refreshRecentFolders();
+      // An unwatched folder (a network one, or a failed watch) catches up here (spec item 9).
+      if (folderTree.current?.watchFallback) void relistAll();
       // A config file made nearer to a doc while this window was in the background.
       refreshConfigsOnFocus();
       setSidebarChecked(sidebar.visible).catch((err) =>
@@ -606,6 +610,7 @@
       stopActive();
       stopUpdates();
       fileEvents.stop();
+      stopFolderEvents();
       stopLayout();
       stopQuit();
       stopUpdateState();

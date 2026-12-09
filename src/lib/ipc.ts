@@ -58,6 +58,18 @@ export function classifyPaths(paths: string[]): Promise<PathKind[]> {
   return invoke<PathKind[]>('classify_paths', { paths });
 }
 
+/**
+ * Watches `path` for this window, in place of its last folder. It answers at once; a watch
+ * that cannot start is reported later by the folder-watch-failed event.
+ */
+export function watchFolder(path: string): Promise<void> {
+  return invoke<void>('watch_folder', { path });
+}
+
+export function unwatchFolder(): Promise<void> {
+  return invoke<void>('unwatch_folder');
+}
+
 /** A local png, jpg, gif, webp or svg (10 MB at most) as a `data:` URI. Rejects with a message otherwise. */
 export function readImageAsDataUri(path: string): Promise<string> {
   return invoke<string>('read_image_as_data_uri', { path });

@@ -38,6 +38,8 @@ vi.mock('../ipc', () => ({
   normalizePath: vi.fn(async (path: string) => path),
   classifyPaths: vi.fn(),
   listFolder: vi.fn(async () => ({ entries: [], truncated: false })),
+  watchFolder: vi.fn(async () => {}),
+  unwatchFolder: vi.fn(async () => {}),
   pathsExist: vi.fn(),
   readTextFile: vi.fn(),
   writeTextFile: vi.fn(),

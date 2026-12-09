@@ -13,10 +13,16 @@ import { sidebar } from '../layout/sidebar.svelte';
 import FilesPanel from './FilesPanel.svelte';
 import { closeFolder, openFolder } from './folder';
 import { recentMayHaveChanged } from '../os/recent';
-import { findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
+import { applyFolderChange, findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
-vi.mock('../ipc', () => ({ listFolder: vi.fn(), normalizePath: vi.fn(async (path: string) => path), classifyPaths: vi.fn() }));
+vi.mock('../ipc', () => ({
+  listFolder: vi.fn(),
+  normalizePath: vi.fn(async (path: string) => path),
+  classifyPaths: vi.fn(),
+  watchFolder: vi.fn(async () => {}),
+  unwatchFolder: vi.fn(async () => {}),
+}));
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: vi.fn(async () => '/home/me'), appDataDir: vi.fn(), join: vi.fn() }));
 // The platform comes from the user agent; jsdom's reads as Windows.
@@ -385,6 +391,17 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
     expect(container.querySelector('.note')?.textContent?.trim()).toBe('This folder is no longer there.');
     expect(container.querySelector('[role="tree"]')).toBeNull();
     expect(message).not.toHaveBeenCalled();
+  });
+
+  it('says the open folder is no longer there once a watch reports it gone (spec item 9)', async () => {
+    const { container } = await showFolder('/home/me/notes');
+    expect(container.querySelector('[role="tree"]')).not.toBeNull();
+
+    await applyFolderChange({ root: '/home/me/notes', paths: ['/home/me/notes'], rescan: false, rootGone: true });
+    flushSync();
+
+    expect(container.querySelector('.note')?.textContent?.trim()).toBe('This folder is no longer there.');
+    expect(container.querySelector('[role="tree"]')).toBeNull();
   });
 
   it('offers Open Folder… and Close Folder when the folder is no longer there', async () => {

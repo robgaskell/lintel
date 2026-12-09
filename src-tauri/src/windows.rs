@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow, Window, WindowEvent};
 
+use crate::folder_watch::FolderWatches;
 use crate::open_queue::{self, OpenQueue};
 use crate::watch::Watcher;
 use crate::SETTINGS;
@@ -293,8 +294,8 @@ fn front_open(focus: &FocusOrder, open: Vec<String>) -> Option<String> {
     focused.or_else(|| open.into_iter().min())
 }
 
-/// The app's window-event hook: keeps the registry, focus order, open queue and file watches
-/// current, and hands the app menu on when a document window closes.
+/// The app's window-event hook: keeps the registry, focus order, open queue, file watches and
+/// folder watches current, and hands the app menu on when a document window closes.
 pub fn on_doc_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     let app = window.app_handle();
     let open = || app.webview_windows().into_keys().collect();
@@ -303,6 +304,9 @@ pub fn on_doc_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) 
     let claim = on_window_event(&registry, &focus, window.label(), event, open);
     if let (WindowEvent::Destroyed, Some(watcher)) = (event, window.try_state::<Watcher>()) {
         watcher.drop_window(window.label());
+    }
+    if let (WindowEvent::Destroyed, Some(folders)) = (event, window.try_state::<FolderWatches>()) {
+        folders.drop_window(window.label());
     }
     open_queue::lock(&window.state::<Mutex<OpenQueue>>()).window_event(
         window.label(),

@@ -11,6 +11,8 @@ fn main() {
         "write_binary_file",
         "list_folder",
         "classify_paths",
+        "watch_folder",
+        "unwatch_folder",
         "fetch_remote_image",
         "claim_path",
         "release_path",

@@ -164,6 +164,12 @@ describe("Rust's error codes", () => {
     }
   });
 
+  it('include the folder watch errors, the limit naming nothing and the other its reason', () => {
+    const watch = found.filter(({ file }) => file === 'folder_watch.rs');
+    expect(watch.find((error) => error.code === 'folders.watchLimit')?.args).toEqual([]);
+    expect(watch.find((error) => error.code === 'folders.watchFailed')?.args).toEqual(['reason']);
+  });
+
   it('name one English text each', () => {
     const seen = new Map<string, string>();
     const clashes = found.flatMap(({ code, english }) => {

@@ -353,7 +353,7 @@ pub(crate) fn resolves_to_network_path(canonical: &str) -> bool {
 
 /// Two leading separators in any mix (`//`, `\\`, `/\`, `\/`) mean UNC, `\\?\` or `\\.\` on
 /// Windows. Checked on every OS, so the rule is tested everywhere.
-fn is_network_path(path: &str) -> bool {
+pub(crate) fn is_network_path(path: &str) -> bool {
     let mut chars = path.chars();
     let is_sep = |c: Option<char>| matches!(c, Some('/' | '\\'));
     if is_sep(chars.next()) && is_sep(chars.next()) {

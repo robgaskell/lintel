@@ -5,14 +5,17 @@ import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import {
+  applyFolderChange,
   collapseAll,
   compareNames,
   findNode,
   folderTree,
   folderName,
+  isNetworkPath,
   listChildren,
   clearSelection,
   revealPath,
+  relistAll,
   reveals,
   selectedPath,
   setTreeRoot,
@@ -22,7 +25,7 @@ import {
   visibleRows,
   type TreeNode,
 } from './tree.svelte';
-import type { FolderEntry, FolderListing } from './types';
+import type { FolderChange, FolderEntry, FolderListing } from './types';
 
 vi.mock('../ipc', () => ({ listFolder: vi.fn() }));
 
@@ -739,5 +742,101 @@ describe('revealPath (sidebar spec item 8)', () => {
     sidebar.folder = 'C:\\notes';
 
     expect((await revealPath('C:\\notes\\drafts\\a.md'))?.entry.name).toBe('a.md');
+  });
+});
+
+describe('changes made outside Lintel (sidebar spec item 9)', () => {
+  const change = (paths: string[], more: Partial<FolderChange> = {}): FolderChange => ({
+    root: '/notes',
+    paths,
+    rescan: false,
+    rootGone: false,
+    ...more,
+  });
+  const listedPaths = () => vi.mocked(listFolder).mock.calls.map(([path]) => path).sort();
+
+  // The root and drafts are listed; drafts/old and journal are not.
+  async function openDrafts() {
+    await openNotes();
+    await toggleFolder(node('/notes/drafts'));
+    vi.mocked(listFolder).mockClear();
+  }
+
+  it('re-lists the deepest listed folder holding each changed path, once', async () => {
+    await openDrafts();
+
+    await applyFolderChange(change(['/notes/drafts/old/deeper/x.md', '/notes/drafts/new.md']));
+
+    expect(listedPaths()).toEqual(['/notes/drafts']);
+  });
+
+  it('counts the root as listed, for a path in a folder not listed or for a listed folder itself', async () => {
+    await openDrafts();
+
+    await applyFolderChange(change(['/notes/journal/2027.md', '/notes/drafts']));
+
+    expect(listedPaths()).toEqual(['/notes']);
+  });
+
+  it('shows a file added outside Lintel', async () => {
+    await openDrafts();
+    LISTINGS['/notes/drafts']!.entries.push(file('/notes/drafts', 'new.md'));
+    onTestFinished(() => void LISTINGS['/notes/drafts']!.entries.pop());
+
+    await applyFolderChange(change(['/notes/drafts/new.md']));
+
+    expect(names(node('/notes/drafts').children)).toContain('new.md');
+  });
+
+  it('re-lists every listed folder on a rescan', async () => {
+    await openDrafts();
+    await toggleFolder(node('/notes/drafts/old'));
+    toggleFolder(node('/notes/drafts/old'));
+    vi.mocked(listFolder).mockClear();
+
+    await applyFolderChange(change([], { rescan: true }));
+
+    expect(listedPaths()).toEqual(['/notes', '/notes/drafts', '/notes/drafts/old']);
+  });
+
+  it('re-lists the root and every listed folder for relistAll', async () => {
+    await openDrafts();
+
+    await relistAll();
+
+    expect(listedPaths()).toEqual(['/notes', '/notes/drafts']);
+  });
+
+  it('marks the root gone', async () => {
+    await openNotes();
+
+    await applyFolderChange(change(['/notes'], { rootGone: true }));
+
+    expect(folderTree.current?.rootGone).toBe(true);
+  });
+
+  it('ignores a change to a folder no longer open (Ruling 86)', async () => {
+    await openNotes();
+    vi.mocked(listFolder).mockClear();
+
+    await applyFolderChange(change(['/other/b.md'], { root: '/other', rescan: true, rootGone: true }));
+
+    expect(listFolder).not.toHaveBeenCalled();
+    expect(folderTree.current?.rootGone).toBe(false);
+  });
+
+  it.each(['//server/share', '\\\\server\\share', '/\\server\\share', '\\\\?\\UNC\\server\\share'])(
+    'never watches %s, so it re-lists on focus (spec item 7)',
+    (root) => {
+      expect(isNetworkPath(root)).toBe(true);
+      setTreeRoot(root);
+      expect(folderTree.current?.watchFallback).toBe(true);
+    },
+  );
+
+  it.each(['/notes', 'C:\\notes', 'Z:\\share'])('expects %s to be watched', (root) => {
+    expect(isNetworkPath(root)).toBe(false);
+    setTreeRoot(root);
+    expect(folderTree.current?.watchFallback).toBe(false);
   });
 });

@@ -2,7 +2,7 @@ import { uiLanguage } from '../i18n/index.svelte';
 import { isUiError, uiErrorText, type UiError } from '../i18n/uiError';
 import { listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
-import type { FolderEntry, FolderListing } from './types';
+import type { FolderChange, FolderEntry, FolderListing } from './types';
 
 export interface TreeNode {
   entry: FolderEntry;
@@ -66,7 +66,15 @@ export function setTreeRoot(root: string | null): void {
   folderTree.current =
     root === null
       ? null
-      : { root, top: null, truncated: false, rootError: null, rootGone: false, madeHere: new Set(), watchFallback: false };
+      : {
+          root,
+          top: null,
+          truncated: false,
+          rootError: null,
+          rootGone: false,
+          madeHere: new Set(),
+          watchFallback: isNetworkPath(root),
+        };
   if (root !== null) void listChildren(null);
 }
 
@@ -126,6 +134,35 @@ export async function toggleFolder(node: TreeNode): Promise<void> {
   }
   node.expanded = true;
   await listChildren(node);
+}
+
+/**
+ * Lists again what a change outside Lintel touched: for each path, the deepest listed folder
+ * holding it, the root counting. A change to a folder no longer open is ignored (Ruling 86).
+ */
+export async function applyFolderChange(change: FolderChange): Promise<void> {
+  const tree = folderTree.current;
+  if (tree === null || tree.root !== change.root) return;
+  if (change.rootGone) {
+    tree.rootGone = true;
+    tree.rootError = null;
+    return;
+  }
+  if (change.rescan) return relistAll();
+  const holders = new Set(change.paths.map((path) => deepestListed(tree.root, path)));
+  await Promise.all([...holders].map((node) => listChildren(node)));
+}
+
+/** Lists the root and every listed folder again: for a rescan, and on focus when the folder is not watched. */
+export async function relistAll(): Promise<void> {
+  if (folderTree.current === null) return;
+  const listed = [...byPath.values()].filter((node) => node.children !== null);
+  await Promise.all([listChildren(null), ...listed.map((node) => listChildren(node))]);
+}
+
+/** Two leading separators in any mix, as files.rs's is_network_path: such a folder is never watched (spec item 7). */
+export function isNetworkPath(path: string): boolean {
+  return /^[\\/]{2}/.test(path);
 }
 
 export function collapseAll(): void {
@@ -249,6 +286,15 @@ function foldersBetween(root: string, path: string): string[] | null {
   const folders: string[] = [];
   for (let i = root.length + 1; i < path.length; i++) if (isSep(path[i])) folders.push(path.slice(0, i));
   return folders;
+}
+
+// Null for the root, which holds every path not under a listed folder.
+function deepestListed(root: string, path: string): TreeNode | null {
+  for (const folder of (foldersBetween(root, path) ?? []).reverse()) {
+    const node = findNode(folder);
+    if (node?.entry.kind === 'folder' && node.children !== null) return node;
+  }
+  return null;
 }
 
 function byKindThenName(tag: string) {

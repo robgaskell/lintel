@@ -18,6 +18,8 @@ import {
   spellRemoveWord,
   spellSuggest,
   spellWords,
+  unwatchFolder,
+  watchFolder,
   WATCH_FAILED,
   windowAt,
   writeTextFile,
@@ -69,6 +71,18 @@ describe('listFolder and classifyPaths', () => {
     vi.mocked(invoke).mockResolvedValueOnce(['file', 'unknown']);
     expect(await classifyPaths(['/n/a.md', '/share/b'])).toEqual(['file', 'unknown']);
     expect(invoke).toHaveBeenCalledWith('classify_paths', { paths: ['/n/a.md', '/share/b'] });
+  });
+});
+
+describe('watchFolder and unwatchFolder (sidebar spec item 9)', () => {
+  it("asks Rust to watch a folder for this window, in place of its last", async () => {
+    await watchFolder('/notes');
+    expect(invoke).toHaveBeenCalledWith('watch_folder', { path: '/notes' });
+  });
+
+  it("asks Rust to stop watching this window's folder", async () => {
+    await unwatchFolder();
+    expect(invoke).toHaveBeenCalledWith('unwatch_folder');
   });
 });
 

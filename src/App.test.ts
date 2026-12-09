@@ -255,6 +255,8 @@ vi.mock('./lib/ipc', async (importOriginal) => ({
   normalizePath: vi.fn(async (path: string) => path),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
+  watchFolder: vi.fn(async () => {}),
+  unwatchFolder: vi.fn(async () => {}),
   listFolder: vi.fn(async (path: string) => {
     await folders.gates[path];
     if (folders.fails.delete(path)) throw new Error(`cannot list ${path}`);
@@ -3513,6 +3515,38 @@ describe('App recent folders (sidebar spec item 13)', () => {
     expect(refreshRecentFolders).toHaveBeenCalledOnce();
     fake.focusHandler!({ payload: true });
     expect(refreshRecentFolders).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('App watching the open folder (sidebar spec item 9)', () => {
+  const entry = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
+  const listed = (path: string) => vi.mocked(listFolder).mock.calls.filter(([p]) => p === path).length;
+  const FAILED = 'Lintel cannot watch this folder for changes (no access). It updates the list when you return to the window.';
+
+  beforeEach(() => {
+    folders.listings = { '/notes': { entries: [entry('/notes', 'todo.md')], truncated: false } };
+    folders.gates = {};
+    folders.fails.clear();
+  });
+
+  it('after a watch failure says so once, and re-lists the folder each time the window gains focus', async () => {
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(listed('/notes')).toBe(1));
+    await vi.waitFor(() => expect(fake.focusHandler).not.toBeNull());
+    fake.focusHandler!({ payload: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(listed('/notes')).toBe(1);
+
+    const failure = { code: 'folders.watchFailed', args: { reason: 'no access' }, message: 'Rust English' };
+    await eventModule.emit('lintel://folder-watch-failed', { root: '/notes', error: failure });
+    await vi.waitFor(() => expect(statusText(container)).toContain(FAILED));
+
+    fake.focusHandler!({ payload: false });
+    fake.focusHandler!({ payload: true });
+    await vi.waitFor(() => expect(listed('/notes')).toBe(2));
+    fake.focusHandler!({ payload: true });
+    await vi.waitFor(() => expect(listed('/notes')).toBe(3));
   });
 });
 
