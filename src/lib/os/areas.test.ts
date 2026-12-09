@@ -47,9 +47,11 @@ function windowParts({
   sidebar.visible = outlineShown;
   parts.push(mount(WindowSidebar, { target: work, props: { panelId } }));
 
-  const dock = work.appendChild(document.createElement('main'));
+  const mainArea = work.appendChild(document.createElement('div'));
+  mainArea.className = 'main-area';
+  const dock = mainArea.appendChild(document.createElement('main'));
   dock.className = 'dock';
-  if (empty) parts.push(mount(EmptyState, { target: work, props: { recent: [], onOpen: () => {}, onNew: () => {}, onOpenRecent: () => {} } }));
+  if (empty) parts.push(mount(EmptyState, { target: mainArea, props: { recent: [], onOpen: () => {}, onNew: () => {}, onOpenRecent: () => {} } }));
   else dock.innerHTML = `
     <div class="dv-groupview">
       <div class="dv-tabs-and-actions-container"><div class="dv-tab" tabindex="0">a.md</div></div>
@@ -265,23 +267,27 @@ describe('focusArea (F6, spec item 8)', () => {
     ['the edge', () => screen.getByRole('separator', { name: 'Resize sidebar' })],
     ['the mode bar', () => tab('Outline')],
     ['Fold Sidebar', () => button('Fold Sidebar')],
-  ])('counts %s as the sidebar, so F6 moves on to the document', (_name, start) => {
-    const { view, next } = windowParts();
+  ])('counts %s as the sidebar, so F6 moves on to the document and Shift+F6 back to the toolbar', (_name, start) => {
+    const { view, next, previous } = windowParts();
     start().focus();
-
     next();
-
     expect(focused()).toBe(view.contentDOM);
+
+    start().focus();
+    previous();
+    expect(focused()).toBe(button('New'));
   });
 
-  it.each(['Files', 'Unfold Sidebar'])('counts the strip (%s) as the sidebar, so F6 moves on to the document', (name) => {
+  it.each(['Files', 'Unfold Sidebar'])('counts the strip (%s) as the sidebar, so F6 and Shift+F6 move on from it', (name) => {
     sidebar.folded = true;
-    const { view, next } = windowParts();
+    const { view, next, previous } = windowParts();
     button(name).focus();
-
     next();
-
     expect(focused()).toBe(view.contentDOM);
+
+    button(name).focus();
+    previous();
+    expect(focused()).toBe(button('New'));
   });
 
   it.each([1, -1] as const)('moves focus in no area to the shown view (direction %i, Ruling 107)', (direction) => {

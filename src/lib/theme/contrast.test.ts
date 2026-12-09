@@ -270,9 +270,11 @@ describe('the sidebar in each default palette (sidebar spec item 18)', () => {
     add('mode-tab text', tokenIn(sidebarCss, "[role='tab']", 'color'), [switchBg, switchOn], 4.5);
     add('selected mode-tab text', tokenIn(sidebarCss, "[role='tab'][aria-selected='true']", 'color'), [switchBg, switchOn], 4.5);
     add('inline error text', '--sidebar-error', [bg], 4.5);
-    add('focus outline', '--accent', [bg, active], 3);
+    add('focus outline', '--accent', [bg, active, switchOn], 3);
     add('strip icon', tokenIn(sidebarCss, '.strip button', 'color'), [bg], 3);
     add('current strip icon', tokenIn(sidebarCss, ".strip button[aria-current='true']", 'color'), [stripOn], 3);
+    // The tint alone is about 1.2:1 on the strip, so a border marks the current mode (Ruling 190).
+    add('current strip button border', tokenIn(sidebarCss, ".strip button[aria-current='true']", 'border-color'), [bg], 3);
     return pairs;
   }
 
@@ -296,6 +298,11 @@ describe('the sidebar in each default palette (sidebar spec item 18)', () => {
       .filter((p) => !(p.ratio >= p.needed))
       .map((p) => `${p.pair}: ${p.ratio.toFixed(2)} to 1, needs ${p.needed} to 1`);
   }
+
+  it("marks the strip's current mode by a border, not by colour alone, in a frame as wide as the others", () => {
+    expect(ruleFor(sidebarCss, '.strip button')).toMatch(/border: 1px solid transparent;/);
+    expect(tokenIn(sidebarCss, ".strip button[aria-current='true']", 'border-color')).toBe('--control-border');
+  });
 
   it('draws on the sidebar tokens', () => {
     expect([bg, hover, active, switchBg, switchOn, stripOn]).toEqual([

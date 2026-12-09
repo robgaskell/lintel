@@ -223,6 +223,124 @@ describe('WindowSidebar mode tabs (sidebar spec item 1)', () => {
       'Unfold Sidebar',
     ]);
   });
+
+  // Three tabs, so Home and End land where Left and Right do not.
+  it.each([
+    ['Home', 'third', 'files'],
+    ['End', 'files', 'third'],
+    ['ArrowLeft', 'third', 'outline'],
+    ['ArrowRight', 'files', 'outline'],
+  ] as const)('%s from %s selects %s among three tabs', async (key, from, to) => {
+    const third: SidebarModeEntry = { mode: 'third' as SidebarMode, label: 'find.field', icon: 'M4 4h16', panel: FilesPanel };
+    sidebar.mode = from as SidebarMode;
+    render(WindowSidebar, { panelId: 'a', modes: [...SIDEBAR_MODES, third] });
+    const start = within(tablist()).getByRole('tab', { selected: true });
+    start.focus();
+
+    start.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    await tick();
+
+    expect(sidebar.mode).toBe(to);
+  });
+
+  it.each([
+    ['ArrowRight', { altKey: true }],
+    ['ArrowLeft', { metaKey: true }],
+    ['ArrowRight', { ctrlKey: true }],
+    ['End', { shiftKey: true }],
+  ] as const)('leaves %s with a modifier alone (%o)', async (key, modifier) => {
+    render(WindowSidebar, { panelId: 'a' });
+    tab('Outline').focus();
+
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifier });
+    tab('Outline').dispatchEvent(event);
+    await tick();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(sidebar.mode).toBe('outline');
+    expect(document.activeElement).toBe(tab('Outline'));
+  });
+
+  it('moves focus to a clicked tab when focus was in the panel, which the click replaces', async () => {
+    render(WindowSidebar, { panelId: 'a' });
+    const row = screen.getByRole('link', { name: 'Intro, heading level 1' });
+    row.focus();
+
+    await mouseClick(tab('Files'));
+
+    expect(sidebar.mode).toBe('files');
+    expect(document.activeElement).toBe(tab('Files'));
+  });
+
+  // APG tabs: a panel with nothing to focus is a tab stop itself, so its text can be reached.
+  it.each([
+    ['Files with no folder', 'files', 'a'],
+    ['Outline with no tab', 'outline', null],
+    ['Outline before the headings come', 'outline', 'b'],
+    ['Outline with no headings', 'outline', 'empty'],
+  ] as const)('makes the panel a tab stop in %s', (_name, mode, panelId) => {
+    outlineSources.set('empty', { headings: [], activeLine: 1, pick: vi.fn() });
+    sidebar.mode = mode;
+    render(WindowSidebar, { panelId });
+
+    expect(panel().getAttribute('tabindex')).toBe('0');
+  });
+
+  it('takes the panel out of the tab order once it holds a heading row, and back when it goes', async () => {
+    render(WindowSidebar, { panelId: 'b' });
+    expect(panel().getAttribute('tabindex')).toBe('0');
+
+    outlineSources.set('b', source('Intro'));
+    flushSync();
+    expect(screen.getByRole('link', { name: 'Intro, heading level 1' })).toBeTruthy();
+    await vi.waitFor(() => expect(panel().hasAttribute('tabindex')).toBe(false));
+
+    outlineSources.delete('b');
+    flushSync();
+    await vi.waitFor(() => expect(panel().getAttribute('tabindex')).toBe('0'));
+  });
+
+  it('shows a focus ring on the panel', () => {
+    const css = readSource('src/lib/layout/WindowSidebar.svelte').replace(/\r\n/g, '\n');
+    expect(cssRule(css, '.panel:focus-visible')).toMatch(/outline: 2px solid var\(--accent\)/);
+  });
+});
+
+// The labels at 12.5 px in SF Pro, the macOS system font, measured with AppKit: the widest
+// pair, one label semibold (selected), the other regular.
+const LABEL_PX = { en: 26.9 + 44.0, de: 44.8 + 67.1 };
+
+describe('WindowSidebar tab labels at the narrowest width (sidebar spec item 1)', () => {
+  const css = readSource('src/lib/layout/WindowSidebar.svelte').replace(/\r\n/g, '\n');
+  const px = (rule: string, property: string) => {
+    const value = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`).exec(rule)?.[1] ?? '';
+    return value.split(/\s+/).map((part) => Number.parseFloat(part) || 0);
+  };
+  // CSS shorthand: one value is all four sides; two are block, then inline.
+  const inline = (rule: string) => {
+    const [a = 0, b = a] = px(rule, 'padding');
+    return 2 * b;
+  };
+
+  it('shows each label whole, never cut off with an ellipsis', () => {
+    const tabRule = cssRule(css, "[role='tab']");
+    expect(tabRule).toMatch(/white-space: nowrap;/);
+    expect(tabRule).toMatch(/flex: 1 0 auto;/);
+    expect(tabRule).not.toMatch(/text-overflow|overflow: hidden/);
+    expect(tabRule).toMatch(/font-size: 12\.5px;/);
+    expect(cssRule(css, '.tabs')).toMatch(/flex: 1 0 auto;/);
+  });
+
+  it('lets Fold wrap below the tabs when both do not fit on one line', () => {
+    expect(cssRule(css, '.bar')).toMatch(/flex-wrap: wrap;/);
+  });
+
+  it.each(['en', 'de'] as const)("fits both '%s' tabs on one line in a 160 px sidebar", (lang) => {
+    const room = 160 - 1 - inline(cssRule(css, '.bar'));
+    const needed = LABEL_PX[lang] + 2 * inline(cssRule(css, "[role='tab']")) + inline(cssRule(css, '.tabs'));
+    // 8 px spare for a UI font a little wider than SF Pro.
+    expect(needed).toBeLessThanOrEqual(room - 8);
+  });
 });
 
 describe('WindowSidebar fold strip (sidebar spec item 2)', () => {

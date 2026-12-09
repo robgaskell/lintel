@@ -85,6 +85,23 @@
     event.preventDefault();
   }
 
+  // Focus in the panel would fall to the page when the panel changes, so it goes to the tab.
+  function selectTab(event: MouseEvent, mode: SidebarMode) {
+    if (column?.contains(document.activeElement)) (event.currentTarget as HTMLElement).focus();
+    sidebar.mode = mode;
+  }
+
+  // APG tabs: a panel with nothing to focus is a tab stop itself.
+  let panelEmpty = $state(true);
+  function trackStops(panel: HTMLElement) {
+    const update = () => (panelEmpty = panel.querySelector(FOCUSABLE) === null);
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(panel, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }
+  const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]';
+
   const KEY_STEP_PX = 16;
 
   function resizeByKey(event: KeyboardEvent) {
@@ -203,7 +220,7 @@
               aria-selected={selected}
               aria-controls={selected ? PANEL_ID : undefined}
               tabindex={selected ? 0 : -1}
-              onclick={() => (sidebar.mode = entry.mode)}
+              onclick={(event) => selectTab(event, entry.mode)}
               onkeydown={(event) => onTabKey(event, i)}>{t(entry.label)}</button
             >
           {/each}
@@ -220,7 +237,15 @@
       </div>
       {#each modes as entry (entry.mode)}
         {#if entry.mode === sidebar.mode}
-          <div class="panel" role="tabpanel" id={PANEL_ID} aria-labelledby="sidebar-tab-{entry.mode}">
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div
+            class="panel"
+            role="tabpanel"
+            id={PANEL_ID}
+            aria-labelledby="sidebar-tab-{entry.mode}"
+            tabindex={panelEmpty ? 0 : undefined}
+            {@attach trackStops}
+          >
             <entry.panel {panelId} />
           </div>
         {/if}
@@ -270,9 +295,12 @@
     padding-top: 8px;
   }
 
+  /* Fold wraps below the tabs when both do not fit, so no label is cut off. */
   .bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
     padding: 8px;
     border-bottom: 1px solid var(--toolbar-border);
@@ -280,26 +308,23 @@
 
   .tabs {
     display: flex;
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
     padding: 2px;
     border-radius: 7px;
     background: var(--sidebar-switch-bg);
   }
 
   [role='tab'] {
-    flex: 1;
+    flex: 1 0 auto;
     min-width: 24px;
     min-height: 24px;
-    padding: 2px 6px;
-    overflow: hidden;
+    padding: 2px 4px;
     border: 0;
     border-radius: 5px;
     background: transparent;
     color: var(--sidebar-text-2);
     font: inherit;
     font-size: 12.5px;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -318,7 +343,8 @@
     width: 28px;
     height: 28px;
     padding: 0;
-    border: 0;
+    /* Clear until current, so the current button keeps its size. */
+    border: 1px solid transparent;
     border-radius: 6px;
     background: transparent;
     color: var(--toolbar-icon);
@@ -330,6 +356,7 @@
   }
 
   .strip button[aria-current='true'] {
+    border-color: var(--control-border);
     background: var(--sidebar-switch-on);
     color: var(--text);
   }
@@ -344,6 +371,11 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+  }
+
+  .panel:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   /* Sized, placed and lit like dockview's sashes between groups. */

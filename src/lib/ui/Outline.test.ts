@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import type { Heading } from '../render/markdown';
 import Outline from './Outline.svelte';
+import { cssRule, readSource } from '../../test/source';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
 const headings: Heading[] = [
@@ -58,6 +59,12 @@ describe('Outline', () => {
   it("heads the list with the tab's title, as given (sidebar spec item 4)", () => {
     const view = render(Outline, { title: 'chapter-10.md', headings, activeLine: 1, onPick: vi.fn() });
     expect(view.container.querySelector('nav .label')?.textContent?.trim()).toBe('chapter-10.md');
+  });
+
+  // A file name keeps its case: Notes.md and notes.md are different files.
+  it('shows the title in its own case', () => {
+    const css = readSource('src/lib/ui/Outline.svelte').replace(/\r\n/g, '\n');
+    expect(cssRule(css, '.label')).not.toMatch(/text-transform/);
   });
 
   it('heads an outline with no headings too', () => {

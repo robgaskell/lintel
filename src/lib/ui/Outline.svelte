@@ -167,15 +167,14 @@
     padding: 8px 10px 14px;
   }
 
+  /* A file name, so it keeps its case. */
   .label {
     padding: 0 8px 8px;
     overflow: hidden;
     color: var(--sidebar-label);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.06em;
     text-overflow: ellipsis;
-    text-transform: uppercase;
     white-space: nowrap;
   }
 
