@@ -57,6 +57,7 @@ export const newField: { current: NewField | null } = $state({ current: null });
 /** The field Rename shows in place of a row's name (spec item 10). Only one of the two fields is ever open. */
 export interface RenameField {
   node: TreeNode;
+  path: string; // the node's path when the field opened
   problem: string | null;
   busy: boolean; // a rename is under way
 }
@@ -274,15 +275,18 @@ function closeFieldFor(rowPath: string): void {
 export function followRename(from: string, to: string): void {
   const tree = folderTree.current;
   if (tree === null) return;
+  // A listing of the folder asked before the rename would drop the moved node (Ruling 122 F3).
+  const cut = Math.max(from.lastIndexOf('/'), from.lastIndexOf('\\'));
+  asked.delete(findNode(from.slice(0, cut)) ?? tree);
   const moved = (path: string) => (path === from || foldersBetween(from, path) !== null ? to + path.slice(from.length) : null);
+  const askAgain: TreeNode[] = [];
   for (const [path, node] of [...byPath]) {
     const now = moved(path);
     if (now === null) continue;
     byPath.delete(path);
     byPath.set(now, node);
     node.entry = { ...node.entry, path: now, name: path === from ? folderName(now) : node.entry.name };
-    // A listing asked under the old path would land old paths.
-    asked.delete(node);
+    if (underWay.has(node)) askAgain.push(node);
   }
   for (const path of [...tree.madeHere]) {
     const now = moved(path);
@@ -290,8 +294,8 @@ export function followRename(from: string, to: string): void {
     tree.madeHere.delete(path);
     tree.madeHere.add(now);
   }
-  const selected = selectedPath.current === null ? null : moved(selectedPath.current);
-  if (selected !== null) selectedPath.current = selected;
+  // A listing under way asked for the old path; a newer one replaces it.
+  for (const node of askAgain) void listChildren(node);
 }
 
 /**

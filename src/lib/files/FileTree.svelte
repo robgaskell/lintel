@@ -282,7 +282,8 @@
     renameFieldOf.set(input, field);
     const { name, kind } = field.node.entry;
     input.value = name;
-    input.focus();
+    // Drawn again in its moved row while the rename runs: it takes focus only from the field it replaces.
+    if (!field.busy || document.activeElement === document.body) input.focus();
     input.setSelectionRange(0, kind === 'file' ? selectionEnd(name) : name.length);
   }
 
@@ -307,6 +308,8 @@
     const input = event.currentTarget as HTMLInputElement;
     const field = ownRename(event);
     if (!field || field.busy || document.activeElement === input || !fieldShown(field)) return;
+    // A row whose path moved is not the row the name was typed for (Ruling 122 F1).
+    if (field.node.entry.path !== field.path) return;
     if (renameNameProblem(input.value) === null && !renameUnchanged(input.value)) void commitRename(input.value, 'blur');
     else cancelRename(event.relatedTarget === null);
   }

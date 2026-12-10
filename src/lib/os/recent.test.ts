@@ -423,6 +423,15 @@ describe('replaceRecentPaths (sidebar spec item 10)', () => {
     expect(storedFolders()).toEqual(['/n/old']);
   });
 
+  it('matches paths in their exact case, as Rust sends them', async () => {
+    seed(['/n/Drafts/a.md'], ['/n/DRAFTS']);
+
+    await replaceRecentPaths('/n/drafts', '/n/old');
+
+    expect(stored()).toEqual(['/n/Drafts/a.md']);
+    expect(storedFolders()).toEqual(['/n/DRAFTS']);
+  });
+
   it('takes a backslash as a separator on Windows only', async () => {
     seed(['C:\\n\\drafts\\a.md'], []);
     const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');

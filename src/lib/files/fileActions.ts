@@ -20,6 +20,7 @@ import {
   newField,
   renameField,
   revealPath,
+  type FolderTree,
   type NewField,
   type RenameField,
   type TreeNode,
@@ -27,6 +28,8 @@ import {
 
 // What had focus when the field opened; Escape gives focus back to it (Ruling 95).
 let starter: HTMLElement | null = null;
+// No rename field opens until a rename under way is done, so no field acts on a moving row (Ruling 122 F1).
+let renaming = false;
 let showNotice: (text: string) => void = () => {};
 
 /**
@@ -122,7 +125,11 @@ export function setFileActionNoticeShower(show: (text: string) => void): void {
 // none, so the field closes and the status bar says why.
 function refused(field: NewField | RenameField, reason: string, how: 'enter' | 'blur'): void {
   field.busy = false;
-  if (!isOpen(field)) return;
+  if (!isOpen(field)) {
+    // Escape closed the field while the rename ran, so the reason has nowhere else to go (Ruling 122 F6).
+    if (!('kind' in field)) showNotice(reason);
+    return;
+  }
   if (how === 'enter') {
     field.problem = reason;
     announce(reason);
@@ -159,10 +166,10 @@ function folderOf(node: TreeNode): TreeNode | null {
 /** Opens the rename field in `node`'s row; the open folder itself has no row, so it is never renamed. */
 export function startRename(node: TreeNode): void {
   const tree = folderTree.current;
-  if (tree === null || tree.rootGone || tree.rootError) return;
+  if (renaming || tree === null || tree.rootGone || tree.rootError) return;
   newField.current = null;
   starter = null;
-  renameField.current = { node, problem: null, busy: false };
+  renameField.current = { node, path: node.entry.path, problem: null, busy: false };
 }
 
 /**
@@ -185,7 +192,17 @@ export async function commitRename(name: string, how: 'enter' | 'blur' = 'enter'
   }
 
   field.busy = true;
-  const from = field.node.entry.path;
+  renaming = true;
+  try {
+    await rename(field, name, how, tree);
+  } finally {
+    renaming = false;
+  }
+}
+
+// The field stays open, read-only and focused, until the new row is there to take focus (Ruling 122 F7).
+async function rename(field: RenameField, name: string, how: 'enter' | 'blur', tree: FolderTree): Promise<void> {
+  const from = field.path;
   const parent = folderOf(field.node);
   let to: string;
   try {
@@ -194,18 +211,20 @@ export async function commitRename(name: string, how: 'enter' | 'blur' = 'enter'
     refused(field, uiErrorText(err), how);
     return;
   }
-  if (renameField.current === field) renameField.current = null;
   announce(t('notice.renamed', { name: folderName(to) }));
   // Other windows hear the move through PathsMoved but leave the shared list alone.
   void replaceRecentPaths(from, to);
 
   // A folder no longer listed has nothing left to show.
-  if (folderTree.current !== tree || (parent !== null && findNode(parent.entry.path) !== parent)) return;
-  followRename(from, to);
-  await listFresh(parent);
-  if (folderTree.current !== tree) return;
-  const node = await revealPath(to);
-  if (node !== null && how === 'enter') focusRow(to);
+  if (folderTree.current === tree && (parent === null || findNode(parent.entry.path) === parent)) {
+    followRename(from, to);
+    await listFresh(parent);
+    if (folderTree.current === tree) await revealPath(to);
+  }
+  const ours = renameField.current === field;
+  if (ours) renameField.current = null;
+  // Escape or a re-list may have closed the field, leaving focus on a row the rename removed.
+  if (how === 'enter' && (ours || focusLost())) focusRow(to);
 }
 
 /** Closes the rename field without renaming; `giveBackFocus` returns focus to its row. */
@@ -233,6 +252,10 @@ export function renameUnchanged(name: string): boolean {
   const entry = renameField.current?.node.entry;
   if (entry === undefined) return false;
   return (entry.kind === 'file' ? withMarkdownExtension(name) : name) === entry.name;
+}
+
+function focusLost(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
 }
 
 function focused(): HTMLElement | null {
