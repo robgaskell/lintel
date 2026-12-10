@@ -1,13 +1,29 @@
-// New File and New Folder from the Files tree (spec item 11).
+// New File, New Folder and Rename from the Files tree (spec items 10 and 11).
 
+import { t } from '../i18n/index.svelte';
 import { uiErrorText } from '../i18n/uiError';
-import { createFile, createFolder } from '../ipc';
+import { createFile, createFolder, renameEntry } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import { openPaths } from '../os/open';
 import { currentPlatform } from '../os/platform';
+import { replaceRecentPaths } from '../os/recent';
 import { announce } from '../ui/announce';
 import { nameProblem, nameProblemText, withMarkdownExtension } from './names';
-import { findNode, focusRow, folderTree, listChildren, listFresh, newField, revealPath, type NewField, type TreeNode } from './tree.svelte';
+import {
+  findNode,
+  focusRow,
+  folderName,
+  folderTree,
+  followRename,
+  listChildren,
+  listFresh,
+  newField,
+  renameField,
+  revealPath,
+  type NewField,
+  type RenameField,
+  type TreeNode,
+} from './tree.svelte';
 
 // What had focus when the field opened; Escape gives focus back to it (Ruling 95).
 let starter: HTMLElement | null = null;
@@ -26,6 +42,7 @@ export function startNew(kind: 'file' | 'folder', where: TreeNode | null, from: 
     void listChildren(parent);
   }
   starter = from;
+  renameField.current = null;
   newField.current = { kind, parent, problem: null, busy: false };
 }
 
@@ -83,10 +100,10 @@ export function cancelNew(giveBackFocus: boolean): void {
  * True while `field` is the open field and Files shows it. A blur from the field's removal
  * comes after the change that removed it, so this tells it apart from a user's blur (Ruling 99).
  */
-export function fieldShown(field: NewField): boolean {
+export function fieldShown(field: NewField | RenameField): boolean {
   const tree = folderTree.current;
   return (
-    newField.current === field &&
+    isOpen(field) &&
     sidebar.visible &&
     !sidebar.folded &&
     sidebar.mode === 'files' &&
@@ -103,16 +120,21 @@ export function setFileActionNoticeShower(show: (text: string) => void): void {
 
 // After Enter the field still has focus, so the reason goes under it; after a blur it has
 // none, so the field closes and the status bar says why.
-function refused(field: NewField, reason: string, how: 'enter' | 'blur'): void {
+function refused(field: NewField | RenameField, reason: string, how: 'enter' | 'blur'): void {
   field.busy = false;
-  if (newField.current !== field) return;
+  if (!isOpen(field)) return;
   if (how === 'enter') {
     field.problem = reason;
     announce(reason);
   } else {
-    cancelNew(false);
+    if (field === newField.current) cancelNew(false);
+    else cancelRename(false);
     showNotice(reason);
   }
+}
+
+function isOpen(field: NewField | RenameField): boolean {
+  return newField.current === field || renameField.current === field;
 }
 
 /** Why the field's name is refused, as shown under it, or null. */
@@ -132,6 +154,85 @@ function folderOf(node: TreeNode): TreeNode | null {
   const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   const parent = cut > 0 ? findNode(path.slice(0, cut)) : null;
   return parent?.entry.kind === 'folder' ? parent : null;
+}
+
+/** Opens the rename field in `node`'s row; the open folder itself has no row, so it is never renamed. */
+export function startRename(node: TreeNode): void {
+  const tree = folderTree.current;
+  if (tree === null || tree.rootGone || tree.rootError) return;
+  newField.current = null;
+  starter = null;
+  renameField.current = { node, problem: null, busy: false };
+}
+
+/**
+ * Renames the field's item, then lists its folder again with the item's listed subtree moved,
+ * and selects its row, focused after Enter (Ruling 118). Refusals are shown as for New.
+ */
+export async function commitRename(name: string, how: 'enter' | 'blur' = 'enter'): Promise<void> {
+  const field = renameField.current;
+  const tree = folderTree.current;
+  if (field === null || field.busy || tree === null) return;
+  const problem = renameNameProblem(name);
+  if (problem !== null) {
+    field.problem = problem;
+    if (how === 'enter') announce(problem);
+    return;
+  }
+  if (renameUnchanged(name)) {
+    cancelRename(how === 'enter');
+    return;
+  }
+
+  field.busy = true;
+  const from = field.node.entry.path;
+  const parent = folderOf(field.node);
+  let to: string;
+  try {
+    to = await renameEntry(from, name);
+  } catch (err) {
+    refused(field, uiErrorText(err), how);
+    return;
+  }
+  if (renameField.current === field) renameField.current = null;
+  announce(t('notice.renamed', { name: folderName(to) }));
+  // Other windows hear the move through PathsMoved but leave the shared list alone.
+  void replaceRecentPaths(from, to);
+
+  // A folder no longer listed has nothing left to show.
+  if (folderTree.current !== tree || (parent !== null && findNode(parent.entry.path) !== parent)) return;
+  followRename(from, to);
+  await listFresh(parent);
+  if (folderTree.current !== tree) return;
+  const node = await revealPath(to);
+  if (node !== null && how === 'enter') focusRow(to);
+}
+
+/** Closes the rename field without renaming; `giveBackFocus` returns focus to its row. */
+export function cancelRename(giveBackFocus: boolean): void {
+  const path = renameField.current?.node.entry.path;
+  renameField.current = null;
+  if (giveBackFocus && path !== undefined) focusRow(path);
+}
+
+/** Why the rename field's name is refused, as shown under it, or null. */
+export function renameNameProblem(name: string): string | null {
+  const field = renameField.current;
+  const tree = folderTree.current;
+  if (field === null || tree === null) return null;
+  const { kind, name: self } = field.node.entry;
+  const parent = folderOf(field.node);
+  const siblings = ((parent ? parent.children : tree.top) ?? []).map((node) => node.entry.name);
+  const problem = nameProblem(name, kind, siblings, self, currentPlatform());
+  if (problem === null) return null;
+  return nameProblemText(problem, kind === 'file' ? withMarkdownExtension(name) : name);
+}
+
+/** True when `name`, with .md added for a file, is the item's name now: no rename (Ruling 116). */
+export function renameUnchanged(name: string): boolean {
+  const entry = renameField.current?.node.entry;
+  if (entry === undefined) return false;
+  return (entry.kind === 'file' ? withMarkdownExtension(name) : name) === entry.name;
 }
 
 function focused(): HTMLElement | null {

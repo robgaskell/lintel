@@ -437,7 +437,7 @@ describe('tree keys (sidebar spec item 8)', () => {
       focusOn(container, 'journal');
       expect(await sent(key), key).toBe(false);
     }
-    for (const key of ['Tab', 'Escape', 'F2', 'F10', 'Backspace']) {
+    for (const key of ['Tab', 'Escape', 'F3', 'F10', 'Backspace']) {
       focusOn(container, 'journal');
       expect(await sent(key), key).toBe(true);
     }

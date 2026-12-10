@@ -5,12 +5,24 @@
   import { uiErrorText } from '../i18n/uiError';
   import { isAltGr } from '../os/menuKeys';
   import { openPaths } from '../os/open';
-  import { cancelNew, commitNew, fieldShown, newNameProblem } from './fileActions';
+  import {
+    cancelNew,
+    cancelRename,
+    commitNew,
+    commitRename,
+    fieldShown,
+    newNameProblem,
+    renameNameProblem,
+    renameUnchanged,
+    startRename,
+  } from './fileActions';
+  import { selectionEnd } from './names';
   import { RowFlags } from './rowFlags.svelte';
   import {
     folderName,
     listChildren,
     newField,
+    renameField,
     reveals,
     rowFocus,
     selectedPath,
@@ -18,6 +30,7 @@
     visibleRows,
     type FolderTree,
     type NewField,
+    type RenameField,
     type TreeNode,
     type TreeRow,
   } from './tree.svelte';
@@ -154,6 +167,10 @@
         else if (node) void openPaths([node.entry.path]);
         else handled = false;
         break;
+      case 'F2':
+        if (node) startRename(node);
+        else handled = false;
+        break;
       default:
         handled = typeAhead(event.key, index);
     }
@@ -186,6 +203,7 @@
 
   // keepFocus stops the click focusing the row, so it is focused here (Ruling 49).
   function onRowClick(event: MouseEvent, node: TreeNode) {
+    if ((event.target as Element).closest('input')) return;
     (event.currentTarget as HTMLElement).parentElement?.focus();
     if (node.entry.kind === 'folder') void toggleFolder(node);
     else void openPaths([node.entry.path]);
@@ -250,9 +268,53 @@
     else cancelNew(event.relatedTarget === null);
   }
 
+  // The Rename field (spec item 10), with the same rules as the New field.
+  const renameFieldOf = new WeakMap<HTMLInputElement, RenameField>();
+  const ownRename = (event: Event) => {
+    const field = renameFieldOf.get(event.currentTarget as HTMLInputElement);
+    return field !== undefined && renameField.current === field ? field : null;
+  };
+
+  // Set once: a re-list while typing must not put the old name back.
+  function mountRename(input: HTMLInputElement) {
+    const field = untrack(() => renameField.current);
+    if (!field) return;
+    renameFieldOf.set(input, field);
+    const { name, kind } = field.node.entry;
+    input.value = name;
+    input.focus();
+    input.setSelectionRange(0, kind === 'file' ? selectionEnd(name) : name.length);
+  }
+
+  function onRenameInput(event: Event) {
+    const field = ownRename(event);
+    const name = (event.currentTarget as HTMLInputElement).value;
+    if (field) field.problem = name === '' ? null : renameNameProblem(name);
+  }
+
+  function onRenameKey(event: KeyboardEvent) {
+    if (event.isComposing || !ownRename(event)) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitRename((event.currentTarget as HTMLInputElement).value);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelRename(true);
+    }
+  }
+
+  function onRenameBlur(event: FocusEvent) {
+    const input = event.currentTarget as HTMLInputElement;
+    const field = ownRename(event);
+    if (!field || field.busy || document.activeElement === input || !fieldShown(field)) return;
+    if (renameNameProblem(input.value) === null && !renameUnchanged(input.value)) void commitRename(input.value, 'blur');
+    else cancelRename(event.relatedTarget === null);
+  }
+
   // Files no longer shows the field, so it is cancelled; it is not there when Files is back.
   onDestroy(() => {
     if (newField.current) cancelNew(false);
+    if (renameField.current) cancelRename(false);
   });
 
   // The field adds one row before its folder's children (Ruling 99).
@@ -302,12 +364,31 @@
   </li>
 {/snippet}
 
+{#snippet renameInput(node: TreeNode, id: string)}
+  {@const field = renameField.current!}
+  <input
+    type="text"
+    class="rename"
+    aria-label={t('files.renameField', { name: node.entry.name })}
+    aria-invalid={field.problem ? 'true' : undefined}
+    aria-describedby={field.problem ? `${id}-rename-problem` : undefined}
+    readonly={field.busy}
+    spellcheck="false"
+    autocomplete="off"
+    use:mountRename
+    oninput={onRenameInput}
+    onkeydown={onRenameKey}
+    onblur={onRenameBlur}
+  />
+{/snippet}
+
 {#snippet branch(list: Shown[])}
   {#each list as { row, id } (key(row))}
     {#if row.kind === 'entry'}
       {@const folder = row.node.entry.kind === 'folder'}
       {@const name = row.node.entry.name}
       {@const dirty = !folder && unsaved.has(row.node.entry.path)}
+      {@const renaming = renameField.current?.node === row.node}
       <li
         role="treeitem"
         {id}
@@ -330,12 +411,21 @@
           {#if folder}
             <svg class="icon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
           {/if}
-          <span class="name" id="{id}-name">{name}</span>
+          {#if renaming}
+            {#key renameField.current}
+              {@render renameInput(row.node, id)}
+            {/key}
+          {/if}
+          <!-- Kept while renaming: it still names the row. -->
+          <span class="name" class:hidden={renaming} id="{id}-name">{name}</span>
           {#if dirty}
             <span class="unsaved" aria-hidden="true">●</span>
             <span class="hidden" id="{id}-unsaved">{t('a11y.treeUnsaved', { name })}</span>
           {/if}
         </div>
+        {#if renaming}
+          <p class="problem" id="{id}-rename-problem" style:padding-inline-start={indent(row.level + 1)}>{renameField.current?.problem ?? ''}</p>
+        {/if}
         {#if shown.has(row.node) || (row.node.expanded && fieldIn(row.node))}
           <ul role="group">
             {#if row.node.expanded && fieldIn(row.node)}
@@ -544,7 +634,8 @@
   }
 
   /* Frame 5's field: the row's height, so rows below do not move. */
-  .new input {
+  .new input,
+  input.rename {
     flex: 1 1 auto;
     min-width: 0;
     height: 24px;
@@ -556,12 +647,14 @@
     font: inherit;
   }
 
-  .new input:focus-visible {
+  .new input:focus-visible,
+  input.rename:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 0;
   }
 
-  .new input[aria-invalid='true'] {
+  .new input[aria-invalid='true'],
+  input.rename[aria-invalid='true'] {
     border-color: var(--sidebar-error);
   }
 

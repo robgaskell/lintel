@@ -423,6 +423,7 @@ const messages: Required<Translation> = {
   'notice.folderMissing': 'Der Ordner {name} der letzten Sitzung wurde nicht gefunden.',
   'notice.reloaded': '{title} neu vom Datenträger geladen',
   'notice.liveReloadOff': 'Live-Neuladen ist aus: {reason}',
+  'notice.renamed': 'Umbenannt in {name}.',
 
   'doc.untitled': 'Unbenannt-{n}',
   'doc.movedBack': '{title} (zurückverschoben)',
@@ -510,6 +511,7 @@ const messages: Required<Translation> = {
   'files.newFolder': 'Neuer Ordner',
   'files.newFileField': 'Name der neuen Datei',
   'files.newFolderField': 'Name des neuen Ordners',
+  'files.renameField': '{name} umbenennen',
   'names.empty': 'Ein Name darf nicht leer sein oder nur aus Leerzeichen bestehen.',
   'names.dots': '„.“ und „..“ können nicht als Name verwendet werden.',
   'names.separator': 'Ein Name darf kein / und kein \\ enthalten.',

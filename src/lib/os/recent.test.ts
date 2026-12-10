@@ -14,6 +14,7 @@ import {
   recordRecent,
   recordRecentFolder,
   refreshRecentFolders,
+  replaceRecentPaths,
 } from './recent';
 
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
@@ -387,6 +388,62 @@ describe('forgetRecentFolder (sidebar spec item 13)', () => {
 
     await expect(forgetRecentFolder('/gone')).resolves.toBeUndefined();
 
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+});
+
+describe('replaceRecentPaths (sidebar spec item 10)', () => {
+  const seed = (paths: string[], folders: string[]) => {
+    store().data.set('version', 1);
+    store().data.set('paths', paths);
+    store().data.set('folders', folders);
+  };
+
+  it('moves each recent file and folder at or under the renamed path, each in its place', async () => {
+    seed(['/x.md', '/n/drafts2/b.md', '/n/drafts/a.md', '/n/drafts/sub/c.md'], ['/n/drafts', '/z', '/n/drafts/sub']);
+    const changed = vi.fn();
+    const stop = onRecentChanged(changed);
+
+    await replaceRecentPaths('/n/drafts', '/n/old');
+    stop();
+
+    expect(stored()).toEqual(['/x.md', '/n/drafts2/b.md', '/n/old/a.md', '/n/old/sub/c.md']);
+    expect(storedFolders()).toEqual(['/n/old', '/z', '/n/old/sub']);
+    expect(store().saves).toBe(1);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the earlier place when the new path is listed already', async () => {
+    seed(['/n/old/a.md', '/q.md', '/n/drafts/a.md'], ['/n/drafts', '/n/old']);
+
+    await replaceRecentPaths('/n/drafts', '/n/old');
+
+    expect(stored()).toEqual(['/n/old/a.md', '/q.md']);
+    expect(storedFolders()).toEqual(['/n/old']);
+  });
+
+  it('takes a backslash as a separator on Windows only', async () => {
+    seed(['C:\\n\\drafts\\a.md'], []);
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+    await replaceRecentPaths('C:\\n\\drafts', 'C:\\n\\old');
+    expect(stored()).toEqual(['C:\\n\\drafts\\a.md']);
+
+    agent.mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    await replaceRecentPaths('C:\\n\\drafts', 'C:\\n\\old');
+    agent.mockRestore();
+    expect(stored()).toEqual(['C:\\n\\old\\a.md']);
+  });
+
+  it('loads a file from before the sidebar, with no folders, and logs a store failure instead of throwing', async () => {
+    store().data.set('version', 1);
+    store().data.set('paths', ['/n/drafts/a.md']);
+    await replaceRecentPaths('/n/drafts', '/n/old');
+    expect(stored()).toEqual(['/n/old/a.md']);
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store(), 'set').mockRejectedValueOnce(new Error('disk full'));
+    await expect(replaceRecentPaths('/n/old', '/n/later')).resolves.toBeUndefined();
     expect(error).toHaveBeenCalled();
     error.mockRestore();
   });

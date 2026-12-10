@@ -4,14 +4,15 @@ import { get } from 'svelte/store';
 import { fireEvent, render } from '@testing-library/svelte';
 import { setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
-import { classifyPaths, createFile, createFolder, listFolder } from '../ipc';
+import { classifyPaths, createFile, createFolder, listFolder, renameEntry } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import WindowSidebar from '../layout/WindowSidebar.svelte';
 import { openPaths } from '../os/open';
-import { announced } from '../ui/announce';
+import { announce, announced } from '../ui/announce';
+import { fakeStore, resetFakes } from '../../test/fakes';
 import FilesPanel from './FilesPanel.svelte';
-import { cancelNew, commitNew, fieldShown, setFileActionNoticeShower, startNew } from './fileActions';
-import { findNode, folderTree, newField, selectedPath, setTreeRoot, toggleFolder } from './tree.svelte';
+import { cancelNew, commitNew, commitRename, fieldShown, setFileActionNoticeShower, startNew, startRename } from './fileActions';
+import { collapseAll, findNode, folderTree, listFresh, newField, selectedPath, setTreeRoot, toggleFolder } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
 vi.mock('../ipc', () => ({
@@ -22,6 +23,7 @@ vi.mock('../ipc', () => ({
   unwatchFolder: vi.fn(async () => {}),
   createFile: vi.fn(),
   createFolder: vi.fn(),
+  renameEntry: vi.fn(),
 }));
 vi.mock('../os/open', () => ({ openPaths: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
@@ -102,7 +104,26 @@ beforeEach(() => {
   vi.mocked(openPaths).mockImplementation(async (paths) => {
     calls.push(`open ${paths.join(',')}`);
   });
+  vi.mocked(renameEntry).mockReset();
+  vi.mocked(renameEntry).mockImplementation(renameOnDisk);
 });
+
+// As Rust: a file name with no extension gets .md, and the listings under a folder move with it.
+async function renameOnDisk(path: string, newName: string): Promise<string> {
+  calls.push(`rename ${path} ${newName}`);
+  const dir = path.slice(0, path.lastIndexOf('/'));
+  const entry = listings[dir]?.entries.find((e) => e.path === path);
+  const name = entry?.kind === 'file' && !newName.includes('.') ? `${newName}.md` : newName;
+  const to = `${dir}/${name}`;
+  if (entry) Object.assign(entry, { name, path: to });
+  for (const key of Object.keys(listings)) {
+    if (key !== path && !key.startsWith(`${path}/`)) continue;
+    const moved = listings[key]!;
+    delete listings[key];
+    listings[to + key.slice(path.length)] = { ...moved, entries: moved.entries.map((e) => ({ ...e, path: to + e.path.slice(path.length) })) };
+  }
+  return to;
+}
 
 describe('where New File and New Folder put the field (sidebar spec item 11)', () => {
   it('puts it first at the root from the header, focused and named for a file', async () => {
@@ -709,5 +730,483 @@ describe('the blur guard when the folder fails (Ruling 100)', () => {
 
     expect(createFile).toHaveBeenCalledTimes(1);
     expect(openPaths).not.toHaveBeenCalled();
+  });
+});
+
+// The row whose shown name is `name`.
+function rowNamed(name: string): HTMLElement {
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  return rows.find((li) => li.querySelector(':scope > .row .name')?.textContent === name)!;
+}
+
+async function pressF2(name: string) {
+  const row = rowNamed(name);
+  row.focus();
+  const event = press(row, 'F2');
+  await done();
+  return event;
+}
+
+async function showChapters() {
+  listings[ROOT]!.entries.push(file(ROOT, 'chapter-2.md'));
+  return showNotes();
+}
+
+const focusedName = () => (document.activeElement as HTMLElement).querySelector(':scope > .row .name')?.textContent;
+
+describe('the rename field (sidebar spec item 10)', () => {
+  it('turns the name into a field named for it on F2, focused, with the name selected without .md', async () => {
+    await showChapters();
+
+    const f2 = await pressF2('chapter-2.md');
+
+    expect(f2.defaultPrevented).toBe(true);
+    const input = field()!;
+    expect(input.getAttribute('aria-label')).toBe('Rename chapter-2.md');
+    expect(input.value).toBe('chapter-2.md');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'chapter-2'.length]);
+    expect(document.activeElement).toBe(input);
+    expect(rowNamed('chapter-2.md').contains(input)).toBe(true);
+  });
+
+  it('names the field with the old name and the verb in German too', async () => {
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    await showChapters();
+
+    await pressF2('chapter-2.md');
+
+    const label = field()!.getAttribute('aria-label')!;
+    expect(label).toContain('chapter-2.md');
+    expect(label).toContain('umbenennen');
+  });
+
+  it("selects a folder's whole name", async () => {
+    await showNotes();
+    await pressF2('drafts');
+    const input = field()!;
+    expect(input.getAttribute('aria-label')).toBe('Rename drafts');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'drafts'.length]);
+  });
+
+  it('keeps arrows, Home, End and letters in the field', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    const input = field()!;
+
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 't']) {
+      expect(press(input, key).defaultPrevented).toBe(false);
+    }
+    await done();
+
+    expect(document.activeElement).toBe(input);
+    expect(field()).toBe(input);
+  });
+
+  it('opens nothing when the field is clicked', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await fireEvent.click(field()!);
+    await done();
+    expect(openPaths).not.toHaveBeenCalled();
+    expect(field()).not.toBeNull();
+  });
+});
+
+describe('renaming from the field (sidebar spec item 10)', () => {
+  it('renames on Enter, lists the folder again, reads out the result and focuses the new row', async () => {
+    const { container } = await showChapters();
+    await pressF2('chapter-2.md');
+    await type('Notes');
+    calls = [];
+
+    const enter = press(field()!, 'Enter');
+    await done();
+
+    expect(enter.defaultPrevented).toBe(true);
+    expect(renameEntry).toHaveBeenCalledExactlyOnceWith(`${ROOT}/chapter-2.md`, 'Notes');
+    expect(calls).toEqual([`rename ${ROOT}/chapter-2.md Notes`, `list ${ROOT}`]);
+    expect(field()).toBeNull();
+    expect(rowNames(container)).toEqual(['drafts', 'Notes.md', 'todo.md']);
+    expect(selectedPath.current).toBe(`${ROOT}/Notes.md`);
+    expect(focusedName()).toBe('Notes.md');
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Renamed to Notes.md.'));
+  });
+
+  it('renames a case-only change', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('Chapter-2.md');
+
+    press(field()!, 'Enter');
+    await done();
+
+    expect(renameEntry).toHaveBeenCalledExactlyOnceWith(`${ROOT}/chapter-2.md`, 'Chapter-2.md');
+  });
+
+  it.each([['chapter-2'], ['chapter-2.md']])('does nothing for the unchanged name %s on Enter, and gives focus back to the row', async (name) => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type(name);
+    announce('');
+
+    press(field()!, 'Enter');
+    await done();
+
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(field()).toBeNull();
+    expect(focusedName()).toBe('chapter-2.md');
+    expect(get(announced).polite).toBe('');
+  });
+
+  it('cancels on Escape, marks the key handled, and gives focus back to the row', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('other');
+
+    const escape = press(field()!, 'Escape');
+    await done();
+
+    expect(escape.defaultPrevented).toBe(true);
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(field()).toBeNull();
+    expect(focusedName()).toBe('chapter-2.md');
+  });
+
+  it('renames on blur with a valid name, leaving focus where it went', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('later');
+    const other = outsideButton();
+
+    other.focus();
+    await done();
+
+    expect(renameEntry).toHaveBeenCalledExactlyOnceWith(`${ROOT}/chapter-2.md`, 'later');
+    expect(document.activeElement).toBe(other);
+  });
+
+  it.each([
+    ['a refused', 'notes.txt'],
+    ['an unchanged', 'chapter-2.md'],
+  ])('cancels on blur with %s name', async (_, name) => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type(name);
+    const other = outsideButton();
+
+    other.focus();
+    await done();
+
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(field()).toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('gives focus back to the row when a refused name loses focus to nothing', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('notes.txt');
+
+    field()!.blur();
+    await done();
+
+    expect(focusedName()).toBe('chapter-2.md');
+  });
+
+  it('ignores a blur that leaves the field focused, as when the window loses focus', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('later');
+
+    await fireEvent.blur(field()!);
+    await done();
+
+    expect(field()).not.toBeNull();
+    expect(renameEntry).not.toHaveBeenCalled();
+  });
+
+  it('renames once when Enter and then blur both ask', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('later');
+
+    press(field()!, 'Enter');
+    field()!.blur();
+    await done();
+
+    expect(renameEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls commitRename safely with no field open', async () => {
+    await showNotes();
+    await commitRename('later');
+    expect(renameEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe('refused renames (sidebar spec item 10)', () => {
+  it('shows why a name is refused under the field, and does not try the rename', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('notes.txt');
+
+    const input = field()!;
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toBe('A Markdown file name ends in .md or .markdown.');
+
+    press(input, 'Enter');
+    await done();
+
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(field()).toBe(input);
+  });
+
+  it('refuses the name of another item in the folder', async () => {
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('Todo');
+
+    expect(document.getElementById(field()!.getAttribute('aria-describedby')!)?.textContent).toBe('There is already an item called Todo.md here.');
+  });
+
+  it('keeps the field and the old row, with the reason read out, when the rename fails', async () => {
+    vi.mocked(renameEntry).mockRejectedValueOnce(refusal('files.renameFailed', { name: 'chapter-2.md', reason: 'busy' }));
+    const { container } = await showChapters();
+    await pressF2('chapter-2.md');
+    await type('later');
+
+    press(field()!, 'Enter');
+    await done();
+
+    const input = field()!;
+    expect(document.activeElement).toBe(input);
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toBe('Could not rename chapter-2.md: busy');
+    expect(rowNames(container)).toEqual(['drafts', 'chapter-2.md', 'todo.md']);
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Could not rename chapter-2.md: busy'));
+  });
+
+  it('closes the field and shows the refusal in the status bar when a blur rename fails', async () => {
+    vi.mocked(renameEntry).mockRejectedValueOnce(refusal('names.exists', { name: 'later.md' }));
+    await showChapters();
+    await pressF2('chapter-2.md');
+    await type('later');
+    const other = outsideButton();
+
+    other.focus();
+    await done();
+
+    expect(field()).toBeNull();
+    expect(notices).toEqual(['There is already an item called later.md here.']);
+    expect(document.activeElement).toBe(other);
+  });
+});
+
+describe('the root cannot be renamed (sidebar spec item 10)', () => {
+  it('has no Rename in the header, and F2 there does nothing', async () => {
+    const view = await showNotes();
+    expect(view.queryAllByRole('button', { name: /rename/i })).toEqual([]);
+
+    const collapse = view.getByRole('button', { name: 'Collapse All' });
+    collapse.focus();
+    press(collapse, 'F2');
+    await done();
+
+    expect(field()).toBeNull();
+    expect(document.activeElement).toBe(collapse);
+  });
+});
+
+describe('a renamed folder (Ruling 118)', () => {
+  it('keeps its open state, its listings and its open sub-folders, and its row is selected and focused', async () => {
+    listings[`${ROOT}/drafts`]!.entries.push(folder(`${ROOT}/drafts`, 'old'));
+    listings[`${ROOT}/drafts/old`] = { entries: [file(`${ROOT}/drafts/old`, 'a.md')], truncated: false };
+    const { container } = await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    await toggleFolder(findNode(`${ROOT}/drafts/old`)!);
+    await done();
+
+    await pressF2('drafts');
+    await type('final');
+    press(field()!, 'Enter');
+    await done();
+
+    expect(findNode(`${ROOT}/drafts`)).toBeNull();
+    expect(findNode(`${ROOT}/final`)?.expanded).toBe(true);
+    expect(findNode(`${ROOT}/final/old`)?.expanded).toBe(true);
+    expect(findNode(`${ROOT}/final/old/a.md`)).not.toBeNull();
+    expect(rowNames(container)).toEqual(['final', 'old', 'a.md', 'chapter.md', 'todo.md']);
+    expect(selectedPath.current).toBe(`${ROOT}/final`);
+    expect(focusedName()).toBe('final');
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Renamed to final.'));
+  });
+
+  it('stays listed when made here with no Markdown', async () => {
+    const view = await showNotes();
+    await openField(view, 'New Folder', 'empty');
+    press(field()!, 'Enter');
+    await done();
+
+    await pressF2('empty');
+    await type('blank');
+    press(field()!, 'Enter');
+    await done();
+
+    expect(folderTree.current!.madeHere.has(`${ROOT}/blank`)).toBe(true);
+    expect(rowNames(view.container)).toEqual(['blank', 'drafts', 'todo.md']);
+  });
+
+  it('moves the closed recent file and the recent folder under it, each in its place', async () => {
+    resetFakes();
+    const recent = fakeStore('recent.json');
+    recent.data.set('version', 1);
+    recent.data.set('paths', ['/x.md', '/y.md', `${ROOT}/drafts/a.md`]);
+    recent.data.set('folders', [`${ROOT}/drafts`, '/z']);
+    await showNotes();
+
+    await pressF2('drafts');
+    await type('old');
+    press(field()!, 'Enter');
+    await done();
+
+    expect(recent.data.get('paths')).toEqual(['/x.md', '/y.md', `${ROOT}/old/a.md`]);
+    expect(recent.data.get('folders')).toEqual([`${ROOT}/old`, '/z']);
+  });
+});
+
+describe('one inline field at a time (Ruling 117)', () => {
+  it('closes the New field without making anything when F2 opens a rename', async () => {
+    const view = await showNotes();
+    await openField(view, 'New File', 'ideas');
+    const blurs = blurOnRemoval();
+
+    startRename(findNode(`${ROOT}/todo.md`)!);
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(newField.current).toBeNull();
+    expect(createFile).not.toHaveBeenCalled();
+    expect(field()!.getAttribute('aria-label')).toBe('Rename todo.md');
+  });
+
+  it('closes the rename field without renaming when New opens', async () => {
+    await showNotes();
+    await pressF2('todo.md');
+    await type('later');
+    const blurs = blurOnRemoval();
+
+    startNew('file', null);
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(field()!.getAttribute('aria-label')).toBe('Name of the new file');
+  });
+
+  it("closes the rename field when its folder is collapsed, and moves focus to the folder's row", async () => {
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    await pressF2('chapter.md');
+    await type('later');
+
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+
+    expect(field()).toBeNull();
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(focusedName()).toBe('drafts');
+  });
+
+  it("closes the rename field on Collapse All, and moves focus to the top folder's row", async () => {
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    await pressF2('chapter.md');
+    await type('later');
+
+    collapseAll();
+    await done();
+
+    expect(field()).toBeNull();
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(focusedName()).toBe('drafts');
+  });
+
+  it.each<[string, () => void, () => void]>([
+    ['switching to Outline', () => (sidebar.mode = 'outline'), () => (sidebar.mode = 'files')],
+    ['hiding the sidebar', () => (sidebar.visible = false), () => (sidebar.visible = true)],
+    ['a folder change', () => (sidebar.folder = '/home/me/other'), () => {}],
+  ])('closes the rename field without renaming on %s', async (_, hide, show) => {
+    listings['/home/me/other'] = { entries: [file('/home/me/other', 'b.md')], truncated: false };
+    render(WindowSidebar, { panelId: null });
+    sidebar.folder = ROOT;
+    await done();
+    await pressF2('todo.md');
+    await type('later');
+    const blurs = blurOnRemoval();
+
+    hide();
+    flushSync();
+    await done();
+    show();
+    flushSync();
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(field()).toBeNull();
+  });
+});
+
+describe('a field whose folder or row a new listing drops (Ruling 101)', () => {
+  const drop = (dir: string, name: string) => {
+    listings[dir]!.entries = listings[dir]!.entries.filter((e) => e.name !== name);
+  };
+  const replace = (dir: string, name: string) => {
+    listings[dir]!.entries = listings[dir]!.entries.map((e) => (e.name === name ? { ...e, kind: e.kind === 'file' ? 'folder' : 'file' } : e));
+  };
+
+  it.each([
+    ['drops', drop],
+    ['replaces', replace],
+  ])("closes the New field without making anything when a listing %s its folder", async (_, change) => {
+    await showNotes();
+    startNew('file', findNode(`${ROOT}/drafts`));
+    await done();
+    await type('ideas');
+    const blurs = blurOnRemoval();
+
+    change(ROOT, 'drafts');
+    await listFresh(null);
+    flushSync();
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(createFile).not.toHaveBeenCalled();
+    expect(newField.current).toBeNull();
+    expect(notices).toEqual([]);
+  });
+
+  it.each([
+    ['drops', drop],
+    ['replaces', replace],
+  ])('closes the rename field without renaming when a listing %s its row', async (_, change) => {
+    await showNotes();
+    await pressF2('todo.md');
+    await type('later');
+    expect(field()).not.toBeNull();
+    const blurs = blurOnRemoval();
+
+    change(ROOT, 'todo.md');
+    await listFresh(null);
+    flushSync();
+    await done();
+
+    expect(blurs()).toBeGreaterThan(0);
+    expect(renameEntry).not.toHaveBeenCalled();
+    expect(field()).toBeNull();
+    expect(notices).toEqual([]);
   });
 });

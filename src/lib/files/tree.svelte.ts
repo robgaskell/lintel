@@ -54,6 +54,15 @@ export interface NewField {
 
 export const newField: { current: NewField | null } = $state({ current: null });
 
+/** The field Rename shows in place of a row's name (spec item 10). Only one of the two fields is ever open. */
+export interface RenameField {
+  node: TreeNode;
+  problem: string | null;
+  busy: boolean; // a rename is under way
+}
+
+export const renameField: { current: RenameField | null } = $state({ current: null });
+
 /** A row to focus once drawn; `count` tells a request for the same path again. */
 export const rowFocus = $state({ path: null as string | null, count: 0 });
 
@@ -82,6 +91,7 @@ let lastReveal = 0;
 export function setTreeRoot(root: string | null): void {
   byPath = new Map();
   newField.current = null;
+  renameField.current = null;
   folderTree.current =
     root === null
       ? null
@@ -169,7 +179,10 @@ export async function toggleFolder(node: TreeNode): Promise<void> {
   if (node.expanded) {
     node.expanded = false;
     asked.delete(node);
-    if (newField.current?.parent && isInside(node, newField.current.parent)) closeFieldFor(node.entry.path);
+    const parent = newField.current?.parent;
+    const renamed = renameField.current?.node;
+    // The folder's own row stays in sight, so its rename field stays open.
+    if ((parent && isInside(node, parent)) || (renamed && renamed !== node && isInside(node, renamed))) closeFieldFor(node.entry.path);
     return;
   }
   node.expanded = true;
@@ -238,15 +251,47 @@ export function collapseAll(): void {
     node.expanded = false;
     asked.delete(node);
   }
+  const root = folderTree.current?.root ?? '';
   const parent = newField.current?.parent;
-  if (parent) closeFieldFor(foldersBetween(folderTree.current?.root ?? '', parent.entry.path)?.[0] ?? parent.entry.path);
+  if (parent) closeFieldFor(foldersBetween(root, parent.entry.path)?.[0] ?? parent.entry.path);
+  // A renamed top-level row stays in sight, so its field stays open.
+  const top = foldersBetween(root, renameField.current?.node.entry.path ?? '')?.[0];
+  if (top !== undefined) closeFieldFor(top);
 }
 
 // The field's folder was closed: focus in the field moves to the row now shown (Ruling 99).
 function closeFieldFor(rowPath: string): void {
   const hadFocus = document.activeElement instanceof HTMLInputElement && document.activeElement.closest('[role="tree"]') !== null;
   newField.current = null;
+  renameField.current = null;
   if (hadFocus) focusRow(rowPath);
+}
+
+/**
+ * Moves the listed nodes at and under `from` to `to` before their folder is listed again, so a
+ * renamed folder keeps its open state and listings (Ruling 118).
+ */
+export function followRename(from: string, to: string): void {
+  const tree = folderTree.current;
+  if (tree === null) return;
+  const moved = (path: string) => (path === from || foldersBetween(from, path) !== null ? to + path.slice(from.length) : null);
+  for (const [path, node] of [...byPath]) {
+    const now = moved(path);
+    if (now === null) continue;
+    byPath.delete(path);
+    byPath.set(now, node);
+    node.entry = { ...node.entry, path: now, name: path === from ? folderName(now) : node.entry.name };
+    // A listing asked under the old path would land old paths.
+    asked.delete(node);
+  }
+  for (const path of [...tree.madeHere]) {
+    const now = moved(path);
+    if (now === null) continue;
+    tree.madeHere.delete(path);
+    tree.madeHere.add(now);
+  }
+  const selected = selectedPath.current === null ? null : moved(selectedPath.current);
+  if (selected !== null) selectedPath.current = selected;
 }
 
 /**
@@ -405,8 +450,11 @@ function relist(old: readonly TreeNode[] | null, entries: readonly FolderEntry[]
   return now;
 }
 
+// A field on a node no longer listed closes without acting, so its blur on removal makes nothing (Ruling 101).
 function forget(node: TreeNode): void {
   byPath.delete(node.entry.path);
+  if (newField.current?.parent === node) newField.current = null;
+  if (renameField.current?.node === node) renameField.current = null;
   for (const child of node.children ?? []) forget(child);
 }
 

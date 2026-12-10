@@ -138,6 +138,13 @@ that stops answering is shown without being checked for Markdown files. The stuc
 stay in the background until the system gives up on the server, and keeps one of Lintel's
 threads busy until then. Lintel does not read that folder again while it is stuck.
 
+## Rename can replace a file made at the same instant on some drives
+
+Rename in Files never replaces an item that already has the new name. On a drive without a
+safe rename, such as a FAT drive or some SMB or NFS network shares, Lintel checks the name
+and then renames. If another program makes a file with that name in that same instant, the
+rename can replace it. On other drives Lintel never replaces one.
+
 ## Lint is off for very large files
 
 Lintel does not lint documents over 1,000,000 bytes (about 1 MB), so typing stays quick. The

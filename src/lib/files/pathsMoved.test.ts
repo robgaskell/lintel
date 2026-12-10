@@ -3,7 +3,7 @@ import { createDoc, docs, onDocMoved, saveDoc, setDocHooks } from '../docs/store
 import { watchFolder, writeTextFile } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import { currentPlatform } from '../os/platform';
-import { recordRecent, recordRecentFolder } from '../os/recent';
+import { recordRecent, recordRecentFolder, replaceRecentPaths } from '../os/recent';
 import { eventModule, fakeStore, listenCalls, resetFakes } from '../../test/fakes';
 import { applyPathsMoved, listenForPathsMoved, PATHS_MOVED } from './pathsMoved';
 import { folderTree, setTreeRoot } from './tree.svelte';
@@ -25,7 +25,12 @@ vi.mock('../ipc', () => ({
 }));
 vi.mock('../os/recent', async (importOriginal) => {
   const real = await importOriginal<typeof import('../os/recent')>();
-  return { ...real, recordRecent: vi.fn(real.recordRecent), recordRecentFolder: vi.fn(real.recordRecentFolder) };
+  return {
+    ...real,
+    recordRecent: vi.fn(real.recordRecent),
+    recordRecentFolder: vi.fn(real.recordRecentFolder),
+    replaceRecentPaths: vi.fn(real.replaceRecentPaths),
+  };
 });
 vi.mock('../os/platform', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../os/platform')>()),
@@ -117,6 +122,8 @@ describe('applyPathsMoved (sidebar spec item 10)', () => {
 
     expect(doc.path).toBe('/n/ideas/a.md');
     expect(recordRecent).not.toHaveBeenCalled();
+    // Only the window that renamed replaces the recent paths (sidebar spec item 10).
+    expect(replaceRecentPaths).not.toHaveBeenCalled();
   });
 
   it("switches the window's folder inside the moved one, keeping the view and the recent folders", async () => {
@@ -131,6 +138,7 @@ describe('applyPathsMoved (sidebar spec item 10)', () => {
     expect(folderTree.current?.root).toBe('/n/ideas/drafts');
     expect(watchFolder).toHaveBeenCalledExactlyOnceWith('/n/ideas/drafts');
     expect(recordRecentFolder).not.toHaveBeenCalled();
+    expect(replaceRecentPaths).not.toHaveBeenCalled();
     expect(recent.data.get('folders')).toEqual(['/a', '/n/notes', '/b']);
   });
 

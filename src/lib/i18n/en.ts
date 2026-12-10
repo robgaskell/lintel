@@ -471,6 +471,8 @@ export const en = {
   'notice.folderMissing': 'The folder {name} from last session was not found.',
   'notice.reloaded': '{title} reloaded from disk',
   'notice.liveReloadOff': 'Live reload is off: {reason}',
+  // Read out after a rename in the Files tree. `{name}` is the new name.
+  'notice.renamed': 'Renamed to {name}.',
 
   // Tab titles Lintel makes up. `{n}` is a string, so it is never grouped (Ruling 34).
   'doc.untitled': 'Untitled-{n}',
@@ -570,6 +572,8 @@ export const en = {
   // The accessible names of the field New File and New Folder show as a row.
   'files.newFileField': 'Name of the new file',
   'files.newFolderField': 'Name of the new folder',
+  // The accessible name of the field Rename shows in place of a row's name. `{name}` is the old name.
+  'files.renameField': 'Rename {name}',
   // Why a name typed for a new or renamed item is refused, shown under the field.
   'names.empty': 'A name cannot be empty or only spaces.',
   'names.dots': '“.” and “..” cannot be used as names.',
