@@ -121,8 +121,8 @@ struct Files {
     /// The path a rename is moving: folders at or under it stay unwatched and unchecked until
     /// the rename is done. One rename runs at a time (folders.rs).
     held: Option<PathBuf>,
-    /// Lintel's own saves running now, of any file.
-    saves_running: usize,
+    /// Lintel's own saves running now, by file, watched or not.
+    saves_running: HashMap<PathBuf, usize>,
 }
 
 impl Files {
@@ -402,11 +402,12 @@ impl Watcher {
         let key = watch_key(path);
         {
             let mut files = self.lock();
-            // A save and a rename never overlap, so the save's end finds its file (Ruling 106).
-            while files.held.is_some() {
+            // A save never overlaps a rename of its file or a folder above it, so the save's
+            // end finds its file (Rulings 106, 107). Other saves go ahead.
+            while files.is_held(&key) {
                 files = self.wait(files);
             }
-            files.saves_running += 1;
+            *files.saves_running.entry(key.clone()).or_insert(0) += 1;
             if let Some(watched) = files.by_key.get_mut(&key) {
                 watched.saves += 1;
             }
@@ -416,7 +417,12 @@ impl Watcher {
         let mut notices = Vec::new();
         let mut recheck = false;
         let mut files = self.lock();
-        files.saves_running -= 1;
+        if let Some(count) = files.saves_running.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                files.saves_running.remove(&key);
+            }
+        }
         self.gate.notify_all();
         // The write landed in the folder, so it is back.
         let renew = written.is_ok() && files.lost.remove(folder);
@@ -452,7 +458,7 @@ impl Watcher {
     pub(crate) fn release_under(&self, path: &Path) -> Released {
         let file_folders: Vec<PathBuf> = {
             let mut files = self.lock();
-            while files.saves_running > 0 {
+            while files.saves_running.keys().any(|key| key.starts_with(path)) {
                 files = self.wait(files);
             }
             files.held = Some(path.to_path_buf());
@@ -2024,6 +2030,36 @@ mod tests {
             next(&notices, "the outside write"),
             ("main".to_owned(), changed(&new_a, "outside"))
         );
+    }
+
+    #[test]
+    fn a_save_of_a_file_outside_a_rename_does_not_wait_for_it() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        put(&docs.join("a.md"), "a");
+        let other = put(&root.join("other").join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", other.clone(), &hash("b"));
+
+        let released = watcher.release_under(&docs);
+        let (done, finished) = mpsc::channel();
+        let saver = {
+            let watcher = Arc::clone(&watcher);
+            thread::spawn(move || {
+                let saved = watcher.saving("main", &other, || {
+                    fs::write(&other, "saved").map_err(not_started)?;
+                    Ok(hash("saved"))
+                });
+                let _ = done.send(saved.is_ok());
+            })
+        };
+        // A rename stuck on a dead mount must not hold up saves elsewhere (Ruling 107).
+        let saved = finished.recv_timeout(Duration::from_secs(2));
+        watcher.restore(released, &[]);
+        saver.join().unwrap();
+
+        assert_eq!(saved, Ok(true));
     }
 
     #[test]
