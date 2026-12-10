@@ -15,6 +15,7 @@ fn main() {
         "unwatch_folder",
         "create_file",
         "create_folder",
+        "rename_entry",
         "fetch_remote_image",
         "claim_path",
         "release_path",

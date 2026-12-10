@@ -16,6 +16,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State, Window};
 
 use crate::files;
+use crate::folders::{follow, followed, PathMove};
 use crate::ui_error::UiError;
 
 pub const FILE_CHANGED: &str = "lintel://file-changed";
@@ -24,6 +25,7 @@ pub const FILE_REMOVED: &str = "lintel://file-removed";
 pub const WATCH_FAILED: &str = "lintel://watch-failed";
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
 // Another program may still have the file open; Windows then refuses the read.
 const READ_RETRY: Duration = Duration::from_millis(100);
 // FSEvents keeps watching a folder that goes away and reports it when it is put back;
@@ -39,6 +41,15 @@ pub struct FileChangedEvent {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FileRemovedEvent {
     pub path: String,
+}
+
+/// The OS watches a rename ended, to start again once it is done.
+#[derive(Debug, Default)]
+pub(crate) struct Released {
+    /// Folders whose per-file watch ended; filled by Watcher.
+    pub(crate) file_folders: Vec<PathBuf>,
+    /// Each window folder watch ended, by label; filled by FolderWatches.
+    pub(crate) window_roots: Vec<(String, PathBuf)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +99,8 @@ enum OsRequest {
     Sync { folder: PathBuf, renew: bool },
     /// Check these paths, as an event would.
     Check(HashSet<PathBuf>),
+    /// End the watch of every folder at or under `under`, then answer.
+    Release { under: PathBuf, done: Sender<()> },
     /// Answers once every earlier request is done.
     #[cfg(test)]
     Flush(Sender<()>),
@@ -100,6 +113,9 @@ struct Files {
     /// Watched folders that disappeared. Where the OS ends their watch, it is renewed when a
     /// file in them is watched or saved again.
     lost: HashSet<PathBuf>,
+    /// The path a rename is moving: folders at or under it stay unwatched and unchecked until
+    /// the rename is done. One rename runs at a time (folders.rs).
+    held: Option<PathBuf>,
 }
 
 impl Files {
@@ -107,6 +123,11 @@ impl Files {
     fn wants(&self, folder: &Path) -> bool {
         self.folder_counts.contains_key(folder)
             && (OS_WATCH_SURVIVES || !self.lost.contains(folder))
+            && !self.is_held(folder)
+    }
+
+    fn is_held(&self, path: &Path) -> bool {
+        self.held.as_ref().is_some_and(|held| path.starts_with(held))
     }
 
     /// Counts one watched file fewer in `folder`. True when that was the last one.
@@ -407,6 +428,91 @@ impl Watcher {
         written
     }
 
+    /// Ends every per-file OS watch of a folder that equals `path` or lies under it, before a
+    /// rename there: Windows refuses to rename a folder with a handle open inside it. The
+    /// folders stay unwatched until `restore`.
+    pub(crate) fn release_under(&self, path: &Path) -> Released {
+        let file_folders = {
+            let mut files = self.lock();
+            files.held = Some(path.to_path_buf());
+            let under = files.folder_counts.keys().filter(|f| f.starts_with(path));
+            under.cloned().collect()
+        };
+        let (done, finished) = mpsc::channel();
+        self.os_request(OsRequest::Release {
+            under: path.to_path_buf(),
+            done,
+        });
+        // A stalled mount can hold the thread; the rename then reports what the OS says.
+        let _ = finished.recv_timeout(RELEASE_WAIT);
+        Released {
+            file_folders,
+            window_roots: Vec::new(),
+        }
+    }
+
+    /// Watches the released folders again, where `moves` took them, and any folder a watch
+    /// added there meanwhile.
+    pub(crate) fn restore(&self, released: Released, moves: &[PathMove]) {
+        let mut folders: BTreeSet<PathBuf> = released
+            .file_folders
+            .iter()
+            .map(|folder| followed(folder, moves))
+            .collect();
+        {
+            let mut files = self.lock();
+            if let Some(held) = files.held.take() {
+                let held = followed(&held, moves);
+                let added = files.folder_counts.keys().filter(|f| f.starts_with(&held));
+                folders.extend(added.cloned());
+            }
+        }
+        for folder in folders {
+            self.os_request(OsRequest::Sync {
+                folder,
+                renew: false,
+            });
+        }
+    }
+
+    /// Carries each watch of a file that equals `from` or lies under it to its path under `to`.
+    /// The front end spells watched paths canonically, so spellings move the same way.
+    pub(crate) fn move_under(&self, from: &Path, to: &Path) {
+        let moved = |path: &Path| follow(path, from, to);
+        let mut files = self.lock();
+        let files = &mut *files;
+        let keys: Vec<PathBuf> = files.by_key.keys().filter(|k| k.starts_with(from)).cloned().collect();
+        let mut carried = Vec::new();
+        for key in keys {
+            if let (Some(mut watched), Some(new)) = (files.by_key.remove(&key), moved(&key)) {
+                watched.subs = std::mem::take(&mut watched.subs)
+                    .into_iter()
+                    .map(|((label, spelling), count)| {
+                        let spelling = moved(Path::new(&spelling))
+                            .map_or(spelling, |p| p.to_string_lossy().into_owned());
+                        ((label, spelling), count)
+                    })
+                    .collect();
+                carried.push((new, watched));
+            }
+        }
+        files.by_key.extend(carried);
+        let counts: Vec<(PathBuf, usize)> = files
+            .folder_counts
+            .iter()
+            .filter(|(folder, _)| folder.starts_with(from))
+            .map(|(folder, count)| (folder.clone(), *count))
+            .collect();
+        for (folder, count) in counts {
+            files.folder_counts.remove(&folder);
+            if let Some(new) = moved(&folder) {
+                files.folder_counts.insert(new, count);
+            }
+        }
+        files.lost = files.lost.drain().map(|f| moved(&f).unwrap_or(f)).collect();
+        files.held = files.held.take().map(|h| moved(&h).unwrap_or(h));
+    }
+
     fn os_request(&self, request: OsRequest) {
         // Fails only once the thread has ended: when the Watcher drops, or after a panic.
         let _ = self.os_requests.send(request);
@@ -414,7 +520,7 @@ impl Watcher {
 
     /// Waits until the OS watcher thread has done every request sent so far.
     #[cfg(test)]
-    fn flush(&self) {
+    pub(crate) fn flush(&self) {
         let (done, finished) = mpsc::channel();
         self.os_request(OsRequest::Flush(done));
         // A stuck thread fails the test instead of hanging it.
@@ -479,6 +585,11 @@ fn serve_os_requests(
                 }
             },
             OsRequest::Check(paths) => paths,
+            OsRequest::Release { under, done } => {
+                release_folders(folders, &under);
+                let _ = done.send(());
+                continue;
+            }
             #[cfg(test)]
             OsRequest::Flush(done) => {
                 let _ = done.send(());
@@ -488,6 +599,18 @@ fn serve_os_requests(
         let (notices, lost) = check(files, checked, false);
         drop_lost(files, &Arc::downgrade(folders), &lost);
         send(sink, notices);
+    }
+}
+
+fn release_folders(folders: &Mutex<Folders>, under: &Path) {
+    let mut guard = lock(folders);
+    let os = &mut *guard;
+    let released: Vec<PathBuf> = os.watching.iter().filter(|f| f.starts_with(under)).cloned().collect();
+    for folder in released {
+        if let Ok(watcher) = os.watcher.as_mut() {
+            let _ = watcher.unwatch(&folder);
+        }
+        os.watching.remove(&folder);
     }
 }
 
@@ -579,11 +702,13 @@ struct DiskReads {
 }
 
 fn read_disk(files: &Mutex<Files>, paths: &HashSet<PathBuf>, rescan: bool) -> DiskReads {
+    // A folder being renamed is briefly gone; its files are not.
     let (folders, snapshot): (Vec<PathBuf>, Vec<(PathBuf, u64)>) = {
         let files = lock(files);
-        let folders = files.folder_counts.keys().cloned().collect();
-        let keys = files.by_key.iter().map(|(k, w)| (k.clone(), w.version));
-        (folders, keys.collect())
+        let folders = files.folder_counts.keys().filter(|f| !files.is_held(f));
+        let keys = files.by_key.iter().filter(|(k, _)| !files.is_held(k));
+        let keys = keys.map(|(k, w)| (k.clone(), w.version));
+        (folders.cloned().collect(), keys.collect())
     };
     // Windows sends no event for its watched folder's own rename, so any batch checks
     // whether a watched folder is gone; a rename alone is noticed at the next event.
@@ -617,6 +742,9 @@ fn apply_reads(files: &Mutex<Files>, reads: DiskReads) -> (Vec<(String, Notice)>
     let mut files = lock(files);
     let mut notices = Vec::new();
     for (key, version, now) in reads {
+        if files.is_held(&key) {
+            continue;
+        }
         let Some(watched) = files.by_key.get_mut(&key) else {
             continue;
         };
@@ -640,7 +768,9 @@ fn apply_reads(files: &Mutex<Files>, reads: DiskReads) -> (Vec<(String, Notice)>
     }
     let gone: Vec<PathBuf> = vanished
         .into_iter()
-        .filter(|f| files.folder_counts.contains_key(f) && !files.lost.contains(f))
+        .filter(|f| {
+            files.folder_counts.contains_key(f) && !files.lost.contains(f) && !files.is_held(f)
+        })
         .collect();
     files.lost.extend(gone.iter().cloned());
     (notices, gone)
@@ -1717,6 +1847,107 @@ mod tests {
                 "args": {"folder": "/notes", "reason": "denied"},
                 "message": "Could not watch /notes: denied"})
         );
+    }
+
+    /// A fresh folder and its canonical path, which is how the front end spells paths.
+    fn canonical_dir() -> (TempDir, PathBuf) {
+        let dir = TempDir::new();
+        let real = files::canonical(&dir.0).unwrap();
+        (dir, real)
+    }
+
+    fn put(path: &Path, text: &str) -> String {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+
+    fn os_watched_paths(watcher: &Watcher) -> Vec<PathBuf> {
+        watcher.flush();
+        let folders = lock(&watcher.folders);
+        let os = folders.watcher.as_ref().unwrap();
+        os.watched_paths().unwrap().into_iter().map(|w| w.path).collect()
+    }
+
+    fn the_move(from: &Path, to: &Path) -> PathMove {
+        PathMove {
+            from: from.to_string_lossy().into_owned(),
+            to: to.to_string_lossy().into_owned(),
+        }
+    }
+
+    #[test]
+    fn a_released_folder_stays_unwatched_until_restored_even_when_a_file_there_is_watched() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        let a = put(&docs.join("a.md"), "a");
+        let b = put(&docs.join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "main", a, &hash("a"));
+        assert_eq!(os_watched_paths(&watcher), std::slice::from_ref(&docs));
+
+        let released = watcher.release_under(&docs);
+        assert_eq!(released.file_folders, std::slice::from_ref(&docs));
+        assert_eq!(os_watched_paths(&watcher), [] as [PathBuf; 0]);
+
+        // A watch made meanwhile must not take the old folder's handle again.
+        watch_now(&watcher, "w-1", b, &hash("b"));
+        assert_eq!(os_watched_paths(&watcher), [] as [PathBuf; 0]);
+
+        watcher.restore(released, &[]);
+        assert_eq!(os_watched_paths(&watcher), [docs]);
+    }
+
+    #[test]
+    fn a_release_leaves_folders_beside_and_above_the_path_watched() {
+        let (_dir, root) = canonical_dir();
+        let top = put(&root.join("top.md"), "t");
+        let beside = put(&root.join("docs2").join("c.md"), "c");
+        put(&root.join("docs").join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "main", top, &hash("t"));
+        watch_now(&watcher, "main", beside, &hash("c"));
+
+        let released = watcher.release_under(&root.join("docs"));
+
+        assert!(released.file_folders.is_empty());
+        assert_eq!(os_watched_paths(&watcher).len(), 2);
+    }
+
+    #[test]
+    fn a_moved_folder_s_watches_report_changes_at_the_new_path_and_nothing_at_the_old() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let released = watcher.release_under(&docs);
+        fs::rename(&docs, &old).unwrap();
+        watcher.move_under(&docs, &old);
+        watcher.restore(released, &[the_move(&docs, &old)]);
+        assert_eq!(os_watched_paths(&watcher), std::slice::from_ref(&old));
+
+        let new_a = put(&old.join("a.md"), "changed");
+        assert_eq!(next(&notices, "the write"), ("main".to_owned(), changed(&new_a, "changed")));
+        assert_quiet(&notices);
+    }
+
+    #[test]
+    fn a_check_while_a_folder_is_released_reports_none_of_its_files_gone() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let released = watcher.release_under(&docs);
+        fs::rename(&docs, root.join("old")).unwrap();
+        watcher.os_request(OsRequest::Check(HashSet::from([PathBuf::from(&a)])));
+        watcher.flush();
+
+        assert_quiet(&notices);
+        drop(released);
     }
 
     mod in_the_app {

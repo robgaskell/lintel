@@ -12,6 +12,7 @@ import {
   NoAnswerError,
   onSpellingWordsChanged,
   popupMenu,
+  renameEntry,
   spellAddWord,
   spellCheck,
   SPELLING_WORDS_CHANGED,
@@ -71,6 +72,14 @@ describe('listFolder and classifyPaths', () => {
     vi.mocked(invoke).mockResolvedValueOnce(['file', 'unknown']);
     expect(await classifyPaths(['/n/a.md', '/share/b'])).toEqual(['file', 'unknown']);
     expect(invoke).toHaveBeenCalledWith('classify_paths', { paths: ['/n/a.md', '/share/b'] });
+  });
+});
+
+describe('renameEntry (sidebar spec item 10)', () => {
+  it('asks Rust to rename the entry and gives back its new path', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce('/n/Notes.md');
+    expect(await renameEntry('/n/notes.md', 'Notes.md')).toBe('/n/Notes.md');
+    expect(invoke).toHaveBeenCalledWith('rename_entry', { path: '/n/notes.md', newName: 'Notes.md' });
   });
 });
 

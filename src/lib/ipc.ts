@@ -72,6 +72,15 @@ export function createFolder(folder: string, name: string): Promise<string> {
 }
 
 /**
+ * Renames the file or folder at `path` in its folder and returns the new path. Rust moves the
+ * claims and watches and tells each window concerned (PathsMoved). Rejects with a UiError
+ * (names.*, files.renameFailed); never replaces an entry.
+ */
+export function renameEntry(path: string, newName: string): Promise<string> {
+  return invoke<string>('rename_entry', { path, newName });
+}
+
+/**
  * Watches `path` for this window, in place of its last folder. It answers at once; a watch
  * that cannot start is reported later by the folder-watch-failed event.
  */

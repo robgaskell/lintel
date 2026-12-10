@@ -15,8 +15,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State, Window};
 
 use crate::files;
-use crate::folders::is_skipped_name;
+use crate::folders::{followed, is_skipped_name, PathMove};
 use crate::ui_error::UiError;
+use crate::watch::Released;
 
 pub const FOLDER_CHANGED: &str = "lintel://folder-changed";
 pub const FOLDER_WATCH_FAILED: &str = "lintel://folder-watch-failed";
@@ -69,9 +70,9 @@ impl<R: Runtime> FolderSink for AppHandle<R> {
     }
 }
 
-type Handler = Box<dyn FnMut(DebounceEventResult) + Send>;
+pub(crate) type Handler = Box<dyn FnMut(DebounceEventResult) + Send>;
 // Boxed so tests can stand a fake in for the OS watch.
-type Start = Arc<dyn Fn(&Path, Handler) -> notify::Result<Box<dyn Send>> + Send + Sync>;
+pub(crate) type Start = Arc<dyn Fn(&Path, Handler) -> notify::Result<Box<dyn Send>> + Send + Sync>;
 type Entries = Mutex<HashMap<String, FolderWatch>>;
 
 /// A window's open folder. Without a debouncer it is not watched: its set-up is under way
@@ -103,7 +104,7 @@ impl FolderWatches {
         Self::new(app, Arc::new(start_os_watch))
     }
 
-    fn new(sink: impl FolderSink + 'static, start: Start) -> Self {
+    pub(crate) fn new(sink: impl FolderSink + 'static, start: Start) -> Self {
         Self {
             entries: Arc::default(),
             sink: Arc::new(sink),
@@ -137,6 +138,66 @@ impl FolderWatches {
     pub fn drop_window(&self, label: &str) {
         let old = lock(&self.entries).remove(label);
         drop_off_thread(old.and_then(|entry| entry.debouncer));
+    }
+
+    /// Watches `root` for the window, as watch_folder does.
+    pub(crate) fn watch(&self, label: &str, root: String) {
+        if let Some(set_up) = self.begin(label, root) {
+            tauri::async_runtime::spawn_blocking(move || set_up.run());
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_watching(&self, label: &str) -> bool {
+        lock(&self.entries).get(label).is_some_and(FolderWatch::watching)
+    }
+
+    /// The windows whose folder equals `path` or lies under it, watched or not.
+    pub(crate) fn labels_under(&self, path: &Path) -> Vec<String> {
+        lock(&self.entries)
+            .iter()
+            .filter(|(_, entry)| Path::new(&entry.root).starts_with(path))
+            .map(|(label, _)| label.clone())
+            .collect()
+    }
+
+    /// Ends the watch of each window whose folder equals `path` or lies under it, before a
+    /// rename there, so no handle blocks it on Windows.
+    pub(crate) fn release_under(&self, path: &Path) -> Released {
+        let mut window_roots = Vec::new();
+        let mut debouncers = Vec::new();
+        {
+            let mut entries = lock(&self.entries);
+            for (label, entry) in entries.iter_mut() {
+                if !Path::new(&entry.root).starts_with(path) {
+                    continue;
+                }
+                // A set-up still under way then installs nothing (Ruling 85).
+                entry.generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
+                debouncers.extend(entry.debouncer.take());
+                window_roots.push((label.clone(), PathBuf::from(&entry.root)));
+            }
+        }
+        // Here, not off the thread: each handle must be closed before the rename.
+        drop(debouncers);
+        Released {
+            file_folders: Vec::new(),
+            window_roots,
+        }
+    }
+
+    /// Watches each released window's folder again, where `moves` took it, unless the window
+    /// has closed its folder or opened another meanwhile.
+    pub(crate) fn restore(&self, released: Released, moves: &[PathMove]) {
+        for (label, root) in released.window_roots {
+            let unchanged = lock(&self.entries)
+                .get(&label)
+                .is_some_and(|entry| Path::new(&entry.root) == root);
+            if unchanged {
+                let root = followed(&root, moves);
+                self.watch(&label, root.to_string_lossy().into_owned());
+            }
+        }
     }
 }
 
@@ -282,7 +343,7 @@ fn changes_names(kind: &EventKind) -> bool {
     )
 }
 
-fn start_os_watch(root: &Path, handler: Handler) -> notify::Result<Box<dyn Send>> {
+pub(crate) fn start_os_watch(root: &Path, handler: Handler) -> notify::Result<Box<dyn Send>> {
     // NoCache: FileIdMap would walk the whole tree as the watch starts (spec item 9).
     // Replacing the notify config drops the debouncer's event kinds, so they are set again.
     let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(
@@ -1219,5 +1280,141 @@ mod tests {
                 Err(_) => panic!("no root_gone within {WAIT:?}"),
             }
         }
+    }
+
+    fn joined(base: &str, rest: &str) -> String {
+        Path::new(base).join(rest).to_string_lossy().into_owned()
+    }
+
+    fn moved(from: &str, to: &str) -> [PathMove; 1] {
+        [PathMove {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        }]
+    }
+
+    #[test]
+    fn a_release_drops_each_watch_at_or_under_the_path_before_it_returns() {
+        let (start, fake) = fake_start();
+        let (app, _heard) = app(start);
+        for label in ["main", "w-1", "w-2", "w-3"] {
+            window(&app, label);
+        }
+        let inner = joined("/n/docs", "inner");
+        watch_now(&app, "main", Path::new("/n/docs"));
+        watch_now(&app, "w-1", Path::new(&inner));
+        watch_now(&app, "w-2", Path::new("/n"));
+        watch_now(&app, "w-3", Path::new("/n/docs2"));
+
+        let mut released = app
+            .state::<FolderWatches>()
+            .release_under(Path::new("/n/docs"));
+        released.window_roots.sort();
+
+        assert_eq!(
+            released.window_roots,
+            [
+                ("main".to_owned(), PathBuf::from("/n/docs")),
+                ("w-1".to_owned(), PathBuf::from(&inner)),
+            ]
+        );
+        assert!(released.file_folders.is_empty());
+        // On the calling thread, so no handle is left open when the rename runs.
+        assert!(logged(&fake.log, "dropped /n/docs"));
+        assert!(logged(&fake.log, &format!("dropped {inner}")));
+        assert_eq!(entry(&app, "main"), Some(("/n/docs".to_owned(), false)));
+        assert_eq!(entry(&app, "w-2"), Some(("/n".to_owned(), true)));
+        assert_eq!(entry(&app, "w-3"), Some(("/n/docs2".to_owned(), true)));
+    }
+
+    #[test]
+    fn a_release_stops_a_set_up_still_under_way_so_it_installs_nothing() {
+        let (start, fake) = fake_start();
+        let (app, _heard) = app(start);
+        window(&app, "main");
+        watch(&app, "main", "/n/slow");
+        wait_until("the set-up began", || logged(&fake.log, "started /n/slow"));
+
+        let released = app.state::<FolderWatches>().release_under(Path::new("/n"));
+        fake.release.send(()).unwrap();
+
+        wait_until("the overtaken set-up dropped its watch", || {
+            logged(&fake.log, "dropped /n/slow")
+        });
+        assert_eq!(entry(&app, "main"), Some(("/n/slow".to_owned(), false)));
+        assert_eq!(
+            released.window_roots,
+            [("main".to_owned(), PathBuf::from("/n/slow"))]
+        );
+    }
+
+    #[test]
+    fn a_restore_watches_each_released_window_again_at_its_new_root() {
+        let (start, fake) = fake_start();
+        let (app, _heard) = app(start);
+        window(&app, "main");
+        window(&app, "w-1");
+        watch_now(&app, "main", Path::new("/n/docs"));
+        watch_now(&app, "w-1", Path::new(&joined("/n/docs", "inner")));
+        let watches = app.state::<FolderWatches>();
+
+        let released = watches.release_under(Path::new("/n/docs"));
+        watches.restore(released, &moved("/n/docs", "/n/old"));
+
+        let inner = joined("/n/old", "inner");
+        wait_until("both watch again at the new roots", || {
+            entry(&app, "main") == Some(("/n/old".to_owned(), true))
+                && entry(&app, "w-1") == Some((inner.clone(), true))
+        });
+        assert!(logged(&fake.log, "started /n/old"));
+    }
+
+    #[test]
+    fn a_restore_passes_over_a_window_that_opened_another_folder_or_closed_its_own() {
+        let (start, fake) = fake_start();
+        let (app, _heard) = app(start);
+        for label in ["main", "w-1", "w-2"] {
+            window(&app, label);
+        }
+        watch_now(&app, "main", Path::new("/n/docs"));
+        watch_now(&app, "w-1", Path::new(&joined("/n/docs", "a")));
+        watch_now(&app, "w-2", Path::new(&joined("/n/docs", "b")));
+        let watches = app.state::<FolderWatches>();
+
+        let released = watches.release_under(Path::new("/n/docs"));
+        watch_now(&app, "main", Path::new("/m/else"));
+        unwatch(&app, "w-1");
+        watches.restore(released, &moved("/n/docs", "/n/old"));
+
+        let b = joined("/n/old", "b");
+        wait_until("w-2 watches at its new root", || {
+            entry(&app, "w-2") == Some((b.clone(), true))
+        });
+        assert_eq!(entry(&app, "main"), Some(("/m/else".to_owned(), true)));
+        assert_eq!(entry(&app, "w-1"), None);
+        assert!(!logged(&fake.log, "started /n/old"));
+        assert!(!logged(&fake.log, &format!("started {}", joined("/n/old", "a"))));
+    }
+
+    #[test]
+    fn labels_under_names_each_window_whose_folder_is_inside_watched_or_not() {
+        let (start, _fake) = fake_start();
+        let (app, heard) = app(start);
+        for label in ["main", "w-1", "w-2", "w-3"] {
+            window(&app, label);
+        }
+        watch(&app, "main", &joined("/n/docs", "broken"));
+        let (label, signal) = heard.recv_timeout(WAIT).expect("the failure");
+        assert!(matches!((label.as_str(), signal), ("main", FolderSignal::Failed(_))));
+        watch_now(&app, "w-1", Path::new("/n/docs"));
+        watch_now(&app, "w-2", Path::new("/n"));
+        watch_now(&app, "w-3", Path::new("/n/docs2"));
+
+        let mut labels = app
+            .state::<FolderWatches>()
+            .labels_under(Path::new("/n/docs"));
+        labels.sort();
+
+        assert_eq!(labels, ["main", "w-1"]);
     }
 }

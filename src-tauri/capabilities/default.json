@@ -28,6 +28,7 @@
     "allow-unwatch-folder",
     "allow-create-file",
     "allow-create-folder",
+    "allow-rename-entry",
     "allow-fetch-remote-image",
     "allow-claim-path",
     "allow-release-path",

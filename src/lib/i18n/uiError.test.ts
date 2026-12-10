@@ -170,6 +170,11 @@ describe("Rust's error codes", () => {
     expect(watch.find((error) => error.code === 'folders.watchFailed')?.args).toEqual(['reason']);
   });
 
+  it('include the rename failure, naming the item and the reason', () => {
+    const folders = found.filter(({ file }) => file === 'folders.rs');
+    expect(folders.find((error) => error.code === 'files.renameFailed')?.args).toEqual(['name', 'reason']);
+  });
+
   it('name one English text each', () => {
     const seen = new Map<string, string>();
     const clashes = found.flatMap(({ code, english }) => {

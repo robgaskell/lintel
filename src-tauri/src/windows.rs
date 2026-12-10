@@ -1,10 +1,12 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow, Window, WindowEvent};
 
 use crate::folder_watch::FolderWatches;
+use crate::folders::{follow, PathMove};
 use crate::open_queue::{self, OpenQueue};
 use crate::watch::Watcher;
 use crate::SETTINGS;
@@ -63,7 +65,7 @@ impl Handoff {
 
 impl PathRegistry {
     /// The label of another window that owns `path`, or None once `label` owns it.
-    fn claim(&self, label: &str, path: &str) -> Option<String> {
+    pub(crate) fn claim(&self, label: &str, path: &str) -> Option<String> {
         let paths = &mut self.claims().paths;
         match paths.get(path) {
             Some(owner) if owner != label => Some(owner.clone()),
@@ -167,6 +169,35 @@ impl PathRegistry {
                 handoff.left_to = Some(handoff.from.clone());
             }
         }
+    }
+
+    /// Moves every claim, and every pending hand-over's path, that equals `from` or lies
+    /// under it, to the same place under `to`. Returns each moved claim's window and move.
+    pub(crate) fn move_under(&self, from: &Path, to: &Path) -> Vec<(String, PathMove)> {
+        let new_path = |path: &str| {
+            follow(Path::new(path), from, to).map(|p| p.to_string_lossy().into_owned())
+        };
+        let mut claims = self.claims();
+        let moved: Vec<(String, String, String)> = claims
+            .paths
+            .iter()
+            .filter_map(|(path, label)| Some((path.clone(), new_path(path)?, label.clone())))
+            .collect();
+        for (old, _, _) in &moved {
+            claims.paths.remove(old);
+        }
+        let mut moves = Vec::new();
+        for (old, new, label) in moved {
+            claims.paths.insert(new.clone(), label.clone());
+            moves.push((label, PathMove { from: old, to: new }));
+        }
+        // Else a hand-over decided after the move would claim the old path.
+        for handoff in claims.handoffs.values_mut() {
+            if let Some(new) = handoff.path.as_deref().and_then(new_path) {
+                handoff.path = Some(new);
+            }
+        }
+        moves
     }
 
     #[cfg(test)]
@@ -855,6 +886,78 @@ mod tests {
         registry.claim("w-2", A);
         assert!(registry.complete_handoff("w-1", id));
         assert_eq!(registry.claim("w-1", A), Some("w-2".to_owned()));
+    }
+
+    /// `parts` joined below `/n` with the OS's separator, as claim keys are.
+    fn under_n(parts: &[&str]) -> String {
+        let mut path = Path::new("/n").to_path_buf();
+        path.extend(parts);
+        path.to_string_lossy().into_owned()
+    }
+
+    fn moved(from: &str, to: &str) -> PathMove {
+        PathMove {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_move_takes_every_claim_at_or_under_the_old_folder_and_no_other() {
+        let registry = PathRegistry::default();
+        let (a, b) = (under_n(&["docs", "a.md"]), under_n(&["docs", "sub", "b.md"]));
+        let beside = under_n(&["docs2", "c.md"]);
+        registry.claim("main", &a);
+        registry.claim("w-1", &b);
+        registry.claim("w-2", &beside);
+
+        let mut moves = registry.move_under(
+            Path::new(&under_n(&["docs"])),
+            Path::new(&under_n(&["old"])),
+        );
+        moves.sort();
+
+        let (new_a, new_b) = (under_n(&["old", "a.md"]), under_n(&["old", "sub", "b.md"]));
+        assert_eq!(
+            moves,
+            [
+                ("main".to_owned(), moved(&a, &new_a)),
+                ("w-1".to_owned(), moved(&b, &new_b)),
+            ]
+        );
+        assert_eq!(registry.claim("w-3", &new_a), Some("main".to_owned()));
+        assert_eq!(registry.claim("w-3", &new_b), Some("w-1".to_owned()));
+        assert_eq!(registry.claim("w-3", &beside), Some("w-2".to_owned()));
+        assert_eq!(registry.claim("w-3", &a), None, "the old path is free");
+    }
+
+    #[test]
+    fn a_file_move_takes_the_claim_on_the_file_itself() {
+        let registry = PathRegistry::default();
+        let (old, new) = (under_n(&["notes.md"]), under_n(&["Notes.md"]));
+        registry.claim("main", &old);
+
+        let moves = registry.move_under(Path::new(&old), Path::new(&new));
+
+        assert_eq!(moves, [("main".to_owned(), moved(&old, &new))]);
+        assert_eq!(registry.claim("w-1", &new), Some("main".to_owned()));
+    }
+
+    #[test]
+    fn a_hand_over_pending_across_a_move_completes_at_the_new_path() {
+        let registry = PathRegistry::default();
+        let (old, new) = (under_n(&["docs", "a.md"]), under_n(&["old", "a.md"]));
+        registry.claim("main", &old);
+        let id = registry.begin_handoff("main", "w-1", Some(old.clone()));
+
+        registry.move_under(
+            Path::new(&under_n(&["docs"])),
+            Path::new(&under_n(&["old"])),
+        );
+        assert!(registry.complete_handoff("w-1", id));
+
+        assert_eq!(registry.claim("w-2", &new), Some("w-1".to_owned()));
+        assert_eq!(registry.claim("w-2", &old), None, "no stale claim at the old path");
     }
 
     #[test]

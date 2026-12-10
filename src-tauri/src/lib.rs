@@ -75,6 +75,7 @@ pub fn run() {
             folders::classify_paths,
             folders::create_file,
             folders::create_folder,
+            folders::rename_entry,
             folder_watch::watch_folder,
             folder_watch::unwatch_folder,
             remote::fetch_remote_image,
@@ -822,6 +823,7 @@ mod tests {
             "unwatch_folder",
             "create_file",
             "create_folder",
+            "rename_entry",
         ] {
             assert!(build.contains(&format!("\"{command}\"")), "{command} in build.rs");
             let permission = serde_json::json!(format!("allow-{}", command.replace('_', "-")));
