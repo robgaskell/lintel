@@ -22,7 +22,10 @@ import {
   createDoc,
   docs,
   findByPath,
+  followPath,
   isDirty,
+  MOVED_WHILE_SAVING,
+  onDocMoved,
   opening,
   removeDoc,
   restoreDoc,
@@ -116,6 +119,119 @@ describe('doc hooks (Ruling 284)', () => {
     } finally {
       setDocHooks(null);
     }
+  });
+});
+
+describe('followPath (sidebar spec item 10)', () => {
+  it('moves the doc, keeps its edits, and tells the lint hooks, then the move listeners', () => {
+    const heard: string[] = [];
+    setDocHooks({
+      placed: () => {},
+      removed: () => {},
+      saved: (doc, oldPath) => heard.push(`saved ${oldPath} as ${doc.path}`),
+    });
+    const stop = onDocMoved((doc) => heard.push(`moved ${doc.path} ${doc.title}`));
+    try {
+      const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+      doc.text = 'edited\n';
+
+      followPath(doc, '/notes/a.md', '/drafts/b.md');
+
+      expect(heard).toEqual(['saved /notes/a.md as /drafts/b.md', 'moved /drafts/b.md b.md']);
+      expect(doc.name).toEqual({ kind: 'file', file: 'b.md' });
+      expect([doc.text, doc.savedText, doc.diskHash]).toEqual(['edited\n', 'a\n', 'h0']);
+      expect(findByPath('/drafts/b.md')).toBe(doc);
+    } finally {
+      stop();
+      setDocHooks(null);
+    }
+  });
+
+  it('stops telling a listener once it is stopped', () => {
+    const [stopped, still] = [vi.fn(), vi.fn()];
+    onDocMoved(stopped)();
+    const stop = onDocMoved(still);
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+
+    followPath(doc, '/notes/a.md', '/notes/b.md');
+    stop();
+
+    expect(stopped).not.toHaveBeenCalled();
+    expect(still).toHaveBeenCalledExactlyOnceWith(doc);
+  });
+
+  it('is the way Save As moves the doc, before it claims or watches the new path', async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    saveDialog.mockResolvedValue('/notes/b.md');
+    write.mockResolvedValue('h1');
+    const order: string[] = [];
+    vi.mocked(watchPath).mockImplementationOnce(async (path) => void order.push(`watch ${path}`));
+    const stop = onDocMoved((moved) => order.push(`moved ${moved.path}`));
+    try {
+      expect(await saveDocAs(doc.id)).toBe(true);
+    } finally {
+      stop();
+    }
+
+    expect(order).toEqual(['moved /notes/b.md', 'watch /notes/b.md']);
+    expect(recordRecent).toHaveBeenCalledExactlyOnceWith('/notes/b.md');
+  });
+});
+
+describe('a save held behind a rename that moved its file (Ruling 112)', () => {
+  const movedWhileSaving = {
+    code: MOVED_WHILE_SAVING,
+    args: {},
+    message: 'The file was moved while Lintel was saving it.',
+  };
+
+  it('writes once more at the path the move took the doc to, keeping the hash it expects', async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    doc.text = 'b\n';
+    write.mockImplementationOnce(async () => {
+      // Rust refuses before PathsMoved reaches the window.
+      setTimeout(() => followPath(doc, '/notes/a.md', '/drafts/a.md'), 10);
+      throw movedWhileSaving;
+    });
+    write.mockResolvedValueOnce('h1');
+
+    expect(await saveDoc(doc.id)).toBe(true);
+
+    expect(write.mock.calls).toEqual([
+      ['/notes/a.md', 'b\n', 'h0'],
+      ['/drafts/a.md', 'b\n', 'h0'],
+    ]);
+    expect([doc.path, doc.savedText, doc.diskHash]).toEqual(['/drafts/a.md', 'b\n', 'h1']);
+  });
+
+  it('gives up when no move arrives in time, and keeps the edits unsaved', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    doc.text = 'b\n';
+    write.mockRejectedValue(movedWhileSaving);
+
+    const saving = saveDoc(doc.id);
+    const failed = expect(saving).rejects.toBe(movedWhileSaving);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failed;
+
+    expect(write).toHaveBeenCalledOnce();
+    expect(isDirty(doc)).toBe(true);
+  });
+
+  it('tries only once more', async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    doc.text = 'b\n';
+    write.mockImplementationOnce(async () => {
+      followPath(doc, '/notes/a.md', '/drafts/a.md');
+      throw movedWhileSaving;
+    });
+    write.mockRejectedValueOnce(movedWhileSaving);
+
+    await expect(saveDoc(doc.id)).rejects.toBe(movedWhileSaving);
+
+    expect(write).toHaveBeenCalledTimes(2);
   });
 });
 

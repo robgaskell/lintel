@@ -367,6 +367,7 @@ export const en = {
   'errors.files.imageTooBig': '{path} is larger than 10 MB, so it is not shown.',
   'errors.files.notImageFile': 'Not an image file.',
   'errors.files.changedOnDisk': 'The file changed on disk since Lintel last read it.',
+  'errors.files.movedWhileSaving': 'The file was moved while Lintel was saving it.',
   'errors.files.notSaved': 'Could not save {path}: {reason}',
   'errors.files.readOnly': 'This file is read-only.',
   'errors.files.createFailed': 'Could not create {name}: {reason}',

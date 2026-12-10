@@ -325,6 +325,7 @@ const messages: Required<Translation> = {
   'errors.files.imageTooBig': '{path} ist größer als 10 MB und wird daher nicht angezeigt.',
   'errors.files.notImageFile': 'Keine Bilddatei.',
   'errors.files.changedOnDisk': 'Die Datei wurde auf dem Datenträger geändert, seit Lintel sie zuletzt gelesen hat.',
+  'errors.files.movedWhileSaving': 'Die Datei wurde verschoben, während Lintel sie gespeichert hat.',
   'errors.files.notSaved': '{path} konnte nicht gespeichert werden: {reason}',
   'errors.files.readOnly': 'Diese Datei ist schreibgeschützt.',
   'errors.files.createFailed': '{name} konnte nicht erstellt werden: {reason}',

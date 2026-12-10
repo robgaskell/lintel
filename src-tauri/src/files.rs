@@ -491,6 +491,16 @@ pub(crate) fn changed_on_disk() -> UiError {
     )
 }
 
+/// A save that waited on a rename which moved its file. Writing the old path would leave a
+/// stray file there, so the front end saves again where the file went (Ruling 112).
+pub(crate) fn moved_while_saving() -> UiError {
+    UiError::new(
+        "files.movedWhileSaving",
+        "The file was moved while Lintel was saving it.",
+        [],
+    )
+}
+
 /// A missing file has nothing to lose, and an unreadable one is left for the write to report.
 pub(crate) fn write_text_unless_changed(
     path: &str,

@@ -227,7 +227,7 @@ export interface DocHooks {
   /** Opened, restored, handed over, or back from a failed hand-over. */
   placed(doc: DocState): void;
   removed(id: string): void;
-  /** After a Save or Save As wrote the doc; `oldPath` is its path before. */
+  /** After a save wrote the doc, or the doc moved (followPath); `oldPath` is its path before. */
   saved(doc: DocState, oldPath: string | null): void;
 }
 
@@ -235,6 +235,25 @@ let hooks: DocHooks | null = null;
 
 export function setDocHooks(next: DocHooks | null): void {
   hooks = next;
+}
+
+const moveListeners = new Set<(doc: DocState) => void>();
+
+/** Hears each doc that moved to a new path, by Save As or a rename (Ruling 111). Returns the stop. */
+export function onDocMoved(listener: (doc: DocState) => void): () => void {
+  moveListeners.add(listener);
+  return () => moveListeners.delete(listener);
+}
+
+/**
+ * Moves the doc to `newPath`. Its edits stay unsaved. Claiming, watching and recent files
+ * are the caller's: Save As does them here; a rename did them in Rust (spec item 10).
+ */
+export function followPath(doc: DocState, oldPath: string | null, newPath: string): void {
+  doc.path = newPath;
+  doc.name = { kind: 'file', file: baseName(newPath) };
+  hooks?.saved(doc, oldPath);
+  for (const listener of moveListeners) listener(doc);
 }
 
 // A doc keeps its id across windows, so a doc back from a failed hand-over needs this.
@@ -388,21 +407,56 @@ async function runSave(doc: DocState): Promise<boolean> {
   if (doc.path === null) return runSaveAs(doc);
   // A clean save must not touch the file, so its bytes stay identical.
   if (!isDirty(doc)) return true;
-  const path = doc.path;
+  let path = doc.path;
   if (doc.external === 'conflict') {
     if (!(await mayReplace(doc))) return false;
-    await writeTo(doc, path, null);
+    path = await writeFollowingMove(doc, path, null);
   } else {
     try {
-      await writeTo(doc, path, doc.diskHash);
+      path = await writeFollowingMove(doc, path, doc.diskHash);
     } catch (err) {
       if (!isUiError(err) || err.code !== CHANGED_ON_DISK) throw err;
       if (!(await mayReplace(doc))) return false;
-      await writeTo(doc, path, null);
+      path = await writeFollowingMove(doc, doc.path ?? path, null);
     }
   }
   hooks?.saved(doc, path);
   return true;
+}
+
+/** The code of files.rs's moved_while_saving: the save waited on a rename that moved its file. */
+export const MOVED_WHILE_SAVING = 'files.movedWhileSaving';
+
+// Rust refuses before its PathsMoved reaches this window, so wait for it, but not for ever.
+const MOVE_WAIT_MS = 5000;
+
+/** Writes `path`, or once more where a rename took it (Ruling 112). Returns the path written. */
+async function writeFollowingMove(doc: DocState, path: string, expectedHash: string | null): Promise<string> {
+  try {
+    await writeTo(doc, path, expectedHash);
+    return path;
+  } catch (err) {
+    if (!isUiError(err) || err.code !== MOVED_WHILE_SAVING) throw err;
+    const moved = await pathAfterMove(doc, path);
+    if (moved === null) throw err;
+    await writeTo(doc, moved, expectedHash);
+    return moved;
+  }
+}
+
+function pathAfterMove(doc: DocState, path: string): Promise<string | null> {
+  if (doc.path !== path) return Promise.resolve(doc.path);
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      stop();
+      resolve(doc.path === path ? null : doc.path);
+    };
+    const timer = setTimeout(done, MOVE_WAIT_MS);
+    const stop = onDocMoved((moved) => {
+      if (moved === doc) done();
+    });
+  });
 }
 
 /** The code of files.rs's changed_on_disk: another program changed the file since Lintel read it. */
@@ -435,6 +489,7 @@ async function runSaveAs(doc: DocState): Promise<boolean> {
     await message(t('dialog.openInAnotherTab', { name: baseName(chosen) }), { title: 'Lintel', kind: 'error' });
     return false;
   }
+  let newPath: string;
   opening.add(chosen);
   try {
     if (chosen !== oldPath && (await claimPath(chosen)) !== null) {
@@ -448,23 +503,23 @@ async function runSaveAs(doc: DocState): Promise<boolean> {
       if (chosen !== oldPath) void release(chosen);
       throw err;
     }
-    doc.path = await normalizedOrAsGiven(path);
+    // Inside the try, so `opening` or the doc always holds the new path.
+    newPath = await normalizedOrAsGiven(path);
+    followPath(doc, oldPath, newPath);
   } finally {
     opening.delete(chosen);
   }
-  doc.name = { kind: 'file', file: baseName(doc.path) };
-  if (doc.path !== chosen) {
-    void claimPath(doc.path).catch((err) => console.error('Could not claim the saved file:', err));
+  if (newPath !== chosen) {
+    void claimPath(newPath).catch((err) => console.error('Could not claim the saved file:', err));
     void release(chosen);
   }
-  if (doc.path !== oldPath) void watch(doc.path, doc.diskHash);
-  if (oldPath !== null && oldPath !== doc.path) {
+  if (newPath !== oldPath) void watch(newPath, doc.diskHash);
+  if (oldPath !== null && oldPath !== newPath) {
     void unwatch(oldPath);
     void release(oldPath);
   }
   // Every Save As route passes here (Ruling 49). Not awaited: a slow store must not delay a save.
-  void recordRecent(doc.path);
-  hooks?.saved(doc, oldPath);
+  void recordRecent(newPath);
   return true;
 }
 

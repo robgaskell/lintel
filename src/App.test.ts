@@ -12,7 +12,7 @@ import { undo } from '@codemirror/commands';
 import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-import { findLintConfig, listFolder, readTextFile } from './lib/ipc';
+import { findLintConfig, listFolder, readTextFile, watchFolder } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
 import { renderMarkdown } from './lib/render/markdown';
@@ -38,13 +38,13 @@ import { currentPlatform } from './lib/os/platform';
 import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeToMove } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
-import { knownRecent, recentMayHaveChanged, refreshRecentFolders } from './lib/os/recent';
+import { knownRecent, recentMayHaveChanged, recordRecentFolder, refreshRecentFolders } from './lib/os/recent';
 import { restoreAllWindows, restoreWindow, scheduleWindowSave } from './lib/os/session';
 import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
 import { syncWindowTitle } from './lib/os/windowTitle';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
-import { eventModule, fakeStore, updateState } from './test/fakes';
+import { eventModule, fakeStore, listenCalls, updateState } from './test/fakes';
 import { cssRule, readSource } from './test/source';
 import { focusArea } from './lib/os/areas';
 import { applyTheme } from './lib/theme/theme';
@@ -88,6 +88,8 @@ const fake = vi.hoisted(() => ({
   realWorkspace: false,
   workspace: null as unknown,
   setTitle: vi.fn(async (_title: string) => {}),
+  panels: [] as string[],
+  refreshTab: vi.fn((_panelId: string) => {}),
 }));
 
 vi.mock('./lib/layout/workspace', async (importOriginal) => {
@@ -106,6 +108,8 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
     }
     isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
     panelIdsToSide = () => [];
+    panelIdsInOrder = () => fake.panels;
+    refreshTab = fake.refreshTab;
     refreshTabs() {}
     dispose() {}
   }
@@ -315,6 +319,7 @@ beforeEach(() => {
   fake.fileEventsReady = Promise.resolve();
   fake.realWorkspace = false;
   fake.workspace = null;
+  fake.panels = [];
   sidebar.visible = true;
   sidebar.folded = false;
   sidebar.width = 210;
@@ -3674,5 +3679,64 @@ describe('App Open Folder and Close Folder (sidebar spec item 6)', () => {
     flushSync();
     expect(save).toHaveBeenCalledTimes(2);
     expect(save).toHaveBeenLastCalledWith('main');
+  });
+});
+
+describe('App following a rename (sidebar spec item 10)', () => {
+  const PATHS_MOVED = 'lintel://paths-moved';
+  const pathsMovedListens = () => listenCalls.filter((c) => c.event === PATHS_MOVED);
+
+  beforeEach(() => {
+    listenCalls.length = 0;
+    folders.listings = {
+      '/n/notes/drafts': { entries: [], truncated: false },
+      '/n/ideas/drafts': { entries: [], truncated: false },
+    };
+    folders.gates = {};
+    folders.fails.clear();
+  });
+
+  it('listens for moves sent to this window only, once per mount', async () => {
+    fake.label = 'window-3';
+    const { unmount } = render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(pathsMovedListens()).toEqual([
+      { event: PATHS_MOVED, options: { target: { kind: 'WebviewWindow', label: 'window-3' } } },
+    ]);
+    unmount();
+  });
+
+  it("retitles each of the doc's tabs and the window, and saves the session", async () => {
+    const a = createDoc({ path: '/n/notes/a.md', raw: 'a\n', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/n/other/b.md', raw: 'b\n', hash: 'h', mode: 'edit' });
+    fake.panels = [a.id, b.id, `${a.id}~2`];
+    setActive(a.id);
+    render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    vi.mocked(scheduleWindowSave).mockClear();
+
+    await eventModule.emit(PATHS_MOVED, { moves: [{ from: '/n/notes/a.md', to: '/n/notes/c.md' }] });
+
+    await vi.waitFor(() => expect(a.path).toBe('/n/notes/c.md'));
+    expect(fake.refreshTab.mock.calls).toEqual([[a.id], [`${a.id}~2`]]);
+    expect(scheduleWindowSave).toHaveBeenCalledWith('main');
+    flushSync();
+    await vi.waitFor(() => expect(fake.setTitle).toHaveBeenLastCalledWith('c.md — Lintel'));
+  });
+
+  it('switches a folder inside the moved one, watches it there, and keeps the mode, fold and recent folders', async () => {
+    Object.assign(sidebar, { mode: 'files', folded: true, folder: '/n/notes/drafts' });
+    render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    vi.mocked(watchFolder).mockClear();
+
+    await eventModule.emit(PATHS_MOVED, { moves: [{ from: '/n/notes', to: '/n/ideas' }] });
+
+    await vi.waitFor(() => expect(sidebar.folder).toBe('/n/ideas/drafts'));
+    expect(watchFolder).toHaveBeenCalledExactlyOnceWith('/n/ideas/drafts');
+    expect(sidebar).toMatchObject({ mode: 'files', folded: true });
+    expect(recordRecentFolder).not.toHaveBeenCalled();
   });
 });

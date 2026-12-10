@@ -13,7 +13,7 @@
     setReloadNoticeShower,
   } from './lib/docs/reload';
   import { countWords, saveStateOf } from './lib/docs/stats';
-  import { docs, setWatchFailureReporter, textSource } from './lib/docs/store.svelte';
+  import { docs, onDocMoved, setWatchFailureReporter, textSource } from './lib/docs/store.svelte';
   import { setEditorEscape } from './lib/editor/setup';
   import {
     clearPendingGoTos,
@@ -29,6 +29,7 @@
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
   import { setFileActionNoticeShower } from './lib/files/fileActions';
   import { listenForFolderChanges } from './lib/files/folderEvents';
+  import { listenForPathsMoved } from './lib/files/pathsMoved';
   import { clearSelection, folderTree, relistAll, revealPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { revealSidebar, sidebar } from './lib/layout/sidebar.svelte';
@@ -441,6 +442,14 @@
     const stopConfigs = followDocConfigs();
     const fileEvents = listenForFileEvents(label);
     const stopFolderEvents = listenForFolderChanges(label, (text) => showNotice(text));
+    // A path change fires no layout event, so the session is saved here (spec item 12).
+    const stopDocMoves = onDocMoved((doc) => {
+      for (const panelId of workspace.panelIdsInOrder()) {
+        if (docIdOfPanel(panelId) === doc.id) workspace.refreshTab(panelId);
+      }
+      scheduleWindowSave(label);
+    });
+    const stopPathsMoved = listenForPathsMoved(label);
     // Last: it tells the window that opened this one that it can hand a doc over.
     const stopAdoption = listenForAdoption(fileEvents.ready);
     const stopDrops = listenForDrops();
@@ -613,6 +622,8 @@
       stopUpdates();
       fileEvents.stop();
       stopFolderEvents();
+      stopDocMoves();
+      stopPathsMoved();
       stopLayout();
       stopQuit();
       stopUpdateState();

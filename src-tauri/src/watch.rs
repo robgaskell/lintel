@@ -123,6 +123,10 @@ struct Files {
     held: Option<PathBuf>,
     /// Lintel's own saves running now, by file, watched or not.
     saves_running: HashMap<PathBuf, usize>,
+    /// Saves waiting on a rename, by number: the file each would write, and whether the
+    /// rename moved it.
+    held_saves: HashMap<u64, (PathBuf, bool)>,
+    next_held_save: u64,
 }
 
 impl Files {
@@ -404,8 +408,16 @@ impl Watcher {
             let mut files = self.lock();
             // A save never overlaps a rename of its file or a folder above it, so the save's
             // end finds its file (Rulings 106, 107). Other saves go ahead.
-            while files.is_held(&key) {
-                files = self.wait(files);
+            if files.is_held(&key) {
+                let id = files.next_held_save;
+                files.next_held_save += 1;
+                files.held_saves.insert(id, (key.clone(), false));
+                while files.is_held(&key) {
+                    files = self.wait(files);
+                }
+                if files.held_saves.remove(&id).is_some_and(|(_, moved)| moved) {
+                    return Err(files::moved_while_saving());
+                }
             }
             *files.saves_running.entry(key.clone()).or_insert(0) += 1;
             if let Some(watched) = files.by_key.get_mut(&key) {
@@ -539,6 +551,9 @@ impl Watcher {
             if let Some(new) = moved(&folder) {
                 files.folder_counts.insert(new, count);
             }
+        }
+        for (path, was_moved) in files.held_saves.values_mut() {
+            *was_moved |= path.starts_with(from);
         }
         files.lost = files.lost.drain().map(|f| moved(&f).unwrap_or(f)).collect();
         files.held = files.held.take().map(|h| moved(&h).unwrap_or(h));
@@ -2099,6 +2114,78 @@ mod tests {
             next(&notices, "the outside write"),
             ("main".to_owned(), changed(&new_a, "outside"))
         );
+    }
+
+    /// Runs a real save of `a` that starts while `held` is released for a rename, then
+    /// lets `rename` finish that rename.
+    fn save_held_behind(
+        watcher: &Arc<Watcher>,
+        held: &Path,
+        a: &str,
+        rename: impl FnOnce(Released),
+    ) -> Result<String, UiError> {
+        let released = watcher.release_under(held);
+        let saver = {
+            let (watcher, a) = (Arc::clone(watcher), a.to_owned());
+            thread::spawn(move || watcher.saving("main", &a, || files::write_text(&a, "saved")))
+        };
+        thread::sleep(Duration::from_millis(200));
+        rename(released);
+        saver.join().unwrap()
+    }
+
+    #[test]
+    fn a_save_held_behind_a_rename_that_moved_its_file_is_refused_and_writes_nothing() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, &docs, &a, |released| {
+            fs::rename(&docs, &old).unwrap();
+            watcher.move_under(&docs, &old);
+            watcher.restore(released, &[the_move(&docs, &old)]);
+        });
+
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+        assert!(!Path::new(&a).exists(), "the save wrote the old path");
+        assert_eq!(fs::read_to_string(old.join("a.md")).unwrap(), "a");
+    }
+
+    #[test]
+    fn a_save_held_behind_a_rename_of_its_own_file_leaves_no_stray_file() {
+        let (_dir, root) = canonical_dir();
+        let a = put(&root.join("a.md"), "a");
+        let b = root.join("b.md");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, Path::new(&a), &a, |released| {
+            fs::rename(&a, &b).unwrap();
+            watcher.move_under(Path::new(&a), &b);
+            watcher.restore(released, &[the_move(Path::new(&a), &b)]);
+        });
+
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+        assert!(!Path::new(&a).exists(), "the save wrote the old path");
+    }
+
+    #[test]
+    fn a_save_held_behind_a_rename_that_failed_writes_where_it_was() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, &docs, &a, |released| watcher.restore(released, &[]));
+
+        assert_eq!(saved.map_err(|e| e.code), Ok(hash("saved")));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "saved");
     }
 
     #[test]
