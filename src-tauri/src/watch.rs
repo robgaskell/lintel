@@ -897,7 +897,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::time::Instant;
 
@@ -2060,6 +2060,86 @@ mod tests {
         saver.join().unwrap();
 
         assert_eq!(saved, Ok(true));
+    }
+
+    #[test]
+    fn a_save_under_a_folder_being_renamed_waits_and_outside_changes_stay_reported() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+        let released = watcher.release_under(&docs);
+        let writing = Arc::new(AtomicBool::new(false));
+        let (renamed, rename_done) = mpsc::channel::<()>();
+        let saver = {
+            let (watcher, writing) = (Arc::clone(&watcher), Arc::clone(&writing));
+            thread::spawn(move || {
+                let _ = watcher.saving("main", &a, || {
+                    writing.store(true, Ordering::SeqCst);
+                    let _ = rename_done.recv_timeout(Duration::from_secs(2));
+                    Err(not_started("the folder moved"))
+                });
+            })
+        };
+
+        thread::sleep(Duration::from_millis(200));
+        let waited = !writing.load(Ordering::SeqCst);
+        fs::rename(&docs, &old).unwrap();
+        watcher.move_under(&docs, &old);
+        watcher.restore(released, &[the_move(&docs, &old)]);
+        renamed.send(()).unwrap();
+        saver.join().unwrap();
+        watcher.flush();
+
+        assert!(waited, "the save began its write during the rename");
+        let new_a = put(&old.join("a.md"), "outside");
+        assert_eq!(
+            next(&notices, "the outside write"),
+            ("main".to_owned(), changed(&new_a, "outside"))
+        );
+    }
+
+    #[test]
+    fn a_rename_does_not_wait_for_a_save_of_a_file_outside_it() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        put(&docs.join("a.md"), "a");
+        let other = put(&root.join("other").join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        let (writing, in_write) = mpsc::channel();
+        let (free, freed) = mpsc::channel::<()>();
+        let saver = {
+            let watcher = Arc::clone(&watcher);
+            thread::spawn(move || {
+                let _ = watcher.saving("main", &other, || {
+                    writing.send(()).unwrap();
+                    // Bounded, so a rename that waits for this save fails the test, not hangs it.
+                    let _ = freed.recv_timeout(Duration::from_secs(5));
+                    Ok(hash("b"))
+                });
+            })
+        };
+        in_write.recv_timeout(STUCK).unwrap();
+
+        let (done, finished) = mpsc::channel();
+        let renamer = {
+            let (watcher, docs) = (Arc::clone(&watcher), docs.clone());
+            thread::spawn(move || {
+                let released = watcher.release_under(&docs);
+                fs::rename(&docs, docs.with_file_name("old")).unwrap();
+                watcher.restore(released, &[]);
+                let _ = done.send(());
+            })
+        };
+        let renamed = finished.recv_timeout(Duration::from_secs(2));
+        free.send(()).unwrap();
+        saver.join().unwrap();
+        renamer.join().unwrap();
+
+        assert_eq!(renamed, Ok(()));
     }
 
     #[test]
