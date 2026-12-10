@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use notify::event::ModifyKind;
 use notify::{EventKind, EventKindMask, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{new_debouncer_opt, Config, DebounceEventResult, NoCache};
+use notify_debouncer_full::{new_debouncer_opt, Config, DebounceEventResult, Debouncer, NoCache};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State, Window};
 
@@ -72,7 +72,31 @@ impl<R: Runtime> FolderSink for AppHandle<R> {
 
 pub(crate) type Handler = Box<dyn FnMut(DebounceEventResult) + Send>;
 // Boxed so tests can stand a fake in for the OS watch.
-pub(crate) type Start = Arc<dyn Fn(&Path, Handler) -> notify::Result<Box<dyn Send>> + Send + Sync>;
+pub(crate) type Start = Arc<dyn Fn(&Path, Handler) -> notify::Result<Box<dyn OsWatch>> + Send + Sync>;
+
+/// A started OS watch of a window's folder.
+pub(crate) trait OsWatch: Send {
+    /// Ends the watch and closes its handle before returning. Dropping alone may close it
+    /// later on notify's own thread.
+    fn close(&mut self);
+}
+
+struct RootWatch {
+    debouncer: Debouncer<RecommendedWatcher, NoCache>,
+    root: PathBuf,
+}
+
+impl OsWatch for RootWatch {
+    fn close(&mut self) {
+        // The root may be gone already, which ends its watch anyway.
+        let _ = self.debouncer.unwatch(&self.root);
+    }
+}
+
+#[cfg(test)]
+impl OsWatch for () {
+    fn close(&mut self) {}
+}
 type Entries = Mutex<HashMap<String, FolderWatch>>;
 
 /// A window's open folder. Without a debouncer it is not watched: its set-up is under way
@@ -81,7 +105,7 @@ pub struct FolderWatch {
     root: String,
     // The watch_folder call that made the entry; a set-up for an older one installs nothing.
     generation: u64,
-    debouncer: Option<Box<dyn Send>>,
+    debouncer: Option<Box<dyn OsWatch>>,
 }
 
 impl FolderWatch {
@@ -179,7 +203,9 @@ impl FolderWatches {
             }
         }
         // Here, not off the thread: each handle must be closed before the rename.
-        drop(debouncers);
+        for mut debouncer in debouncers {
+            debouncer.close();
+        }
         Released {
             file_folders: Vec::new(),
             window_roots,
@@ -317,7 +343,7 @@ fn is_current(entries: &Weak<Entries>, label: &str, generation: u64) -> bool {
 }
 
 // Dropping an OS watch joins its thread, which can wait on a slow disk.
-fn drop_off_thread(debouncer: Option<Box<dyn Send>>) {
+fn drop_off_thread(debouncer: Option<Box<dyn OsWatch>>) {
     if let Some(debouncer) = debouncer {
         thread::spawn(move || drop(debouncer));
     }
@@ -343,7 +369,7 @@ fn changes_names(kind: &EventKind) -> bool {
     )
 }
 
-pub(crate) fn start_os_watch(root: &Path, handler: Handler) -> notify::Result<Box<dyn Send>> {
+pub(crate) fn start_os_watch(root: &Path, handler: Handler) -> notify::Result<Box<dyn OsWatch>> {
     // NoCache: FileIdMap would walk the whole tree as the watch starts (spec item 9).
     // Replacing the notify config drops the debouncer's event kinds, so they are set again.
     let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(
@@ -356,7 +382,10 @@ pub(crate) fn start_os_watch(root: &Path, handler: Handler) -> notify::Result<Bo
         NoCache,
     )?;
     debouncer.watch(root, RecursiveMode::Recursive)?;
-    Ok(Box::new(debouncer))
+    Ok(Box::new(RootWatch {
+        debouncer,
+        root: root.to_path_buf(),
+    }))
 }
 
 /// What to tell the window about `paths` changed under `root`; None when only skipped names
@@ -454,6 +483,12 @@ mod tests {
         log: Log,
     }
 
+    impl OsWatch for FakeWatch {
+        fn close(&mut self) {
+            lock(&self.log).push(format!("closed {}", self.root));
+        }
+    }
+
     impl Drop for FakeWatch {
         fn drop(&mut self) {
             lock(&self.log).push(format!("dropped {}", self.root));
@@ -511,7 +546,7 @@ mod tests {
                 root,
                 log: Arc::clone(&starts),
             };
-            Ok(Box::new(fake) as Box<dyn Send>)
+            Ok(Box::new(fake) as Box<dyn OsWatch>)
         });
         (
             start,
@@ -1416,5 +1451,22 @@ mod tests {
         labels.sort();
 
         assert_eq!(labels, ["main", "w-1"]);
+    }
+
+    #[test]
+    fn a_release_closes_each_watch_before_dropping_it() {
+        let (start, fake) = fake_start();
+        let (app, _heard) = app(start);
+        window(&app, "main");
+        watch_now(&app, "main", Path::new("/n/docs"));
+
+        app.state::<FolderWatches>()
+            .release_under(Path::new("/n/docs"));
+
+        // Dropping a notify watch on Windows closes its handle later, on notify's thread.
+        let log = lock(&fake.log).clone();
+        let at = |line: &str| log.iter().position(|l| l == line);
+        let (closed, dropped) = (at("closed /n/docs"), at("dropped /n/docs"));
+        assert!(closed.is_some() && closed < dropped, "{log:?}");
     }
 }

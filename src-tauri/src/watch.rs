@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -79,6 +79,8 @@ struct Folders {
 pub struct Watcher {
     files: Arc<Mutex<Files>>,
     sink: Sink,
+    /// Signalled when a save or a rename ends.
+    gate: Condvar,
     /// Owned by the OS watcher thread; tests look at it here.
     #[cfg(test)]
     folders: Arc<Mutex<Folders>>,
@@ -104,6 +106,9 @@ enum OsRequest {
     /// Answers once every earlier request is done.
     #[cfg(test)]
     Flush(Sender<()>),
+    /// Keeps the thread busy until the test lets go.
+    #[cfg(test)]
+    Hold(Receiver<()>),
 }
 
 #[derive(Default)]
@@ -116,6 +121,8 @@ struct Files {
     /// The path a rename is moving: folders at or under it stay unwatched and unchecked until
     /// the rename is done. One rename runs at a time (folders.rs).
     held: Option<PathBuf>,
+    /// Lintel's own saves running now, of any file.
+    saves_running: usize,
 }
 
 impl Files {
@@ -245,6 +252,7 @@ impl Watcher {
         Self {
             files,
             sink,
+            gate: Condvar::new(),
             #[cfg(test)]
             folders,
             os_requests,
@@ -392,14 +400,24 @@ impl Watcher {
         write: impl FnOnce() -> Result<String, UiError>,
     ) -> Result<String, UiError> {
         let key = watch_key(path);
-        if let Some(watched) = self.lock().by_key.get_mut(&key) {
-            watched.saves += 1;
+        {
+            let mut files = self.lock();
+            // A save and a rename never overlap, so the save's end finds its file (Ruling 106).
+            while files.held.is_some() {
+                files = self.wait(files);
+            }
+            files.saves_running += 1;
+            if let Some(watched) = files.by_key.get_mut(&key) {
+                watched.saves += 1;
+            }
         }
         let written = write();
         let folder = folder_of(&key);
         let mut notices = Vec::new();
         let mut recheck = false;
         let mut files = self.lock();
+        files.saves_running -= 1;
+        self.gate.notify_all();
         // The write landed in the folder, so it is back.
         let renew = written.is_ok() && files.lost.remove(folder);
         if let Some(watched) = files.by_key.get_mut(&key) {
@@ -432,12 +450,18 @@ impl Watcher {
     /// rename there: Windows refuses to rename a folder with a handle open inside it. The
     /// folders stay unwatched until `restore`.
     pub(crate) fn release_under(&self, path: &Path) -> Released {
-        let file_folders = {
+        let file_folders: Vec<PathBuf> = {
             let mut files = self.lock();
+            while files.saves_running > 0 {
+                files = self.wait(files);
+            }
             files.held = Some(path.to_path_buf());
             let under = files.folder_counts.keys().filter(|f| f.starts_with(path));
             under.cloned().collect()
         };
+        if file_folders.is_empty() {
+            return Released::default();
+        }
         let (done, finished) = mpsc::channel();
         self.os_request(OsRequest::Release {
             under: path.to_path_buf(),
@@ -466,6 +490,7 @@ impl Watcher {
                 let added = files.folder_counts.keys().filter(|f| f.starts_with(&held));
                 folders.extend(added.cloned());
             }
+            self.gate.notify_all();
         }
         for folder in folders {
             self.os_request(OsRequest::Sync {
@@ -536,6 +561,12 @@ impl Watcher {
     fn lock(&self) -> MutexGuard<'_, Files> {
         lock(&self.files)
     }
+
+    fn wait<'a>(&self, files: MutexGuard<'a, Files>) -> MutexGuard<'a, Files> {
+        self.gate
+            .wait(files)
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 /// Watches are counted per window, so each `watch_path` needs its own `unwatch_path`.
@@ -593,6 +624,11 @@ fn serve_os_requests(
             #[cfg(test)]
             OsRequest::Flush(done) => {
                 let _ = done.send(());
+                continue;
+            }
+            #[cfg(test)]
+            OsRequest::Hold(free) => {
+                let _ = free.recv_timeout(Duration::from_secs(30));
                 continue;
             }
         };
@@ -1948,6 +1984,64 @@ mod tests {
 
         assert_quiet(&notices);
         drop(released);
+    }
+
+    #[test]
+    fn a_save_that_overlaps_a_rename_leaves_outside_changes_reported_at_the_new_path() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+        let (writing, started) = mpsc::channel();
+        let (renamed, rename_done) = mpsc::channel();
+        let renamer = {
+            let (watcher, docs, old) = (Arc::clone(&watcher), docs.clone(), old.clone());
+            thread::spawn(move || {
+                started.recv().unwrap();
+                let released = watcher.release_under(&docs);
+                fs::rename(&docs, &old).unwrap();
+                watcher.move_under(&docs, &old);
+                watcher.restore(released, &[the_move(&docs, &old)]);
+                let _ = renamed.send(());
+            })
+        };
+
+        let saved = watcher.saving("main", &a, || {
+            writing.send(()).unwrap();
+            // Long enough for a rename that does not wait for the save to finish first.
+            let _ = rename_done.recv_timeout(Duration::from_secs(2));
+            fs::write(&a, "saved").map_err(not_started)?;
+            Ok(hash("saved"))
+        });
+        renamer.join().unwrap();
+        watcher.flush();
+
+        assert!(saved.is_ok(), "the save ran before the rename: {saved:?}");
+        let new_a = put(&old.join("a.md"), "outside");
+        assert_eq!(
+            next(&notices, "the outside write"),
+            ("main".to_owned(), changed(&new_a, "outside"))
+        );
+    }
+
+    #[test]
+    fn a_release_with_no_watch_inside_does_not_wait_on_the_os_watcher_thread() {
+        let (_dir, root) = canonical_dir();
+        let top = put(&root.join("top.md"), "t");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "main", top.clone(), &hash("t"));
+        let (free, held) = mpsc::channel();
+        watcher.os_request(OsRequest::Hold(held));
+
+        let started = Instant::now();
+        let released = watcher.release_under(Path::new(&top));
+        let took = started.elapsed();
+        watcher.restore(released, &[]);
+        free.send(()).unwrap();
+
+        assert!(took < Duration::from_secs(1), "waited {took:?}");
     }
 
     mod in_the_app {

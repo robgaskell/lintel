@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::files::{self, link_walk_refusal, Links, RealLinks, CHECK_BUDGET};
 use crate::folder_watch::FolderWatches;
 use crate::ui_error::UiError;
-use crate::watch::Watcher;
+use crate::watch::{Released, Watcher};
 use crate::windows::PathRegistry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -728,11 +728,8 @@ impl Renaming<'_> {
 
         let _one_at_a_time = RENAMES.lock().unwrap_or_else(PoisonError::into_inner);
         let inside = self.folders.labels_under(&source);
-        let files_released = self.watcher.release_under(&source);
-        let roots_released = self.folders.release_under(&source);
+        let mut released = ReleasedWatches::release(self.watcher, self.folders, &source);
         if let Err(e) = rename_no_replace(&source, &target) {
-            self.watcher.restore(files_released, &[]);
-            self.folders.restore(roots_released, &[]);
             return Err(match e.kind() {
                 io::ErrorKind::AlreadyExists => exists(&name),
                 _ => rename_failed(&shown, &e.to_string()),
@@ -744,15 +741,44 @@ impl Renaming<'_> {
         };
         let claimed = self.registry.move_under(&source, &target);
         self.watcher.move_under(&source, &target);
-        let moves = [entry.clone()];
-        self.watcher.restore(files_released, &moves);
-        self.folders.restore(roots_released, &moves);
+        released.moves = vec![entry.clone()];
+        drop(released);
         drop(_one_at_a_time);
 
         for (label, event) in paths_moved_by_window(entry, claimed, inside) {
             emitter.paths_moved(&label, &event);
         }
         Ok(target.to_string_lossy().into_owned())
+    }
+}
+
+/// The watches released for a rename. Dropping it watches again where `moves` took the
+/// entry, or in place when the rename failed, also after a panic or an early return.
+struct ReleasedWatches<'a> {
+    watcher: &'a Watcher,
+    folders: &'a FolderWatches,
+    files: Released,
+    roots: Released,
+    moves: Vec<PathMove>,
+}
+
+impl<'a> ReleasedWatches<'a> {
+    fn release(watcher: &'a Watcher, folders: &'a FolderWatches, path: &Path) -> Self {
+        Self {
+            watcher,
+            folders,
+            files: watcher.release_under(path),
+            roots: folders.release_under(path),
+            moves: Vec::new(),
+        }
+    }
+}
+
+impl Drop for ReleasedWatches<'_> {
+    fn drop(&mut self) {
+        let moves = std::mem::take(&mut self.moves);
+        self.watcher.restore(std::mem::take(&mut self.files), &moves);
+        self.folders.restore(std::mem::take(&mut self.roots), &moves);
     }
 }
 
@@ -859,13 +885,73 @@ fn same_name(a: &str, b: &str) -> bool {
 
 /// Renames `from` to `to`, failing with AlreadyExists rather than replace anything there
 /// (Ruling 102). A case-only rename of one entry is allowed.
-#[cfg(target_os = "macos")]
 fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    match os_rename_no_replace(from, to) {
+        Ok(()) => Ok(()),
+        Err(NoReplace::Unsupported) => rename_after_check(from, to),
+        // A case-insensitive volume that refuses a case-only rename of the entry itself;
+        // nothing else can be replaced (Ruling 106).
+        Err(NoReplace::Failed(e))
+            if e.kind() == io::ErrorKind::AlreadyExists && same_entry(from, to) =>
+        {
+            fs::rename(from, to)
+        }
+        Err(NoReplace::Failed(e)) => Err(e),
+    }
+}
+
+enum NoReplace {
+    /// The volume or kernel has no rename that refuses an existing target. Windows always
+    /// has one, so there only tests make this.
+    #[cfg_attr(all(windows, not(test)), allow(dead_code))]
+    Unsupported,
+    Failed(io::Error),
+}
+
+impl From<io::Error> for NoReplace {
+    fn from(e: io::Error) -> Self {
+        NoReplace::Failed(e)
+    }
+}
+
+/// What a test makes the OS's no-replace rename answer instead of calling it.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum Forced {
+    Unsupported,
+    Exists,
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCED: std::cell::Cell<Option<Forced>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn forced() -> Option<Result<(), NoReplace>> {
+    FORCED.get().map(|forced| {
+        Err(match forced {
+            Forced::Unsupported => NoReplace::Unsupported,
+            Forced::Exists => NoReplace::Failed(io::ErrorKind::AlreadyExists.into()),
+        })
+    })
+}
+
+#[cfg(not(test))]
+fn forced() -> Option<Result<(), NoReplace>> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
     use std::ffi::{c_char, c_int, c_uint};
     const RENAME_EXCL: c_uint = 0x4;
     const ENOTSUP: i32 = 45;
     extern "C" {
         fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+    }
+    if let Some(answer) = forced() {
+        return answer;
     }
     let (c_from, c_to) = (c_path(from)?, c_path(to)?);
     // SAFETY: both are NUL-terminated strings that outlive the call.
@@ -873,15 +959,15 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
         return Ok(());
     }
     let err = io::Error::last_os_error();
-    // Some volumes (FAT, many network shares) lack RENAME_EXCL.
+    // Some volumes (FAT, many network shares) lack RENAME_EXCL (Ruling 106).
     if err.raw_os_error() == Some(ENOTSUP) {
-        return rename_after_check(from, to);
+        return Err(NoReplace::Unsupported);
     }
-    Err(err)
+    Err(err.into())
 }
 
 #[cfg(target_os = "linux")]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
     use std::ffi::{c_char, c_int, c_uint};
     const AT_FDCWD: c_int = -100;
     const RENAME_NOREPLACE: c_uint = 1;
@@ -896,6 +982,9 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
             flags: c_uint,
         ) -> c_int;
     }
+    if let Some(answer) = forced() {
+        return answer;
+    }
     let (c_from, c_to) = (c_path(from)?, c_path(to)?);
     // SAFETY: both are NUL-terminated strings that outlive the call.
     let done = unsafe {
@@ -907,31 +996,51 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     let err = io::Error::last_os_error();
     // A file system or kernel without RENAME_NOREPLACE.
     if matches!(err.raw_os_error(), Some(EINVAL | ENOSYS)) {
-        return rename_after_check(from, to);
+        return Err(NoReplace::Unsupported);
     }
-    Err(err)
+    Err(err.into())
 }
 
 #[cfg(windows)]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
+fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
-    let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
+    if let Some(answer) = forced() {
+        return answer;
+    }
+    let wide = |path: &Path| -> Vec<u16> {
+        let long = long_path(&path.to_string_lossy());
+        long.encode_utf16().chain([0]).collect()
+    };
     let (w_from, w_to) = (wide(from), wide(to));
     // No MOVEFILE_REPLACE_EXISTING, so an entry already there is never replaced.
     // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call.
     unsafe { MoveFileExW(PCWSTR(w_from.as_ptr()), PCWSTR(w_to.as_ptr()), MOVE_FILE_FLAGS(0)) }
-        .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+        .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF).into())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    rename_after_check(from, to)
+fn os_rename_no_replace(_from: &Path, _to: &Path) -> Result<(), NoReplace> {
+    forced().unwrap_or(Err(NoReplace::Unsupported))
+}
+
+/// The `\\?\` form of an absolute Windows path, so paths past 260 units work, as
+/// fs::rename's do.
+#[cfg(any(windows, test))]
+fn long_path(path: &str) -> String {
+    let path = path.replace('/', "\\");
+    if path.starts_with(r"\\?\") {
+        path
+    } else if let Some(share) = path.strip_prefix(r"\\") {
+        format!(r"\\?\UNC\{share}")
+    } else if path.as_bytes().get(1..3) == Some(b":\\") {
+        format!(r"\\?\{path}")
+    } else {
+        path
+    }
 }
 
 // Only where the OS has no rename that refuses: a name taken between check and rename is lost.
-#[cfg(not(windows))]
 fn rename_after_check(from: &Path, to: &Path) -> io::Result<()> {
     if fs::symlink_metadata(to).is_ok() && !same_entry(from, to) {
         return Err(io::ErrorKind::AlreadyExists.into());
@@ -1693,7 +1802,7 @@ mod tests {
 
     mod renaming {
         use super::*;
-        use crate::folder_watch::{FolderSignal, FolderSink, Handler, Start};
+        use crate::folder_watch::{FolderSignal, FolderSink, Handler, OsWatch, Start};
         use crate::watch::Notice;
         use std::sync::mpsc::{Receiver, Sender};
         use tauri::test::mock_builder;
@@ -1723,7 +1832,7 @@ mod tests {
                 if root.to_string_lossy().contains("broken") {
                     return Err(notify::Error::generic("the disk said no"));
                 }
-                Ok(Box::new(()) as Box<dyn Send>)
+                Ok(Box::new(()) as Box<dyn OsWatch>)
             })
         }
 
@@ -1805,6 +1914,22 @@ mod tests {
                 }
                 seen
             }
+        }
+
+        fn wait_until_watching(w: &World, label: &str) {
+            let started = Instant::now();
+            while !w.folders.is_watching(label) {
+                assert!(started.elapsed() < WAIT, "{label}'s folder is watched");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        /// Runs `work` with the OS's no-replace rename answering `answer`.
+        fn forcing<T>(answer: Forced, work: impl FnOnce() -> T) -> T {
+            FORCED.set(Some(answer));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+            FORCED.set(None);
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         }
 
         fn text(path: &Path) -> String {
@@ -2011,6 +2136,10 @@ mod tests {
             let a = parent.join("docs").join("a.md");
             put(&a, "a");
             w.open("A", &a);
+            let inner = parent.join("docs").join("inner");
+            fs::create_dir(&inner).unwrap();
+            w.folders.watch("C", text(&inner));
+            wait_until_watching(&w, "C");
             fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
             if fs::create_dir(parent.join("probe")).is_ok() {
                 eprintln!("skipped: running as root, which writes to a read-only folder");
@@ -2027,6 +2156,8 @@ mod tests {
             w.watcher.flush();
             put(&a, "changed");
             w.notices_until_changes(&[("A", &a)]);
+            wait_until_watching(&w, "C");
+            assert_eq!(w.folders.labels_under(&inner), ["C"]);
         }
 
         // Windows refuses to rename a folder with a handle open inside it (spec item 10).
@@ -2099,6 +2230,110 @@ mod tests {
                 [r#"{"moves":[{"from":"/n/a.md","to":"/n/b.md"}]}"#]
             );
             assert!(in_main.lock().unwrap().is_empty());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn renaming_a_link_renames_the_link_and_never_its_target() {
+            let w = world("rename-link", fake_start());
+            let outside = files::canonical(&temp_dir("rename-link-target")).unwrap();
+            put(&outside.join("real.md"), "real");
+            std::os::unix::fs::symlink(outside.join("real.md"), w.dir.join("link.md")).unwrap();
+
+            let path = w.rename(&w.dir.join("link.md"), "renamed.md").unwrap();
+
+            assert_eq!(path, text(&w.dir.join("renamed.md")));
+            assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+            assert_eq!(listed(&w.dir), ["renamed.md"]);
+            assert_eq!(listed(&outside), ["real.md"]);
+        }
+
+        #[test]
+        fn without_a_no_replace_rename_the_check_still_refuses_what_is_there() {
+            let dir = files::canonical(&temp_dir("rename-unsupported")).unwrap();
+            put(&dir.join("a.md"), "a");
+            put(&dir.join("taken.md"), "taken");
+            fs::create_dir(dir.join("docs")).unwrap();
+            fs::create_dir(dir.join("empty")).unwrap();
+
+            forcing(Forced::Unsupported, || {
+                let file = rename_no_replace(&dir.join("a.md"), &dir.join("taken.md"));
+                let folder = rename_no_replace(&dir.join("docs"), &dir.join("empty"));
+                assert_eq!(file.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+                assert_eq!(folder.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+                #[cfg(unix)]
+                {
+                    let dangling = dir.join("dangling.md");
+                    std::os::unix::fs::symlink(dir.join("nowhere.md"), &dangling).unwrap();
+                    let link = rename_no_replace(&dir.join("a.md"), &dangling);
+                    assert_eq!(link.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+                    fs::remove_file(&dangling).unwrap();
+                }
+                rename_no_replace(&dir.join("a.md"), &dir.join("free.md")).unwrap();
+            });
+
+            assert_eq!(fs::read_to_string(dir.join("taken.md")).unwrap(), "taken");
+            assert_eq!(fs::read_to_string(dir.join("free.md")).unwrap(), "a");
+            assert_eq!(listed(&dir), ["docs", "empty", "free.md", "taken.md"]);
+        }
+
+        #[test]
+        fn an_os_refusal_stands_unless_the_target_is_the_entry_itself() {
+            let dir = files::canonical(&temp_dir("rename-refused-by-os")).unwrap();
+            put(&dir.join("a.md"), "a");
+            put(&dir.join("b.md"), "b");
+            put(&dir.join("notes.md"), "n");
+
+            forcing(Forced::Exists, || {
+                let other = rename_no_replace(&dir.join("a.md"), &dir.join("b.md"));
+                assert_eq!(other.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            });
+            assert_eq!(fs::read_to_string(dir.join("b.md")).unwrap(), "b");
+
+            // Linux file systems here tell the two names apart, so there is no same entry.
+            #[cfg(not(target_os = "linux"))]
+            {
+                forcing(Forced::Exists, || {
+                    rename_no_replace(&dir.join("notes.md"), &dir.join("Notes.md")).unwrap();
+                });
+                assert_eq!(listed(&dir), ["Notes.md", "a.md", "b.md"]);
+            }
+        }
+
+        #[test]
+        fn watches_released_for_a_rename_come_back_even_when_it_panics() {
+            let w = world("rename-guard", fake_start());
+            let docs = w.dir.join("docs");
+            let a = docs.join("a.md");
+            put(&a, "a");
+            fs::create_dir(docs.join("inner")).unwrap();
+            w.open("A", &a);
+            w.folders.watch("C", text(&docs.join("inner")));
+            wait_until_watching(&w, "C");
+
+            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _released = ReleasedWatches::release(&w.watcher, &w.folders, &docs);
+                assert!(!w.folders.is_watching("C"));
+                panic!("the rename broke off");
+            }));
+
+            assert!(panicked.is_err());
+            wait_until_watching(&w, "C");
+            w.watcher.flush();
+            put(&a, "changed");
+            w.notices_until_changes(&[("A", &a)]);
+        }
+
+        #[test]
+        fn windows_paths_take_the_long_form_for_the_os_rename() {
+            assert_eq!(long_path(r"C:\notes\a.md"), r"\\?\C:\notes\a.md");
+            assert_eq!(long_path("C:/notes/a.md"), r"\\?\C:\notes\a.md");
+            assert_eq!(
+                long_path(r"\\server\share\a.md"),
+                r"\\?\UNC\server\share\a.md"
+            );
+            assert_eq!(long_path(r"\\?\C:\a.md"), r"\\?\C:\a.md");
+            assert_eq!(long_path("a.md"), "a.md");
         }
     }
 }

@@ -191,10 +191,18 @@ impl PathRegistry {
             claims.paths.insert(new.clone(), label.clone());
             moves.push((label, PathMove { from: old, to: new }));
         }
-        // Else a hand-over decided after the move would claim the old path.
+        // Else a hand-over decided after the move would claim the old path. The window it
+        // goes to will own the doc, so it hears of the move too.
         for handoff in claims.handoffs.values_mut() {
-            if let Some(new) = handoff.path.as_deref().and_then(new_path) {
-                handoff.path = Some(new);
+            let Some(old) = handoff.path.clone() else {
+                continue;
+            };
+            if let Some(new) = new_path(&old) {
+                handoff.path = Some(new.clone());
+                let told = (handoff.to.clone(), PathMove { from: old, to: new });
+                if !moves.contains(&told) {
+                    moves.push(told);
+                }
             }
         }
         moves
@@ -958,6 +966,28 @@ mod tests {
 
         assert_eq!(registry.claim("w-2", &new), Some("w-1".to_owned()));
         assert_eq!(registry.claim("w-2", &old), None, "no stale claim at the old path");
+    }
+
+    #[test]
+    fn a_move_also_names_the_window_a_pending_hand_over_goes_to() {
+        let registry = PathRegistry::default();
+        let (old, new) = (under_n(&["docs", "a.md"]), under_n(&["old", "a.md"]));
+        registry.claim("main", &old);
+        registry.begin_handoff("main", "w-1", Some(old.clone()));
+
+        let mut moves = registry.move_under(
+            Path::new(&under_n(&["docs"])),
+            Path::new(&under_n(&["old"])),
+        );
+        moves.sort();
+
+        assert_eq!(
+            moves,
+            [
+                ("main".to_owned(), moved(&old, &new)),
+                ("w-1".to_owned(), moved(&old, &new)),
+            ]
+        );
     }
 
     #[test]
