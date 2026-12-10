@@ -145,6 +145,15 @@ safe rename, such as a FAT drive or some SMB or NFS network shares, Lintel check
 and then renames. If another program makes a file with that name in that same instant, the
 rename can replace it. On other drives Lintel never replaces one.
 
+## Move to Trash cannot be undone in Lintel
+
+To get back an item that Files moved to the Trash, open the Trash (the Recycle Bin on
+Windows) and restore it there. On some macOS versions the Trash offers no Put Back for an
+item Lintel moved there; drag it out of the Trash instead. On Linux, an item on another
+drive goes to that drive's own trash folder. Where the drive has none Lintel can use, the
+item is copied into your home Trash and then removed from the drive, which can take a while
+for a large folder.
+
 ## Lint is off for very large files
 
 Lintel does not lint documents over 1,000,000 bytes (about 1 MB), so typing stays quick. The

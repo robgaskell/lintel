@@ -372,6 +372,7 @@ export const en = {
   'errors.files.readOnly': 'This file is read-only.',
   'errors.files.createFailed': 'Could not create {name}: {reason}',
   'errors.files.renameFailed': 'Could not rename {name}: {reason}',
+  'errors.trash.failed': 'Could not move {name} to the Trash or Recycle Bin: {reason}',
   // Why a new name is refused; the same as names.*, for Rust's check just before it acts.
   'errors.names.empty': 'A name cannot be empty or only spaces.',
   'errors.names.dots': '“.” and “..” cannot be used as names.',

@@ -16,6 +16,7 @@ mod spelling;
 mod startup;
 #[cfg(test)]
 mod test_support;
+mod trash;
 mod ui_error;
 mod updater;
 mod watch;
@@ -60,6 +61,8 @@ pub fn run() {
         .setup(|app| {
             app.manage(watch::Watcher::for_app(app.handle().clone()));
             app.manage(folder_watch::FolderWatches::for_app(app.handle().clone()));
+            #[cfg(not(test))]
+            app.manage(trash::AppTrash(Box::new(trash::OsTrash)));
             let args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
             setup_app(app, args, std::env::current_dir().ok());
             Ok(())
@@ -76,6 +79,8 @@ pub fn run() {
             folders::create_file,
             folders::create_folder,
             folders::rename_entry,
+            folders::count_markdown,
+            folders::trash_entry,
             folder_watch::watch_folder,
             folder_watch::unwatch_folder,
             remote::fetch_remote_image,
@@ -824,6 +829,8 @@ mod tests {
             "create_file",
             "create_folder",
             "rename_entry",
+            "count_markdown",
+            "trash_entry",
         ] {
             assert!(build.contains(&format!("\"{command}\"")), "{command} in build.rs");
             let permission = serde_json::json!(format!("allow-{}", command.replace('_', "-")));

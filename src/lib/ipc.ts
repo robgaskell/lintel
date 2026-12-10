@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
-import type { FolderListing, PathKind } from './files/types';
+import type { FolderListing, MarkdownCount, PathKind } from './files/types';
 import { t } from './i18n/index.svelte';
 import type { UiError } from './i18n/uiError';
 
@@ -78,6 +78,19 @@ export function createFolder(folder: string, name: string): Promise<string> {
  */
 export function renameEntry(path: string, newName: string): Promise<string> {
   return invoke<string>('rename_entry', { path, newName });
+}
+
+/** How many Markdown files the folder holds; `complete` is false when Rust could not look at all of it. */
+export function countMarkdown(path: string): Promise<MarkdownCount> {
+  return invoke<MarkdownCount>('count_markdown', { path });
+}
+
+/**
+ * Moves the file or folder at `path` to the Trash or Recycle Bin; never deletes it. Rejects
+ * with a UiError (trash.failed).
+ */
+export function trashEntry(path: string): Promise<void> {
+  return invoke<void>('trash_entry', { path });
 }
 
 /**

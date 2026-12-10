@@ -14,7 +14,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::files::{self, link_walk_refusal, Links, RealLinks, CHECK_BUDGET};
-use crate::folder_watch::FolderWatches;
+use crate::folder_watch::{FolderChange, FolderSignal, FolderSink, FolderWatches};
+use crate::trash::{AppTrash, Trasher};
 use crate::ui_error::UiError;
 use crate::watch::{Released, Watcher};
 use crate::windows::PathRegistry;
@@ -771,6 +772,16 @@ impl<'a> ReleasedWatches<'a> {
             moves: Vec::new(),
         }
     }
+
+    /// After a trash, nothing released is watched again. Answers each window whose folder
+    /// was trashed, with that folder.
+    fn removed(mut self, path: &Path) -> Vec<(String, PathBuf)> {
+        let roots = std::mem::take(&mut self.roots).window_roots;
+        // While the hold lasts, so no check reports the removal a second time.
+        self.watcher.report_removed_under(path);
+        self.watcher.end_removal_hold(std::mem::take(&mut self.files));
+        roots
+    }
 }
 
 impl Drop for ReleasedWatches<'_> {
@@ -783,6 +794,113 @@ impl Drop for ReleasedWatches<'_> {
 
 // Releasing and restoring watches assumes no other rename runs meanwhile.
 static RENAMES: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct MarkdownCount {
+    pub count: u32,
+    /// False when the budget ran out or a folder could not be read.
+    pub complete: bool,
+}
+
+/// How many Markdown files the folder holds, for the Move to Trash prompt (spec item 14).
+#[tauri::command]
+pub async fn count_markdown(path: String) -> MarkdownCount {
+    tauri::async_runtime::spawn_blocking(move || {
+        count_markdown_in(Path::new(&path), &mut Budget::new(CHECK_BUDGET, ENTRY_BUDGET))
+    })
+    .await
+    .unwrap_or(MarkdownCount {
+        count: 0,
+        complete: false,
+    })
+}
+
+/// Breadth-first, by the listing's rules, as holds_markdown walks.
+fn count_markdown_in(dir: &Path, budget: &mut Budget) -> MarkdownCount {
+    let mut queue = VecDeque::from([dir.to_path_buf()]);
+    let mut count = 0;
+    let mut complete = true;
+    while let Some(folder) = queue.pop_front() {
+        if budget.spent() {
+            return MarkdownCount { count, complete: false };
+        }
+        let Ok(read) = fs::read_dir(&folder) else {
+            complete = false;
+            continue;
+        };
+        for entry in read {
+            if !budget.take() {
+                return MarkdownCount { count, complete: false };
+            }
+            match listed(entry, &RealLinks) {
+                Some(found) if found.kind == EntryKind::File => count += 1,
+                Some(found) => queue.push_back(PathBuf::from(found.path)),
+                None => {}
+            }
+        }
+    }
+    MarkdownCount { count, complete }
+}
+
+/// Moves the file or folder at `path` to the Trash or Recycle Bin (spec item 14).
+#[tauri::command]
+pub async fn trash_entry<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), UiError> {
+    let shown = base_name(Path::new(&path));
+    // Releasing watches waits on the OS watcher thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        trash_with(
+            app.state::<AppTrash>().0.as_ref(),
+            &app.state::<Watcher>(),
+            &app.state::<FolderWatches>(),
+            &app,
+            Path::new(&path),
+        )
+    })
+    .await
+    .unwrap_or_else(|e| Err(trash_failed(&shown, &e.to_string())))
+}
+
+/// Releases the watches inside the entry, as a rename does, then trashes it. On success
+/// nothing there is watched again (Ruling 129): each window watching a file inside hears it
+/// is removed, and each window whose folder was inside hears its root is gone. On failure
+/// every watch comes back.
+pub(crate) fn trash_with(
+    trasher: &dyn Trasher,
+    watcher: &Watcher,
+    folders: &FolderWatches,
+    sink: &dyn FolderSink,
+    path: &Path,
+) -> Result<(), UiError> {
+    let shown = base_name(path);
+    let entry = entry_path(path).map_err(|e| trash_failed(&shown, &e.to_string()))?;
+    // A trash and a rename never overlap (Ruling 128).
+    let one_at_a_time = RENAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    let released = ReleasedWatches::release(watcher, folders, &entry);
+    trasher
+        .trash(&entry)
+        .map_err(|reason| trash_failed(&shown, &reason))?;
+    let gone = released.removed(&entry);
+    drop(one_at_a_time);
+
+    for (label, root) in gone {
+        let change = FolderChange {
+            root: root.to_string_lossy().into_owned(),
+            paths: Vec::new(),
+            rescan: false,
+            root_gone: true,
+        };
+        sink.send(&label, FolderSignal::Changed(change));
+    }
+    Ok(())
+}
+
+fn trash_failed(name: &str, reason: &str) -> UiError {
+    UiError::new(
+        "trash.failed",
+        "Could not move {name} to the Trash or Recycle Bin: {reason}",
+        [("name", name.to_owned()), ("reason", reason.to_owned())],
+    )
+}
 
 /// The canonical path of the entry itself: a symlink is renamed, never its target.
 fn entry_path(given: &Path) -> io::Result<PathBuf> {
@@ -1799,6 +1917,29 @@ mod tests {
         assert!(Path::new(&made).is_dir());
     }
 
+    #[test]
+    fn count_markdown_counts_each_markdown_file_below_by_the_listing_s_rules() {
+        let dir = temp_dir("folders-count");
+        for i in 0..4 {
+            write(dir.join(format!("top-{i}.md")));
+            write(dir.join("one").join(format!("n-{i}.markdown")));
+            write(dir.join("one").join("two").join(format!("d-{i}.MD")));
+        }
+        write(dir.join("one").join("notes.txt"));
+        write(dir.join(".hidden").join("x.md"));
+        write(dir.join("node_modules").join("y.md"));
+
+        let full = count_markdown_in(&dir, &mut Budget::new(CHECK_BUDGET, ENTRY_BUDGET));
+        let spent = count_markdown_in(&dir, &mut Budget::new(CHECK_BUDGET, 3));
+
+        assert_eq!(full, MarkdownCount { count: 12, complete: true });
+        assert!(!spent.complete && spent.count <= 3, "{spent:?}");
+        let command = block_on(count_markdown(dir.to_string_lossy().into_owned()));
+        assert_eq!(command, MarkdownCount { count: 12, complete: true });
+        assert_eq!(serde_json::to_value(&full).unwrap(), json!({ "count": 12, "complete": true }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     mod renaming {
         use super::*;
         use crate::folder_watch::{FolderSignal, FolderSink, Handler, OsWatch, Start};
@@ -2411,6 +2552,225 @@ mod tests {
             w.registry.drop_window("main");
 
             assert!(!w.registry.moved_away("main", &text(&a)));
+        }
+
+        // Trash shares the rename's world: its release, hold and restore.
+        mod trashing {
+            use super::*;
+            use crate::folder_watch::FolderChange;
+            use crate::trash::{AppTrash, FakeTrash};
+
+            /// The world's stand-in for the Trash: a folder the entry is moved into.
+            fn into_bin(dir: &Path, path: &Path) -> Result<(), String> {
+                let bin = dir.join("bin");
+                fs::create_dir_all(&bin).unwrap();
+                fs::rename(path, bin.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+            }
+
+            fn signals() -> (Signals, Receiver<(String, FolderSignal)>) {
+                let (send, heard) = mpsc::channel();
+                (Signals(Mutex::new(send)), heard)
+            }
+
+            fn trash(w: &World, trasher: &dyn Trasher, sink: &Signals, path: &Path) -> Result<(), UiError> {
+                trash_with(trasher, &w.watcher, &w.folders, sink, path)
+            }
+
+            fn removed(notices: &[(String, Notice)]) -> Vec<(String, String)> {
+                let mut removed: Vec<(String, String)> = notices
+                    .iter()
+                    .filter_map(|(label, notice)| match notice {
+                        Notice::Removed(event) => Some((label.clone(), event.path.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                removed.sort();
+                removed
+            }
+
+            fn root_gone(root: &Path) -> FolderSignal {
+                FolderSignal::Changed(FolderChange {
+                    root: text(root),
+                    paths: Vec::new(),
+                    rescan: false,
+                    root_gone: true,
+                })
+            }
+
+            #[test]
+            fn a_trash_releases_the_watches_under_it_first_and_tells_each_window_watching_a_file_there() {
+                let w = world("trash-released", fake_start());
+                let drafts = w.dir.join("notes").join("drafts");
+                let (a, b) = (drafts.join("a.md"), drafts.join("sub").join("b.md"));
+                let other = w.dir.join("notes").join("other.md");
+                put(&a, "a");
+                put(&b, "b");
+                put(&other, "o");
+                w.open("A", &a);
+                w.open("B", &b);
+                w.open("Z", &other);
+                w.folders.watch("C", text(&drafts));
+                wait_until_watching(&w, "C");
+                let seen = Mutex::new(Vec::new());
+                let fake = FakeTrash(|path: &Path| {
+                    let released = (w.watcher.rename_held(), w.folders.is_watching("C"));
+                    seen.lock().unwrap().push((path.to_path_buf(), released));
+                    into_bin(&w.dir, path)
+                });
+                let (sink, _) = signals();
+
+                trash(&w, &fake, &sink, &drafts).unwrap();
+
+                assert_eq!(*seen.lock().unwrap(), [(drafts.clone(), (true, false))]);
+                assert!(!w.watcher.rename_held(), "the hold ended");
+                w.watcher.flush();
+                let notices: Vec<_> = w.notices.try_iter().collect();
+                assert_eq!(
+                    removed(&notices),
+                    [("A".to_owned(), text(&a)), ("B".to_owned(), text(&b))]
+                );
+                let failed: Vec<_> = notices.iter().filter(|(_, n)| matches!(n, Notice::Failed(_))).collect();
+                assert!(failed.is_empty(), "{failed:?}");
+            }
+
+            #[test]
+            fn only_a_window_whose_folder_was_trashed_hears_its_root_is_gone() {
+                let w = world("trash-roots", fake_start());
+                let notes = w.dir.join("notes");
+                let (drafts, inner) = (notes.join("drafts"), notes.join("drafts").join("inner"));
+                fs::create_dir_all(&inner).unwrap();
+                for (label, root) in [("A", &notes), ("C", &drafts), ("D", &inner)] {
+                    w.folders.watch(label, text(root));
+                    wait_until_watching(&w, label);
+                }
+                let fake = FakeTrash(|path: &Path| into_bin(&w.dir, path));
+                let (sink, heard) = signals();
+
+                trash(&w, &fake, &sink, &drafts).unwrap();
+
+                let mut gone: Vec<(String, FolderSignal)> = heard.try_iter().collect();
+                gone.sort_by(|a, b| a.0.cmp(&b.0));
+                assert_eq!(
+                    gone,
+                    [("C".to_owned(), root_gone(&drafts)), ("D".to_owned(), root_gone(&inner))]
+                );
+                assert!(w.folders.is_watching("A"));
+                let mut kept = w.folders.labels_under(&drafts);
+                kept.sort();
+                assert_eq!(kept, ["C", "D"]);
+                // Nothing watches the gone roots again later.
+                thread::sleep(Duration::from_millis(300));
+                assert!(!w.folders.is_watching("C") && !w.folders.is_watching("D"));
+                let later: Vec<_> = w.signals.try_iter().collect();
+                assert!(later.is_empty(), "{later:?}");
+            }
+
+            #[test]
+            fn a_failed_trash_names_the_reason_watches_again_and_leaves_the_file() {
+                let w = world("trash-failed", fake_start());
+                let drafts = w.dir.join("drafts");
+                let a = drafts.join("a.md");
+                put(&a, "a");
+                w.open("A", &a);
+                w.folders.watch("C", text(&drafts));
+                wait_until_watching(&w, "C");
+                let calls = Mutex::new(Vec::new());
+                let fake = FakeTrash(|path: &Path| {
+                    calls.lock().unwrap().push(path.to_path_buf());
+                    Err("the volume has no Trash".to_owned())
+                });
+                let (sink, heard) = signals();
+
+                let error = trash(&w, &fake, &sink, &drafts).unwrap_err();
+
+                assert_eq!(
+                    (error.code, error.args["name"].as_str(), error.args["reason"].as_str()),
+                    ("trash.failed", "drafts", "the volume has no Trash")
+                );
+                assert_eq!(*calls.lock().unwrap(), vec![drafts.clone()]);
+                assert!(heard.try_iter().next().is_none(), "no root_gone");
+                assert_eq!(text_of(&a), "a");
+                assert!(!w.watcher.rename_held());
+                wait_until_watching(&w, "C");
+                w.watcher.flush();
+                put(&a, "changed");
+                w.notices_until_changes(&[("A", &a)]);
+            }
+
+            #[test]
+            fn a_trashed_folder_made_again_is_watched_once_a_file_there_is_saved() {
+                let w = world("trash-made-again", fake_start());
+                let drafts = w.dir.join("drafts");
+                let a = drafts.join("a.md");
+                put(&a, "a");
+                // Another window keeps its tab of the file, so its watch stays.
+                w.open("B", &a);
+                let fake = FakeTrash(|path: &Path| into_bin(&w.dir, path));
+                let (sink, _) = signals();
+                trash(&w, &fake, &sink, &drafts).unwrap();
+
+                fs::create_dir(&drafts).unwrap();
+                files::save_text(&w.registry, &w.watcher, "B", &text(&a), "again", None).unwrap();
+                w.watcher.flush();
+                put(&a, "changed outside");
+
+                w.notices_until_changes(&[("B", &a)]);
+            }
+
+            // Ruling 130: the user asked for the save before the trash; both copies survive.
+            #[test]
+            fn a_save_held_behind_a_trash_of_its_file_goes_ahead_afterwards() {
+                let w = world("trash-held-save", fake_start());
+                let a = w.dir.join("a.md");
+                put(&a, "a");
+                w.open("main", &a);
+                let (registry, watcher, dir) = (&w.registry, &w.watcher, &w.dir);
+                let old = text(&a);
+                let (sink, _) = signals();
+
+                let saved = thread::scope(|s| {
+                    let saver = Mutex::new(None);
+                    let fake = FakeTrash(|path: &Path| {
+                        let save = s.spawn(|| files::save_text(registry, watcher, "main", &old, "late", None));
+                        *saver.lock().unwrap() = Some(save);
+                        poll_until("the save waits on the trash", || watcher.held_save_count() == 1);
+                        into_bin(dir, path)
+                    });
+                    trash(&w, &fake, &sink, &a).unwrap();
+                    let save = saver.lock().unwrap().take().expect("the trash ran");
+                    save.join().unwrap()
+                });
+
+                assert!(saved.is_ok(), "{saved:?}");
+                assert_eq!(text_of(&a), "late");
+                assert_eq!(text_of(&w.dir.join("bin").join("a.md")), "a");
+            }
+
+            #[test]
+            fn the_command_trashes_through_the_app_s_own_trasher() {
+                let dir = files::canonical(&temp_dir("trash-command")).unwrap();
+                let a = dir.join("a.md");
+                put(&a, "a");
+                let app = mock_builder().build(crate::test_support::mock_context()).unwrap();
+                app.manage(Watcher::new(|_, _| {}));
+                let (sink, _signals) = signals();
+                app.manage(FolderWatches::new(sink, fake_start()));
+                let calls = Arc::new(Mutex::new(Vec::new()));
+                let (heard, bin) = (Arc::clone(&calls), dir.clone());
+                app.manage(AppTrash(Box::new(FakeTrash(move |path: &Path| {
+                    heard.lock().unwrap().push(path.to_path_buf());
+                    into_bin(&bin, path)
+                }))));
+
+                block_on(trash_entry(app.handle().clone(), text(&a))).unwrap();
+
+                assert_eq!(*calls.lock().unwrap(), vec![a.clone()]);
+                assert!(!a.exists());
+            }
+
+            fn text_of(path: &Path) -> String {
+                fs::read_to_string(path).unwrap()
+            }
         }
     }
 }

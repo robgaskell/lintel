@@ -532,6 +532,34 @@ impl Watcher {
         }
     }
 
+    /// Tells each window watching a file that equals `path` or lies under it that the file
+    /// is gone, as after a trash.
+    pub(crate) fn report_removed_under(&self, path: &Path) {
+        let notices = {
+            let mut files = self.lock();
+            let mut notices = Vec::new();
+            for (_, watched) in files.by_key.iter_mut().filter(|(key, _)| key.starts_with(path)) {
+                watched.set_hash(None);
+                notices.extend(watched.notices(|_, _| true));
+            }
+            notices
+        };
+        self.send(notices);
+    }
+
+    /// Ends a trash's hold without watching again: the folders under it are gone, so they
+    /// count as lost and are watched anew once a file there is saved or watched (Ruling 129).
+    pub(crate) fn end_removal_hold(&self, released: Released) {
+        let mut files = self.lock();
+        let files = &mut *files;
+        if let Some(held) = files.held.take() {
+            let under = files.folder_counts.keys().filter(|f| f.starts_with(&held));
+            let gone: Vec<PathBuf> = under.chain(&released.file_folders).cloned().collect();
+            files.lost.extend(gone);
+        }
+        self.gate.notify_all();
+    }
+
     /// Carries each watch of a file that equals `from` or lies under it to its path under `to`.
     /// The front end spells watched paths canonically, so spellings move the same way.
     pub(crate) fn move_under(&self, from: &Path, to: &Path) {

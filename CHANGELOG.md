@@ -18,6 +18,8 @@ Each version's section becomes the notes of its GitHub release. See
 - Files updates by itself when files or folders in the open folder are added, renamed or deleted outside Lintel. A network folder, or one too large to watch, updates each time you return to its window instead.
 - New File and New Folder in the Files header make a Markdown file or a folder in the open folder. Type the name in the field that opens in the tree; `.md` is added to a name with no extension. A name that would not work on every computer, or that is already taken, is refused with the reason under the field. A new file opens in a tab. Press F2 on a row to rename a file or folder in the same way; open tabs follow, with any unsaved changes, in every window.
 
+- Move to Trash moves a file or folder from Files to the Trash, or the Recycle Bin on Windows. Lintel never deletes anything for good: if the move fails, it says why and the item stays where it was.
+
 ### Changed
 
 - The outline down the side of the window is now the Outline view of a sidebar. The sidebar stays when no document is open, and it folds to a narrow strip.

@@ -330,6 +330,7 @@ const messages: Required<Translation> = {
   'errors.files.readOnly': 'Diese Datei ist schreibgeschützt.',
   'errors.files.createFailed': '{name} konnte nicht erstellt werden: {reason}',
   'errors.files.renameFailed': '{name} konnte nicht umbenannt werden: {reason}',
+  'errors.trash.failed': '{name} konnte nicht in den Papierkorb verschoben werden: {reason}',
   'errors.names.empty': 'Ein Name darf nicht leer sein oder nur aus Leerzeichen bestehen.',
   'errors.names.dots': '„.“ und „..“ können nicht als Name verwendet werden.',
   'errors.names.separator': 'Ein Name darf kein / und kein \\ enthalten.',

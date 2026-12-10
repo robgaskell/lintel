@@ -175,6 +175,11 @@ describe("Rust's error codes", () => {
     expect(folders.find((error) => error.code === 'files.renameFailed')?.args).toEqual(['name', 'reason']);
   });
 
+  it('include the trash failure, naming the item and the reason', () => {
+    const folders = found.filter(({ file }) => file === 'folders.rs');
+    expect(folders.find((error) => error.code === 'trash.failed')?.args).toEqual(['name', 'reason']);
+  });
+
   it('name one English text each', () => {
     const seen = new Map<string, string>();
     const clashes = found.flatMap(({ code, english }) => {

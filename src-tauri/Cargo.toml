@@ -35,6 +35,8 @@ tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "=2.14.1"
 # Hunspell-compatible checker for the SCOWL dictionaries in dictionaries/ (spell checker spec).
 spellbook = "=0.4.2"
+# Move to Trash (sidebar spec item 14); Lintel never deletes permanently.
+trash = "=5.4.0"
 
 # Tauri's mock runtime, so tests can drive real windows and events.
 [dev-dependencies]

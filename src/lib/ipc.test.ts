@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   classifyPaths,
   claimPath,
+  countMarkdown,
   FILE_CHANGED,
   FILE_REMOVED,
   listFolder,
@@ -19,6 +20,7 @@ import {
   spellRemoveWord,
   spellSuggest,
   spellWords,
+  trashEntry,
   unwatchFolder,
   watchFolder,
   WATCH_FAILED,
@@ -80,6 +82,20 @@ describe('renameEntry (sidebar spec item 10)', () => {
     vi.mocked(invoke).mockResolvedValueOnce('/n/Notes.md');
     expect(await renameEntry('/n/notes.md', 'Notes.md')).toBe('/n/Notes.md');
     expect(invoke).toHaveBeenCalledWith('rename_entry', { path: '/n/notes.md', newName: 'Notes.md' });
+  });
+});
+
+describe('countMarkdown and trashEntry (sidebar spec item 14)', () => {
+  it('asks Rust how many Markdown files a folder holds', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ count: 3, complete: false });
+    expect(await countMarkdown('/n/drafts')).toEqual({ count: 3, complete: false });
+    expect(invoke).toHaveBeenCalledWith('count_markdown', { path: '/n/drafts' });
+  });
+
+  it('asks Rust to move the entry to the Trash', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    await trashEntry('/n/drafts');
+    expect(invoke).toHaveBeenCalledWith('trash_entry', { path: '/n/drafts' });
   });
 });
 
