@@ -442,6 +442,25 @@ describe('makeMenuHandlers', () => {
     });
   });
 
+  describe('Windows and Linux, this window unfocused and another document window focused (Ruling 17)', () => {
+    it('Open… and Open Folder… still act here and never move focus', async () => {
+      vi.mocked(isMac).mockReturnValue(false);
+      onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+      vi.mocked(open).mockResolvedValue(null);
+      mainWindow.isFocused.mockResolvedValue(false);
+      vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
+      const h = makeMenuHandlers(deps());
+
+      await h.open();
+      await h.openFolder();
+
+      expect(open).toHaveBeenCalledOnce();
+      expect(chooseFolder).toHaveBeenCalledOnce();
+      expect(mainWindow.setFocus).not.toHaveBeenCalled();
+      expect(mainWindow.unminimize).not.toHaveBeenCalled();
+    });
+  });
+
   it('shows a failed Open Folder… in a dialog', async () => {
     vi.mocked(chooseFolder).mockRejectedValueOnce(new Error('no picker'));
 
