@@ -1,6 +1,7 @@
+import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { message, open } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
-import { focusedSettingsWindow, openSettingsWindow } from '../../settings/settingsWindow';
+import { SETTINGS_LABEL, focusedSettingsWindow, openSettingsWindow } from '../../settings/settingsWindow';
 import { docs, saveDoc, saveDocAs, type ViewMode } from '../docs/store.svelte';
 import { docIdOfPanel } from '../editor/views';
 import { exportDocx } from '../export/docx';
@@ -42,6 +43,7 @@ export interface MenuHandlerDeps {
     | 'setPinned'
   >;
   currentWindow(): {
+    label: string;
     destroy(): Promise<void>;
     unminimize(): Promise<void>;
     show(): Promise<void>;
@@ -138,13 +140,24 @@ export function makeMenuHandlers({
   }
 
   // As inMain, for this window's own folder. The shared macOS menu bar can take a click
-  // before this window's rebuild (Ruling 96); elsewhere isFocused can be wrong (Ruling 17).
+  // before this window's rebuild (Ruling 96), so this window yields only when another
+  // document window has focus. With none focused, Rust sends the event here (Ruling 109).
+  // Elsewhere isFocused can be wrong (Ruling 17).
   function inThisWindow(action: () => void | Promise<void>): () => Promise<void> {
     return guarded(async () => {
       if (await focusedSettingsWindow()) await bringForward();
-      else if (isMac() && !(await currentWindow().isFocused())) return;
+      else if (isMac() && !(await currentWindow().isFocused())) {
+        if (await otherDocWindowFocused()) return;
+        await bringForward();
+      }
       await action();
     });
+  }
+
+  async function otherDocWindowFocused(): Promise<boolean> {
+    const own = currentWindow().label;
+    const others = (await getAllWebviewWindows()).filter((w) => w.label !== own && w.label !== SETTINGS_LABEL);
+    return (await Promise.all(others.map((w) => w.isFocused()))).some(Boolean);
   }
 
   async function bringForward() {

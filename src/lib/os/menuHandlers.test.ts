@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { message, open } from '@tauri-apps/plugin-dialog';
+import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { docs, saveDoc, saveDocAs, type DocState } from '../docs/store.svelte';
 import { listenTabSwitchKeys, makeMenuHandlers, tabSwitchKey, type MenuHandlerDeps } from './menuHandlers';
 import { newUntitled, openPaths } from './open';
@@ -42,12 +43,15 @@ vi.mock('../settings/settings.svelte', async (importOriginal) => {
 vi.mock('../layout/tabMenu', () => ({ runTabAction: vi.fn(async () => {}) }));
 vi.mock('./areas', () => ({ focusArea: vi.fn() }));
 vi.mock('../files/folder', () => ({ chooseFolder: vi.fn(async () => {}), closeFolder: vi.fn(), openRecentFolder: vi.fn(async () => {}) }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ getAllWebviewWindows: vi.fn(async () => [] as unknown[]) }));
 vi.mock('../../settings/settingsWindow', () => ({
+  SETTINGS_LABEL: 'settings',
   focusedSettingsWindow: vi.fn(async () => null),
   openSettingsWindow: vi.fn(async () => {}),
 }));
 
 const mainWindow = {
+  label: 'main',
   destroy: vi.fn(async () => {}),
   unminimize: vi.fn(async () => {}),
   show: vi.fn(async () => {}),
@@ -89,6 +93,7 @@ function deps(): MenuHandlerDeps {
 beforeEach(() => {
   vi.clearAllMocks();
   mainWindow.isFocused.mockResolvedValue(true);
+  vi.mocked(getAllWebviewWindows).mockResolvedValue([] as never);
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
   docs.clear();
   settings.showToolbar = true;
@@ -335,7 +340,8 @@ describe('makeMenuHandlers', () => {
   });
 
   // Ruling 96: on macOS the shared menu bar can take a click before this window's rebuild.
-  it('leaves the folder alone on macOS when this window is not focused', async () => {
+  it('leaves the folder alone on macOS when another window is focused', async () => {
+    vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
     mainWindow.isFocused.mockResolvedValue(false);
     const h = makeMenuHandlers(deps());
 
@@ -363,7 +369,8 @@ describe('makeMenuHandlers', () => {
   describe('File > Open… (Ruling 96)', () => {
     beforeEach(() => void vi.mocked(open).mockResolvedValue(null));
 
-    it('on macOS, does nothing when this window is not focused', async () => {
+    it('on macOS, does nothing when another window is focused', async () => {
+    vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
       mainWindow.isFocused.mockResolvedValue(false);
 
       await makeMenuHandlers(deps()).open();
@@ -382,6 +389,52 @@ describe('makeMenuHandlers', () => {
       vi.mocked(isMac).mockReturnValue(false);
       onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
       mainWindow.isFocused.mockResolvedValue(false);
+
+      await makeMenuHandlers(deps()).open();
+
+      expect(open).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('macOS, this window unfocused (Ruling 96)', () => {
+    const windows = (otherFocused: boolean, settingsFocused = false) =>
+      vi.mocked(getAllWebviewWindows).mockResolvedValue([
+        mainWindow,
+        { label: 'w-1', isFocused: async () => otherFocused },
+        { label: 'settings', isFocused: async () => settingsFocused },
+      ] as never);
+
+    beforeEach(() => {
+      vi.mocked(open).mockResolvedValue(null);
+      mainWindow.isFocused.mockResolvedValue(false);
+    });
+
+    it('brings this window forward and acts when no document window is focused', async () => {
+      windows(false);
+      const h = makeMenuHandlers(deps());
+
+      await h.open();
+      await h.openFolder();
+
+      expect(mainWindow.setFocus).toHaveBeenCalledTimes(2);
+      expect(open).toHaveBeenCalledOnce();
+      expect(chooseFolder).toHaveBeenCalledOnce();
+    });
+
+    it('does nothing when another document window is focused', async () => {
+      windows(true);
+      const h = makeMenuHandlers(deps());
+
+      await h.open();
+      await h.openFolder();
+
+      expect(open).not.toHaveBeenCalled();
+      expect(chooseFolder).not.toHaveBeenCalled();
+      expect(mainWindow.setFocus).not.toHaveBeenCalled();
+    });
+
+    it('does not count the Settings window as another document window', async () => {
+      windows(false, true);
 
       await makeMenuHandlers(deps()).open();
 
@@ -415,7 +468,8 @@ describe('makeMenuHandlers', () => {
     expect(recentMayHaveChanged).toHaveBeenCalledOnce();
   });
 
-  it('leaves a recent folder unopened on macOS when this window is not focused', async () => {
+  it('leaves a recent folder unopened on macOS when another window is focused', async () => {
+    vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
     mainWindow.isFocused.mockResolvedValue(false);
 
     await makeMenuHandlers(deps()).openRecentFolder('/notes');
