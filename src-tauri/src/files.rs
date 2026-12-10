@@ -15,6 +15,7 @@ use tauri::{Runtime, State, Window};
 
 use crate::ui_error::UiError;
 use crate::watch::Watcher;
+use crate::windows::PathRegistry;
 
 // 1 MB = 1,000,000 bytes, as for the large-file guard.
 pub(crate) const MAX_IMAGE_BYTES: usize = 10_000_000;
@@ -471,13 +472,30 @@ fn doctype_end(text: &str) -> Option<usize> {
 #[tauri::command]
 pub async fn write_text_file<R: Runtime>(
     window: Window<R>,
+    registry: State<'_, PathRegistry>,
     watcher: State<'_, Watcher>,
     path: String,
     text: String,
     expected_hash: Option<String>,
 ) -> Result<String, UiError> {
-    watcher.saving(window.label(), &path, || {
-        write_text_unless_changed(&path, &text, expected_hash.as_deref())
+    save_text(&registry, &watcher, window.label(), &path, &text, expected_hash.as_deref())
+}
+
+/// write_text_file's work, apart from the window.
+pub(crate) fn save_text(
+    registry: &PathRegistry,
+    watcher: &Watcher,
+    label: &str,
+    path: &str,
+    text: &str,
+    expected_hash: Option<&str>,
+) -> Result<String, UiError> {
+    watcher.saving(label, path, || {
+        // Checked inside the save, since a rename of the path waits for a save to end.
+        if registry.moved_away(label, path) {
+            return Err(moved_while_saving());
+        }
+        write_text_unless_changed(path, text, expected_hash)
     })
 }
 

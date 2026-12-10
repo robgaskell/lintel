@@ -233,6 +233,78 @@ describe('a save held behind a rename that moved its file (Ruling 112)', () => {
 
     expect(write).toHaveBeenCalledTimes(2);
   });
+
+  it("waits for this doc's own move, not another doc's", async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    const other = createDoc({ path: '/notes/z.md', raw: 'z\n', hash: 'hz', mode: 'edit' });
+    doc.text = 'b\n';
+    write.mockImplementationOnce(async () => {
+      setTimeout(() => followPath(other, '/notes/z.md', '/drafts/z.md'), 5);
+      setTimeout(() => followPath(doc, '/notes/a.md', '/drafts/a.md'), 20);
+      throw movedWhileSaving;
+    });
+    write.mockResolvedValueOnce('h1');
+
+    expect(await saveDoc(doc.id)).toBe(true);
+
+    expect(write.mock.lastCall?.[0]).toBe('/drafts/a.md');
+  });
+});
+
+describe('a rename while the Replace dialog is open (Ruling 114)', () => {
+  // Another window renames the file while the user reads the dialog.
+  function renameDuringDialog(doc: DocState, to: string) {
+    const from = doc.path!;
+    messageDialog.mockImplementationOnce(async () => {
+      followPath(doc, from, to);
+      return 'Replace';
+    });
+  }
+
+  it('writes a doc in conflict where the file went, and leaves no file at the old path', async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    doc.text = 'mine\n';
+    doc.external = 'conflict';
+    renameDuringDialog(doc, '/notes/b.md');
+    write.mockResolvedValue('h1');
+
+    expect(await saveDoc(doc.id)).toBe(true);
+
+    expect(write.mock.calls).toEqual([['/notes/b.md', 'mine\n', null]]);
+    expect([doc.path, isDirty(doc)]).toEqual(['/notes/b.md', false]);
+  });
+
+  it('writes a doc that changed on disk where the file went', async () => {
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    doc.text = 'mine\n';
+    write.mockRejectedValueOnce(changedOnDisk).mockResolvedValueOnce('h1');
+    renameDuringDialog(doc, '/notes/b.md');
+
+    expect(await saveDoc(doc.id)).toBe(true);
+
+    expect(write.mock.calls.map(([path]) => path)).toEqual(['/notes/a.md', '/notes/b.md']);
+  });
+});
+
+describe('a rename while Save As is writing (Ruling 114)', () => {
+  it('releases and unwatches the path the rename took the doc to, not the one it had before', async () => {
+    const saved = vi.fn();
+    setDocHooks({ placed: () => {}, removed: () => {}, saved });
+    onTestFinished(() => setDocHooks(null));
+    const doc = createDoc({ path: '/notes/a.md', raw: 'a\n', hash: 'h0', mode: 'edit' });
+    saveDialog.mockResolvedValue('/notes/c.md');
+    write.mockImplementationOnce(async () => {
+      followPath(doc, '/notes/a.md', '/notes/b.md');
+      return 'h1';
+    });
+    saved.mockClear();
+
+    expect(await saveDocAs(doc.id)).toBe(true);
+
+    expect(vi.mocked(unwatchPath).mock.calls).toEqual([['/notes/b.md']]);
+    expect(vi.mocked(releasePath).mock.calls).toEqual([['/notes/b.md']]);
+    expect(saved.mock.lastCall).toEqual([doc, '/notes/b.md']);
+  });
 });
 
 describe('createDoc', () => {

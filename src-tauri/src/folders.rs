@@ -740,7 +740,6 @@ impl Renaming<'_> {
             to: target.to_string_lossy().into_owned(),
         };
         let claimed = self.registry.move_under(&source, &target);
-        self.watcher.move_under(&source, &target);
         released.moves = vec![entry.clone()];
         drop(released);
         drop(_one_at_a_time);
@@ -2334,6 +2333,84 @@ mod tests {
             );
             assert_eq!(long_path(r"\\?\C:\a.md"), r"\\?\C:\a.md");
             assert_eq!(long_path("a.md"), "a.md");
+        }
+
+        /// Bounded, so a condition never met fails the test instead of hanging it.
+        fn poll_until(what: &str, done: impl Fn() -> bool) {
+            let started = std::time::Instant::now();
+            while !done() {
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(10),
+                    "timed out waiting until {what}"
+                );
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        #[test]
+        fn a_save_held_behind_a_rename_of_its_folder_is_refused_and_writes_nothing() {
+            let w = world("rename-held-save", fake_start());
+            let docs = w.dir.join("docs");
+            let a = docs.join("a.md");
+            put(&a, "a");
+            // Watched but not claimed, so only the watcher can refuse the save.
+            w.watcher.watch("main", text(&a), &files::sha256_hex(b"a")).unwrap();
+            w.watcher.flush();
+            // The rename then waits for it to end the folder's watch, with the file held.
+            let free = w.watcher.hold_os_thread();
+            let (registry, watcher, folders, heard) = (&w.registry, &w.watcher, &w.folders, &w.heard);
+            let (folder, old) = (text(&docs), text(&a));
+
+            let saved = thread::scope(|s| {
+                let renamer = s.spawn(|| Renaming { registry, watcher, folders }.rename(heard, &folder, "ideas"));
+                poll_until("the rename holds the folder", || watcher.rename_held());
+                let saver = s.spawn(|| files::save_text(registry, watcher, "main", &old, "late", None));
+                poll_until("the save waits on the rename", || watcher.held_save_count() == 1);
+                drop(free);
+                renamer.join().unwrap().unwrap();
+                saver.join().unwrap()
+            });
+
+            assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+            assert!(!docs.exists(), "the save wrote under the old path");
+            assert_eq!(fs::read_to_string(w.dir.join("ideas").join("a.md")).unwrap(), "a");
+        }
+
+        #[test]
+        fn a_late_save_of_a_renamed_file_is_refused_for_the_window_that_had_it() {
+            let w = world("rename-late-save", fake_start());
+            let a = w.dir.join("a.md");
+            put(&a, "a");
+            w.open("main", &a);
+            w.rename(&a, "b.md").unwrap();
+            let save = |label: &str, path: &Path| {
+                files::save_text(&w.registry, &w.watcher, label, &text(path), "late", None).map_err(|e| e.code)
+            };
+
+            // As a save whose path was read before PathsMoved reached the window.
+            assert_eq!(save("main", &a), Err("files.movedWhileSaving"));
+            assert!(!a.exists(), "the save wrote the old path");
+            // An export or another window never claimed it, so nothing stops them.
+            assert!(save("main", &w.dir.join("export.html")).is_ok());
+            assert!(save("other", &a).is_ok());
+            fs::remove_file(&a).unwrap();
+            // Save As back to the old name claims it again first.
+            assert_eq!(w.registry.claim("main", &text(&a)), None);
+            assert!(save("main", &a).is_ok());
+        }
+
+        #[test]
+        fn a_closed_window_s_renamed_paths_are_forgotten() {
+            let w = world("rename-closed", fake_start());
+            let a = w.dir.join("a.md");
+            put(&a, "a");
+            w.open("main", &a);
+            w.rename(&a, "b.md").unwrap();
+            assert!(w.registry.moved_away("main", &text(&a)));
+
+            w.registry.drop_window("main");
+
+            assert!(!w.registry.moved_away("main", &text(&a)));
         }
     }
 }

@@ -3708,6 +3708,20 @@ describe('App following a rename (sidebar spec item 10)', () => {
     unmount();
   });
 
+  it('stops following moves once unmounted', async () => {
+    const a = createDoc({ path: '/n/notes/a.md', raw: 'a\n', hash: 'h', mode: 'edit' });
+    const { unmount } = render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await eventModule.emit(PATHS_MOVED, { moves: [{ from: '/n/notes/a.md', to: '/n/notes/c.md' }] });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(a.path).toBe('/n/notes/a.md');
+  });
+
   it("retitles each of the doc's tabs and the window, and saves the session", async () => {
     const a = createDoc({ path: '/n/notes/a.md', raw: 'a\n', hash: 'h', mode: 'edit' });
     const b = createDoc({ path: '/n/other/b.md', raw: 'b\n', hash: 'h', mode: 'edit' });

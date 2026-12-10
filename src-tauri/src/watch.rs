@@ -493,9 +493,13 @@ impl Watcher {
         }
     }
 
-    /// Watches the released folders again, where `moves` took them, and any folder a watch
-    /// added there meanwhile.
+    /// Carries the watches along `moves`, then watches the released folders again where the
+    /// moves took them, and any folder a watch added there meanwhile.
     pub(crate) fn restore(&self, released: Released, moves: &[PathMove]) {
+        // Before the hold ends, so a save waiting on it learns that its file moved.
+        for PathMove { from, to } in moves {
+            self.move_under(Path::new(from), Path::new(to));
+        }
         let mut folders: BTreeSet<PathBuf> = released
             .file_folders
             .iter()
@@ -562,6 +566,24 @@ impl Watcher {
     fn os_request(&self, request: OsRequest) {
         // Fails only once the thread has ended: when the Watcher drops, or after a panic.
         let _ = self.os_requests.send(request);
+    }
+
+    /// Keeps the OS watcher thread busy until the returned sender drops.
+    #[cfg(test)]
+    pub(crate) fn hold_os_thread(&self) -> Sender<()> {
+        let (free, held) = mpsc::channel();
+        self.os_request(OsRequest::Hold(held));
+        free
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rename_held(&self) -> bool {
+        self.lock().held.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held_save_count(&self) -> usize {
+        self.lock().held_saves.len()
     }
 
     /// Waits until the OS watcher thread has done every request sent so far.
@@ -2116,6 +2138,15 @@ mod tests {
         );
     }
 
+    /// Bounded, so a condition never met fails the test instead of hanging it.
+    fn poll_until(what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(10), "timed out waiting until {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Runs a real save of `a` that starts while `held` is released for a rename, then
     /// lets `rename` finish that rename.
     fn save_held_behind(
@@ -2129,7 +2160,7 @@ mod tests {
             let (watcher, a) = (Arc::clone(watcher), a.to_owned());
             thread::spawn(move || watcher.saving("main", &a, || files::write_text(&a, "saved")))
         };
-        thread::sleep(Duration::from_millis(200));
+        poll_until("the save waits on the rename", || watcher.held_save_count() == 1);
         rename(released);
         saver.join().unwrap()
     }
@@ -2305,6 +2336,7 @@ mod tests {
             block_on(files::write_text_file(
                 main,
                 app.state(),
+                app.state(),
                 path.clone(),
                 "mine".to_owned(),
                 None,
@@ -2326,6 +2358,7 @@ mod tests {
 
             let saved = block_on(files::write_text_file(
                 main,
+                app.state(),
                 app.state(),
                 path.clone(),
                 "mine".to_owned(),
@@ -2352,6 +2385,7 @@ mod tests {
 
             block_on(files::write_text_file(
                 main,
+                app.state(),
                 app.state(),
                 path.clone(),
                 "{ }".to_owned(),

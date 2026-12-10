@@ -408,9 +408,10 @@ async function runSave(doc: DocState): Promise<boolean> {
   // A clean save must not touch the file, so its bytes stay identical.
   if (!isDirty(doc)) return true;
   let path = doc.path;
+  // After each dialog the path is read again: a rename may have moved the doc meanwhile.
   if (doc.external === 'conflict') {
     if (!(await mayReplace(doc))) return false;
-    path = await writeFollowingMove(doc, path, null);
+    path = await writeFollowingMove(doc, doc.path ?? path, null);
   } else {
     try {
       path = await writeFollowingMove(doc, path, doc.diskHash);
@@ -490,6 +491,7 @@ async function runSaveAs(doc: DocState): Promise<boolean> {
     return false;
   }
   let newPath: string;
+  let movedFrom: string | null;
   opening.add(chosen);
   try {
     if (chosen !== oldPath && (await claimPath(chosen)) !== null) {
@@ -505,7 +507,9 @@ async function runSaveAs(doc: DocState): Promise<boolean> {
     }
     // Inside the try, so `opening` or the doc always holds the new path.
     newPath = await normalizedOrAsGiven(path);
-    followPath(doc, oldPath, newPath);
+    // A rename during the awaits above moved the doc, and Rust its claim and watch, from here.
+    movedFrom = doc.path;
+    followPath(doc, movedFrom, newPath);
   } finally {
     opening.delete(chosen);
   }
@@ -513,10 +517,10 @@ async function runSaveAs(doc: DocState): Promise<boolean> {
     void claimPath(newPath).catch((err) => console.error('Could not claim the saved file:', err));
     void release(chosen);
   }
-  if (newPath !== oldPath) void watch(newPath, doc.diskHash);
-  if (oldPath !== null && oldPath !== newPath) {
-    void unwatch(oldPath);
-    void release(oldPath);
+  if (newPath !== movedFrom) void watch(newPath, doc.diskHash);
+  if (movedFrom !== null && movedFrom !== newPath) {
+    void unwatch(movedFrom);
+    void release(movedFrom);
   }
   // Every Save As route passes here (Ruling 49). Not awaited: a slow store must not delay a save.
   void recordRecent(newPath);

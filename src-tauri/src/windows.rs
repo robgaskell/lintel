@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -34,6 +34,9 @@ struct Claims {
     next_handoff: u64,
     /// The window each completed hand-over went to, oldest first.
     adopters: Vec<String>,
+    /// (label, path) for each claim a rename moved away, so a save that read the path before
+    /// the window heard of the move is refused (Ruling 114).
+    moved_away: HashSet<(String, String)>,
 }
 
 /// Where hand-overs stand app-wide, for a quit round (Ruling 235).
@@ -66,11 +69,12 @@ impl Handoff {
 impl PathRegistry {
     /// The label of another window that owns `path`, or None once `label` owns it.
     pub(crate) fn claim(&self, label: &str, path: &str) -> Option<String> {
-        let paths = &mut self.claims().paths;
-        match paths.get(path) {
+        let mut claims = self.claims();
+        match claims.paths.get(path) {
             Some(owner) if owner != label => Some(owner.clone()),
             _ => {
-                paths.insert(path.to_owned(), label.to_owned());
+                claims.paths.insert(path.to_owned(), label.to_owned());
+                claims.moved_away.remove(&(label.to_owned(), path.to_owned()));
                 None
             }
         }
@@ -117,6 +121,7 @@ impl PathRegistry {
             // A third window may have the file if the opener closed meanwhile; it keeps it.
             let owner = claims.paths.get(&path);
             if owner.is_none_or(|owner| *owner == handoff.from) {
+                claims.moved_away.remove(&(handoff.to.clone(), path.clone()));
                 claims.paths.insert(path, handoff.to);
             }
         }
@@ -156,6 +161,7 @@ impl PathRegistry {
     pub fn drop_window(&self, label: &str) {
         let mut claims = self.claims();
         claims.paths.retain(|_, owner| owner != label);
+        claims.moved_away.retain(|(owner, _)| owner != label);
         claims
             .handoffs
             .retain(|_, h| h.left_to.as_deref() != Some(label));
@@ -189,6 +195,7 @@ impl PathRegistry {
         let mut moves = Vec::new();
         for (old, new, label) in moved {
             claims.paths.insert(new.clone(), label.clone());
+            claims.moved_away.insert((label.clone(), old.clone()));
             moves.push((label, PathMove { from: old, to: new }));
         }
         // Else a hand-over decided after the move would claim the old path. The window it
@@ -206,6 +213,14 @@ impl PathRegistry {
             }
         }
         moves
+    }
+
+    /// True when a rename moved `label`'s claim on `path` elsewhere, and `label` has not
+    /// claimed `path` again since.
+    pub(crate) fn moved_away(&self, label: &str, path: &str) -> bool {
+        self.claims()
+            .moved_away
+            .contains(&(label.to_owned(), path.to_owned()))
     }
 
     #[cfg(test)]
@@ -789,6 +804,21 @@ mod tests {
         assert!(registry.complete_handoff("w-1", id));
         assert!(!registry.cancel_handoff("main", id), "too late to cancel");
         assert_eq!(registry.claim("main", A), Some("w-1".to_owned()));
+    }
+
+    #[test]
+    fn a_path_handed_back_to_a_window_a_rename_took_it_from_is_its_own_again() {
+        let registry = PathRegistry::default();
+        registry.claim("w-1", A);
+        registry.move_under(Path::new(A), Path::new("/notes/b.md"));
+        assert!(registry.moved_away("w-1", A));
+        // A new a.md, opened in main, then dragged to w-1.
+        registry.claim("main", A);
+        let id = registry.begin_handoff("main", "w-1", Some(A.to_owned()));
+
+        assert!(registry.complete_handoff("w-1", id));
+
+        assert!(!registry.moved_away("w-1", A));
     }
 
     #[test]
