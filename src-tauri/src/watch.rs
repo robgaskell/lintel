@@ -85,6 +85,9 @@ pub struct Watcher {
     #[cfg(test)]
     folders: Arc<Mutex<Folders>>,
     os_requests: Sender<OsRequest>,
+    /// Whether each held save had heard of its move when the last hold ended.
+    #[cfg(test)]
+    held_saves_at_hold_end: Mutex<Vec<bool>>,
 }
 
 struct WatchRead {
@@ -260,6 +263,8 @@ impl Watcher {
             #[cfg(test)]
             folders,
             os_requests,
+            #[cfg(test)]
+            held_saves_at_hold_end: Mutex::default(),
         }
     }
 
@@ -507,6 +512,11 @@ impl Watcher {
             .collect();
         {
             let mut files = self.lock();
+            #[cfg(test)]
+            {
+                *lock(&self.held_saves_at_hold_end) =
+                    files.held_saves.values().map(|(_, moved)| *moved).collect();
+            }
             if let Some(held) = files.held.take() {
                 let held = followed(&held, moves);
                 let added = files.folder_counts.keys().filter(|f| f.starts_with(&held));
@@ -934,7 +944,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::time::Instant;
 
@@ -2100,42 +2110,47 @@ mod tests {
     }
 
     #[test]
-    fn a_save_under_a_folder_being_renamed_waits_and_outside_changes_stay_reported() {
+    fn a_save_under_a_folder_being_renamed_is_refused_and_outside_changes_stay_reported() {
         let (_dir, root) = canonical_dir();
         let (docs, old) = (root.join("docs"), root.join("old"));
         let a = put(&docs.join("a.md"), "a");
         let (watcher, notices) = watcher();
         let watcher = Arc::new(watcher);
         watch_now(&watcher, "main", a.clone(), &hash("a"));
-        let released = watcher.release_under(&docs);
-        let writing = Arc::new(AtomicBool::new(false));
-        let (renamed, rename_done) = mpsc::channel::<()>();
-        let saver = {
-            let (watcher, writing) = (Arc::clone(&watcher), Arc::clone(&writing));
-            thread::spawn(move || {
-                let _ = watcher.saving("main", &a, || {
-                    writing.store(true, Ordering::SeqCst);
-                    let _ = rename_done.recv_timeout(Duration::from_secs(2));
-                    Err(not_started("the folder moved"))
-                });
-            })
-        };
 
-        thread::sleep(Duration::from_millis(200));
-        let waited = !writing.load(Ordering::SeqCst);
-        fs::rename(&docs, &old).unwrap();
-        watcher.move_under(&docs, &old);
-        watcher.restore(released, &[the_move(&docs, &old)]);
-        renamed.send(()).unwrap();
-        saver.join().unwrap();
+        let saved = save_held_behind(&watcher, &docs, &a, |released| {
+            fs::rename(&docs, &old).unwrap();
+            watcher.restore(released, &[the_move(&docs, &old)]);
+        });
         watcher.flush();
 
-        assert!(waited, "the save began its write during the rename");
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+        assert!(!docs.exists(), "the save wrote under the old path");
         let new_a = put(&old.join("a.md"), "outside");
         assert_eq!(
             next(&notices, "the outside write"),
             ("main".to_owned(), changed(&new_a, "outside"))
         );
+    }
+
+    #[test]
+    fn restore_moves_the_watches_before_the_hold_on_a_waiting_save_ends() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, &docs, &a, |released| {
+            fs::rename(&docs, &old).unwrap();
+            watcher.restore(released, &[the_move(&docs, &old)]);
+        });
+
+        // Empty only if a spurious wake let the save go after the move, which is fine.
+        let heard = lock(&watcher.held_saves_at_hold_end).clone();
+        assert!(!heard.contains(&false), "the hold ended before the move: {heard:?}");
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
     }
 
     /// Bounded, so a condition never met fails the test instead of hanging it.
