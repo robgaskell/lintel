@@ -190,7 +190,7 @@ export function makeMenuHandlers({
   return {
     quit: guarded(() => quitApp(workspace)),
     newDoc: inMain(newUntitled),
-    open: inMain(chooseFiles),
+    open: inThisWindow(chooseFiles),
     openFolder: inThisWindow(chooseFolder),
     closeFolder: inThisWindow(closeFolder),
     openRecent: (path) => inMain(() => openRecent(path))(),

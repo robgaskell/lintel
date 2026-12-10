@@ -360,6 +360,35 @@ describe('makeMenuHandlers', () => {
     expect(chooseFolder).toHaveBeenCalledOnce();
   });
 
+  describe('File > Open… (Ruling 96)', () => {
+    beforeEach(() => void vi.mocked(open).mockResolvedValue(null));
+
+    it('on macOS, does nothing when this window is not focused', async () => {
+      mainWindow.isFocused.mockResolvedValue(false);
+
+      await makeMenuHandlers(deps()).open();
+
+      expect(mainWindow.isFocused).toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('on macOS, opens the picker when this window is focused', async () => {
+      await makeMenuHandlers(deps()).open();
+
+      expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('on Windows and Linux, opens the picker even when isFocused says no (Ruling 17)', async () => {
+      vi.mocked(isMac).mockReturnValue(false);
+      onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+      mainWindow.isFocused.mockResolvedValue(false);
+
+      await makeMenuHandlers(deps()).open();
+
+      expect(open).toHaveBeenCalledOnce();
+    });
+  });
+
   it('shows a failed Open Folder… in a dialog', async () => {
     vi.mocked(chooseFolder).mockRejectedValueOnce(new Error('no picker'));
 
@@ -407,7 +436,8 @@ describe('makeMenuHandlers', () => {
   });
 
   it('adds an All files filter elsewhere', async () => {
-    vi.mocked(isMac).mockReturnValueOnce(false);
+    vi.mocked(isMac).mockReturnValue(false);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
     vi.mocked(open).mockResolvedValue(null);
     makeMenuHandlers(deps()).open();
 
@@ -422,7 +452,8 @@ describe('makeMenuHandlers', () => {
     registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
     setUiLanguage('en-XA');
     onTestFinished(() => setUiLanguage('en'));
-    vi.mocked(isMac).mockReturnValueOnce(false);
+    vi.mocked(isMac).mockReturnValue(false);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
     vi.mocked(open).mockResolvedValue(null);
     makeMenuHandlers(deps()).open();
 

@@ -23,6 +23,10 @@ Each version's section becomes the notes of its GitHub release. See
 - The outline down the side of the window is now the Outline view of a sidebar. The sidebar stays when no document is open, and it folds to a narrow strip.
 - View > Show Outline is now View > Show Sidebar, and the toolbar's Outline button is now its Sidebar button.
 
+### Fixed
+
+- On macOS with two windows, File > Open… no longer acts in the other window when you click a window and open the File menu at once.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added
