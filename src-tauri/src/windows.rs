@@ -195,6 +195,8 @@ impl PathRegistry {
         let mut moves = Vec::new();
         for (old, new, label) in moved {
             claims.paths.insert(new.clone(), label.clone());
+            // A rename back to an earlier name claims that name again (final review F1).
+            claims.moved_away.remove(&(label.clone(), new.clone()));
             claims.moved_away.insert((label.clone(), old.clone()));
             moves.push((label, PathMove { from: old, to: new }));
         }
@@ -213,6 +215,10 @@ impl PathRegistry {
             }
         }
         moves
+    }
+
+    pub(crate) fn claimed(&self) -> Vec<String> {
+        self.claims().paths.keys().cloned().collect()
     }
 
     /// True when a rename moved `label`'s claim on `path` elsewhere, and `label` has not

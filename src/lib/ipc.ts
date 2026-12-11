@@ -60,13 +60,17 @@ export function classifyPaths(paths: string[]): Promise<PathKind[]> {
 
 /**
  * Makes an empty Markdown file in `folder`, adding `.md` to a name with no extension, and
- * returns its path. Rejects with a UiError (names.*, files.createFailed); never replaces a file.
+ * returns its path. Rejects with a UiError (names.*, files.createFailed, folders.outsideFolder);
+ * never replaces a file.
  */
 export function createFile(folder: string, name: string): Promise<string> {
   return invoke<string>('create_file', { folder, name });
 }
 
-/** Makes a folder in `folder` and returns its path. Rejects with a UiError (names.*, files.createFailed). */
+/**
+ * Makes a folder in `folder` and returns its path. Rejects with a UiError (names.*,
+ * files.createFailed, folders.outsideFolder).
+ */
 export function createFolder(folder: string, name: string): Promise<string> {
   return invoke<string>('create_folder', { folder, name });
 }
@@ -74,20 +78,24 @@ export function createFolder(folder: string, name: string): Promise<string> {
 /**
  * Renames the file or folder at `path` in its folder and returns the new path. Rust moves the
  * claims and watches and tells each window concerned (PathsMoved). Rejects with a UiError
- * (names.*, files.renameFailed); never replaces an entry.
+ * (names.*, files.renameFailed, files.openInTab, folders.outsideFolder); a name already taken is
+ * refused, not replaced.
  */
 export function renameEntry(path: string, newName: string): Promise<string> {
   return invoke<string>('rename_entry', { path, newName });
 }
 
-/** How many Markdown files the folder holds; `complete` is false when Rust could not look at all of it. */
+/**
+ * How many Markdown files the folder holds; `complete` is false when Rust could not look at all
+ * of it. Rejects with a UiError (folders.timedOut, folders.outsideFolder).
+ */
 export function countMarkdown(path: string): Promise<MarkdownCount> {
   return invoke<MarkdownCount>('count_markdown', { path });
 }
 
 /**
  * Moves the file or folder at `path` to the Trash or Recycle Bin; never deletes it. Rejects
- * with a UiError (trash.failed).
+ * with a UiError (trash.failed, folders.outsideFolder).
  */
 export function trashEntry(path: string): Promise<void> {
   return invoke<void>('trash_entry', { path });

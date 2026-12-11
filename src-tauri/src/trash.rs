@@ -39,7 +39,24 @@ fn reason(e: ::trash::Error) -> String {
     // macOS: "While deleting '<path>', `trashItemAtURL` failed: <NSError>".
     let text = text.rsplit_once("failed: ").map_or(text.as_str(), |(_, rest)| rest);
     let text = ns_error_text(text).unwrap_or(text);
+    let text = windows_reason(text).unwrap_or(text);
     text.replace('`', "").trim().to_owned()
+}
+
+/// The reason in `windows error: [<path>: ]<reason> (0x…)`, as trash 5.4.0 words it.
+fn windows_reason(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("windows error: ")?;
+    // Windows names cannot hold a colon, so the first ": " after a path ends it.
+    let drive = rest.as_bytes().get(1..3) == Some(b":\\");
+    let rest = match rest.split_once(": ") {
+        Some((_, reason)) if rest.starts_with('\\') || drive => reason,
+        _ => rest,
+    };
+    let code = rest.rfind(" (0x").filter(|&at| {
+        let digits = &rest[at + 4..];
+        digits.strip_suffix(')').is_some_and(|hex| !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()))
+    });
+    Some(code.map_or(rest, |at| &rest[..at]))
 }
 
 /// The quoted description in `Error Domain=… Code=… "<text>" UserInfo={…}`.
@@ -112,8 +129,8 @@ mod tests {
             .to_owned(),
         };
         let windows = ::trash::Error::Os {
-            code: -2144927705,
-            description: "The device is not ready.".to_owned(),
+            code: -2147024875,
+            description: "windows error: The device is not ready. (0x80070015)".to_owned(),
         };
         let linux = ::trash::Error::Unknown {
             description: "A mount points file could be opened, but the call to `getmntent` returned NULL.".to_owned(),
@@ -132,6 +149,24 @@ mod tests {
             "A mount points file could be opened, but the call to getmntent returned NULL."
         );
         assert_eq!(super::reason(other), "CanonicalizePath");
+    }
+
+    // Final review F6: trash 5.4.0's Windows shapes (its src/windows.rs:25-26 and :90).
+    #[test]
+    fn a_windows_reason_loses_the_prefix_the_path_and_the_code() {
+        let os = |description: &str| ::trash::Error::Os {
+            code: -2144927694,
+            description: description.to_owned(),
+        };
+        let share = r"windows error: \\server\share\x: the Recycle Bin is not available on this drive (0x80270032)";
+        let drive = r"windows error: C:\Users\me\notes\a.md: the source is in use by another process (0x80270030)";
+        let long = r"windows error: \\?\C:\notes\a.md: Access is denied. (0x80070005)";
+        let whole = "windows error: the shell's file operation failed (0x80004005)";
+
+        assert_eq!(super::reason(os(share)), "the Recycle Bin is not available on this drive");
+        assert_eq!(super::reason(os(drive)), "the source is in use by another process");
+        assert_eq!(super::reason(os(long)), "Access is denied.");
+        assert_eq!(super::reason(os(whole)), "the shell's file operation failed");
     }
 
     /// The attributes written just above the item that starts at `at`.

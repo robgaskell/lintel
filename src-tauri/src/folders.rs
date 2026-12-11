@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
 use crate::files::{self, link_walk_refusal, Links, RealLinks, CHECK_BUDGET};
 use crate::folder_watch::{FolderChange, FolderSignal, FolderSink, FolderWatches};
@@ -124,7 +124,7 @@ impl Budget {
 #[tauri::command]
 pub async fn list_folder(path: String) -> Result<FolderListing, UiError> {
     list_off_the_runtime(path, |path| {
-        list_within(path, LIST_TIMEOUT, |path| {
+        read_within(path, LIST_TIMEOUT, |path| {
             list_with(
                 path,
                 Budget::new(CHECK_BUDGET, ENTRY_BUDGET),
@@ -165,10 +165,11 @@ where
         .unwrap_or_else(|_| vec![PathKind::Unknown; count])
 }
 
-/// Runs `list` on its own thread; past `timeout` it is left to finish on its own.
-fn list_within<F>(path: String, timeout: Duration, list: F) -> Result<FolderListing, UiError>
+/// Runs `read` on its own thread; past `timeout` it is left to finish on its own.
+fn read_within<T, F>(path: String, timeout: Duration, read: F) -> Result<T, UiError>
 where
-    F: FnOnce(&Path) -> Result<FolderListing, UiError> + Send + 'static,
+    T: Send + 'static,
+    F: FnOnce(&Path) -> Result<T, UiError> + Send + 'static,
 {
     let name = base_name(Path::new(&path));
     let reading = Reading::new();
@@ -177,18 +178,18 @@ where
     };
     let (send, answer) = mpsc::channel();
     thread::spawn(move || {
-        let listing = list(Path::new(&path));
+        let answered = read(Path::new(&path));
         drop(reader);
-        let _ = send.send(listing);
+        let _ = send.send(answered);
     });
     match answer.recv_timeout(timeout) {
-        Ok(listing) => listing,
+        Ok(answered) => answered,
         Err(mpsc::RecvTimeoutError::Timeout) if reading.give_up() => Err(timed_out(&name)),
         // It ended just as time ran out; its answer is on the way.
         Err(mpsc::RecvTimeoutError::Timeout) => {
             answer.recv().unwrap_or_else(|_| Err(unreadable(&name)))
         }
-        // The listing panicked.
+        // The read panicked.
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(unreadable(&name)),
     }
 }
@@ -505,14 +506,32 @@ fn timed_out(name: &str) -> UiError {
 /// Makes an empty Markdown file in `folder`, adding `.md` to a name with no extension.
 /// It never replaces a file (spec item 11). Returns the new path.
 #[tauri::command]
-pub async fn create_file(folder: String, name: String) -> Result<String, UiError> {
-    create_off_the_runtime(name, move |name| create_file_in(Path::new(&folder), name)).await
+pub async fn create_file<R: Runtime>(
+    window: Window<R>,
+    folder: String,
+    name: String,
+) -> Result<String, UiError> {
+    let root = root_of(&window);
+    create_off_the_runtime(name, move |name| {
+        check_inside(root.as_deref(), files::canonical(Path::new(&folder)), true)?;
+        create_file_in(Path::new(&folder), name)
+    })
+    .await
 }
 
 /// Makes a folder in `folder`. Returns the new path.
 #[tauri::command]
-pub async fn create_folder(folder: String, name: String) -> Result<String, UiError> {
-    create_off_the_runtime(name, move |name| create_folder_in(Path::new(&folder), name)).await
+pub async fn create_folder<R: Runtime>(
+    window: Window<R>,
+    folder: String,
+    name: String,
+) -> Result<String, UiError> {
+    let root = root_of(&window);
+    create_off_the_runtime(name, move |name| {
+        check_inside(root.as_deref(), files::canonical(Path::new(&folder)), true)?;
+        create_folder_in(Path::new(&folder), name)
+    })
+    .await
 }
 
 async fn create_off_the_runtime<F>(name: String, work: F) -> Result<String, UiError>
@@ -669,17 +688,21 @@ fn create_failed(name: &str, reason: &str) -> UiError {
 }
 
 /// Renames the file or folder at `path` to `new_name` in the same folder, adding `.md` to a
-/// file name with no extension. It never replaces an entry (spec item 10). Open docs, claims
-/// and watches follow, and each window concerned hears PATHS_MOVED. Returns the new path.
+/// file name with no extension. It refuses a name already taken (spec item 10); see
+/// known-issues.md for drives without a safe rename. Open docs, claims and watches follow,
+/// and each window concerned hears PATHS_MOVED. Returns the new path.
 #[tauri::command]
 pub async fn rename_entry<R: Runtime>(
     app: AppHandle<R>,
+    window: Window<R>,
     path: String,
     new_name: String,
 ) -> Result<String, UiError> {
+    let root = root_of(&window);
     let shown = base_name(Path::new(&path));
     // Releasing watches waits on the OS watcher thread.
     tauri::async_runtime::spawn_blocking(move || {
+        check_inside(root.as_deref(), entry_path(Path::new(&path)), false)?;
         let parts = Renaming {
             registry: &app.state::<PathRegistry>(),
             watcher: &app.state::<Watcher>(),
@@ -725,6 +748,10 @@ impl Renaming<'_> {
         }
         if fs::symlink_metadata(&target).is_ok() && !same_entry(&source, &target) {
             return Err(exists(&name));
+        }
+        // Else the rename would take over that tab's claim and watch (final review F2).
+        if let Some(open) = open_at(self.registry.claimed(), &source, &target) {
+            return Err(open_in_tab(&base_name(Path::new(&open))));
         }
 
         let _one_at_a_time = RENAMES.lock().unwrap_or_else(PoisonError::into_inner);
@@ -804,16 +831,22 @@ pub struct MarkdownCount {
 }
 
 /// How many Markdown files the folder holds, for the Move to Trash prompt (spec item 14).
+/// It stops waiting on a dead mount as list_folder does; the prompt then asks without a count.
 #[tauri::command]
-pub async fn count_markdown(path: String) -> MarkdownCount {
+pub async fn count_markdown<R: Runtime>(
+    window: Window<R>,
+    path: String,
+) -> Result<MarkdownCount, UiError> {
+    let root = root_of(&window);
+    let name = base_name(Path::new(&path));
     tauri::async_runtime::spawn_blocking(move || {
-        count_markdown_in(Path::new(&path), &mut Budget::new(CHECK_BUDGET, ENTRY_BUDGET))
+        read_within(path, LIST_TIMEOUT, move |path| {
+            check_inside(root.as_deref(), files::canonical(path), false)?;
+            Ok(count_markdown_in(path, &mut Budget::new(CHECK_BUDGET, ENTRY_BUDGET)))
+        })
     })
     .await
-    .unwrap_or(MarkdownCount {
-        count: 0,
-        complete: false,
-    })
+    .unwrap_or_else(|_| Err(unreadable(&name)))
 }
 
 /// Breadth-first, by the listing's rules, as holds_markdown walks.
@@ -845,10 +878,16 @@ fn count_markdown_in(dir: &Path, budget: &mut Budget) -> MarkdownCount {
 
 /// Moves the file or folder at `path` to the Trash or Recycle Bin (spec item 14).
 #[tauri::command]
-pub async fn trash_entry<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), UiError> {
+pub async fn trash_entry<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    path: String,
+) -> Result<(), UiError> {
+    let root = root_of(&window);
     let shown = base_name(Path::new(&path));
     // Releasing watches waits on the OS watcher thread.
     tauri::async_runtime::spawn_blocking(move || {
+        check_inside(root.as_deref(), entry_path(Path::new(&path)), false)?;
         trash_with(
             app.state::<AppTrash>().0.as_ref(),
             &app.state::<Watcher>(),
@@ -936,6 +975,35 @@ fn paths_moved_by_window(
     events
 }
 
+/// The first of `claims` at or under `target`, by name as the volume matches names, leaving
+/// out claims at or under `source`, which move with it.
+fn open_at(mut claims: Vec<String>, source: &Path, target: &Path) -> Option<String> {
+    let (parent, name) = (target.parent()?, target.file_name()?.to_string_lossy());
+    claims.sort();
+    claims.into_iter().find(|claim| {
+        let claim = Path::new(claim);
+        let first = claim.strip_prefix(parent).ok().and_then(|rest| rest.iter().next());
+        !claim.starts_with(source) && first.is_some_and(|first| names_clash(&first.to_string_lossy(), &name))
+    })
+}
+
+// Linux file systems here tell names apart by case.
+fn names_clash(a: &str, b: &str) -> bool {
+    if cfg!(target_os = "linux") {
+        a == b
+    } else {
+        same_name(a, b)
+    }
+}
+
+fn open_in_tab(name: &str) -> UiError {
+    UiError::new(
+        "files.openInTab",
+        "{name} is still open in a tab. Close the tab first, or choose another name.",
+        [("name", name.to_owned())],
+    )
+}
+
 /// A case-only rename's target is the entry itself (Ruling 103): same folder, the names
 /// match after NFC and case folding, and on Unix the same inode, so a hard link is not.
 fn same_entry(source: &Path, target: &Path) -> bool {
@@ -1004,13 +1072,21 @@ fn same_name(a: &str, b: &str) -> bool {
 /// Renames `from` to `to`, failing with AlreadyExists rather than replace anything there
 /// (Ruling 102). A case-only rename of one entry is allowed.
 fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    // MoveFileExW does a case-only rename itself, so its refusal means another entry, which a
+    // case-sensitive folder can hold; same_entry cannot tell the two apart there.
+    rename_no_replace_with(from, to, cfg!(windows))
+}
+
+fn rename_no_replace_with(from: &Path, to: &Path, refusal_is_final: bool) -> io::Result<()> {
     match os_rename_no_replace(from, to) {
         Ok(()) => Ok(()),
         Err(NoReplace::Unsupported) => rename_after_check(from, to),
         // A case-insensitive volume that refuses a case-only rename of the entry itself;
         // nothing else can be replaced (Ruling 106).
         Err(NoReplace::Failed(e))
-            if e.kind() == io::ErrorKind::AlreadyExists && same_entry(from, to) =>
+            if e.kind() == io::ErrorKind::AlreadyExists
+                && !refusal_is_final
+                && same_entry(from, to) =>
         {
             fs::rename(from, to)
         }
@@ -1171,6 +1247,31 @@ fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
     std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+}
+
+fn root_of<R: Runtime>(window: &Window<R>) -> Option<String> {
+    window.state::<FolderWatches>().root_of(window.label())
+}
+
+/// Refuses unless `path` lies strictly below `root`, the calling window's open folder, or is
+/// that folder where `root_allowed` (final review F4). A path that does not resolve passes:
+/// acting on it then fails with its own error.
+fn check_inside(
+    root: Option<&str>,
+    path: io::Result<PathBuf>,
+    root_allowed: bool,
+) -> Result<(), UiError> {
+    let Ok(path) = path else {
+        return Ok(());
+    };
+    match root.and_then(|root| files::canonical(Path::new(root)).ok()) {
+        Some(root) if path.starts_with(&root) && (root_allowed || path != root) => Ok(()),
+        _ => Err(UiError::new(
+            "folders.outsideFolder",
+            "Lintel only changes items inside the open folder.",
+            [],
+        )),
+    }
 }
 
 fn rename_failed(name: &str, reason: &str) -> UiError {
@@ -1398,7 +1499,7 @@ mod tests {
     fn a_listing_that_blocks_times_out() {
         let started = Instant::now();
 
-        let answer = list_within("/stuck/share".into(), Duration::from_millis(200), |_| {
+        let answer = read_within("/stuck/share".into(), Duration::from_millis(200), |_| {
             thread::sleep(Duration::from_secs(3));
             Ok(FolderListing {
                 entries: Vec::new(),
@@ -1604,7 +1705,7 @@ mod tests {
     #[test]
     fn a_listing_still_stuck_answers_at_once_without_a_new_thread() {
         let (release, wait) = mpsc::channel::<()>();
-        let first = list_within(
+        let first = read_within(
             "/stuck/again".into(),
             Duration::from_millis(100),
             move |_| {
@@ -1617,7 +1718,7 @@ mod tests {
         let call = Arc::clone(&called);
         let started = Instant::now();
 
-        let second = list_within("/stuck/again".into(), Duration::from_secs(1), move |_| {
+        let second = read_within("/stuck/again".into(), Duration::from_secs(1), move |_| {
             call.store(true, Ordering::SeqCst);
             empty()
         });
@@ -1628,7 +1729,7 @@ mod tests {
         release.send(()).unwrap();
         // Once the stuck read ends, the path is read again.
         let freed = Instant::now();
-        while list_within("/stuck/again".into(), Duration::from_secs(1), |_| empty()) != empty() {
+        while read_within("/stuck/again".into(), Duration::from_secs(1), |_| empty()) != empty() {
             assert!(freed.elapsed() < Duration::from_secs(5), "never freed");
             thread::sleep(Duration::from_millis(10));
         }
@@ -1708,7 +1809,7 @@ mod tests {
 
     #[test]
     fn a_listing_that_panics_is_unreadable() {
-        let answer = list_within("/x/boom".into(), Duration::from_secs(1), |_| panic!("boom"));
+        let answer: Result<FolderListing, _> = read_within("/x/boom".into(), Duration::from_secs(1), |_| panic!("boom"));
 
         assert_eq!(answer, Err(unreadable("boom")));
     }
@@ -1906,16 +2007,118 @@ mod tests {
         assert_eq!(error.args["name"], "notes.md");
     }
 
+    /// A mock app whose window "main" has `root` open in Files. No test reaches a real Trash.
+    fn app_with_folder(root: &Path) -> (tauri::App<tauri::test::MockRuntime>, tauri::Window<tauri::test::MockRuntime>) {
+        let app = tauri::test::mock_builder()
+            .manage(PathRegistry::default())
+            .build(crate::test_support::mock_context())
+            .unwrap();
+        app.manage(Watcher::new(|_, _| {}));
+        let start: crate::folder_watch::Start =
+            Arc::new(|_: &Path, _| Ok(Box::new(()) as Box<dyn crate::folder_watch::OsWatch>));
+        app.manage(FolderWatches::new(app.handle().clone(), start));
+        app.manage(AppTrash(Box::new(crate::trash::FakeTrash(|_: &Path| {
+            Err("no Trash in this test".to_owned())
+        }))));
+        let window = crate::test_support::window(&app, "main");
+        app.state::<FolderWatches>().watch("main", text_of(root));
+        (app, window)
+    }
+
+    fn text_of(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
     #[test]
     fn the_create_commands_answer_off_the_runtime() {
-        let dir = temp_dir("folders-create-commands");
-        let folder = dir.to_string_lossy().into_owned();
+        let dir = files::canonical(&temp_dir("folders-create-commands")).unwrap();
+        let (_app, window) = app_with_folder(&dir);
+        let folder = text_of(&dir);
 
-        let file = block_on(create_file(folder.clone(), "a".into())).unwrap();
-        let made = block_on(create_folder(folder, "b".into())).unwrap();
+        let file = block_on(create_file(window.clone(), folder.clone(), "a".into())).unwrap();
+        let made = block_on(create_folder(window, folder, "b".into())).unwrap();
 
         assert!(Path::new(&file).is_file());
         assert!(Path::new(&made).is_dir());
+    }
+
+    // Final review F4: Rust acts only strictly below the calling window's open folder.
+    #[test]
+    fn the_commands_refuse_a_path_outside_the_window_s_folder_and_the_folder_itself() {
+        let dir = files::canonical(&temp_dir("folders-confined")).unwrap();
+        let (root, outside) = (dir.join("root"), dir.join("outside"));
+        write(root.join("a.md"));
+        write(outside.join("b.md"));
+        let (app, window) = app_with_folder(&root);
+        let none = crate::test_support::window(&app, "w-1");
+        let code = |answer: Result<(), UiError>| answer.map_err(|e| e.code);
+        let rename = |path: &Path| {
+            let answer = block_on(rename_entry(app.handle().clone(), window.clone(), text_of(path), "c".into()));
+            code(answer.map(|_| ()))
+        };
+        let trash = |path: &Path| code(block_on(trash_entry(app.handle().clone(), window.clone(), text_of(path))));
+        let count = |path: &Path| code(block_on(count_markdown(window.clone(), text_of(path))).map(|_| ()));
+        let create = |window: &tauri::Window<_>, folder: &Path| {
+            code(block_on(create_file(window.clone(), text_of(folder), "n".into())).map(|_| ()))
+        };
+        let refused = Err("folders.outsideFolder");
+
+        assert_eq!(rename(&outside.join("b.md")), refused);
+        assert_eq!(rename(&root), refused);
+        assert_eq!(trash(&outside.join("b.md")), refused);
+        assert_eq!(trash(&root), refused);
+        assert_eq!(count(&outside), refused);
+        assert_eq!(count(&root), refused);
+        assert_eq!(create(&window, &outside), refused);
+        assert_eq!(create(&window, &root.join("..").join("outside")), refused);
+        assert_eq!(create(&none, &root), refused);
+        let folder = block_on(create_folder(window.clone(), text_of(&outside), "x".into()));
+        assert_eq!(folder.map(|_| ()).map_err(|e| e.code), refused);
+
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert!(root.join("a.md").is_file());
+    }
+
+    #[test]
+    fn the_commands_act_in_the_window_s_folder_and_below_it() {
+        let root = files::canonical(&temp_dir("folders-confined-inside")).unwrap();
+        write(root.join("a.md"));
+        write(root.join("docs").join("b.md"));
+        let (app, window) = app_with_folder(&root);
+
+        let made = block_on(create_file(window.clone(), text_of(&root), "n".into()));
+        let sub = block_on(create_folder(window.clone(), text_of(&root.join("docs")), "sub".into()));
+        let counted = block_on(count_markdown(window.clone(), text_of(&root.join("docs"))));
+        let renamed = block_on(rename_entry(app.handle().clone(), window, text_of(&root.join("a.md")), "c".into()));
+
+        assert_eq!(made.unwrap(), text_of(&root.join("n.md")));
+        assert!(Path::new(&sub.unwrap()).is_dir());
+        assert_eq!(counted.unwrap(), MarkdownCount { count: 1, complete: true });
+        assert_eq!(renamed.unwrap(), text_of(&root.join("c.md")));
+    }
+
+    // Final review F5: as a listing does, a count stops waiting on a dead mount.
+    #[test]
+    fn a_count_of_a_folder_still_stuck_in_an_earlier_read_answers_at_once() {
+        let root = files::canonical(&temp_dir("folders-count-stuck")).unwrap();
+        let stuck = root.join("stuck");
+        write(stuck.join("a.md"));
+        let (_app, window) = app_with_folder(&root);
+        let (release, held) = mpsc::channel::<()>();
+        let first = read_within(text_of(&stuck), Duration::from_millis(100), move |_| {
+            let _ = held.recv();
+            empty()
+        });
+        assert_eq!(first.map_err(|e| e.code), Err("folders.timedOut"));
+
+        let started = Instant::now();
+        let counted = block_on(count_markdown(window, text_of(&stuck)));
+        let took = started.elapsed();
+        release.send(()).unwrap();
+
+        assert_eq!(counted.map_err(|e| e.code), Err("folders.timedOut"));
+        assert!(took < Duration::from_secs(1), "{took:?}");
     }
 
     #[test]
@@ -1935,8 +2138,9 @@ mod tests {
 
         assert_eq!(full, MarkdownCount { count: 12, complete: true });
         assert!(!spent.complete && spent.count <= 3, "{spent:?}");
-        let command = block_on(count_markdown(dir.to_string_lossy().into_owned()));
-        assert_eq!(command, MarkdownCount { count: 12, complete: true });
+        let (_app, window) = app_with_folder(&files::canonical(dir.parent().unwrap()).unwrap());
+        let command = block_on(count_markdown(window, text_of(&files::canonical(&dir).unwrap())));
+        assert_eq!(command.unwrap(), MarkdownCount { count: 12, complete: true });
         assert_eq!(serde_json::to_value(&full).unwrap(), json!({ "count": 12, "complete": true }));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -2366,12 +2570,14 @@ mod tests {
             app.manage(Watcher::new(|_, _| {}));
             let (send, _signals) = mpsc::channel();
             app.manage(FolderWatches::new(Signals(Mutex::new(send)), fake_start()));
-            crate::test_support::window(&app, "main");
+            let window = crate::test_support::window(&app, "main");
+            app.state::<FolderWatches>().watch("main", text(&dir));
             let heard = crate::test_support::heard_any(&app, PATHS_MOVED);
             app.state::<PathRegistry>().claim("main", &text(&dir.join("a.md")));
 
             let path = block_on(rename_entry(
                 app.handle().clone(),
+                window,
                 text(&dir.join("a.md")),
                 "b".into(),
             ))
@@ -2465,13 +2671,36 @@ mod tests {
             assert_eq!(fs::read_to_string(dir.join("b.md")).unwrap(), "b");
 
             // Linux file systems here tell the two names apart, so there is no same entry.
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "macos")]
             {
                 forcing(Forced::Exists, || {
                     rename_no_replace(&dir.join("notes.md"), &dir.join("Notes.md")).unwrap();
                 });
                 assert_eq!(listed(&dir), ["Notes.md", "a.md", "b.md"]);
             }
+            #[cfg(windows)]
+            {
+                forcing(Forced::Exists, || {
+                    let refused = rename_no_replace(&dir.join("notes.md"), &dir.join("Notes.md"));
+                    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+                });
+                assert_eq!(listed(&dir), ["a.md", "b.md", "notes.md"]);
+            }
+        }
+
+        // Final review F3: MoveFileExW does a case-only rename itself, so when it refuses, the
+        // target is another entry, which a case-sensitive folder can hold.
+        #[test]
+        fn where_the_os_renames_case_itself_its_refusal_always_stands() {
+            let dir = files::canonical(&temp_dir("rename-refusal-final")).unwrap();
+            put(&dir.join("notes.md"), "n");
+
+            forcing(Forced::Exists, || {
+                let refused = rename_no_replace_with(&dir.join("notes.md"), &dir.join("Notes.md"), true);
+                assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            });
+
+            assert_eq!(listed(&dir), ["notes.md"]);
         }
 
         #[test]
@@ -2586,6 +2815,101 @@ mod tests {
             w.registry.drop_window("main");
 
             assert!(!w.registry.moved_away("main", &text(&a)));
+        }
+
+        fn save(w: &World, label: &str, path: &Path) -> Result<String, &'static str> {
+            files::save_text(&w.registry, &w.watcher, label, &text(path), "saved", None).map_err(|e| e.code)
+        }
+
+        // Final review F1.
+        #[test]
+        fn a_file_renamed_and_renamed_back_still_saves() {
+            let w = world("rename-round-trip", fake_start());
+            let (notes, note) = (w.dir.join("notes.md"), w.dir.join("note.md"));
+            put(&notes, "n");
+            w.open("main", &notes);
+
+            w.rename(&notes, "note.md").unwrap();
+            w.rename(&note, "notes.md").unwrap();
+
+            assert!(save(&w, "main", &notes).is_ok(), "{:?}", save(&w, "main", &notes));
+            assert_eq!(fs::read_to_string(&notes).unwrap(), "saved");
+            assert_eq!(save(&w, "main", &note), Err("files.movedWhileSaving"));
+        }
+
+        #[test]
+        fn a_folder_renamed_and_renamed_back_still_saves_each_file_in_it() {
+            let w = world("rename-folder-round-trip", fake_start());
+            let (docs, old) = (w.dir.join("docs"), w.dir.join("old"));
+            let (a, b) = (docs.join("a.md"), docs.join("sub").join("b.md"));
+            put(&a, "a");
+            put(&b, "b");
+            w.open("main", &a);
+            w.open("main", &b);
+
+            w.rename(&docs, "old").unwrap();
+            w.rename(&old, "docs").unwrap();
+
+            assert_eq!(save(&w, "main", &a).map(|_| ()), Ok(()));
+            assert_eq!(save(&w, "main", &b).map(|_| ()), Ok(()));
+            assert_eq!(save(&w, "main", &old.join("a.md")), Err("files.movedWhileSaving"));
+        }
+
+        // Final review F2: a tab of a file deleted outside Lintel stays open (spec item 14).
+        #[test]
+        fn a_rename_onto_a_file_still_open_in_a_tab_is_refused() {
+            let w = world("rename-onto-open", fake_start());
+            let (notes, draft) = (w.dir.join("notes.md"), w.dir.join("draft.md"));
+            put(&notes, "old");
+            put(&draft, "draft");
+            w.open("B", &notes);
+            w.open("A", &draft);
+            fs::remove_file(&notes).unwrap();
+
+            let refused = w.rename(&draft, "notes");
+
+            let error = refused.unwrap_err();
+            assert_eq!(error.code, "files.openInTab");
+            assert_eq!(error.args["name"], "notes.md");
+            assert_eq!(listed(&w.dir), ["draft.md"]);
+            assert_eq!(w.registry.claim("X", &text(&notes)), Some("B".to_owned()));
+            assert_eq!(w.registry.claim("X", &text(&draft)), Some("A".to_owned()));
+            assert!(w.heard_labels().is_empty());
+        }
+
+        #[test]
+        fn a_rename_onto_a_folder_a_tab_still_holds_a_file_in_is_refused() {
+            let w = world("rename-onto-open-folder", fake_start());
+            let (docs, other) = (w.dir.join("docs"), w.dir.join("other"));
+            put(&docs.join("sub").join("a.md"), "a");
+            put(&other.join("b.md"), "b");
+            // Claimed only: on Windows a folder watch inside would hold up the delete.
+            assert_eq!(w.registry.claim("main", &text(&docs.join("sub").join("a.md"))), None);
+            fs::remove_dir_all(&docs).unwrap();
+
+            let refused = w.rename(&other, "docs");
+
+            let error = refused.unwrap_err();
+            assert_eq!(error.code, "files.openInTab");
+            assert_eq!(error.args["name"], "a.md");
+            assert_eq!(listed(&w.dir), ["other"]);
+            let held = docs.join("sub").join("a.md");
+            assert_eq!(w.registry.claim("X", &text(&held)), Some("main".to_owned()));
+        }
+
+        #[test]
+        fn a_tab_of_the_entry_itself_never_blocks_its_rename() {
+            let w = world("rename-own-tab", fake_start());
+            let (docs, notes) = (w.dir.join("docs"), w.dir.join("notes.md"));
+            put(&docs.join("a.md"), "a");
+            put(&notes, "n");
+            w.open("main", &docs.join("a.md"));
+            w.open("main", &notes);
+
+            w.rename(&docs, "old").unwrap();
+            w.rename(&notes, "Notes").unwrap();
+
+            assert_eq!(listed(&w.dir), ["Notes.md", "old"]);
         }
 
         // Trash shares the rename's world: its release, hold and restore.
@@ -2795,8 +3119,10 @@ mod tests {
                     heard.lock().unwrap().push(path.to_path_buf());
                     into_bin(&bin, path)
                 }))));
+                let window = crate::test_support::window(&app, "main");
+                app.state::<FolderWatches>().watch("main", text(&dir));
 
-                block_on(trash_entry(app.handle().clone(), text(&a))).unwrap();
+                block_on(trash_entry(app.handle().clone(), window, text(&a))).unwrap();
 
                 assert_eq!(*calls.lock().unwrap(), vec![a.clone()]);
                 assert!(!a.exists());

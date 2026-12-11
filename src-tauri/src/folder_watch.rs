@@ -176,6 +176,11 @@ impl FolderWatches {
         lock(&self.entries).get(label).is_some_and(FolderWatch::watching)
     }
 
+    /// The window's open folder, watched or not.
+    pub(crate) fn root_of(&self, label: &str) -> Option<String> {
+        lock(&self.entries).get(label).map(|entry| entry.root.clone())
+    }
+
     /// The windows whose folder equals `path` or lies under it, watched or not.
     pub(crate) fn labels_under(&self, path: &Path) -> Vec<String> {
         lock(&self.entries)

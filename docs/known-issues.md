@@ -136,7 +136,9 @@ If a network folder's server stops answering while Lintel lists it, Lintel stops
 after 5 seconds and says the folder took too long. A folder inside the one being listed
 that stops answering is shown without being checked for Markdown files. The stuck read may
 stay in the background until the system gives up on the server, and keeps one of Lintel's
-threads busy until then. Lintel does not read that folder again while it is stuck.
+threads busy until then. Lintel does not read that folder again while it is stuck. Move to
+Trash on a folder there also stops waiting after 5 seconds, and then asks without saying how
+many Markdown files the folder holds.
 
 ## Rename can replace a file made at the same instant on some drives
 

@@ -391,6 +391,7 @@ export const en = {
   'errors.files.readOnly': 'This file is read-only.',
   'errors.files.createFailed': 'Could not create {name}: {reason}',
   'errors.files.renameFailed': 'Could not rename {name}: {reason}',
+  'errors.files.openInTab': '{name} is still open in a tab. Close the tab first, or choose another name.',
   'errors.trash.failed': 'Could not move {name} to the Trash or Recycle Bin: {reason}',
   // Why a new name is refused; the same as names.*, for Rust's check just before it acts.
   'errors.names.empty': 'A name cannot be empty or only spaces.',
@@ -407,6 +408,7 @@ export const en = {
   'errors.folders.unreadable': 'Could not read the folder {name}.',
   'errors.folders.notAFolder': '{name} is not a folder.',
   'errors.folders.timedOut': 'The folder {name} took too long to answer.',
+  'errors.folders.outsideFolder': 'Lintel only changes items inside the open folder.',
   'errors.folders.watchLimit': 'This folder is too large to watch. Lintel updates the list when you return to the window.',
   'errors.folders.watchFailed':
     'Lintel cannot watch this folder for changes ({reason}). It updates the list when you return to the window.',

@@ -350,6 +350,7 @@ const messages: Required<Translation> = {
   'errors.files.readOnly': 'Diese Datei ist schreibgeschützt.',
   'errors.files.createFailed': '{name} konnte nicht erstellt werden: {reason}',
   'errors.files.renameFailed': '{name} konnte nicht umbenannt werden: {reason}',
+  'errors.files.openInTab': '{name} ist noch in einem Tab geöffnet. Schließen Sie den Tab zuerst, oder wählen Sie einen anderen Namen.',
   'errors.trash.failed': '{name} konnte nicht in den Papierkorb verschoben werden: {reason}',
   'errors.names.empty': 'Ein Name darf nicht leer sein oder nur aus Leerzeichen bestehen.',
   'errors.names.dots': '„.“ und „..“ können nicht als Namen verwendet werden.',
@@ -365,6 +366,7 @@ const messages: Required<Translation> = {
   'errors.folders.unreadable': 'Der Ordner {name} konnte nicht gelesen werden.',
   'errors.folders.notAFolder': '{name} ist kein Ordner.',
   'errors.folders.timedOut': 'Der Ordner {name} hat nicht rechtzeitig geantwortet.',
+  'errors.folders.outsideFolder': 'Lintel ändert nur Elemente im geöffneten Ordner.',
   'errors.folders.watchLimit':
     'Dieser Ordner ist zu groß, um ihn zu überwachen. Lintel aktualisiert die Liste, wenn Sie zum Fenster zurückkehren.',
   'errors.folders.watchFailed':

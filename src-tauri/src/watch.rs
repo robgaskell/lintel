@@ -196,6 +196,24 @@ impl Watched {
         self.version += 1;
     }
 
+    /// Takes in the watches of the file `moved` onto this path. Answers a notice for each watch
+    /// here that last heard of another file.
+    fn join(&mut self, moved: Watched) -> Vec<(String, Notice)> {
+        let notices = if self.hash == moved.hash {
+            Vec::new()
+        } else {
+            self.hash = moved.hash;
+            self.notices(|_, _| true)
+        };
+        self.version = self.version.max(moved.version) + 1;
+        self.saves += moved.saves;
+        self.missed |= moved.missed;
+        for (sub, count) in moved.subs {
+            *self.subs.entry(sub).or_insert(0) += count;
+        }
+        notices
+    }
+
     /// A notice of `hash` for each watch that `send_to` accepts, by label and spelling.
     fn notices(&self, send_to: impl Fn(&str, &str) -> bool) -> Vec<(String, Notice)> {
         self.subs
@@ -579,12 +597,14 @@ impl Watcher {
         self.os_request(OsRequest::Check(HashSet::new()));
     }
 
-    /// Carries each watch of a file that equals `from` or lies under it to its path under `to`.
-    /// The front end spells watched paths canonically, so spellings move the same way.
+    /// Carries each watch of a file that equals `from` or lies under it to its path under `to`,
+    /// joining any watch already there. The front end spells watched paths canonically, so
+    /// spellings move the same way.
     pub(crate) fn move_under(&self, from: &Path, to: &Path) {
         let moved = |path: &Path| follow(path, from, to);
-        let mut files = self.lock();
-        let files = &mut *files;
+        let mut notices = Vec::new();
+        let mut guard = self.lock();
+        let files = &mut *guard;
         let keys: Vec<PathBuf> = files.by_key.keys().filter(|k| k.starts_with(from)).cloned().collect();
         let mut carried = Vec::new();
         for key in keys {
@@ -600,7 +620,6 @@ impl Watcher {
                 carried.push((new, watched));
             }
         }
-        files.by_key.extend(carried);
         let counts: Vec<(PathBuf, usize)> = files
             .folder_counts
             .iter()
@@ -610,7 +629,16 @@ impl Watcher {
         for (folder, count) in counts {
             files.folder_counts.remove(&folder);
             if let Some(new) = moved(&folder) {
-                files.folder_counts.insert(new, count);
+                *files.folder_counts.entry(new).or_insert(0) += count;
+            }
+        }
+        // A stale tab may still watch the path (final review F2): both keep watching it.
+        for (new, watched) in carried {
+            if let Some(there) = files.by_key.get_mut(&new) {
+                notices.extend(there.join(watched));
+                files.remove_folder(folder_of(&new));
+            } else {
+                files.by_key.insert(new, watched);
             }
         }
         for (path, was_moved) in files.held_saves.values_mut() {
@@ -623,6 +651,8 @@ impl Watcher {
             .map(|(f, guard)| (moved(&f).unwrap_or(f), guard.map(|g| moved(&g).unwrap_or(g))))
             .collect();
         files.held = files.held.take().map(|h| moved(&h).unwrap_or(h));
+        drop(guard);
+        self.send(notices);
     }
 
     fn os_request(&self, request: OsRequest) {
@@ -2413,6 +2443,55 @@ mod tests {
         free.send(()).unwrap();
 
         assert!(took < Duration::from_secs(1), "waited {took:?}");
+    }
+
+    // Final review F2: a stale tab may still watch the path a file moves onto.
+    #[test]
+    fn a_file_moved_onto_a_watched_path_keeps_every_window_s_watch_there() {
+        let (_dir, root) = canonical_dir();
+        let (a, b) = (put(&root.join("a.md"), "draft"), put(&root.join("b.md"), "old"));
+        let (watcher, notices) = watcher();
+        watch_now(&watcher, "A", a.clone(), &hash("draft"));
+        watch_now(&watcher, "B", b.clone(), &hash("old"));
+        thread::sleep(DEBOUNCE * 2);
+
+        // Held as a rename holds it, so no check races the move.
+        let released = watcher.release_under(&root);
+        fs::rename(&a, &b).unwrap();
+        watcher.restore(released, &[the_move(Path::new(&a), Path::new(&b))]);
+
+        {
+            let files = watcher.lock();
+            let subs: Vec<&str> = files.by_key[Path::new(&b)].subs.keys().map(|(l, _)| l.as_str()).collect();
+            assert_eq!(subs, ["A", "B"]);
+            assert_eq!(files.by_key.len(), 1);
+            assert_eq!(files.folder_counts.get(&root), Some(&1));
+        }
+        assert_eq!(next(&notices, "the move"), ("B".to_owned(), changed(&b, "draft")));
+        thread::sleep(DEBOUNCE * 2);
+        while notices.try_recv().is_ok() {}
+        fs::write(&b, "outside").unwrap();
+        let mut heard = vec![next(&notices, "an outside write"), next(&notices, "an outside write")];
+        heard.sort_by_key(|(label, _)| label.clone());
+        let want = |label: &str| (label.to_owned(), changed(&b, "outside"));
+        assert_eq!(heard, [want("A"), want("B")]);
+    }
+
+    #[test]
+    fn a_folder_moved_onto_a_watched_folder_adds_its_count_to_that_folder_s() {
+        let (_dir, root) = canonical_dir();
+        let (one, two) = (root.join("one"), root.join("two"));
+        let a = put(&one.join("a.md"), "a");
+        let b = put(&two.join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "A", a, &hash("a"));
+        watch_now(&watcher, "B", b.clone(), &hash("b"));
+
+        watcher.move_under(&one, &two);
+        assert_eq!(watcher.lock().folder_counts.get(&two), Some(&2));
+
+        watcher.unwatch("B", &b);
+        assert_eq!(watcher.lock().folder_counts.get(&two), Some(&1));
     }
 
     mod in_the_app {
