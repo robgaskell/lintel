@@ -55,7 +55,8 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 100;
+    /* Above every other layer, dockview's drop target (9999) included (Ruling 138 F3). */
+    z-index: 10000;
     display: flex;
     align-items: flex-start;
     justify-content: center;

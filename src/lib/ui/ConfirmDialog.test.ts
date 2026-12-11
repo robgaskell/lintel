@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
@@ -96,5 +98,29 @@ describe('ConfirmDialog (sidebar spec item 14, Ruling 133)', () => {
     expect(px(button.match(/min-width:\s*([\d.]+px)/)?.[1])).toBeGreaterThanOrEqual(24);
     expect(px(button.match(/min-height:\s*([\d.]+px)/)?.[1])).toBeGreaterThanOrEqual(24);
     expect(cssRule(css(), 'button:focus-visible')).toMatch(/outline:\s*2px solid var\(--accent\)/);
+  });
+});
+
+describe('the prompt layer (Ruling 138 F3)', () => {
+  function sources(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return sources(path);
+      return /\.(svelte|css)$/.test(entry.name) ? [path] : [];
+    });
+  }
+
+  // An upper bound: dockview's var(--dv-overlay-z-index) is 999, and every number is added.
+  const highest = (value: string) =>
+    [...value.replace(/var\(--dv-overlay-z-index\)/g, '999').matchAll(/\d+/g)].reduce((sum, m) => sum + Number(m[0]), 0);
+
+  it('sits above every other layer in the app', () => {
+    const prompt = Number(cssRule(css(), '.backdrop').match(/z-index:\s*(\d+)/)?.[1]);
+    expect(prompt).toBeGreaterThan(0);
+    const others = sources('src')
+      .filter((path) => !path.endsWith('ConfirmDialog.svelte'))
+      .flatMap((path) => [...readFileSync(path, 'utf8').matchAll(/z-index:\s*([^;]+)/g)].map((m) => ({ path, z: highest(m[1]!) })));
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.filter(({ z }) => z >= prompt)).toEqual([]);
   });
 });

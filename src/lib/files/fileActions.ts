@@ -1,7 +1,8 @@
 // New File, New Folder and Rename from the Files tree (spec items 10 and 11).
 
 import { tick } from 'svelte';
-import { docs, hasUnsavedEdits, removeDoc, type DocState } from '../docs/store.svelte';
+import type { Text } from '@codemirror/state';
+import { docs, hasUnsavedEdits, removeDoc, textSource, type DocState } from '../docs/store.svelte';
 import { plural, t } from '../i18n/index.svelte';
 import { uiErrorText } from '../i18n/uiError';
 import { countMarkdown, createFile, createFolder, renameEntry, trashEntry } from '../ipc';
@@ -318,6 +319,10 @@ async function trash(node: TreeNode, tree: FolderTree): Promise<void> {
   focusRow(path);
   if (!confirmed) return;
 
+  // The window is live while the move runs, so a tab may be edited after the answer (Ruling 138 F1).
+  const answered = new Map(docsAtOrUnder(path, platform).map((doc) => [doc.id, textSource(doc)]));
+  // Found now: a re-list during the move may drop the row first (Ruling 138 F2).
+  const candidates = rowsAround(tree, node);
   try {
     await trashEntry(path);
   } catch (err) {
@@ -325,43 +330,63 @@ async function trash(node: TreeNode, tree: FolderTree): Promise<void> {
     return;
   }
   announce(t(platform === 'windows' ? 'notice.movedToRecycleBin' : 'notice.movedToTrash', { name: node.entry.name }));
-  const workspace = requireWorkspace();
-  for (const doc of docsAtOrUnder(path, platform)) {
-    // Removed first, so closeDoc drops the tabs without asking to save.
-    removeDoc(doc.id);
-    void workspace.closeDoc(doc.id);
-  }
+  closeTrashedTabs(path, platform, answered);
   if (folderTree.current !== tree) return;
 
-  const next = rowAfter(tree, node);
+  // Found after the move: a folder an outside change removed meanwhile is not listed again.
   const parent = folderOf(node);
   forgetTrashed(path);
-  if (parent === null || findNode(parent.entry.path) === parent) await listFresh(parent);
-  if (folderTree.current !== tree || !focusOnTreeOrLost()) return;
-  if (next !== null && findNode(next) !== null) focusRow(next);
+  await listFresh(parent);
+  if (folderTree.current !== tree || !focusLeftWithRow()) return;
+  const next = candidates.find((candidate) => findNode(candidate) !== null);
+  if (next !== undefined) focusRow(next);
   else await focusFilesHeader();
+}
+
+// A tab as it was at the answer closes with no Save prompt; one edited since keeps its edits, deleted on disk.
+function closeTrashedTabs(path: string, platform: Platform, answered: Map<string, string | Text>): void {
+  const workspace = requireWorkspace();
+  for (const doc of docsAtOrUnder(path, platform)) {
+    // A CodeMirror Text is replaced on each edit, so the same object means no edit.
+    if (answered.get(doc.id) === textSource(doc)) {
+      // Removed first, so closeDoc drops the tabs without asking to save.
+      removeDoc(doc.id);
+      void workspace.closeDoc(doc.id);
+    } else {
+      doc.external = 'deleted';
+      doc.diskText = null;
+    }
+  }
 }
 
 function docsAtOrUnder(path: string, platform: Platform): DocState[] {
   return [...docs.values()].filter((doc) => doc.path !== null && isAtOrUnder(doc.path, path, platform));
 }
 
-// The next sibling row, else the previous visible row, which is the parent's row for a first child (Ruling 134).
-function rowAfter(tree: FolderTree, node: TreeNode): string | null {
+// The next sibling row, the previous visible row and the parent's row, in the order focus tries them (Ruling 134).
+function rowsAround(tree: FolderTree, node: TreeNode): string[] {
   const rows = visibleRows(tree);
   const at = rows.findIndex((row) => row.kind === 'entry' && row.node === node);
-  if (at < 0) return null;
+  if (at < 0) return [];
   const { level, parent } = rows[at]!;
+  const found: string[] = [];
   // Rows deeper than the item are inside it; a shallower one is past its folder.
   for (let i = at + 1; i < rows.length && rows[i]!.level >= level; i++) {
     const row = rows[i]!;
-    if (row.kind === 'entry' && row.parent === parent) return row.node.entry.path;
+    if (row.kind === 'entry' && row.parent === parent) {
+      found.push(row.node.entry.path);
+      break;
+    }
   }
   for (let i = at - 1; i >= 0; i--) {
     const row = rows[i]!;
-    if (row.kind === 'entry') return row.node.entry.path;
+    if (row.kind === 'entry') {
+      found.push(row.node.entry.path);
+      break;
+    }
   }
-  return null;
+  if (parent !== null) found.push(parent.entry.path);
+  return found;
 }
 
 // The tree is gone with its last row; New File is the next control in Files.
@@ -370,8 +395,7 @@ async function focusFilesHeader(): Promise<void> {
   document.querySelector<HTMLElement>('.files .head button:not(:disabled)')?.focus();
 }
 
-// A removed row may still hold focus in a web view that does not move it on removal.
-function focusOnTreeOrLost(): boolean {
-  const active = document.activeElement;
-  return focusLost() || !active!.isConnected || active!.closest('[role="tree"]') !== null;
+// Focus went with the row: to the body, or kept by the removed row as WebView2 can.
+function focusLeftWithRow(): boolean {
+  return focusLost() || !document.activeElement!.isConnected;
 }

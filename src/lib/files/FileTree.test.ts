@@ -812,3 +812,19 @@ describe('the Move to Trash keys (sidebar spec item 8, Ruling 136)', () => {
     expect(asked()).toBeNull();
   });
 });
+
+describe('Delete on a row that is not an item (Ruling 138 F4)', () => {
+  it('does nothing on an error row', async () => {
+    const { container } = await showNotes();
+    vi.mocked(listFolder).mockRejectedValueOnce(unreadable);
+    await expand('/notes/drafts');
+    const errorRow = container.querySelector<HTMLElement>('[role="treeitem"].error')!;
+    errorRow.focus();
+    const event = new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true });
+    errorRow.dispatchEvent(event);
+    await settle();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(pendingTrashPrompt.current).toBeNull();
+  });
+});

@@ -1834,3 +1834,265 @@ describe('field failures with no field left (Rulings 123, 124)', () => {
     expect(document.activeElement).toBe(other);
   });
 });
+
+// Holds the next trash until the returned call, which moves the item on disk then.
+function holdTrash() {
+  let finish!: () => void;
+  vi.mocked(trashEntry).mockImplementationOnce((path) => new Promise((resolve) => (finish = () => resolve(trashOnDisk(path)))));
+  return () => finish();
+}
+
+// As WebView2 can: a removed element keeps focus, so activeElement is not the body.
+function keepFocusOnRemoval() {
+  let last: Element | null = null;
+  const track = (event: FocusEvent) => (last = event.target as Element);
+  document.addEventListener('focusin', track);
+  const real = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!.get!;
+  const spy = vi.spyOn(document, 'activeElement', 'get').mockImplementation(function (this: Document) {
+    const active = real.call(this) as Element | null;
+    return active === document.body && last !== null && !last.isConnected ? last : active;
+  });
+  onTestFinished(() => {
+    document.removeEventListener('focusin', track);
+    spy.mockRestore();
+  });
+}
+
+describe('edits made while the move runs (Ruling 138 F1)', () => {
+  beforeEach(setUpTrash);
+
+  it('keeps a tab edited since the prompt open as deleted on disk, with its edits', async () => {
+    await showNotes();
+    const doc = openDoc(`${ROOT}/todo.md`);
+    const release = holdTrash();
+    await pressDelete('todo.md');
+    answer(true);
+    await done();
+
+    doc.text = 'typed while the move ran';
+    release();
+    await done();
+
+    expect(docs.has(doc.id)).toBe(true);
+    expect(docs.get(doc.id)!.external).toBe('deleted');
+    expect(docs.get(doc.id)!.text).toBe('typed while the move ran');
+    expect(workspace.closeDoc).not.toHaveBeenCalled();
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it('still closes a tab left as it was when the prompt was answered', async () => {
+    await showNotes();
+    const doc = openDoc(`${ROOT}/todo.md`, true);
+    const release = holdTrash();
+    await pressDelete('todo.md');
+    answer(true);
+    await done();
+    release();
+    await done();
+
+    expect(docs.has(doc.id)).toBe(false);
+    expect(workspace.closeDoc).toHaveBeenCalledExactlyOnceWith(doc.id);
+  });
+});
+
+describe('focus when the folder changes during the move (Ruling 138 F2)', () => {
+  beforeEach(setUpTrash);
+
+  it('goes to the next row found before the move, though a re-list dropped the item first', async () => {
+    await showNotes();
+    const release = holdTrash();
+    await pressDelete('drafts');
+    answer(true);
+    await done();
+    await trashOnDisk(`${ROOT}/drafts`);
+    await listFresh(null);
+    await done();
+
+    release();
+    await done();
+
+    expect(rowNames(document)).toEqual(['todo.md']);
+    expect(focusedName()).toBe('todo.md');
+  });
+
+  it('goes to the previous row when the next one went too', async () => {
+    listings[ROOT]!.entries.push(file(ROOT, 'zeta.md'));
+    await showNotes();
+    const release = holdTrash();
+    await pressDelete('todo.md');
+    answer(true);
+    await done();
+    await trashOnDisk(`${ROOT}/zeta.md`);
+    await listFresh(null);
+    await done();
+
+    release();
+    await done();
+
+    expect(focusedName()).toBe('drafts');
+  });
+
+  it('lists no folder the outside change removed', async () => {
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    const release = holdTrash();
+    await pressDelete('chapter.md');
+    answer(true);
+    await done();
+    await trashOnDisk(`${ROOT}/drafts`);
+    await listFresh(null);
+    await done();
+    calls = [];
+
+    release();
+    await done();
+
+    expect(calls).not.toContain(`list ${ROOT}/drafts`);
+  });
+
+  it('moves focus from a removed row that kept it', async () => {
+    keepFocusOnRemoval();
+    await showNotes();
+    await pressDelete('drafts');
+    answer(true);
+    await done();
+    expect(focusedName()).toBe('todo.md');
+  });
+
+  it('leaves focus on another row the user moved to while the move ran', async () => {
+    listings[ROOT]!.entries.push(file(ROOT, 'zeta.md'));
+    await showNotes();
+    const release = holdTrash();
+    await pressDelete('drafts');
+    answer(true);
+    await done();
+    rowNamed('zeta.md').focus();
+
+    release();
+    await done();
+
+    expect(focusedName()).toBe('zeta.md');
+  });
+});
+
+describe('a tree replaced during the move (Ruling 138 F4)', () => {
+  beforeEach(setUpTrash);
+  const OTHER = '/home/me/other';
+
+  it('neither lists nor focuses in a tree opened while the move ran', async () => {
+    listings[OTHER] = { entries: [file(OTHER, 'b.md')], truncated: false };
+    await showNotes();
+    const release = holdTrash();
+    await pressDelete('drafts');
+    answer(true);
+    await done();
+    sidebar.folder = OTHER;
+    flushSync();
+    await done();
+    (document.activeElement as HTMLElement).blur();
+    calls = [];
+
+    release();
+    await done();
+
+    expect(calls).toEqual(['trash /home/me/notes/drafts']);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves no focus when the tree is replaced while its folder is listed again', async () => {
+    listings[OTHER] = { entries: [file(OTHER, 'b.md')], truncated: false };
+    await showNotes();
+    await pressDelete('drafts');
+    const relist = holdListing(ROOT, true);
+    answer(true);
+    await done();
+    sidebar.folder = OTHER;
+    flushSync();
+    await done();
+    (document.activeElement as HTMLElement).blur();
+
+    relist();
+    await done();
+
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('the trashed row leaves at once (Ruling 138 F4)', () => {
+  beforeEach(setUpTrash);
+
+  // The first listing was asked before the trash; the second is the fresh one after it.
+  function holdTwoListings(dir: string) {
+    const listed = vi.mocked(listFolder).getMockImplementation()!;
+    const held: (() => void)[] = [];
+    vi.mocked(listFolder).mockImplementation((path) => {
+      if (path !== dir || held.length === 2) return listed(path);
+      // As the folder is when the listing is asked.
+      const snapshot = structuredClone(listings[dir]!);
+      return new Promise((resolve) => held.push(() => resolve(snapshot)));
+    });
+    return held;
+  }
+
+  it.each([
+    ['at the top', ROOT, 'todo.md', ['drafts', 'chapter.md', 'other.md']],
+    ['in a folder', `${ROOT}/drafts`, 'chapter.md', ['drafts', 'other.md', 'todo.md']],
+  ])('%s, and a listing asked before the move never brings it back', async (_where, dir, name, expected) => {
+    listings[`${ROOT}/drafts`]!.entries.push(file(`${ROOT}/drafts`, 'other.md'));
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    const held = holdTwoListings(dir);
+    await pressDelete(name);
+    void listFresh(dir === ROOT ? null : findNode(dir));
+    await done();
+
+    answer(true);
+    await done();
+    expect(rowNames(document)).toEqual(expected);
+
+    held[0]!();
+    await done();
+    expect(rowNames(document)).toEqual(expected);
+    held[1]!();
+    await done();
+    expect(rowNames(document)).toEqual(expected);
+  });
+});
+
+describe('the guards around a trash (Ruling 138 F4)', () => {
+  beforeEach(setUpTrash);
+
+  it('opens no New or Rename field while a trash asks', async () => {
+    await showNotes();
+    await pressDelete('drafts');
+    startNew('file', null);
+    startRename(findNode(`${ROOT}/todo.md`)!);
+    expect(newField.current).toBeNull();
+    expect(renameField.current).toBeNull();
+  });
+
+  it('starts no trash after Escape while a rename runs', async () => {
+    await showChapters();
+    const release = holdRename();
+    await pressF2('chapter-2.md');
+    await type('later');
+    press(field()!, 'Enter');
+    await done();
+    press(field()!, 'Escape');
+    await done();
+
+    await pressDelete('todo.md');
+    expect(pendingTrashPrompt.current).toBeNull();
+    release();
+    await done();
+  });
+
+  it('still asks when the Markdown count fails, with no count line', async () => {
+    await showNotes();
+    vi.mocked(countMarkdown).mockRejectedValueOnce(new Error('unreadable'));
+    await pressDelete('drafts');
+    expect(pendingTrashPrompt.current).toMatchObject({ title: 'Move “drafts” to the Trash?', message: '' });
+  });
+});
