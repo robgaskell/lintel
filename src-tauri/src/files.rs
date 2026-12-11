@@ -108,9 +108,11 @@ pub(crate) fn canonical(path: &Path) -> io::Result<PathBuf> {
 #[tauri::command]
 pub async fn paths_exist(paths: Vec<String>) -> Vec<bool> {
     let count = paths.len();
-    tauri::async_runtime::spawn_blocking(move || check_within(paths, CHECK_BUDGET, may_be_file))
-        .await
-        .unwrap_or_else(|_| vec![true; count])
+    tauri::async_runtime::spawn_blocking(move || {
+        check_within(paths, CHECK_BUDGET, true, may_be_file)
+    })
+    .await
+    .unwrap_or_else(|_| vec![true; count])
 }
 
 // A stat on a network mount whose server is gone can block for minutes (Ruling 71).
@@ -128,13 +130,19 @@ fn may_be_file(path: &Path) -> bool {
     }
 }
 
-/// Runs `check` on each path, in order, on its own thread. Paths not answered within
-/// `budget` count as present; a stuck check is left to finish on its own.
-pub(crate) fn check_within<F>(paths: Vec<String>, budget: Duration, check: F) -> Vec<bool>
+/// Runs `check` on each path, in order, on its own thread. A path not answered within
+/// `budget` gets `unanswered`; a stuck check is left to finish on its own.
+pub(crate) fn check_within<T, F>(
+    paths: Vec<String>,
+    budget: Duration,
+    unanswered: T,
+    check: F,
+) -> Vec<T>
 where
-    F: Fn(&Path) -> bool + Send + 'static,
+    T: Clone + Send + 'static,
+    F: Fn(&Path) -> T + Send + 'static,
 {
-    let mut found = vec![true; paths.len()];
+    let mut found = vec![unanswered; paths.len()];
     let (send, answers) = mpsc::channel();
     thread::spawn(move || {
         for (i, path) in paths.iter().enumerate() {
@@ -146,7 +154,7 @@ where
     let deadline = Instant::now() + budget;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match answers.recv_timeout(left) {
-            Ok((i, present)) => found[i] = present,
+            Ok((i, answer)) => found[i] = answer,
             // Out of time, or every path answered.
             Err(_) => break,
         }
@@ -1107,7 +1115,7 @@ mod tests {
         let paths = vec!["/gone".to_owned(), "/slow".to_owned(), "/after".to_owned()];
         let started = std::time::Instant::now();
 
-        let found = check_within(paths, std::time::Duration::from_millis(50), |path| {
+        let found = check_within(paths, std::time::Duration::from_millis(50), true, |path| {
             if path == Path::new("/slow") {
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }

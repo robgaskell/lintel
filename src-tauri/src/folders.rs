@@ -140,7 +140,7 @@ pub async fn list_folder(path: String) -> Result<FolderListing, UiError> {
 #[tauri::command]
 pub async fn classify_paths(paths: Vec<String>) -> Vec<PathKind> {
     classify_off_the_runtime(paths, |paths| {
-        classify_within(paths, CHECK_BUDGET, path_kind)
+        files::check_within(paths, CHECK_BUDGET, PathKind::Unknown, path_kind)
     })
     .await
 }
@@ -150,9 +150,7 @@ where
     F: FnOnce(String) -> Result<FolderListing, UiError> + Send + 'static,
 {
     let name = base_name(Path::new(&path));
-    tauri::async_runtime::spawn_blocking(move || work(path))
-        .await
-        .unwrap_or_else(|_| Err(unreadable(&name)))
+    blocking(move || work(path), |_| Err(unreadable(&name))).await
 }
 
 async fn classify_off_the_runtime<F>(paths: Vec<String>, work: F) -> Vec<PathKind>
@@ -160,9 +158,19 @@ where
     F: FnOnce(Vec<String>) -> Vec<PathKind> + Send + 'static,
 {
     let count = paths.len();
-    tauri::async_runtime::spawn_blocking(move || work(paths))
+    blocking(move || work(paths), |_| vec![PathKind::Unknown; count]).await
+}
+
+/// Runs `work` on Tauri's blocking pool. Should it panic, `on_panic` answers from the error's text.
+async fn blocking<T, W, P>(work: W, on_panic: P) -> T
+where
+    T: Send + 'static,
+    W: FnOnce() -> T + Send + 'static,
+    P: FnOnce(String) -> T,
+{
+    tauri::async_runtime::spawn_blocking(work)
         .await
-        .unwrap_or_else(|_| vec![PathKind::Unknown; count])
+        .unwrap_or_else(|e| on_panic(e.to_string()))
 }
 
 /// Runs `read` on its own thread; past `timeout` it is left to finish on its own.
@@ -335,31 +343,52 @@ impl Drop for Reader {
 }
 
 /// Breadth-first, so a Markdown file near the top is found fast. Uses the listing's rules.
-/// None when it cannot tell: the budget ran out, or a folder could not be read.
+/// None when it cannot tell: the budget ran out, or a folder could not be read. Such a folder
+/// is shown, so expanding it gives the error with Try Again (spec item 7).
 pub(crate) fn holds_markdown(dir: &Path, budget: &mut Budget) -> Option<bool> {
+    match walk_markdown(dir, budget, || false) {
+        Walk::Stopped => Some(true),
+        Walk::Finished { all_read: true } => Some(false),
+        Walk::Finished { all_read: false } | Walk::OutOfBudget => None,
+    }
+}
+
+enum Walk {
+    Finished { all_read: bool },
+    /// `on_file` asked to stop.
+    Stopped,
+    OutOfBudget,
+}
+
+/// Walks `dir` breadth-first by the listing's rules, calling `on_file` for each Markdown
+/// file until it answers false. A folder that cannot be read is skipped.
+fn walk_markdown(dir: &Path, budget: &mut Budget, mut on_file: impl FnMut() -> bool) -> Walk {
     let mut queue = VecDeque::from([dir.to_path_buf()]);
-    let mut unread = false;
+    let mut all_read = true;
     while let Some(folder) = queue.pop_front() {
         if budget.spent() {
-            return None;
+            return Walk::OutOfBudget;
         }
-        // It is shown, so expanding it gives the error with Try Again (spec item 7).
         let Ok(read) = fs::read_dir(&folder) else {
-            unread = true;
+            all_read = false;
             continue;
         };
         for entry in read {
             if !budget.take() {
-                return None;
+                return Walk::OutOfBudget;
             }
             match listed(entry, &RealLinks) {
-                Some(found) if found.kind == EntryKind::File => return Some(true),
+                Some(found) if found.kind == EntryKind::File => {
+                    if !on_file() {
+                        return Walk::Stopped;
+                    }
+                }
                 Some(found) => queue.push_back(PathBuf::from(found.path)),
                 None => {}
             }
         }
     }
-    (!unread).then_some(false)
+    Walk::Finished { all_read }
 }
 
 /// The entry as a listing shows it, or None when it is left out.
@@ -410,31 +439,6 @@ pub(crate) fn is_markdown_name(name: &str) -> bool {
 
 pub(crate) fn is_skipped_name(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
-}
-
-/// files::check_within with four answers (Ruling 30). A stuck check is left to finish on its own.
-fn classify_within<F>(paths: Vec<String>, budget: Duration, check: F) -> Vec<PathKind>
-where
-    F: Fn(&Path) -> PathKind + Send + 'static,
-{
-    let mut kinds = vec![PathKind::Unknown; paths.len()];
-    let (send, answers) = mpsc::channel();
-    thread::spawn(move || {
-        for (i, path) in paths.iter().enumerate() {
-            if send.send((i, check(Path::new(path)))).is_err() {
-                return;
-            }
-        }
-    });
-    let deadline = Instant::now() + budget;
-    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        match answers.recv_timeout(left) {
-            Ok((i, kind)) => kinds[i] = kind,
-            // Out of time, or every path answered.
-            Err(_) => break,
-        }
-    }
-    kinds
 }
 
 fn path_kind(path: &Path) -> PathKind {
@@ -539,9 +543,7 @@ where
     F: FnOnce(&str) -> Result<String, UiError> + Send + 'static,
 {
     let shown = name.clone();
-    tauri::async_runtime::spawn_blocking(move || work(&name))
-        .await
-        .unwrap_or_else(|e| Err(create_failed(&shown, &e.to_string())))
+    blocking(move || work(&name), |e| Err(create_failed(&shown, &e))).await
 }
 
 fn create_file_in(folder: &Path, name: &str) -> Result<String, UiError> {
@@ -581,6 +583,14 @@ pub(crate) fn with_markdown_extension(name: &str) -> String {
         name.to_owned()
     } else {
         format!("{name}.md")
+    }
+}
+
+/// The name an entry gets: for a file, with_markdown_extension's.
+fn final_name(name: &str, kind: EntryKind) -> String {
+    match kind {
+        EntryKind::File => with_markdown_extension(name),
+        EntryKind::Folder => name.to_owned(),
     }
 }
 
@@ -647,10 +657,7 @@ pub(crate) fn name_problem(name: &str, kind: EntryKind) -> Option<UiError> {
             [],
         ));
     }
-    let final_name = match kind {
-        EntryKind::File => with_markdown_extension(name),
-        EntryKind::Folder => name.to_owned(),
-    };
+    let final_name = final_name(name, kind);
     if kind == EntryKind::File && !is_markdown_name(&final_name) {
         return Some(UiError::new(
             "names.notMarkdown",
@@ -701,7 +708,7 @@ pub async fn rename_entry<R: Runtime>(
     let root = root_of(&window);
     let shown = base_name(Path::new(&path));
     // Releasing watches waits on the OS watcher thread.
-    tauri::async_runtime::spawn_blocking(move || {
+    let work = move || {
         check_inside(root.as_deref(), Path::new(&path), entry_path, false)?;
         let parts = Renaming {
             registry: &app.state::<PathRegistry>(),
@@ -709,9 +716,8 @@ pub async fn rename_entry<R: Runtime>(
             folders: &app.state::<FolderWatches>(),
         };
         parts.rename(&app, &path, &new_name)
-    })
-    .await
-    .unwrap_or_else(|e| Err(rename_failed(&shown, &e.to_string())))
+    };
+    blocking(work, |e| Err(rename_failed(&shown, &e))).await
 }
 
 /// What a rename moves along with the entry.
@@ -738,10 +744,7 @@ impl Renaming<'_> {
         if let Some(problem) = name_problem(new_name, kind) {
             return Err(problem);
         }
-        let name = match kind {
-            EntryKind::File => with_markdown_extension(new_name),
-            EntryKind::Folder => new_name.to_owned(),
-        };
+        let name = final_name(new_name, kind);
         let target = source.with_file_name(&name);
         if target == source {
             return Ok(target.to_string_lossy().into_owned());
@@ -839,40 +842,22 @@ pub async fn count_markdown<R: Runtime>(
 ) -> Result<MarkdownCount, UiError> {
     let root = root_of(&window);
     let name = base_name(Path::new(&path));
-    tauri::async_runtime::spawn_blocking(move || {
+    let work = move || {
         read_within(path, LIST_TIMEOUT, move |path| {
             check_inside(root.as_deref(), path, files::canonical, false)?;
             Ok(count_markdown_in(path, &mut Budget::new(CHECK_BUDGET, ENTRY_BUDGET)))
         })
-    })
-    .await
-    .unwrap_or_else(|_| Err(unreadable(&name)))
+    };
+    blocking(work, |_| Err(unreadable(&name))).await
 }
 
-/// Breadth-first, by the listing's rules, as holds_markdown walks.
 fn count_markdown_in(dir: &Path, budget: &mut Budget) -> MarkdownCount {
-    let mut queue = VecDeque::from([dir.to_path_buf()]);
     let mut count = 0;
-    let mut complete = true;
-    while let Some(folder) = queue.pop_front() {
-        if budget.spent() {
-            return MarkdownCount { count, complete: false };
-        }
-        let Ok(read) = fs::read_dir(&folder) else {
-            complete = false;
-            continue;
-        };
-        for entry in read {
-            if !budget.take() {
-                return MarkdownCount { count, complete: false };
-            }
-            match listed(entry, &RealLinks) {
-                Some(found) if found.kind == EntryKind::File => count += 1,
-                Some(found) => queue.push_back(PathBuf::from(found.path)),
-                None => {}
-            }
-        }
-    }
+    let walk = walk_markdown(dir, budget, || {
+        count += 1;
+        true
+    });
+    let complete = matches!(walk, Walk::Finished { all_read: true });
     MarkdownCount { count, complete }
 }
 
@@ -886,7 +871,7 @@ pub async fn trash_entry<R: Runtime>(
     let root = root_of(&window);
     let shown = base_name(Path::new(&path));
     // Releasing watches waits on the OS watcher thread.
-    tauri::async_runtime::spawn_blocking(move || {
+    let work = move || {
         check_inside(root.as_deref(), Path::new(&path), entry_path, false)?;
         trash_with(
             app.state::<AppTrash>().0.as_ref(),
@@ -895,9 +880,8 @@ pub async fn trash_entry<R: Runtime>(
             &app,
             Path::new(&path),
         )
-    })
-    .await
-    .unwrap_or_else(|e| Err(trash_failed(&shown, &e.to_string())))
+    };
+    blocking(work, |e| Err(trash_failed(&shown, &e))).await
 }
 
 /// Releases the watches inside the entry, as a rename does, then trashes it. On success
@@ -1078,7 +1062,7 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 fn rename_no_replace_with(from: &Path, to: &Path, refusal_is_final: bool) -> io::Result<()> {
-    match os_rename_no_replace(from, to) {
+    match forced().unwrap_or_else(|| os_rename_no_replace(from, to)) {
         Ok(()) => Ok(()),
         Err(NoReplace::Unsupported) => rename_after_check(from, to),
         // A case-insensitive volume that refuses a case-only rename of the entry itself;
@@ -1144,9 +1128,6 @@ fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
     extern "C" {
         fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
     }
-    if let Some(answer) = forced() {
-        return answer;
-    }
     let (c_from, c_to) = (c_path(from)?, c_path(to)?);
     // SAFETY: both are NUL-terminated strings that outlive the call.
     if unsafe { renamex_np(c_from.as_ptr(), c_to.as_ptr(), RENAME_EXCL) } == 0 {
@@ -1176,9 +1157,6 @@ fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
             flags: c_uint,
         ) -> c_int;
     }
-    if let Some(answer) = forced() {
-        return answer;
-    }
     let (c_from, c_to) = (c_path(from)?, c_path(to)?);
     // SAFETY: both are NUL-terminated strings that outlive the call.
     let done = unsafe {
@@ -1199,9 +1177,6 @@ fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
 fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
-    if let Some(answer) = forced() {
-        return answer;
-    }
     let wide = |path: &Path| -> Vec<u16> {
         let long = long_path(&path.to_string_lossy());
         long.encode_utf16().chain([0]).collect()
@@ -1215,7 +1190,7 @@ fn os_rename_no_replace(from: &Path, to: &Path) -> Result<(), NoReplace> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn os_rename_no_replace(_from: &Path, _to: &Path) -> Result<(), NoReplace> {
-    forced().unwrap_or(Err(NoReplace::Unsupported))
+    Err(NoReplace::Unsupported)
 }
 
 /// The `\\?\` form of an absolute Windows path, so paths past 260 units work, as
@@ -1643,9 +1618,10 @@ mod tests {
         }
         let started = Instant::now();
 
-        let kinds = classify_within(
+        let kinds = files::check_within(
             vec!["/fine".into(), "/stuck".into()],
             CHECK_BUDGET,
+            PathKind::Unknown,
             blocking,
         );
 

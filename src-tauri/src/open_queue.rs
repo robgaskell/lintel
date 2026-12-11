@@ -243,7 +243,7 @@ fn split_folders_with<F>(
 where
     F: Fn(&Path) -> bool + Send + 'static,
 {
-    let is_file = files::check_within(paths.clone(), budget, move |path| !is_folder(path));
+    let is_file = files::check_within(paths.clone(), budget, true, move |path| !is_folder(path));
     let (files, folders): (Vec<_>, Vec<_>) =
         paths.into_iter().zip(is_file).partition(|(_, file)| *file);
     let strip = |pairs: Vec<(String, bool)>| pairs.into_iter().map(|(path, _)| path).collect();
