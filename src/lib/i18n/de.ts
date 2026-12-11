@@ -303,6 +303,18 @@ const messages: Required<Translation> = {
   'dialog.openInAnotherTab': '{name} ist bereits in einem anderen Tab geöffnet.',
   'dialog.openInAnotherWindow':
     '{name} ist in einem anderen Fenster geöffnet. Schließen Sie es dort zuerst, oder wählen Sie einen anderen Namen.',
+  // Windows calls its Recycle Bin „Papierkorb“ too.
+  'dialog.trashTitle': '„{name}“ in den Papierkorb verschieben?',
+  'dialog.trashTitleWindows': '„{name}“ in den Papierkorb verschieben?',
+  'dialog.trashConfirm': 'In den Papierkorb verschieben',
+  'dialog.trashConfirmWindows': 'In den Papierkorb verschieben',
+  'dialog.trashUnsaved': 'Die Datei ist mit nicht gespeicherten Änderungen geöffnet. Der Tab wird geschlossen, und die Änderungen gehen verloren.',
+  'dialog.trashFolderCount': { one: 'Er enthält {n} Markdown-Datei.', other: 'Er enthält {n} Markdown-Dateien.' },
+  'dialog.trashFolderAtLeast': { one: 'Er enthält mindestens {n} Markdown-Datei.', other: 'Er enthält mindestens {n} Markdown-Dateien.' },
+  'dialog.trashFolderUnsaved': {
+    one: '{n} davon ist mit nicht gespeicherten Änderungen geöffnet. Der Tab wird geschlossen, und die Änderungen gehen verloren.',
+    other: '{n} davon sind mit nicht gespeicherten Änderungen geöffnet. Ihre Tabs werden geschlossen, und die Änderungen gehen verloren.',
+  },
   'dialog.couldNotOpen': '{path} konnte nicht geöffnet werden: {reason}',
   'dialog.notUtf8': 'Lintel öffnet nur UTF-8-Textdateien.',
   'dialog.droppedTooMany': {
@@ -425,6 +437,8 @@ const messages: Required<Translation> = {
   'notice.reloaded': '{title} neu vom Datenträger geladen',
   'notice.liveReloadOff': 'Live-Neuladen ist aus: {reason}',
   'notice.renamed': 'Umbenannt in {name}.',
+  'notice.movedToTrash': '{name} wurde in den Papierkorb verschoben.',
+  'notice.movedToRecycleBin': '{name} wurde in den Papierkorb verschoben.',
 
   'doc.untitled': 'Unbenannt-{n}',
   'doc.movedBack': '{title} (zurückverschoben)',

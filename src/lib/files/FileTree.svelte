@@ -5,6 +5,7 @@
   import { uiErrorText } from '../i18n/uiError';
   import { isAltGr } from '../os/menuKeys';
   import { openPaths } from '../os/open';
+  import { currentPlatform } from '../os/platform';
   import {
     cancelNew,
     cancelRename,
@@ -15,6 +16,7 @@
     renameNameProblem,
     renameUnchanged,
     startRename,
+    trashItem,
   } from './fileActions';
   import { selectionEnd } from './names';
   import { RowFlags } from './rowFlags.svelte';
@@ -130,7 +132,10 @@
 
   // WAI-ARIA tree view keys (spec item 8). Error rows retry on Enter themselves; the cap row does nothing.
   function onKeydown(event: KeyboardEvent) {
-    if (event.metaKey || event.isComposing || ((event.altKey || event.ctrlKey) && !isAltGr(event))) return;
+    // Cmd+Backspace is macOS's Move to Trash; every other Cmd chord belongs to the menus (Ruling 136).
+    const trashChord =
+      event.metaKey && event.key === 'Backspace' && !event.altKey && !event.ctrlKey && !event.shiftKey && currentPlatform() === 'macos';
+    if ((event.metaKey && !trashChord) || event.isComposing || ((event.altKey || event.ctrlKey) && !isAltGr(event))) return;
     // Shift only types capitals.
     if (event.shiftKey && [...event.key].length !== 1) return;
     const item = event.target as HTMLElement;
@@ -169,6 +174,11 @@
         break;
       case 'F2':
         if (node) startRename(node);
+        else handled = false;
+        break;
+      case 'Delete':
+      case 'Backspace':
+        if (node && (event.key === 'Delete' || trashChord)) void trashItem(node);
         else handled = false;
         break;
       default:

@@ -11,10 +11,17 @@ import { openPaths } from '../os/open';
 import { cssRule, readSource } from '../../test/source';
 import FileTree from './FileTree.svelte';
 import { RowFlags } from './rowFlags.svelte';
+import { pendingTrashPrompt } from './trashPrompt.svelte';
 import { findNode, folderTree, listChildren, revealPath, selectedPath, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
-vi.mock('../ipc', () => ({ listFolder: vi.fn(), watchPath: vi.fn(async () => {}), unwatchPath: vi.fn(async () => {}) }));
+vi.mock('../ipc', () => ({
+  listFolder: vi.fn(),
+  watchPath: vi.fn(async () => {}),
+  unwatchPath: vi.fn(async () => {}),
+  countMarkdown: vi.fn(async () => ({ count: 1, complete: true })),
+  trashEntry: vi.fn(async () => {}),
+}));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn() }));
 vi.mock('../os/open', () => ({ openPaths: vi.fn(async () => {}) }));
 
@@ -731,5 +738,77 @@ describe('a tree of 5,000 rows (Ruling 54)', () => {
     expect(focusedName()).toBe('f0101.md');
     expect(stops(container)).toEqual([item(container, 'f0101.md')]);
     expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('the Move to Trash keys (sidebar spec item 8, Ruling 136)', () => {
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+  const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+  const asked = () => pendingTrashPrompt.current?.title ?? null;
+
+  beforeEach(() => {
+    onTestFinished(() => pendingTrashPrompt.current?.resolve(false));
+  });
+
+  const on = (agent: string) => {
+    const spy = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent);
+    onTestFinished(() => spy.mockRestore());
+  };
+
+  it('asks on Delete on a focused row, on every OS', async () => {
+    on(WINDOWS);
+    const { container } = await showNotes();
+    focusOn(container, 'todo.md');
+    const event = new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(event);
+    await settle();
+
+    expect(asked()).toBe('Move “todo.md” to the Recycle Bin?');
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('asks on Cmd+Backspace on macOS only', async () => {
+    on(MAC);
+    const { container } = await showNotes();
+    focusOn(container, 'todo.md');
+    await press('Backspace', { metaKey: true });
+    expect(asked()).toBe('Move “todo.md” to the Trash?');
+  });
+
+  it('ignores Cmd+Backspace off macOS, Ctrl+Backspace and plain Backspace', async () => {
+    on(WINDOWS);
+    const { container } = await showNotes();
+    focusOn(container, 'todo.md');
+    await press('Backspace', { metaKey: true });
+    await press('Backspace', { ctrlKey: true });
+    await press('Backspace');
+    on(MAC);
+    await press('Backspace', { ctrlKey: true });
+    await press('Backspace', { metaKey: true, shiftKey: true });
+
+    expect(asked()).toBeNull();
+  });
+
+  it('still ignores every other Cmd chord on a row', async () => {
+    on(MAC);
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+    await press('ArrowDown', { metaKey: true });
+    await press('Delete', { metaKey: true });
+
+    expect(document.activeElement).toBe(item(container, 'drafts'));
+    expect(asked()).toBeNull();
+  });
+
+  it('never acts on Delete outside the tree, as in the editor', async () => {
+    on(MAC);
+    await showNotes();
+    const editor = document.body.appendChild(document.createElement('textarea'));
+    onTestFinished(() => editor.remove());
+    editor.focus();
+    await press('Delete');
+    await press('Backspace', { metaKey: true });
+
+    expect(asked()).toBeNull();
   });
 });

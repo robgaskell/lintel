@@ -2,17 +2,30 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { get } from 'svelte/store';
 import { fireEvent, render } from '@testing-library/svelte';
+import { ask, message } from '@tauri-apps/plugin-dialog';
 import { setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
-import { classifyPaths, createFile, createFolder, listFolder, renameEntry } from '../ipc';
+import { createDoc, docs } from '../docs/store.svelte';
+import { classifyPaths, countMarkdown, createFile, createFolder, listFolder, renameEntry, trashEntry } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import WindowSidebar from '../layout/WindowSidebar.svelte';
 import { openPaths } from '../os/open';
 import { announce, announced } from '../ui/announce';
 import { fakeStore, resetFakes } from '../../test/fakes';
 import FilesPanel from './FilesPanel.svelte';
-import { cancelNew, commitNew, commitRename, fieldShown, setFileActionNoticeShower, startNew, startRename } from './fileActions';
-import { collapseAll, findNode, folderTree, listFresh, newField, renameField, selectedPath, setTreeRoot, toggleFolder } from './tree.svelte';
+import {
+  cancelNew,
+  commitNew,
+  commitRename,
+  fieldShown,
+  setFileActionNoticeShower,
+  startNew,
+  startRename,
+  trashItem,
+  trashPrompt,
+} from './fileActions';
+import { askInPage, pendingTrashPrompt } from './trashPrompt.svelte';
+import { collapseAll, findNode, folderTree, listFresh, newField, renameField, selectedPath, setTreeRoot, toggleFolder, type TreeNode } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
 vi.mock('../ipc', () => ({
@@ -24,8 +37,13 @@ vi.mock('../ipc', () => ({
   createFile: vi.fn(),
   createFolder: vi.fn(),
   renameEntry: vi.fn(),
+  countMarkdown: vi.fn(),
+  trashEntry: vi.fn(),
+  unwatchPath: vi.fn(async () => {}),
+  releasePath: vi.fn(async () => {}),
 }));
-vi.mock('../os/open', () => ({ openPaths: vi.fn(async () => {}) }));
+const workspace = vi.hoisted(() => ({ closeDoc: vi.fn() }));
+vi.mock('../os/open', () => ({ openPaths: vi.fn(async () => {}), requireWorkspace: () => workspace }));
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: vi.fn(async () => '/home/me'), appDataDir: vi.fn(), join: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn(), open: vi.fn(async () => null) }));
@@ -1447,5 +1465,372 @@ describe('listings around a renamed folder (Ruling 122 F3, F4)', () => {
 
     expect(findNode(`${ROOT}/drafts2`)?.expanded).toBe(true);
     expect(findNode(`${ROOT}/drafts2/b.md`)).not.toBeNull();
+  });
+});
+
+const entryNode = (entry: FolderEntry): TreeNode => ({ entry, children: null, expanded: false, truncated: false, error: null });
+const answer = (confirmed: boolean) => pendingTrashPrompt.current!.resolve(confirmed);
+
+async function trashOnDisk(path: string): Promise<void> {
+  calls.push(`trash ${path}`);
+  const dir = path.slice(0, path.lastIndexOf('/'));
+  const listing = listings[dir];
+  if (listing) listing.entries = listing.entries.filter((e) => e.path !== path);
+  for (const key of Object.keys(listings)) if (key === path || key.startsWith(`${path}/`)) delete listings[key];
+}
+
+async function pressDelete(name: string) {
+  const row = rowNamed(name);
+  row.focus();
+  const event = press(row, 'Delete');
+  await done();
+  return event;
+}
+
+function openDoc(path: string, edited = false) {
+  const doc = createDoc({ path, raw: 'text', hash: 'h', mode: 'edit' });
+  if (edited) docs.get(doc.id)!.text = 'edited';
+  return docs.get(doc.id)!;
+}
+
+function setUpTrash() {
+  docs.clear();
+  vi.mocked(countMarkdown).mockReset();
+  vi.mocked(countMarkdown).mockImplementation(async () => ({ count: 1, complete: true }));
+  vi.mocked(trashEntry).mockReset();
+  vi.mocked(trashEntry).mockImplementation(trashOnDisk);
+  workspace.closeDoc.mockReset();
+  workspace.closeDoc.mockImplementation(async (id: string) => {
+    calls.push(`close ${docs.has(id) ? 'a doc still open' : 'a removed doc'}`);
+    return true;
+  });
+  onTestFinished(() => {
+    pendingTrashPrompt.current?.resolve(false);
+    docs.clear();
+  });
+}
+
+describe('the Move to Trash prompt text (sidebar spec item 14)', () => {
+  const chapter = entryNode(file(ROOT, 'chapter-10.md'));
+  const drafts = entryNode(folder(ROOT, 'drafts'));
+
+  it('names the item, with the Recycle Bin on Windows', () => {
+    expect(trashPrompt(chapter, null, 0, 'macos')).toEqual({ title: 'Move “chapter-10.md” to the Trash?', message: '', confirm: 'Move to Trash' });
+    expect(trashPrompt(chapter, null, 0, 'linux')).toEqual({ title: 'Move “chapter-10.md” to the Trash?', message: '', confirm: 'Move to Trash' });
+    expect(trashPrompt(chapter, null, 0, 'windows')).toEqual({
+      title: 'Move “chapter-10.md” to the Recycle Bin?',
+      message: '',
+      confirm: 'Move to Recycle Bin',
+    });
+  });
+
+  it('says a file open with unsaved changes loses them', () => {
+    expect(trashPrompt(chapter, null, 1, 'macos').message).toBe('It is open with unsaved changes. The tab closes and the changes are lost.');
+  });
+
+  it("gives a folder's Markdown count, at least when the count stopped, and its unsaved files", () => {
+    expect(trashPrompt(drafts, { count: 12, complete: true }, 0, 'macos').message).toBe('It holds 12 Markdown files.');
+    expect(trashPrompt(drafts, { count: 1, complete: true }, 0, 'macos').message).toBe('It holds 1 Markdown file.');
+    expect(trashPrompt(drafts, { count: 400, complete: false }, 2, 'macos').message).toBe(
+      'It holds at least 400 Markdown files. 2 are open with unsaved changes. Their tabs close and the changes are lost.',
+    );
+    expect(trashPrompt(drafts, { count: 3, complete: true }, 1, 'windows').message).toBe(
+      'It holds 3 Markdown files. 1 is open with unsaved changes. Its tab closes and the changes are lost.',
+    );
+    expect(trashPrompt(drafts, null, 0, 'macos').message).toBe('');
+  });
+
+  it('speaks German', () => {
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    expect(trashPrompt(chapter, null, 0, 'macos').title).toBe('„chapter-10.md“ in den Papierkorb verschieben?');
+    expect(trashPrompt(drafts, { count: 12, complete: true }, 2, 'windows').message).toBe(
+      'Er enthält 12 Markdown-Dateien. 2 davon sind mit nicht gespeicherten Änderungen geöffnet. Ihre Tabs werden geschlossen, und die Änderungen gehen verloren.',
+    );
+  });
+});
+
+describe('the in-page prompt (Ruling 133)', () => {
+  it('waits for the answer, then closes; a newer prompt answers an older one Cancel', async () => {
+    const first = askInPage({ title: 'one', message: '', confirm: 'Move to Trash' });
+    expect(pendingTrashPrompt.current?.title).toBe('one');
+    const second = askInPage({ title: 'two', message: '', confirm: 'Move to Trash' });
+    await expect(first).resolves.toBe(false);
+    expect(pendingTrashPrompt.current?.title).toBe('two');
+
+    answer(true);
+    await expect(second).resolves.toBe(true);
+    expect(pendingTrashPrompt.current).toBeNull();
+  });
+});
+
+describe('Move to Trash (sidebar spec item 14)', () => {
+  beforeEach(setUpTrash);
+
+  it('asks with the count and this window’s unsaved tabs inside, counting edits only (Ruling 135)', async () => {
+    await showNotes();
+    openDoc(`${ROOT}/drafts/chapter.md`, true);
+    openDoc(`${ROOT}/drafts/gone.md`).external = 'deleted';
+    openDoc(`${ROOT}/drafts2/other.md`, true);
+    vi.mocked(countMarkdown).mockResolvedValueOnce({ count: 3, complete: true });
+
+    await pressDelete('drafts');
+
+    expect(countMarkdown).toHaveBeenCalledExactlyOnceWith(`${ROOT}/drafts`);
+    expect(pendingTrashPrompt.current).toMatchObject({
+      title: 'Move “drafts” to the Trash?',
+      message: 'It holds 3 Markdown files. 1 is open with unsaved changes. Its tab closes and the changes are lost.',
+      confirm: 'Move to Trash',
+    });
+  });
+
+  it('trashes nothing on Cancel, and gives focus back to the row', async () => {
+    await showNotes();
+    await pressDelete('todo.md');
+    expect(pendingTrashPrompt.current?.title).toBe('Move “todo.md” to the Trash?');
+    // The inert window took focus from the row.
+    (document.activeElement as HTMLElement).blur();
+
+    answer(false);
+    await done();
+
+    expect(trashEntry).not.toHaveBeenCalled();
+    expect(rowNames(document)).toContain('todo.md');
+    expect(focusedName()).toBe('todo.md');
+  });
+
+  it('moves the item, closes this window’s tabs at or under it with no prompt, lists its folder again and reads out the result', async () => {
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    const inside = openDoc(`${ROOT}/drafts/chapter.md`, true);
+    const beside = openDoc(`${ROOT}/drafts2/other.md`, true);
+    await pressDelete('drafts');
+    calls = [];
+
+    answer(true);
+    await done();
+
+    expect(calls).toEqual(['trash /home/me/notes/drafts', 'close a removed doc', `list ${ROOT}`]);
+    expect(workspace.closeDoc).toHaveBeenCalledExactlyOnceWith(inside.id);
+    expect(docs.has(inside.id)).toBe(false);
+    expect(docs.has(beside.id)).toBe(true);
+    expect(message).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    expect(rowNames(document)).toEqual(['todo.md']);
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Moved drafts to the Trash.'));
+  });
+
+  it('reads out the Recycle Bin on Windows', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    onTestFinished(() => void vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'));
+    listings[ROOT]!.entries.push(file(ROOT, 'chapter-10.md'));
+    await showNotes();
+    await pressDelete('chapter-10.md');
+    expect(pendingTrashPrompt.current?.confirm).toBe('Move to Recycle Bin');
+
+    answer(true);
+    await done();
+
+    await vi.waitFor(() => expect(get(announced).polite).toBe('Moved chapter-10.md to the Recycle Bin.'));
+  });
+
+  it('says why a move failed, and closes no tab', async () => {
+    await showNotes();
+    const doc = openDoc(`${ROOT}/todo.md`, true);
+    vi.mocked(trashEntry).mockRejectedValueOnce(refusal('trash.failed', { name: 'todo.md', reason: 'Operation not permitted' }));
+    await pressDelete('todo.md');
+    (document.activeElement as HTMLElement).blur();
+
+    answer(true);
+    await done();
+
+    expect(notices).toEqual(['Could not move todo.md to the Trash or Recycle Bin: Operation not permitted']);
+    expect(docs.has(doc.id)).toBe(true);
+    expect(workspace.closeDoc).not.toHaveBeenCalled();
+    expect(rowNames(document)).toContain('todo.md');
+    expect(focusedName()).toBe('todo.md');
+  });
+});
+
+describe('focus after Move to Trash (Ruling 134)', () => {
+  beforeEach(setUpTrash);
+
+  async function trash(name: string) {
+    await pressDelete(name);
+    (document.activeElement as HTMLElement).blur();
+    answer(true);
+    await done();
+  }
+
+  it('goes to the next sibling row', async () => {
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    await trash('drafts');
+    expect(focusedName()).toBe('todo.md');
+  });
+
+  it('goes to the previous visible row when there is no next sibling', async () => {
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    await trash('todo.md');
+    expect(focusedName()).toBe('chapter.md');
+  });
+
+  it("goes to the parent folder's row when its last child goes", async () => {
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    await trash('chapter.md');
+    expect(focusedName()).toBe('drafts');
+  });
+
+  it('goes to New File when the tree is left empty', async () => {
+    listings[ROOT]!.entries = [file(ROOT, 'todo.md')];
+    const view = await showNotes();
+    await trash('todo.md');
+    expect(document.activeElement).toBe(view.getByRole('button', { name: 'New File' }));
+  });
+
+  it('leaves focus where the user put it while the move ran', async () => {
+    await showNotes();
+    let finish!: () => void;
+    vi.mocked(trashEntry).mockImplementationOnce((path) => new Promise((resolve) => (finish = () => resolve(trashOnDisk(path)))));
+    await pressDelete('drafts');
+    answer(true);
+    await done();
+    const other = outsideButton();
+    other.focus();
+
+    finish();
+    await done();
+
+    expect(document.activeElement).toBe(other);
+  });
+});
+
+describe('the tree after Move to Trash (Ruling 137)', () => {
+  beforeEach(setUpTrash);
+
+  it('forgets the trashed subtree, its made folders and its open state, so a Put Back shows it closed', async () => {
+    const before = structuredClone(listings);
+    await showNotes();
+    await toggleFolder(findNode(`${ROOT}/drafts`)!);
+    await done();
+    folderTree.current!.madeHere.add(`${ROOT}/drafts/empty`);
+    await pressDelete('drafts');
+    answer(true);
+    await done();
+
+    expect(findNode(`${ROOT}/drafts`)).toBeNull();
+    expect(findNode(`${ROOT}/drafts/chapter.md`)).toBeNull();
+    expect(folderTree.current!.madeHere.has(`${ROOT}/drafts/empty`)).toBe(false);
+
+    listings = before;
+    await listFresh(null);
+    await done();
+    expect(rowNamed('drafts').getAttribute('aria-expanded')).toBe('false');
+    expect(findNode(`${ROOT}/drafts`)!.children).toBeNull();
+  });
+
+  it('drops a listing of its folder asked before the move, which would show it again', async () => {
+    await showNotes();
+    await pressDelete('todo.md');
+    const release = holdListing(ROOT);
+    void listFresh(null);
+    await done();
+
+    answer(true);
+    await done();
+    release();
+    await done();
+
+    expect(rowNames(document)).toEqual(['drafts']);
+  });
+});
+
+describe('when Move to Trash does nothing (Ruling 136)', () => {
+  beforeEach(setUpTrash);
+
+  it('does nothing while a field is open', async () => {
+    await showNotes();
+    await pressF2('todo.md');
+    await trashItem(findNode(`${ROOT}/drafts`)!);
+    startNew('file', null);
+    await trashItem(findNode(`${ROOT}/drafts`)!);
+
+    expect(countMarkdown).not.toHaveBeenCalled();
+    expect(pendingTrashPrompt.current).toBeNull();
+  });
+
+  it('asks once for a second Delete while the first is under way', async () => {
+    await showNotes();
+    await pressDelete('drafts');
+    await pressDelete('todo.md');
+
+    expect(countMarkdown).toHaveBeenCalledOnce();
+    expect(pendingTrashPrompt.current?.title).toBe('Move “drafts” to the Trash?');
+  });
+
+  it('never trashes the open folder itself', async () => {
+    await showNotes();
+    await trashItem(entryNode({ name: 'notes', path: ROOT, kind: 'folder', link: false }));
+    expect(countMarkdown).not.toHaveBeenCalled();
+    expect(pendingTrashPrompt.current).toBeNull();
+  });
+});
+
+describe('field failures with no field left (Rulings 123, 124)', () => {
+  it('says in the status bar why a create failed after Escape closed its field (Ruling 123)', async () => {
+    const view = await showNotes();
+    let finish!: () => void;
+    vi.mocked(createFile).mockImplementationOnce(
+      () => new Promise((_, reject) => (finish = () => reject(refusal('files.createFailed', { name: 'later.md', reason: 'busy' })))),
+    );
+    await openField(view, 'New File', 'later');
+    press(field()!, 'Enter');
+    await done();
+    press(field()!, 'Escape');
+    await done();
+
+    finish();
+    await done();
+
+    expect(notices).toEqual(['Could not create later.md: busy']);
+  });
+
+  it('takes a second Enter after a failed rename (Ruling 124)', async () => {
+    await showChapters();
+    vi.mocked(renameEntry).mockRejectedValueOnce(refusal('files.renameFailed', { name: 'chapter-2.md', reason: 'busy' }));
+    await pressF2('chapter-2.md');
+    await type('later');
+    press(field()!, 'Enter');
+    await done();
+
+    press(field()!, 'Enter');
+    await done();
+
+    expect(renameEntry).toHaveBeenCalledTimes(2);
+    expect(focusedName()).toBe('later.md');
+  });
+
+  it('leaves focus where the user put it after Escape while a rename runs (Ruling 124)', async () => {
+    await showChapters();
+    const release = holdRename();
+    await pressF2('chapter-2.md');
+    await type('later');
+    press(field()!, 'Enter');
+    await done();
+    press(field()!, 'Escape');
+    await done();
+    const other = outsideButton();
+    other.focus();
+
+    release();
+    await done();
+
+    expect(document.activeElement).toBe(other);
   });
 });

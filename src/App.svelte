@@ -30,6 +30,7 @@
   import { setFileActionNoticeShower } from './lib/files/fileActions';
   import { listenForFolderChanges } from './lib/files/folderEvents';
   import { listenForPathsMoved } from './lib/files/pathsMoved';
+  import { pendingTrashPrompt } from './lib/files/trashPrompt.svelte';
   import { clearSelection, folderTree, relistAll, revealPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
   import { revealSidebar, sidebar } from './lib/layout/sidebar.svelte';
@@ -53,6 +54,7 @@
     type MenuHandlers,
   } from './lib/os/menu';
   import { listenTabSwitchKeys, makeMenuHandlers } from './lib/os/menuHandlers';
+  import { setMenuBlocked } from './lib/os/menuGate';
   import { listenMenuKeys } from './lib/os/menuKeys';
   import { isUnhandledEscape, keepUnhandledEscape } from './lib/os/escapeKey';
   import { listenForDrops, listenForOpenFiles, setOpenNoticeShower, setWorkspace } from './lib/os/open';
@@ -87,6 +89,7 @@
   import { setLintNoticeShower } from './lib/lint/nextLintProblem';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import Announcer from './lib/ui/Announcer.svelte';
+  import ConfirmDialog from './lib/ui/ConfirmDialog.svelte';
   import { announce, withdraw } from './lib/ui/announce';
   import EmptyState, { openFileButton } from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
@@ -496,6 +499,7 @@
     });
     // In the background, here and on focus, so a gone folder leaves the menu even with a folder open (Ruling 74).
     void refreshRecentFolders();
+    setMenuBlocked(() => pendingTrashPrompt.current !== null);
     handlers = makeMenuHandlers({
       workspace,
       currentWindow: getCurrentWindow,
@@ -644,8 +648,8 @@
   });
 </script>
 
-<!-- Inert while an update installs, so Tab cannot reach anything under the overlay. -->
-<div class="app" inert={installing}>
+<!-- Inert while an update installs or a prompt is open, so Tab cannot reach anything under it. -->
+<div class="app" inert={installing || pendingTrashPrompt.current !== null}>
   {#if settings.showToolbar && handlers}
     <WindowToolbar {handlers} {canSplit} sidebarVisible={sidebar.visible} />
   {/if}
@@ -718,6 +722,13 @@
 </div>
 {#if installing}
   <div class="installing">{t('a11y.installingUpdate')}</div>
+{/if}
+{#if pendingTrashPrompt.current}
+  {@const prompt = pendingTrashPrompt.current}
+  <!-- Outside .app, which is inert while it shows (Ruling 133). A new prompt starts on Cancel again. -->
+  {#key prompt.resolve}
+    <ConfirmDialog title={prompt.title} message={prompt.message} confirm={prompt.confirm} cancel={t('dialog.cancel')} onAnswer={prompt.resolve} />
+  {/key}
 {/if}
 <!-- Outside .app, so an install's inert never silences it. -->
 <Announcer />

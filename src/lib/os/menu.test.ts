@@ -26,6 +26,7 @@ import {
   syncAppMenu,
   takeAppMenu,
 } from './menu';
+import { setMenuBlocked } from './menuGate';
 import { listenMenuKeys, PAIR_MS } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
 import { getRecent, getRecentFolders, knownRecent, knownRecentFolders } from './recent';
@@ -2089,5 +2090,29 @@ describe('the About version', () => {
     expect(newMenu).toHaveBeenCalledTimes(3);
     expect(getVersion).toHaveBeenCalledOnce();
     expect(about(newMenu).item).toMatchObject({ About: { version: '9.8.7' } });
+  });
+});
+
+describe('the menu while an in-page prompt is open (Ruling 133)', () => {
+  it('runs no item, by click or by key, until the prompt closes', () => {
+    let blocked = true;
+    setMenuBlocked(() => blocked);
+    onTestFinished(() => setMenuBlocked(() => false));
+    const h = handlers();
+    const entries = menuEntries(h, ['/a.md'], 'macos');
+    const closeTab = menuShortcuts(h, 'macos').find((s) => s.id === 'close-tab')!;
+
+    byId(entries, 'save').action!('save');
+    byId(entries, 'close-folder').action!('close-folder');
+    flatten(entries).find((e) => e.text === '/a.md')!.action!();
+    closeTab.action();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.closeFolder).not.toHaveBeenCalled();
+    expect(h.openRecent).not.toHaveBeenCalled();
+    expect(h.closeTab).not.toHaveBeenCalled();
+
+    blocked = false;
+    byId(entries, 'close-folder').action!('close-folder');
+    expect(h.closeFolder).toHaveBeenCalledOnce();
   });
 });

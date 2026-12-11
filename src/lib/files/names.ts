@@ -70,3 +70,11 @@ function sameName(platform: Platform): (a: string, b: string) => boolean {
   const fold = (name: string) => name.normalize('NFC').toLowerCase();
   return (a, b) => fold(a) === fold(b);
 }
+
+/** True for `target` and every path inside it. Exact case, as Rust spells both; on macOS and Linux a backslash is part of a name. */
+export function isAtOrUnder(path: string, target: string, platform: Platform): boolean {
+  if (path === target) return true;
+  if (!path.startsWith(target)) return false;
+  const next = path[target.length];
+  return next === '/' || (next === '\\' && platform === 'windows');
+}

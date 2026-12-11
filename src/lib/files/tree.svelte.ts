@@ -299,6 +299,26 @@ export function followRename(from: string, to: string): void {
 }
 
 /**
+ * Drops the listed nodes at and under a trashed `path`, with their open state and the folders
+ * made there, so an item put back from the Trash comes back closed (Ruling 137).
+ */
+export function forgetTrashed(path: string): void {
+  const tree = folderTree.current;
+  if (tree === null) return;
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const parent = findNode(path.slice(0, cut));
+  // A listing of its folder asked before the trash would bring the row back.
+  asked.delete(parent ?? tree);
+  const node = findNode(path);
+  if (node !== null) {
+    if (parent?.children) parent.children = parent.children.filter((child) => child !== node);
+    else if (tree.top) tree.top = tree.top.filter((child) => child !== node);
+    forget(node);
+  }
+  for (const made of [...tree.madeHere]) if (made === path || foldersBetween(path, made) !== null) tree.madeHere.delete(made);
+}
+
+/**
  * Selects the file at `path` and lists and opens each folder above it, making the tree for
  * the open folder first if there is none (Ruling 46). Null when the path is not under the
  * root or no listing holds it; a reveal overtaken by a newer one changes nothing more.

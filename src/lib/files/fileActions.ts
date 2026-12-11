@@ -1,35 +1,43 @@
 // New File, New Folder and Rename from the Files tree (spec items 10 and 11).
 
-import { t } from '../i18n/index.svelte';
+import { tick } from 'svelte';
+import { docs, hasUnsavedEdits, removeDoc, type DocState } from '../docs/store.svelte';
+import { plural, t } from '../i18n/index.svelte';
 import { uiErrorText } from '../i18n/uiError';
-import { createFile, createFolder, renameEntry } from '../ipc';
+import { countMarkdown, createFile, createFolder, renameEntry, trashEntry } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
-import { openPaths } from '../os/open';
-import { currentPlatform } from '../os/platform';
+import { openPaths, requireWorkspace } from '../os/open';
+import { currentPlatform, type Platform } from '../os/platform';
 import { replaceRecentPaths } from '../os/recent';
 import { announce } from '../ui/announce';
-import { nameProblem, nameProblemText, withMarkdownExtension } from './names';
+import { isAtOrUnder, nameProblem, nameProblemText, withMarkdownExtension } from './names';
 import {
   findNode,
   focusRow,
   folderName,
   folderTree,
   followRename,
+  forgetTrashed,
   listChildren,
   listFresh,
   newField,
   renameField,
   revealPath,
+  visibleRows,
   type FolderTree,
   type NewField,
   type RenameField,
   type TreeNode,
 } from './tree.svelte';
+import { askInPage, type PromptText } from './trashPrompt.svelte';
+import type { MarkdownCount } from './types';
 
 // What had focus when the field opened; Escape gives focus back to it (Ruling 95).
 let starter: HTMLElement | null = null;
 // No rename field opens until a rename under way is done, so no field acts on a moving row (Ruling 122 F1).
 let renaming = false;
+// No second trash starts while one asks or runs (Ruling 136).
+let trashing = false;
 let showNotice: (text: string) => void = () => {};
 
 /**
@@ -38,7 +46,7 @@ let showNotice: (text: string) => void = () => {};
  */
 export function startNew(kind: 'file' | 'folder', where: TreeNode | null, from: HTMLElement | null = focused()): void {
   const tree = folderTree.current;
-  if (tree === null || tree.rootGone || tree.rootError) return;
+  if (trashing || tree === null || tree.rootGone || tree.rootError) return;
   const parent = where === null || where.entry.kind === 'folder' ? where : folderOf(where);
   if (parent && !parent.expanded) {
     parent.expanded = true;
@@ -126,8 +134,8 @@ export function setFileActionNoticeShower(show: (text: string) => void): void {
 function refused(field: NewField | RenameField, reason: string, how: 'enter' | 'blur'): void {
   field.busy = false;
   if (!isOpen(field)) {
-    // Escape closed the field while the rename ran, so the reason has nowhere else to go (Ruling 122 F6).
-    if (!('kind' in field)) showNotice(reason);
+    // Escape closed the field while it ran, so the reason has nowhere else to go (Rulings 122 F6, 123).
+    showNotice(reason);
     return;
   }
   if (how === 'enter') {
@@ -166,7 +174,7 @@ function folderOf(node: TreeNode): TreeNode | null {
 /** Opens the rename field in `node`'s row; the open folder itself has no row, so it is never renamed. */
 export function startRename(node: TreeNode): void {
   const tree = folderTree.current;
-  if (renaming || tree === null || tree.rootGone || tree.rootError) return;
+  if (renaming || trashing || tree === null || tree.rootGone || tree.rootError) return;
   newField.current = null;
   starter = null;
   renameField.current = { node, path: node.entry.path, problem: null, busy: false };
@@ -260,4 +268,110 @@ function focusLost(): boolean {
 
 function focused(): HTMLElement | null {
   return document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+}
+
+export function trashPrompt(node: TreeNode, count: MarkdownCount | null, unsaved: number, platform: Platform): PromptText {
+  const windows = platform === 'windows';
+  const lines: string[] = [];
+  if (node.entry.kind === 'folder') {
+    if (count !== null) lines.push(plural(count.complete ? 'dialog.trashFolderCount' : 'dialog.trashFolderAtLeast', count.count));
+    if (unsaved > 0) lines.push(plural('dialog.trashFolderUnsaved', unsaved));
+  } else if (unsaved > 0) {
+    lines.push(t('dialog.trashUnsaved'));
+  }
+  return {
+    title: t(windows ? 'dialog.trashTitleWindows' : 'dialog.trashTitle', { name: node.entry.name }),
+    message: lines.join(' '),
+    confirm: t(windows ? 'dialog.trashConfirmWindows' : 'dialog.trashConfirm'),
+  };
+}
+
+export function confirmTrash(prompt: PromptText): Promise<boolean> {
+  return askInPage(prompt);
+}
+
+/**
+ * Asks, then moves the item to the Trash, closes this window's tabs of it or inside it with no
+ * Save prompt, and lists its folder again (Ruling 135). A failed move closes no tab. Does
+ * nothing while a field is open or another trash is under way (Ruling 136).
+ */
+export async function trashItem(node: TreeNode): Promise<void> {
+  const tree = folderTree.current;
+  if (trashing || renaming || tree === null || tree.rootGone || tree.rootError) return;
+  if (newField.current !== null || renameField.current !== null || node.entry.path === tree.root) return;
+  trashing = true;
+  try {
+    await trash(node, tree);
+  } finally {
+    trashing = false;
+  }
+}
+
+async function trash(node: TreeNode, tree: FolderTree): Promise<void> {
+  const path = node.entry.path;
+  const platform = currentPlatform();
+  // With no count the prompt still asks; the count only informs.
+  const count = node.entry.kind === 'folder' ? await countMarkdown(path).catch(() => null) : null;
+  const unsaved = docsAtOrUnder(path, platform).filter((doc) => hasUnsavedEdits(doc)).length;
+  const confirmed = await confirmTrash(trashPrompt(node, count, unsaved, platform));
+  // The inert window took focus from the row; it goes back while the move runs.
+  focusRow(path);
+  if (!confirmed) return;
+
+  try {
+    await trashEntry(path);
+  } catch (err) {
+    showNotice(uiErrorText(err));
+    return;
+  }
+  announce(t(platform === 'windows' ? 'notice.movedToRecycleBin' : 'notice.movedToTrash', { name: node.entry.name }));
+  const workspace = requireWorkspace();
+  for (const doc of docsAtOrUnder(path, platform)) {
+    // Removed first, so closeDoc drops the tabs without asking to save.
+    removeDoc(doc.id);
+    void workspace.closeDoc(doc.id);
+  }
+  if (folderTree.current !== tree) return;
+
+  const next = rowAfter(tree, node);
+  const parent = folderOf(node);
+  forgetTrashed(path);
+  if (parent === null || findNode(parent.entry.path) === parent) await listFresh(parent);
+  if (folderTree.current !== tree || !focusOnTreeOrLost()) return;
+  if (next !== null && findNode(next) !== null) focusRow(next);
+  else await focusFilesHeader();
+}
+
+function docsAtOrUnder(path: string, platform: Platform): DocState[] {
+  return [...docs.values()].filter((doc) => doc.path !== null && isAtOrUnder(doc.path, path, platform));
+}
+
+// The next sibling row, else the previous visible row, which is the parent's row for a first child (Ruling 134).
+function rowAfter(tree: FolderTree, node: TreeNode): string | null {
+  const rows = visibleRows(tree);
+  const at = rows.findIndex((row) => row.kind === 'entry' && row.node === node);
+  if (at < 0) return null;
+  const { level, parent } = rows[at]!;
+  // Rows deeper than the item are inside it; a shallower one is past its folder.
+  for (let i = at + 1; i < rows.length && rows[i]!.level >= level; i++) {
+    const row = rows[i]!;
+    if (row.kind === 'entry' && row.parent === parent) return row.node.entry.path;
+  }
+  for (let i = at - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row.kind === 'entry') return row.node.entry.path;
+  }
+  return null;
+}
+
+// The tree is gone with its last row; New File is the next control in Files.
+async function focusFilesHeader(): Promise<void> {
+  await tick();
+  document.querySelector<HTMLElement>('.files .head button:not(:disabled)')?.focus();
+}
+
+// A removed row may still hold focus in a web view that does not move it on removal.
+function focusOnTreeOrLost(): boolean {
+  const active = document.activeElement;
+  return focusLost() || !active!.isConnected || active!.closest('[role="tree"]') !== null;
 }

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { message, open } from '@tauri-apps/plugin-dialog';
 import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { docs, saveDoc, saveDocAs, type DocState } from '../docs/store.svelte';
+import { setMenuBlocked } from './menuGate';
 import { listenTabSwitchKeys, makeMenuHandlers, tabSwitchKey, type MenuHandlerDeps } from './menuHandlers';
 import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
@@ -998,6 +999,20 @@ describe('tab switching keys (Ruling 167)', () => {
     await vi.waitFor(() => expect(d.workspace.nextTab).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(d.workspace.nextTab).toHaveBeenCalledOnce();
+  });
+
+  it('switches no tab while an in-page prompt is open (Ruling 133)', () => {
+    setMenuBlocked(() => true);
+    onTestFinished(() => setMenuBlocked(() => false));
+    const h = { nextTab: vi.fn(), previousTab: vi.fn() };
+    const stop = listenTabSwitchKeys(h, 'macos');
+    onTestFinished(stop);
+
+    document.body.dispatchEvent(key('Tab', { ctrlKey: true }));
+    document.body.dispatchEvent(key('Tab', { ctrlKey: true, shiftKey: true }));
+
+    expect(h.nextTab).not.toHaveBeenCalled();
+    expect(h.previousTab).not.toHaveBeenCalled();
   });
 
   it('runs the handler before the editor sees the key, until stopped', () => {

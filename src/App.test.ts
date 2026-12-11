@@ -19,7 +19,9 @@ import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
 import { outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
 import { listChildren, revealPath, selectedPath, setTreeRoot } from './lib/files/tree.svelte';
+import { askInPage } from './lib/files/trashPrompt.svelte';
 import type { FolderEntry, FolderListing } from './lib/files/types';
+import { menuBlocked } from './lib/os/menuGate';
 import { sidebar } from './lib/layout/sidebar.svelte';
 import type { Workspace } from './lib/layout/workspace';
 import {
@@ -694,6 +696,29 @@ describe('App update ready (Ruling 343)', () => {
     updates.send({ ...ready, revision: 5 });
     flushSync();
     expect(root.inert).toBeFalsy();
+  });
+
+  it('shows the Move to Trash prompt outside .app, with .app inert and the menu blocked until it is answered (Ruling 133)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container, getByRole, queryByRole } = render(App);
+    const root = container.querySelector<HTMLElement>('.app')!;
+    expect(menuBlocked()).toBe(false);
+
+    const answer = askInPage({ title: 'Move “a.md” to the Trash?', message: '', confirm: 'Move to Trash' });
+    flushSync();
+    const prompt = getByRole('alertdialog', { name: 'Move “a.md” to the Trash?' });
+    expect(prompt.closest('.app')).toBeNull();
+    expect(root.inert).toBe(true);
+    expect(menuBlocked()).toBe(true);
+    expect(document.activeElement).toBe(within(prompt).getByRole('button', { name: 'Cancel' }));
+
+    await fireEvent.keyDown(prompt, { key: 'Escape' });
+    flushSync();
+    await expect(answer).resolves.toBe(false);
+    expect(queryByRole('alertdialog')).toBeNull();
+    expect(root.inert).toBeFalsy();
+    expect(menuBlocked()).toBe(false);
   });
 
   it('reads Installing update… through the announcer, which stays outside the inert content (spec item 5)', async () => {

@@ -19,6 +19,7 @@ import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
 import { t } from '../i18n/index.svelte';
 import { uiErrorText } from '../i18n/uiError';
+import { menuBlocked } from './menuGate';
 import { quitApp } from './quit';
 import { clearRecent, recentMayHaveChanged } from './recent';
 import { closeTabOrWindow } from './window';
@@ -260,7 +261,7 @@ export function listenTabSwitchKeys(
 ): () => void {
   const onKeydown = (e: KeyboardEvent) => {
     const direction = tabSwitchKey(e, platform);
-    if (!direction) return;
+    if (!direction || menuBlocked()) return;
     e.preventDefault();
     e.stopPropagation();
     if (direction === 'next') h.nextTab();

@@ -33,6 +33,7 @@ import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { nextLintProblem } from '../lint/nextLintProblem';
+import { menuBlocked } from './menuGate';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
 import { getRecent, knownRecent, knownRecentFolders, onRecentChanged } from './recent';
@@ -734,14 +735,22 @@ function menuItems(
     items: mac ? [github, notices] : [about, separator, github, notices],
   };
 
-  return [
-    ...(mac ? [app] : []),
-    file,
-    edit,
-    view,
-    window,
-    help,
-  ];
+  return blockable([...(mac ? [app] : []), file, edit, view, window, help]);
+}
+
+// No item acts under an in-page prompt, as under a native modal one (Ruling 133).
+function blockable(entries: MenuEntry[]): MenuEntry[] {
+  return entries.map((entry) => {
+    if ('items' in entry && entry.items) return { ...entry, items: blockable(entry.items as MenuEntry[]) } as SubmenuOptions;
+    if (!('action' in entry) || !entry.action) return entry;
+    const { action } = entry;
+    return {
+      ...entry,
+      action: (id: string) => {
+        if (!menuBlocked()) action(id);
+      },
+    };
+  });
 }
 
 /** The item id without the window and build suffix that `buildAppMenu` adds. */

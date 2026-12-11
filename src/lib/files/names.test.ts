@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 import cases from '../../test/name-cases.json';
 import { setUiLanguage } from '../i18n/index.svelte';
-import { nameProblem, nameProblemText, selectionEnd, withMarkdownExtension, type NameProblem } from './names';
+import { isAtOrUnder, nameProblem, nameProblemText, selectionEnd, withMarkdownExtension, type NameProblem } from './names';
 
 interface Case {
   name: string;
@@ -100,5 +100,20 @@ describe('selectionEnd', () => {
     expect(selectionEnd('chapter-2.md')).toBe('chapter-2'.length);
     expect(selectionEnd('drafts')).toBe('drafts'.length);
     expect(selectionEnd('.hidden')).toBe('.hidden'.length);
+  });
+});
+
+describe('isAtOrUnder (Ruling 135)', () => {
+  it('takes the path itself and paths under it, but not a name that only starts the same', () => {
+    expect(isAtOrUnder('/notes/drafts', '/notes/drafts', 'macos')).toBe(true);
+    expect(isAtOrUnder('/notes/drafts/a.md', '/notes/drafts', 'linux')).toBe(true);
+    expect(isAtOrUnder('/notes/drafts2/a.md', '/notes/drafts', 'macos')).toBe(false);
+    expect(isAtOrUnder('/notes', '/notes/drafts', 'macos')).toBe(false);
+  });
+
+  it('reads a backslash as a separator on Windows only', () => {
+    expect(isAtOrUnder('C:\\notes\\drafts\\a.md', 'C:\\notes\\drafts', 'windows')).toBe(true);
+    expect(isAtOrUnder('C:\\notes\\drafts/a.md', 'C:\\notes\\drafts', 'windows')).toBe(true);
+    expect(isAtOrUnder('/notes/drafts\\a.md', '/notes/drafts', 'macos')).toBe(false);
   });
 });

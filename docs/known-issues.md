@@ -154,6 +154,9 @@ drive goes to that drive's own trash folder. Where the drive has none Lintel can
 item is copied into your home Trash and then removed from the drive, which can take a while
 for a large folder.
 
+Move to Trash closes the item's tabs only in the window you used it in. A tab of a trashed
+file in another window stays open, marked "Deleted on disk", with its text kept.
+
 ## Lint is off for very large files
 
 Lintel does not lint documents over 1,000,000 bytes (about 1 MB), so typing stays quick. The

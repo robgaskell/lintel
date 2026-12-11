@@ -339,6 +339,17 @@ export const en = {
   'dialog.replaceNewer': '{title} changed on disk. Replace it with your version?',
   'dialog.openInAnotherTab': '{name} is already open in another tab.',
   'dialog.openInAnotherWindow': '{name} is open in another window. Close it there first, or choose another name.',
+  'dialog.trashTitle': 'Move “{name}” to the Trash?',
+  'dialog.trashTitleWindows': 'Move “{name}” to the Recycle Bin?',
+  'dialog.trashConfirm': 'Move to Trash',
+  'dialog.trashConfirmWindows': 'Move to Recycle Bin',
+  'dialog.trashUnsaved': 'It is open with unsaved changes. The tab closes and the changes are lost.',
+  'dialog.trashFolderCount': { one: 'It holds {n} Markdown file.', other: 'It holds {n} Markdown files.' },
+  'dialog.trashFolderAtLeast': { one: 'It holds at least {n} Markdown file.', other: 'It holds at least {n} Markdown files.' },
+  'dialog.trashFolderUnsaved': {
+    one: '{n} is open with unsaved changes. Its tab closes and the changes are lost.',
+    other: '{n} are open with unsaved changes. Their tabs close and the changes are lost.',
+  },
   // `{reason}` is a whole sentence, often Rust's own error text.
   'dialog.couldNotOpen': 'Could not open {path}: {reason}',
   // Rust's read_text_file says the same (files.rs).
@@ -474,6 +485,8 @@ export const en = {
   'notice.liveReloadOff': 'Live reload is off: {reason}',
   // Read out after a rename in the Files tree. `{name}` is the new name.
   'notice.renamed': 'Renamed to {name}.',
+  'notice.movedToTrash': 'Moved {name} to the Trash.',
+  'notice.movedToRecycleBin': 'Moved {name} to the Recycle Bin.',
 
   // Tab titles Lintel makes up. `{n}` is a string, so it is never grouped (Ruling 34).
   'doc.untitled': 'Untitled-{n}',
