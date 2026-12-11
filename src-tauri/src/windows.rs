@@ -362,11 +362,13 @@ pub fn on_doc_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) 
     let registry = window.state::<PathRegistry>();
     let focus = window.state::<FocusOrder>();
     let claim = on_window_event(&registry, &focus, window.label(), event, open);
-    if let (WindowEvent::Destroyed, Some(watcher)) = (event, window.try_state::<Watcher>()) {
-        watcher.drop_window(window.label());
-    }
-    if let (WindowEvent::Destroyed, Some(folders)) = (event, window.try_state::<FolderWatches>()) {
-        folders.drop_window(window.label());
+    if matches!(event, WindowEvent::Destroyed) {
+        if let Some(watcher) = window.try_state::<Watcher>() {
+            watcher.drop_window(window.label());
+        }
+        if let Some(folders) = window.try_state::<FolderWatches>() {
+            folders.drop_window(window.label());
+        }
     }
     open_queue::lock(&window.state::<Mutex<OpenQueue>>()).window_event(
         window.label(),

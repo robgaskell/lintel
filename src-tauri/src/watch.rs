@@ -141,6 +141,11 @@ impl Files {
         self.held.as_ref().is_some_and(|held| path.starts_with(held))
     }
 
+    /// Forgets that `folder` was lost or removed. True when it was either.
+    fn came_back(&mut self, folder: &Path) -> bool {
+        self.lost.remove(folder) | self.removed.remove(folder).is_some()
+    }
+
     /// Counts one watched file fewer in `folder`. True when that was the last one.
     fn remove_folder(&mut self, folder: &Path) -> bool {
         let Some(count) = self.folder_counts.get_mut(folder) else {
@@ -326,7 +331,7 @@ impl Watcher {
         let folder = folder_of(&key).to_path_buf();
         let mut notices = Vec::new();
         let mut files = self.lock();
-        let renew = folder_back && (files.lost.remove(&folder) | files.removed.remove(&folder).is_some());
+        let renew = folder_back && files.came_back(&folder);
         let existed = files.by_key.contains_key(&key);
         if !existed {
             *files.folder_counts.entry(folder.clone()).or_insert(0) += 1;
@@ -465,8 +470,7 @@ impl Watcher {
         }
         self.gate.notify_all();
         // The write landed in the folder, so it is back.
-        let renew =
-            written.is_ok() && (files.lost.remove(folder) | files.removed.remove(folder).is_some());
+        let renew = written.is_ok() && files.came_back(folder);
         if let Some(watched) = files.by_key.get_mut(&key) {
             // An unwatch and a new watch during the write start the count afresh.
             watched.saves = watched.saves.saturating_sub(1);
@@ -800,8 +804,7 @@ fn revisit_removed(files: &Mutex<Files>, folders: &Mutex<Folders>, sink: &Sink) 
     {
         let mut files = lock(files);
         for folder in &back {
-            files.removed.remove(folder);
-            files.lost.remove(folder);
+            files.came_back(folder);
         }
         for (folder, guard) in guards {
             if let Some(slot) = files.removed.get_mut(&folder) {

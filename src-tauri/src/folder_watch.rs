@@ -140,7 +140,7 @@ impl FolderWatches {
     /// Makes `root` the window's folder in place of any other. Returns the set-up to run off
     /// the calling thread, or None for a network root.
     fn begin(&self, label: &str, root: String) -> Option<SetUp> {
-        let generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
+        let generation = self.next_generation();
         let network = files::is_network_path(&root);
         let entry = FolderWatch {
             root,
@@ -167,8 +167,13 @@ impl FolderWatches {
     /// Watches `root` for the window, as watch_folder does.
     pub(crate) fn watch(&self, label: &str, root: String) {
         if let Some(set_up) = self.begin(label, root) {
+            // OS watch calls can block on a slow disk.
             tauri::async_runtime::spawn_blocking(move || set_up.run());
         }
+    }
+
+    fn next_generation(&self) -> u64 {
+        self.generations.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     #[cfg(test)]
@@ -202,7 +207,7 @@ impl FolderWatches {
                     continue;
                 }
                 // A set-up still under way then installs nothing (Ruling 85).
-                entry.generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
+                entry.generation = self.next_generation();
                 debouncers.extend(entry.debouncer.take());
                 window_roots.push((label.clone(), PathBuf::from(&entry.root)));
             }
@@ -237,10 +242,7 @@ pub fn watch_folder<R: Runtime>(
     watches: State<'_, FolderWatches>,
     path: String,
 ) -> Result<(), UiError> {
-    if let Some(set_up) = watches.begin(window.label(), path) {
-        // OS watch calls can block on a slow disk.
-        tauri::async_runtime::spawn_blocking(move || set_up.run());
-    }
+    watches.watch(window.label(), path);
     Ok(())
 }
 
@@ -267,9 +269,8 @@ impl SetUp {
         match (self.start)(Path::new(&root), self.handler(&root)) {
             Ok(debouncer) => {
                 let mut debouncer = Some(debouncer);
-                if let Some(entry) = lock(&self.entries)
-                    .get_mut(&self.label)
-                    .filter(|entry| entry.generation == self.generation)
+                if let Some(entry) =
+                    entry_at(&mut lock(&self.entries), &self.label, self.generation)
                 {
                     entry.debouncer = debouncer.take();
                 }
@@ -288,10 +289,7 @@ impl SetUp {
     }
 
     fn current<T>(&self, read: impl FnOnce(&FolderWatch) -> T) -> Option<T> {
-        lock(&self.entries)
-            .get(&self.label)
-            .filter(|entry| entry.generation == self.generation)
-            .map(read)
+        entry_at(&mut lock(&self.entries), &self.label, self.generation).map(|entry| read(entry))
     }
 
     /// Sends the window each batch while this set-up's entry is still its watch.
@@ -337,11 +335,20 @@ impl SetUp {
 }
 
 fn is_current(entries: &Weak<Entries>, label: &str, generation: u64) -> bool {
-    entries.upgrade().is_some_and(|entries| {
-        lock(&entries)
-            .get(label)
-            .is_some_and(|entry| entry.generation == generation)
-    })
+    entries
+        .upgrade()
+        .is_some_and(|entries| entry_at(&mut lock(&entries), label, generation).is_some())
+}
+
+/// The window's entry while it is still the one set up as `generation`.
+fn entry_at<'a>(
+    entries: &'a mut HashMap<String, FolderWatch>,
+    label: &str,
+    generation: u64,
+) -> Option<&'a mut FolderWatch> {
+    entries
+        .get_mut(label)
+        .filter(|entry| entry.generation == generation)
 }
 
 // Dropping an OS watch joins its thread, which can wait on a slow disk.
@@ -356,10 +363,8 @@ fn stop_watching(entries: &Weak<Entries>, label: &str, generation: u64) {
     let Some(entries) = entries.upgrade() else {
         return;
     };
-    let debouncer = lock(&entries)
-        .get_mut(label)
-        .filter(|entry| entry.generation == generation)
-        .and_then(|entry| entry.debouncer.take());
+    let debouncer =
+        entry_at(&mut lock(&entries), label, generation).and_then(|entry| entry.debouncer.take());
     drop_off_thread(debouncer);
 }
 
@@ -743,10 +748,14 @@ mod tests {
         // ALL adds access events: on Linux, listing a folder would report it changed (Ruling 88).
         assert!(args.contains(concat!("EventKindMask", "::CORE")), "{args}");
 
+        // watch_folder hands the set-up to FolderWatches::watch, which runs it off the thread.
         let command = code
             .find(concat!("fn ", "watch_folder"))
             .expect("watch_folder");
         let body = enclosed(&code, command, '{', '}');
+        assert!(body.contains(concat!("watches.watch", "(")), "{body}");
+        let watch = code.find(concat!("fn ", "watch(")).expect("FolderWatches::watch");
+        let body = enclosed(&code, watch, '{', '}');
         assert!(body.contains(concat!("spawn_blocking", "(")), "{body}");
     }
 
