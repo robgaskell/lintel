@@ -3,6 +3,7 @@ import { docs, followPath } from '../docs/store.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
 import { currentPlatform } from '../os/platform';
 import { openFolder } from './folder';
+import { isAtOrUnder } from './paths';
 import type { PathMove, PathsMoved } from './types';
 
 /** folders.rs's PATHS_MOVED, sent after a rename in Lintel. */
@@ -33,14 +34,6 @@ export function applyPathsMoved({ moves }: PathsMoved): void {
 
 // As Rust's `followed`: the first move covering the path as it was, so moves never chain.
 function followed(path: string, moves: PathMove[]): string | null {
-  const move = moves.find(({ from }) => isAtOrUnder(path, from));
+  const move = moves.find(({ from }) => isAtOrUnder(path, from, currentPlatform()));
   return move ? move.to + path.slice(move.from.length) : null;
-}
-
-// Exact case, as Rust spells both. On macOS and Linux a backslash is part of a name.
-function isAtOrUnder(path: string, from: string): boolean {
-  if (path === from) return true;
-  if (!path.startsWith(from)) return false;
-  const next = path[from.length];
-  return next === '/' || (next === '\\' && currentPlatform() === 'windows');
 }

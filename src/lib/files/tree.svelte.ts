@@ -2,6 +2,7 @@ import { uiLanguage } from '../i18n/index.svelte';
 import { isUiError, uiErrorText, type UiError } from '../i18n/uiError';
 import { classifyPaths, listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
+import { isNetworkPath, parentPath } from './paths';
 import type { FolderChange, FolderEntry, FolderListing } from './types';
 
 export interface TreeNode {
@@ -242,11 +243,6 @@ function listAgain(tree: FolderTree, node: TreeNode | null): Promise<void> {
   return next;
 }
 
-/** Two leading separators in any mix, as files.rs's is_network_path: such a folder is never watched (spec item 7). */
-export function isNetworkPath(path: string): boolean {
-  return /^[\\/]{2}/.test(path);
-}
-
 export function collapseAll(): void {
   for (const node of byPath.values()) {
     node.expanded = false;
@@ -276,8 +272,7 @@ export function followRename(from: string, to: string): void {
   const tree = folderTree.current;
   if (tree === null) return;
   // A listing of the folder asked before the rename would drop the moved node (Ruling 122 F3).
-  const cut = Math.max(from.lastIndexOf('/'), from.lastIndexOf('\\'));
-  asked.delete(findNode(from.slice(0, cut)) ?? tree);
+  asked.delete(findNode(parentPath(from)) ?? tree);
   const moved = (path: string) => (path === from || foldersBetween(from, path) !== null ? to + path.slice(from.length) : null);
   const askAgain: TreeNode[] = [];
   for (const [path, node] of [...byPath]) {
@@ -305,8 +300,7 @@ export function followRename(from: string, to: string): void {
 export function forgetTrashed(path: string): void {
   const tree = folderTree.current;
   if (tree === null) return;
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  const parent = findNode(path.slice(0, cut));
+  const parent = findNode(parentPath(path));
   // A listing of its folder asked before the trash would bring the row back.
   asked.delete(parent ?? tree);
   const node = findNode(path);

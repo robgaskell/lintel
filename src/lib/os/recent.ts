@@ -1,4 +1,5 @@
 import { load, type Store } from '@tauri-apps/plugin-store';
+import { isAtOrUnder } from '../files/paths';
 import { classifyPaths, pathsExist } from '../ipc';
 import { currentPlatform } from './platform';
 
@@ -121,27 +122,18 @@ export async function clearRecent(): Promise<void> {
  * Never rejects, as recordRecent.
  */
 export async function replaceRecentPaths(from: string, to: string): Promise<void> {
-  const replaced = (list: string[]) => [...new Set(list.map((p) => (isAtOrUnder(p, from) ? to + p.slice(from.length) : p)))];
+  const replaced = (list: string[]) => [...new Set(list.map((p) => (isAtOrUnder(p, from, currentPlatform()) ? to + p.slice(from.length) : p)))];
   try {
     await oneAtATime(async () => {
       const paths = await readList('paths');
       const folders = await readList('folders');
-      if (![...paths, ...folders].some((p) => isAtOrUnder(p, from))) return;
+      if (![...paths, ...folders].some((p) => isAtOrUnder(p, from, currentPlatform()))) return;
       await writeLists({ paths: replaced(paths), folders: replaced(folders) });
     });
     notify();
   } catch (err) {
     console.error(`Could not move ${from} in the recent lists:`, err);
   }
-}
-
-// Exact case, as Rust spells both paths. On macOS and Linux a backslash is part of a name.
-// Not shared with pathsMoved.ts: importing it here would make a cycle.
-function isAtOrUnder(path: string, from: string): boolean {
-  if (path === from) return true;
-  if (!path.startsWith(from)) return false;
-  const next = path[from.length];
-  return next === '/' || (next === '\\' && currentPlatform() === 'windows');
 }
 
 const listeners = new Set<() => void>();

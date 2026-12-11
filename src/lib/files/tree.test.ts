@@ -11,7 +11,6 @@ import {
   findNode,
   folderTree,
   folderName,
-  isNetworkPath,
   listChildren,
   clearSelection,
   revealPath,
@@ -25,6 +24,7 @@ import {
   visibleRows,
   type TreeNode,
 } from './tree.svelte';
+import { isNetworkPath } from './paths';
 import type { FolderChange, FolderEntry, FolderListing } from './types';
 
 vi.mock('../ipc', () => ({ listFolder: vi.fn(), classifyPaths: vi.fn() }));

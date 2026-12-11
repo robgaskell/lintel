@@ -1,7 +1,8 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 import cases from '../../test/name-cases.json';
 import { setUiLanguage } from '../i18n/index.svelte';
-import { isAtOrUnder, nameProblem, nameProblemText, selectionEnd, withMarkdownExtension, type NameProblem } from './names';
+import { nameProblem, nameProblemText, selectionEnd, withMarkdownExtension, type NameProblem } from './names';
+import { isAtOrUnder } from './paths';
 
 interface Case {
   name: string;

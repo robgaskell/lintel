@@ -8,6 +8,7 @@ import { revealSidebar, showSidebar, sidebar } from '../layout/sidebar.svelte';
 import type { Platform } from '../os/platform';
 import { forgetRecentFolder, recordRecentFolder } from '../os/recent';
 import { folderWatchFailed } from './folderEvents';
+import { lastSeparator } from './paths';
 import { folderName, setTreeRoot } from './tree.svelte';
 import type { PathKind } from './types';
 
@@ -126,7 +127,7 @@ function startFolder(): string | undefined {
 
 // A drive or `/` keeps its separator, so C:\a.md starts in C:\, not C:.
 function parentFolder(path: string): string | undefined {
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const cut = lastSeparator(path);
   if (cut < 0) return undefined;
   const root = cut === 0 || (cut === 2 && path[1] === ':');
   return path.slice(0, root ? cut + 1 : cut);

@@ -11,7 +11,7 @@ import { openPaths, requireWorkspace } from '../os/open';
 import { currentPlatform, type Platform } from '../os/platform';
 import { replaceRecentPaths } from '../os/recent';
 import { announce } from '../ui/announce';
-import { isAtOrUnder, nameProblem, nameProblemText, withMarkdownExtension } from './names';
+import { nameProblem, nameProblemText, withMarkdownExtension } from './names';
 import {
   findNode,
   focusRow,
@@ -30,6 +30,7 @@ import {
   type RenameField,
   type TreeNode,
 } from './tree.svelte';
+import { isAtOrUnder, lastSeparator } from './paths';
 import { askInPage, type PromptText } from './trashPrompt.svelte';
 import type { MarkdownCount } from './types';
 
@@ -167,7 +168,7 @@ export function newNameProblem(name: string): string | null {
 // The listed folder holding `node`, or null for the root.
 function folderOf(node: TreeNode): TreeNode | null {
   const path = node.entry.path;
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const cut = lastSeparator(path);
   const parent = cut > 0 ? findNode(path.slice(0, cut)) : null;
   return parent?.entry.kind === 'folder' ? parent : null;
 }
