@@ -20,7 +20,7 @@
     trashItem,
   } from './fileActions';
   import { selectionEnd } from './names';
-  import { openTreeMenu, showTreeMenu } from './treeMenu';
+  import { openTreeMenu, showTreeMenu, type TreeMenuTarget } from './treeMenu';
   import { RowFlags } from './rowFlags.svelte';
   import {
     folderName,
@@ -145,9 +145,7 @@
       if (!row) return;
       event.preventDefault();
       // No mouse button is involved, so there is no release to wait for.
-      showTreeMenu(row.kind === 'entry' ? { kind: 'row', node: row.node } : { kind: 'header' }).catch((err) =>
-        console.error('Files menu failed', err),
-      );
+      showTreeMenu(menuTarget(row)).catch((err) => console.error('Files menu failed', err));
       return;
     }
     // Shift only types capitals.
@@ -201,8 +199,11 @@
     if (handled) event.preventDefault();
   }
 
-  // Shift+F10 and the Menu key aim at the focused row; a right-click at the row under the mouse.
   // A row that is not a file or folder gets the header's menu (Ruling 145).
+  const menuTarget = (row: TreeRow | undefined): TreeMenuTarget =>
+    row?.kind === 'entry' ? { kind: 'row', node: row.node } : { kind: 'header' };
+
+  // Shift+F10 and the Menu key aim at the focused row; a right-click at the row under the mouse.
   function onContextMenu(event: MouseEvent) {
     const at = openedByKeyboard(event) ? document.activeElement : event.target;
     // Text fields keep the browser's Cut, Copy and Paste.
@@ -213,7 +214,7 @@
     }
     const item = at.closest('[role="treeitem"]');
     const row = item ? rows[indexOf(item)] : undefined;
-    openTreeMenu(event, row?.kind === 'entry' ? { kind: 'row', node: row.node } : { kind: 'header' });
+    openTreeMenu(event, menuTarget(row));
   }
 
   let typed = '';
@@ -253,104 +254,99 @@
     const hadFocus = errorRow.contains(document.activeElement);
     await listChildren(folder);
     await tick();
-    if (!hadFocus) return;
-    for (const list of shown.values()) {
-      const found = list.find(({ row }) => row.kind === 'entry' && row.node === folder);
-      if (found) document.getElementById(found.id)?.focus();
-    }
+    const index = rows.findIndex((row) => row.kind === 'entry' && row.node === folder);
+    if (hadFocus && index >= 0) document.getElementById(idAt(index))?.focus();
   }
 
   // The New File and New Folder field (spec item 11). The tree's keys act only on rows, never on it.
   const fieldIn = (parent: TreeNode | null) =>
     newField.current !== null && (newField.current.parent?.entry.path ?? null) === (parent?.entry.path ?? null);
 
-  // Each input belongs to the field open when it was drawn, so a blur from a field just
-  // replaced or closed never acts on the next one.
-  const fieldOf = new WeakMap<HTMLInputElement, NewField>();
-  const ownField = (event: Event) => {
-    const field = fieldOf.get(event.currentTarget as HTMLInputElement);
-    return field !== undefined && newField.current === field ? field : null;
-  };
+  interface FieldActions<F extends NewField | RenameField> {
+    current: () => F | null;
+    problem: (name: string) => string | null;
+    commit: (name: string, how?: 'enter' | 'blur') => Promise<void>;
+    cancel: (giveBackFocus: boolean) => void;
+    // A blur commits only a name that passes this; otherwise it cancels.
+    commitsOnBlur: (name: string) => boolean;
+    // A blur does nothing at all while this holds.
+    ignoresBlur?: (field: F) => boolean;
+  }
+
+  // The New and Rename fields' inputs. Each input belongs to the field open when it was drawn,
+  // so a blur from a field just replaced or closed never acts on the next one.
+  function fieldInput<F extends NewField | RenameField>(actions: FieldActions<F>) {
+    const owners = new WeakMap<HTMLInputElement, F>();
+    const own = (event: Event) => {
+      const field = owners.get(event.currentTarget as HTMLInputElement);
+      return field !== undefined && actions.current() === field ? field : null;
+    };
+    return {
+      claim: (input: HTMLInputElement, field: F) => owners.set(input, field),
+      oninput(event: Event) {
+        const field = own(event);
+        const name = (event.currentTarget as HTMLInputElement).value;
+        if (field) field.problem = name === '' ? null : actions.problem(name);
+      },
+      onkeydown(event: KeyboardEvent) {
+        if (event.isComposing || !own(event)) return;
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          void actions.commit((event.currentTarget as HTMLInputElement).value);
+        } else if (event.key === 'Escape') {
+          // Unhandled, Escape takes a macOS window out of full screen.
+          event.preventDefault();
+          actions.cancel(true);
+        }
+      },
+      // A valid name is kept, as with Enter; an empty or refused one cancels (Ruling 95).
+      onblur(event: FocusEvent) {
+        const input = event.currentTarget as HTMLInputElement;
+        const field = own(event);
+        // The window losing focus blurs the field but leaves it focused for when it comes back.
+        if (!field || field.busy || document.activeElement === input) return;
+        // A blur from the field's removal, as Files hides, never acts (Ruling 99).
+        if (!fieldShown(field) || actions.ignoresBlur?.(field)) return;
+        if (actions.commitsOnBlur(input.value)) void actions.commit(input.value, 'blur');
+        else actions.cancel(event.relatedTarget === null);
+      },
+    };
+  }
+
+  const newHandlers = fieldInput<NewField>({
+    current: () => newField.current,
+    problem: newNameProblem,
+    commit: commitNew,
+    cancel: cancelNew,
+    commitsOnBlur: (name) => newNameProblem(name) === null,
+  });
 
   function mountField(input: HTMLInputElement) {
-    if (newField.current) fieldOf.set(input, newField.current);
+    if (newField.current) newHandlers.claim(input, newField.current);
     input.focus();
   }
 
-  function onFieldInput(event: Event) {
-    const field = ownField(event);
-    const name = (event.currentTarget as HTMLInputElement).value;
-    if (field) field.problem = name === '' ? null : newNameProblem(name);
-  }
-
-  function onFieldKey(event: KeyboardEvent) {
-    if (event.isComposing || !ownField(event)) return;
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      void commitNew((event.currentTarget as HTMLInputElement).value);
-    } else if (event.key === 'Escape') {
-      // Unhandled, Escape takes a macOS window out of full screen.
-      event.preventDefault();
-      cancelNew(true);
-    }
-  }
-
-  // A valid name is made, as with Enter; an empty or refused one cancels (Ruling 95).
-  function onFieldBlur(event: FocusEvent) {
-    const input = event.currentTarget as HTMLInputElement;
-    const field = ownField(event);
-    // The window losing focus blurs the field but leaves it focused for when it comes back.
-    if (!field || field.busy || document.activeElement === input) return;
-    // A blur from the field's removal, as Files hides, never makes anything (Ruling 99).
-    if (!fieldShown(field)) return;
-    if (newNameProblem(input.value) === null) void commitNew(input.value, 'blur');
-    else cancelNew(event.relatedTarget === null);
-  }
-
   // The Rename field (spec item 10), with the same rules as the New field.
-  const renameFieldOf = new WeakMap<HTMLInputElement, RenameField>();
-  const ownRename = (event: Event) => {
-    const field = renameFieldOf.get(event.currentTarget as HTMLInputElement);
-    return field !== undefined && renameField.current === field ? field : null;
-  };
+  const renameHandlers = fieldInput<RenameField>({
+    current: () => renameField.current,
+    problem: renameNameProblem,
+    commit: commitRename,
+    cancel: cancelRename,
+    commitsOnBlur: (name) => renameNameProblem(name) === null && !renameUnchanged(name),
+    // A row whose path moved is not the row the name was typed for (Ruling 122 F1).
+    ignoresBlur: (field) => field.node.entry.path !== field.path,
+  });
 
   // Set once: a re-list while typing must not put the old name back.
   function mountRename(input: HTMLInputElement) {
     const field = untrack(() => renameField.current);
     if (!field) return;
-    renameFieldOf.set(input, field);
+    renameHandlers.claim(input, field);
     const { name, kind } = field.node.entry;
     input.value = name;
     // Drawn again in its moved row while the rename runs: it takes focus only from the field it replaces.
     if (!field.busy || document.activeElement === document.body) input.focus();
     input.setSelectionRange(0, kind === 'file' ? selectionEnd(name) : name.length);
-  }
-
-  function onRenameInput(event: Event) {
-    const field = ownRename(event);
-    const name = (event.currentTarget as HTMLInputElement).value;
-    if (field) field.problem = name === '' ? null : renameNameProblem(name);
-  }
-
-  function onRenameKey(event: KeyboardEvent) {
-    if (event.isComposing || !ownRename(event)) return;
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      void commitRename((event.currentTarget as HTMLInputElement).value);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      cancelRename(true);
-    }
-  }
-
-  function onRenameBlur(event: FocusEvent) {
-    const input = event.currentTarget as HTMLInputElement;
-    const field = ownRename(event);
-    if (!field || field.busy || document.activeElement === input || !fieldShown(field)) return;
-    // A row whose path moved is not the row the name was typed for (Ruling 122 F1).
-    if (field.node.entry.path !== field.path) return;
-    if (renameNameProblem(input.value) === null && !renameUnchanged(input.value)) void commitRename(input.value, 'blur');
-    else cancelRename(event.relatedTarget === null);
   }
 
   // Files no longer shows the field, so it is cancelled; it is not there when Files is back.
@@ -397,9 +393,9 @@
         spellcheck="false"
         autocomplete="off"
         use:mountField
-        oninput={onFieldInput}
-        onkeydown={onFieldKey}
-        onblur={onFieldBlur}
+        oninput={newHandlers.oninput}
+        onkeydown={newHandlers.onkeydown}
+        onblur={newHandlers.onblur}
       />
     </div>
     <p class="problem" id="{uid}-new-problem" style:padding-inline-start={indent(level + 1)}>{field.problem ?? ''}</p>
@@ -418,9 +414,9 @@
     spellcheck="false"
     autocomplete="off"
     use:mountRename
-    oninput={onRenameInput}
-    onkeydown={onRenameKey}
-    onblur={onRenameBlur}
+    oninput={renameHandlers.oninput}
+    onkeydown={renameHandlers.onkeydown}
+    onblur={renameHandlers.onblur}
   />
 {/snippet}
 
