@@ -39,24 +39,36 @@ fn reason(e: ::trash::Error) -> String {
     // macOS: "While deleting '<path>', `trashItemAtURL` failed: <NSError>".
     let text = text.rsplit_once("failed: ").map_or(text.as_str(), |(_, rest)| rest);
     let text = ns_error_text(text).unwrap_or(text);
-    let text = windows_reason(text).unwrap_or(text);
+    let text = windows_reason(text).unwrap_or_else(|| text.to_owned());
     text.replace('`', "").trim().to_owned()
 }
 
-/// The reason in `windows error: [<path>: ]<reason> (0x…)`, as trash 5.4.0 words it.
-fn windows_reason(text: &str) -> Option<&str> {
+/// The reason in `windows error: [<path>]: <reason> (0x…)[ (and N more item(s))]`, as trash
+/// 5.4.0 words it, without the path or any code.
+fn windows_reason(text: &str) -> Option<String> {
     let rest = text.strip_prefix("windows error: ")?;
-    // Windows names cannot hold a colon, so the first ": " after a path ends it.
+    // Windows names cannot hold a colon, so the first ": " after a path ends it. The crate
+    // leaves the path empty when the shell cannot name the item.
     let drive = rest.as_bytes().get(1..3) == Some(b":\\");
     let rest = match rest.split_once(": ") {
-        Some((_, reason)) if rest.starts_with('\\') || drive => reason,
+        Some((path, reason)) if path.is_empty() || path.starts_with('\\') || drive => reason,
         _ => rest,
     };
-    let code = rest.rfind(" (0x").filter(|&at| {
-        let digits = &rest[at + 4..];
-        digits.strip_suffix(')').is_some_and(|hex| !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()))
-    });
-    Some(code.map_or(rest, |at| &rest[..at]))
+    let mut reason = String::new();
+    let mut left = rest;
+    while let Some(at) = left.find(" (0x") {
+        let after = &left[at + 4..];
+        let digits = after.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(after.len());
+        if digits > 0 && after[digits..].starts_with(')') {
+            reason.push_str(&left[..at]);
+            left = &after[digits + 1..];
+        } else {
+            reason.push_str(&left[..at + 4]);
+            left = after;
+        }
+    }
+    reason.push_str(left);
+    Some(reason)
 }
 
 /// The quoted description in `Error Domain=… Code=… "<text>" UserInfo={…}`.
@@ -162,11 +174,15 @@ mod tests {
         let drive = r"windows error: C:\Users\me\notes\a.md: the source is in use by another process (0x80270030)";
         let long = r"windows error: \\?\C:\notes\a.md: Access is denied. (0x80070005)";
         let whole = "windows error: the shell's file operation failed (0x80004005)";
+        let many = r"windows error: C:\notes\drafts\a.md: the source is in use by another process (0x80270030) (and 1 more item(s))";
+        let no_path = "windows error: : the Recycle Bin is not available on this drive (0x80270032)";
 
         assert_eq!(super::reason(os(share)), "the Recycle Bin is not available on this drive");
         assert_eq!(super::reason(os(drive)), "the source is in use by another process");
         assert_eq!(super::reason(os(long)), "Access is denied.");
         assert_eq!(super::reason(os(whole)), "the shell's file operation failed");
+        assert_eq!(super::reason(os(many)), "the source is in use by another process (and 1 more item(s))");
+        assert_eq!(super::reason(os(no_path)), "the Recycle Bin is not available on this drive");
     }
 
     /// The attributes written just above the item that starts at `at`.

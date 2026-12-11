@@ -87,7 +87,7 @@ export function renameEntry(path: string, newName: string): Promise<string> {
 
 /**
  * How many Markdown files the folder holds; `complete` is false when Rust could not look at all
- * of it. Rejects with a UiError (folders.timedOut, folders.outsideFolder).
+ * of it. Rejects with a UiError (folders.timedOut, folders.unreadable, folders.outsideFolder).
  */
 export function countMarkdown(path: string): Promise<MarkdownCount> {
   return invoke<MarkdownCount>('count_markdown', { path });

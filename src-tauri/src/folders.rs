@@ -513,7 +513,7 @@ pub async fn create_file<R: Runtime>(
 ) -> Result<String, UiError> {
     let root = root_of(&window);
     create_off_the_runtime(name, move |name| {
-        check_inside(root.as_deref(), files::canonical(Path::new(&folder)), true)?;
+        check_inside(root.as_deref(), Path::new(&folder), files::canonical, true)?;
         create_file_in(Path::new(&folder), name)
     })
     .await
@@ -528,7 +528,7 @@ pub async fn create_folder<R: Runtime>(
 ) -> Result<String, UiError> {
     let root = root_of(&window);
     create_off_the_runtime(name, move |name| {
-        check_inside(root.as_deref(), files::canonical(Path::new(&folder)), true)?;
+        check_inside(root.as_deref(), Path::new(&folder), files::canonical, true)?;
         create_folder_in(Path::new(&folder), name)
     })
     .await
@@ -702,7 +702,7 @@ pub async fn rename_entry<R: Runtime>(
     let shown = base_name(Path::new(&path));
     // Releasing watches waits on the OS watcher thread.
     tauri::async_runtime::spawn_blocking(move || {
-        check_inside(root.as_deref(), entry_path(Path::new(&path)), false)?;
+        check_inside(root.as_deref(), Path::new(&path), entry_path, false)?;
         let parts = Renaming {
             registry: &app.state::<PathRegistry>(),
             watcher: &app.state::<Watcher>(),
@@ -841,7 +841,7 @@ pub async fn count_markdown<R: Runtime>(
     let name = base_name(Path::new(&path));
     tauri::async_runtime::spawn_blocking(move || {
         read_within(path, LIST_TIMEOUT, move |path| {
-            check_inside(root.as_deref(), files::canonical(path), false)?;
+            check_inside(root.as_deref(), path, files::canonical, false)?;
             Ok(count_markdown_in(path, &mut Budget::new(CHECK_BUDGET, ENTRY_BUDGET)))
         })
     })
@@ -887,7 +887,7 @@ pub async fn trash_entry<R: Runtime>(
     let shown = base_name(Path::new(&path));
     // Releasing watches waits on the OS watcher thread.
     tauri::async_runtime::spawn_blocking(move || {
-        check_inside(root.as_deref(), entry_path(Path::new(&path)), false)?;
+        check_inside(root.as_deref(), Path::new(&path), entry_path, false)?;
         trash_with(
             app.state::<AppTrash>().0.as_ref(),
             &app.state::<Watcher>(),
@@ -1253,19 +1253,24 @@ fn root_of<R: Runtime>(window: &Window<R>) -> Option<String> {
     window.state::<FolderWatches>().root_of(window.label())
 }
 
-/// Refuses unless `path` lies strictly below `root`, the calling window's open folder, or is
-/// that folder where `root_allowed` (final review F4). A path that does not resolve passes:
-/// acting on it then fails with its own error.
+/// Refuses unless `given`, as `resolve` gives it, lies strictly below `root`, the calling
+/// window's open folder, or is that folder where `root_allowed` (final review F4). A missing
+/// path is judged by its parent; with no parent to resolve, it is refused (Ruling 157).
 fn check_inside(
     root: Option<&str>,
-    path: io::Result<PathBuf>,
+    given: &Path,
+    resolve: fn(&Path) -> io::Result<PathBuf>,
     root_allowed: bool,
 ) -> Result<(), UiError> {
-    let Ok(path) = path else {
-        return Ok(());
-    };
-    match root.and_then(|root| files::canonical(Path::new(root)).ok()) {
-        Some(root) if path.starts_with(&root) && (root_allowed || path != root) => Ok(()),
+    let path = resolve(given).ok().or_else(|| {
+        let name = given.file_name()?;
+        Some(files::canonical(given.parent()?).ok()?.join(name))
+    });
+    let root = root.and_then(|root| files::canonical(Path::new(root)).ok());
+    match (root, path) {
+        (Some(root), Some(path)) if path.starts_with(&root) && (root_allowed || path != root) => {
+            Ok(())
+        }
         _ => Err(UiError::new(
             "folders.outsideFolder",
             "Lintel only changes items inside the open folder.",
@@ -2078,6 +2083,34 @@ mod tests {
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         assert!(root.join("a.md").is_file());
+    }
+
+    // Ruling 157: a path that does not resolve is judged by its parent.
+    #[test]
+    fn a_missing_path_outside_the_folder_is_refused_and_one_inside_fails_on_its_own() {
+        let dir = files::canonical(&temp_dir("folders-confined-missing")).unwrap();
+        let (root, outside) = (dir.join("root"), dir.join("outside"));
+        write(root.join("a.md"));
+        write(outside.join("b.md"));
+        let (app, window) = app_with_folder(&root);
+        let rename = |path: &Path| {
+            let answer = block_on(rename_entry(app.handle().clone(), window.clone(), text_of(path), "c".into()));
+            answer.map(|_| ()).map_err(|e| e.code)
+        };
+        let trash = |path: &Path| {
+            block_on(trash_entry(app.handle().clone(), window.clone(), text_of(path))).map_err(|e| e.code)
+        };
+        let create = |folder: &Path| {
+            block_on(create_file(window.clone(), text_of(folder), "n".into())).map(|_| ()).map_err(|e| e.code)
+        };
+        let refused = Err("folders.outsideFolder");
+
+        assert_eq!(rename(&outside.join("gone.md")), refused);
+        assert_eq!(trash(&outside.join("gone.md")), refused);
+        assert_eq!(trash(&dir.join("nowhere").join("gone.md")), refused);
+        assert_eq!(create(&outside.join("new")), refused);
+        assert_eq!(rename(&root.join("gone.md")), Err("files.renameFailed"));
+        assert_eq!(create(&root.join("new")), Err("files.createFailed"));
     }
 
     #[test]
@@ -2895,6 +2928,27 @@ mod tests {
             assert_eq!(listed(&w.dir), ["other"]);
             let held = docs.join("sub").join("a.md");
             assert_eq!(w.registry.claim("X", &text(&held)), Some("main".to_owned()));
+        }
+
+        // Ruling 157: case-only clashes follow the volume's rule.
+        #[test]
+        fn a_rename_onto_another_case_of_a_file_open_in_a_tab_follows_the_os() {
+            let w = world("rename-onto-open-case", fake_start());
+            let (notes, draft) = (w.dir.join("notes.md"), w.dir.join("draft.md"));
+            put(&notes, "old");
+            put(&draft, "draft");
+            w.open("B", &notes);
+            fs::remove_file(&notes).unwrap();
+
+            let renamed = w.rename(&draft, "Notes");
+
+            if cfg!(target_os = "linux") {
+                assert_eq!(renamed.unwrap(), text(&w.dir.join("Notes.md")));
+            } else {
+                let error = renamed.unwrap_err();
+                assert_eq!((error.code, error.args["name"].as_str()), ("files.openInTab", "notes.md"));
+                assert_eq!(listed(&w.dir), ["draft.md"]);
+            }
         }
 
         #[test]
