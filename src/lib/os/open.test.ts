@@ -118,7 +118,7 @@ vi.mock('./platform', async (original) => ({
 const read = vi.mocked(readTextFile);
 const normalize = vi.mocked(normalizePath);
 const messageDialog = vi.mocked(message);
-const workspace = { openDoc: vi.fn(), activateDoc: vi.fn(), closeDoc: vi.fn(async () => true) };
+const workspace = { openDoc: vi.fn(), activateDoc: vi.fn(), closeDoc: vi.fn(async () => true), activePanelId: vi.fn(() => 'p-active') };
 
 beforeEach(() => {
   docs.clear();
@@ -282,6 +282,22 @@ describe('openPaths', () => {
     expect(doc.diskHash).toBe('hash-/notes/b.md');
     expect(doc.mode).toBe('split');
     expect(workspace.openDoc).toHaveBeenCalledWith(doc);
+  });
+
+  it('opens a new doc right of the active group with side: right (sidebar spec item 15)', async () => {
+    await openPaths(['/notes/b.md'], { side: 'right' });
+
+    const [doc] = docs.values();
+    expect(workspace.openDoc).toHaveBeenCalledWith(doc, { referenceId: 'p-active', direction: 'right' });
+  });
+
+  it('opens a new doc with side: right normally when no group is active', async () => {
+    workspace.activePanelId.mockReturnValueOnce(null as unknown as string);
+
+    await openPaths(['/notes/b.md'], { side: 'right' });
+
+    const [doc] = docs.values();
+    expect(workspace.openDoc).toHaveBeenCalledWith(doc, { referenceId: undefined, direction: 'right' });
   });
 
   it('reports an unreadable file and still opens the rest', async () => {

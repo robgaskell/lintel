@@ -2,16 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { message } from '@tauri-apps/plugin-dialog';
+import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { createDoc, docs } from '../docs/store.svelte';
 import { setUiLanguage, t } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
-import { listFolder } from '../ipc';
+import { listFolder, popupMenu } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import { openPaths } from '../os/open';
 import { cssRule, readSource } from '../../test/source';
 import FileTree from './FileTree.svelte';
 import { RowFlags } from './rowFlags.svelte';
-import { pendingTrashPrompt } from './trashPrompt.svelte';
+import { startNew } from './fileActions';
+import { askInPage, pendingTrashPrompt } from './trashPrompt.svelte';
 import { findNode, folderTree, listChildren, revealPath, selectedPath, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
@@ -21,9 +23,25 @@ vi.mock('../ipc', () => ({
   unwatchPath: vi.fn(async () => {}),
   countMarkdown: vi.fn(async () => ({ count: 1, complete: true })),
   trashEntry: vi.fn(async () => {}),
+  popupMenu: vi.fn(async () => {}),
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), ask: vi.fn(), confirm: vi.fn() }));
 vi.mock('../os/open', () => ({ openPaths: vi.fn(async () => {}) }));
+
+type FakeEntry = { id?: string; item?: string; text?: string; enabled?: boolean; action?: (id: string) => void };
+const native = vi.hoisted(() => ({ menus: [] as { items: FakeEntry[]; rid: number }[] }));
+vi.mock('@tauri-apps/api/menu', () => ({
+  Menu: {
+    new: vi.fn(async ({ items }: { items: FakeEntry[] }) => {
+      const menu = { items, rid: 90 + native.menus.length, close: vi.fn(async () => {}) };
+      native.menus.push(menu);
+      return menu;
+    }),
+  },
+}));
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }));
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: vi.fn(async () => {}) }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: vi.fn(async () => {}), openUrl: vi.fn() }));
 
 const file = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
 const folder = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'folder', link: false });
@@ -826,5 +844,110 @@ describe('Delete on a row that is not an item (Ruling 138 F4)', () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(pendingTrashPrompt.current).toBeNull();
+  });
+});
+
+describe('the Files menus (sidebar spec items 8 and 15)', () => {
+  // jsdom's user agent reads as Windows.
+  const ROW = ['Open', 'Open to the Side', 'New File', 'New Folder', 'Rename…', 'Move to Recycle Bin', 'Show in Explorer', 'Copy Path'];
+  const HEADER = ['New File', 'New Folder', 'Collapse All'];
+  const menuTexts = () => native.menus.at(-1)?.items.filter((entry) => entry.item !== 'Separator').map((entry) => entry.text) ?? null;
+  const choose = (suffix: string) => {
+    const entry = native.menus.at(-1)!.items.find((e) => e.id?.endsWith(suffix))!;
+    entry.action!(entry.id!);
+  };
+  const contextMenu = (target: Element, init: MouseEventInit = {}) => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 50, ...init });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const tree = (root: ParentNode) => root.querySelector('[role="tree"]')!;
+
+  beforeEach(() => {
+    native.menus.length = 0;
+    vi.mocked(popupMenu).mockClear();
+    vi.mocked(writeText).mockClear();
+    onTestFinished(() => pendingTrashPrompt.current?.resolve(false));
+  });
+
+  it('shows the row menu for the row under a right-click, in place of the browser menu', async () => {
+    const { container } = await showNotes();
+
+    const event = contextMenu(item(container, 'todo.md').querySelector('.name')!);
+    await settle();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(menuTexts()).toEqual(ROW);
+    expect(popupMenu).toHaveBeenCalledTimes(1);
+    choose('tree-copy-path');
+    await settle();
+    expect(writeText).toHaveBeenCalledWith('/notes/todo.md');
+  });
+
+  it('shows the focused row’s menu on Shift+F10 or the Menu key, wherever the engine aims the event', async () => {
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+
+    contextMenu(document.activeElement!, { clientX: 0, clientY: 0 });
+    await settle();
+    expect(native.menus.at(-1)!.items.filter((e) => e.enabled === false).map((e) => e.text)).toEqual(['Open', 'Open to the Side']);
+
+    contextMenu(tree(container), { clientX: 0, clientY: 0 });
+    await settle();
+    expect(menuTexts()).toEqual(ROW);
+    choose('tree-copy-path');
+    await settle();
+    expect(writeText).toHaveBeenCalledWith('/notes/drafts');
+  });
+
+  it('waits for the mouse buttons to be released before popupMenu', async () => {
+    const { container } = await showNotes();
+
+    contextMenu(item(container, 'todo.md'), { buttons: 2 });
+    await settle();
+    expect(popupMenu).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new MouseEvent('mouseup', { buttons: 0 }));
+    await settle();
+    expect(popupMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the header menu on the space below the rows, an error row and the cap row (Ruling 145)', async () => {
+    listings['/notes']!.truncated = true;
+    const { container } = await showNotes();
+    vi.mocked(listFolder).mockRejectedValueOnce(unreadable);
+    await expand('/notes/drafts');
+
+    for (const target of [tree(container), container.querySelector('[role="treeitem"].error')!, container.querySelector('[role="treeitem"].more')!]) {
+      native.menus.length = 0;
+      const event = contextMenu(target);
+      await settle();
+      expect(event.defaultPrevented).toBe(true);
+      expect(menuTexts()).toEqual(HEADER);
+    }
+  });
+
+  it('leaves the name field to the browser’s text menu, and shows no Files menu there (Ruling 145)', async () => {
+    const { container } = await showNotes();
+    startNew('file', null);
+    flushSync();
+    const input = container.querySelector<HTMLInputElement>('[role="treeitem"].new input')!;
+
+    const event = contextMenu(input);
+    await settle();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(native.menus).toHaveLength(0);
+  });
+
+  it('shows no menu while the Move to Trash prompt is open (Ruling 143)', async () => {
+    const { container } = await showNotes();
+    void askInPage({ title: 'Move?', message: '', confirm: 'Move to Trash' });
+
+    contextMenu(item(container, 'todo.md'));
+    await settle();
+
+    expect(native.menus).toHaveLength(0);
+    expect(popupMenu).not.toHaveBeenCalled();
   });
 });

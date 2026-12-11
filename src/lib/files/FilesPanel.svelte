@@ -10,6 +10,7 @@
   import { settings } from '../settings/settings.svelte';
   import FileTree from './FileTree.svelte';
   import { startNew } from './fileActions';
+  import { openTreeMenu } from './treeMenu';
   import { chooseFolder, closeFolder, openRecentFolder, shortHome } from './folder';
   import { collapseAll, folderName, folderTree, listChildren, newField, setTreeRoot, sortTree } from './tree.svelte';
 
@@ -108,6 +109,12 @@
     });
   });
 
+  // The header and the space below the rows; the tree has already taken a right-click on a row.
+  function onContextMenu(event: MouseEvent) {
+    if (event.defaultPrevented || sidebar.folder === null || (event.target as Element).closest('input')) return;
+    openTreeMenu(event, { kind: 'header' });
+  }
+
   // Focus leaves the vanished button for the tree, else the header (Ruling 42).
   async function retryRoot(event: MouseEvent) {
     const hadFocus = event.currentTarget === document.activeElement;
@@ -119,7 +126,9 @@
   }
 </script>
 
-<div class="files" bind:this={panel}>
+<!-- The keyboard reaches this menu through Shift+F10 or the Menu key on a header button or a row. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="files" bind:this={panel} oncontextmenu={onContextMenu}>
   {#if sidebar.folder === null}
     <p class="note">{t('files.noFolder')}</p>
     <!-- data-sidebar-stop: sidebarStop's F6 stop in Files with no folder (spec item 17). -->

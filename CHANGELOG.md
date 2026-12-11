@@ -19,6 +19,7 @@ Each version's section becomes the notes of its GitHub release. See
 - New File and New Folder in the Files header make a Markdown file or a folder in the open folder. Type the name in the field that opens in the tree; `.md` is added to a name with no extension. A name that would not work on every computer, or that is already taken, is refused with the reason under the field. A new file opens in a tab. Press F2 on a row to rename a file or folder in the same way; open tabs follow, with any unsaved changes, in every window.
 
 - Move to Trash moves a file or folder from Files to the Trash, or the Recycle Bin on Windows. Lintel never deletes anything for good: if the move fails, it says why and the item stays where it was.
+- Right-click a file or folder in Files for Open, Open to the Side, New File, New Folder, Rename…, Move to Trash, Reveal in Finder (Show in Explorer or Show in Folder) and Copy Path. Right-click the Files header or the space below the list for New File, New Folder and Collapse All. Shift+F10 or the Menu key opens a row's menu from the keyboard.
 
 ### Changed
 

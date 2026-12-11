@@ -14,6 +14,8 @@ import { hint } from '../ui/formattingHint';
 import { cycleHeading, toggleBold, toggleItalic } from '../editor/commands';
 import { createDoc } from '../docs/store.svelte';
 import { tabMenuItems } from '../layout/tabMenu';
+import type { TreeNode } from '../files/tree.svelte';
+import { treeMenuItems, type TreeMenuTarget } from '../files/treeMenu';
 import { de } from './de';
 import { en } from './en';
 import { setUiLanguage, t, uiLanguage } from './index.svelte';
@@ -23,6 +25,8 @@ beforeEach(() => applyUiLanguage({ ...structuredClone(DEFAULT_SETTINGS), ui: { l
 afterEach(() => setUiLanguage('en'));
 
 const PLATFORMS: Platform[] = ['macos', 'windows', 'linux'];
+const TREE_NODE: TreeNode = { entry: { name: 'a.md', path: '/notes/a.md', kind: 'file', link: false }, children: null, expanded: false, truncated: false, error: null };
+const TREE_TARGETS: TreeMenuTarget[] = [{ kind: 'row', node: TREE_NODE }, { kind: 'header' }];
 
 const kindOf = (e: Entry) => (typeof e.item === 'string' ? e.item : Object.keys(e.item as object)[0]);
 const predefinedTexts = (platform: Platform) =>
@@ -200,17 +204,40 @@ describe('German names and keys', () => {
   });
 
   // The editor menu's labels come from the catalog: its builder is not exported.
-  it('gives each item its own access key, at most one per label, in the menu bar, tab menu and editor menu', () => {
+  it('gives each item its own access key, at most one per label, in the menu bar, tab menu, Files menus and editor menu', () => {
     for (const platform of PLATFORMS) {
       for (const labels of menus(menuEntries(handlers(), ['/notes/a&b.md'], platform) as Entry[])) {
         expect(accessKeyProblems(labels), platform).toEqual([]);
       }
       const tabMenu = tabMenuItems(createDoc({ path: '/notes/a.md', raw: 'x', hash: 'h', mode: 'edit' }), platform);
       expect(accessKeyProblems(tabMenu.map((item) => item.label)), platform).toEqual([]);
+      for (const target of TREE_TARGETS) {
+        expect(accessKeyProblems(treeMenuItems(target, platform, true).map((item) => item.label)), platform).toEqual([]);
+      }
     }
     const spelling = [t('spell.menuHeading', { word: 'Wort' }), t('spell.noSuggestions'), t('spell.addToDictionary'), t('spell.ignore')];
     const usual = Object.keys(en).filter((key) => key.startsWith('contextMenu.'));
     expect(accessKeyProblems([...spelling, ...usual.map((key) => t(key as keyof typeof en))])).toEqual([]);
+  });
+
+  // Like the tab menu, the Files menus have no access keys (Ruling 144).
+  it('names the Files menus in German, with no access keys (sidebar spec items 15 and 16)', () => {
+    const reveal = { macos: 'Im Finder zeigen', windows: 'Im Explorer anzeigen', linux: 'Im Ordner anzeigen' };
+    for (const platform of PLATFORMS) {
+      const [row, header] = TREE_TARGETS.map((target) => treeMenuItems(target, platform, true).map((item) => item.label));
+      expect(row, platform).toEqual([
+        'Öffnen',
+        'Zur Seite öffnen',
+        'Neue Datei',
+        'Neuer Ordner',
+        'Umbenennen …',
+        'In den Papierkorb verschieben',
+        reveal[platform],
+        'Pfad kopieren',
+      ]);
+      expect(header, platform).toEqual(['Neue Datei', 'Neuer Ordner', 'Alle einklappen']);
+      expect([...row!, ...header!].filter((label) => label.includes('&')), platform).toEqual([]);
+    }
   });
 
   it('names Open Folder… and Close Folder in the File menu, keeping its access keys unique (sidebar spec item 16)', () => {

@@ -5,7 +5,7 @@ import { message, open } from '@tauri-apps/plugin-dialog';
 import { en } from '../i18n/en';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
-import { classifyPaths, listFolder, normalizePath } from '../ipc';
+import { classifyPaths, listFolder, normalizePath, popupMenu } from '../ipc';
 import { homeDir } from '@tauri-apps/api/path';
 import { fakeStore, resetFakes } from '../../test/fakes';
 import { settings } from '../settings/settings.svelte';
@@ -22,7 +22,22 @@ vi.mock('../ipc', () => ({
   classifyPaths: vi.fn(),
   watchFolder: vi.fn(async () => {}),
   unwatchFolder: vi.fn(async () => {}),
+  popupMenu: vi.fn(async () => {}),
 }));
+type FakeEntry = { id?: string; item?: string; text?: string; enabled?: boolean };
+const native = vi.hoisted(() => ({ menus: [] as { items: FakeEntry[]; rid: number }[] }));
+vi.mock('@tauri-apps/api/menu', () => ({
+  Menu: {
+    new: vi.fn(async ({ items }: { items: FakeEntry[] }) => {
+      const menu = { items, rid: 60 + native.menus.length, close: vi.fn(async () => {}) };
+      native.menus.push(menu);
+      return menu;
+    }),
+  },
+}));
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }));
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: vi.fn(async () => {}) }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: vi.fn(async () => {}), openUrl: vi.fn() }));
 vi.mock('@tauri-apps/plugin-store', () => import('../../test/fakes').then((f) => f.storeModule));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: vi.fn(async () => '/home/me'), appDataDir: vi.fn(), join: vi.fn() }));
 // The platform comes from the user agent; jsdom's reads as Windows.
@@ -653,5 +668,75 @@ describe('FilesPanel with a folder (sidebar spec item 7)', () => {
       expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
       expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
     }
+  });
+});
+
+describe('FilesPanel menus (sidebar spec item 15)', () => {
+  const menuTexts = () => native.menus.map((menu) => menu.items.filter((e) => e.item !== 'Separator').map((e) => [e.text, e.enabled]));
+  const contextMenu = (target: Element) => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 50 });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const HEADER = [
+    ['New File', true],
+    ['New Folder', true],
+    ['Collapse All', true],
+  ];
+
+  beforeEach(() => {
+    native.menus.length = 0;
+    vi.mocked(popupMenu).mockClear();
+  });
+
+  it('shows New File, New Folder and Collapse All on the header, its buttons and the space below the rows', async () => {
+    const { container } = await showFolder('/home/me/notes');
+
+    for (const target of [container.querySelector('.head .name')!, container.querySelector('.head .collapse')!, container.querySelector('.files')!]) {
+      native.menus.length = 0;
+      const event = contextMenu(target);
+      await settle();
+      expect(event.defaultPrevented).toBe(true);
+      expect(menuTexts()).toEqual([HEADER]);
+    }
+    expect(popupMenu).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows one menu, the row’s, for a right-click on a row', async () => {
+    const { container } = await showFolder('/home/me/notes');
+
+    contextMenu(container.querySelector('[role="treeitem"] .name')!);
+    await settle();
+
+    expect(menuTexts().map((menu) => menu.map(([text]) => text))).toEqual([
+      ['Open', 'Open to the Side', 'New File', 'New Folder', 'Rename…', 'Move to Trash', 'Reveal in Finder', 'Copy Path'],
+    ]);
+  });
+
+  it('greys out New File and New Folder while the folder is gone', async () => {
+    const { container } = await showFolder('/home/me/notes');
+    folderTree.current!.rootGone = true;
+    flushSync();
+
+    contextMenu(container.querySelector('.head .name')!);
+    await settle();
+
+    expect(menuTexts()).toEqual([
+      [
+        ['New File', false],
+        ['New Folder', false],
+        ['Collapse All', true],
+      ],
+    ]);
+  });
+
+  it('shows no Files menu with no folder open', async () => {
+    const { container } = await showRecent();
+
+    const event = contextMenu(container.querySelector('.files')!);
+    await settle();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(native.menus).toHaveLength(0);
   });
 });

@@ -3,6 +3,7 @@
   import { docs, isDirty } from '../docs/store.svelte';
   import { t } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
+  import { openedByKeyboard } from '../os/buttonRelease';
   import { isAltGr } from '../os/menuKeys';
   import { openPaths } from '../os/open';
   import { currentPlatform } from '../os/platform';
@@ -19,6 +20,7 @@
     trashItem,
   } from './fileActions';
   import { selectionEnd } from './names';
+  import { openTreeMenu } from './treeMenu';
   import { RowFlags } from './rowFlags.svelte';
   import {
     folderName,
@@ -185,6 +187,21 @@
         handled = typeAhead(event.key, index);
     }
     if (handled) event.preventDefault();
+  }
+
+  // Shift+F10 and the Menu key aim at the focused row; a right-click at the row under the mouse.
+  // A row that is not a file or folder gets the header's menu (Ruling 145).
+  function onContextMenu(event: MouseEvent) {
+    const at = openedByKeyboard(event) ? document.activeElement : event.target;
+    // Text fields keep the browser's Cut, Copy and Paste.
+    if (!(at instanceof Element) || at.closest('input')) return;
+    if (at.closest('.new')) {
+      event.preventDefault();
+      return;
+    }
+    const item = at.closest('[role="treeitem"]');
+    const row = item ? rows[indexOf(item)] : undefined;
+    openTreeMenu(event, row?.kind === 'entry' ? { kind: 'row', node: row.node } : { kind: 'header' });
   }
 
   let typed = '';
@@ -497,6 +514,7 @@
   aria-label={t('files.tree', { name: folderName(tree.root) })}
   bind:this={treeEl}
   onkeydown={onKeydown}
+  oncontextmenu={onContextMenu}
   onfocusin={onFocusIn}
   onfocusout={onFocusOut}
 >

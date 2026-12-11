@@ -304,6 +304,14 @@ export const en = {
   'menu.tab.revealMacos': 'Reveal in Finder',
   'menu.tab.revealWindows': 'Show in Explorer',
   'menu.tab.revealLinux': 'Show in Folder',
+  'menu.tree.open': 'Open',
+  'menu.tree.openToSide': 'Open to the Side',
+  'menu.tree.newFile': 'New File',
+  'menu.tree.newFolder': 'New Folder',
+  'menu.tree.rename': 'Rename…',
+  'menu.tree.trash': 'Move to Trash',
+  'menu.tree.trashWindows': 'Move to Recycle Bin',
+  'menu.tree.collapseAll': 'Collapse All',
 
   // The editor's right-click menu (Ruling 52). Cut, Copy, Paste and Select All are native items,
   // which muda names in English with Windows access keys unless Lintel names them (Ruling 31).
