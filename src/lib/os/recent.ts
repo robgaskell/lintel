@@ -1,5 +1,5 @@
 import { load, type Store } from '@tauri-apps/plugin-store';
-import { isAtOrUnder } from '../files/paths';
+import { isAtOrUnder, isGone } from '../files/paths';
 import { classifyPaths, pathsExist } from '../ipc';
 import { currentPlatform } from './platform';
 
@@ -91,7 +91,7 @@ async function dropGoneFolders(): Promise<{ kept: string[]; dropped: boolean }> 
   const folders = await readList('folders');
   if (folders.length === 0) return { kept: [], dropped: false };
   const kinds = await classifyPaths(folders);
-  const gone = new Set(folders.filter((_, i) => kinds[i] === 'missing' || kinds[i] === 'file'));
+  const gone = new Set(folders.filter((_, i) => isGone(kinds[i])));
   if (gone.size > 0) {
     await oneAtATime(async () => writeLists({ folders: (await readList('folders')).filter((p) => !gone.has(p)) }));
   }

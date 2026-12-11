@@ -2,7 +2,7 @@ import { uiLanguage } from '../i18n/index.svelte';
 import { isUiError, uiErrorText, type UiError } from '../i18n/uiError';
 import { classifyPaths, listFolder } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
-import { isNetworkPath, parentPath } from './paths';
+import { isGone, isNetworkPath, parentPath } from './paths';
 import type { FolderChange, FolderEntry, FolderListing } from './types';
 
 export interface TreeNode {
@@ -121,7 +121,7 @@ export function setTreeRoot(root: string | null): void {
 export function listChildren(node: TreeNode | null): Promise<void> {
   const tree = folderTree.current;
   if (tree === null) return Promise.resolve();
-  const key: object = node ?? tree;
+  const key = node ?? tree;
   const listing = listOnce(tree, node, key);
   underWay.set(key, listing);
   void listing.then(() => {
@@ -130,7 +130,7 @@ export function listChildren(node: TreeNode | null): Promise<void> {
   return listing;
 }
 
-async function listOnce(tree: FolderTree, node: TreeNode | null, key: object): Promise<void> {
+async function listOnce(tree: FolderTree, node: TreeNode | null, key: TreeNode | FolderTree): Promise<void> {
   const ask = ++lastAsk;
   asked.set(key, ask);
 
@@ -147,14 +147,13 @@ async function listOnce(tree: FolderTree, node: TreeNode | null, key: object): P
   // A listing from a replaced tree still passes the ask check, so the tree check drops it.
   if (folderTree.current !== tree || asked.get(key) !== ask) return;
 
-  const holder = node ?? tree;
   if (listing) {
     const entries = [...listing.entries, ...made];
     if (node) node.children = relist(node.children, entries);
     else tree.top = relist(tree.top, entries);
     // Read back: storing made each new node a $state proxy, and the index must hold that.
     for (const child of (node ? node.children : tree.top) ?? []) byPath.set(child.entry.path, child);
-    holder.truncated = listing.truncated;
+    key.truncated = listing.truncated;
   }
   if (node) {
     node.error = failure;
@@ -174,7 +173,7 @@ async function madeFoldersLeftOut(tree: FolderTree, folder: string, listed: read
   const kinds = await classifyPaths(paths).catch(() => paths.map(() => 'unknown' as const));
   const kept: FolderEntry[] = [];
   paths.forEach((path, i) => {
-    if (kinds[i] === 'missing' || kinds[i] === 'file') tree.madeHere.delete(path);
+    if (isGone(kinds[i])) tree.madeHere.delete(path);
     else kept.push({ name: folderName(path), path, kind: 'folder', link: false });
   });
   return kept;

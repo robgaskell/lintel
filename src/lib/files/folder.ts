@@ -8,7 +8,7 @@ import { revealSidebar, showSidebar, sidebar } from '../layout/sidebar.svelte';
 import type { Platform } from '../os/platform';
 import { forgetRecentFolder, recordRecentFolder } from '../os/recent';
 import { folderWatchFailed } from './folderEvents';
-import { lastSeparator } from './paths';
+import { isGone, lastSeparator } from './paths';
 import { folderName, setTreeRoot } from './tree.svelte';
 import type { PathKind } from './types';
 
@@ -49,7 +49,7 @@ export async function openFolder(
 export async function openRecentFolder(path: string): Promise<void> {
   const mine = ++generation;
   const kind = await kindOf(path);
-  if (kind === 'missing' || kind === 'file') {
+  if (isGone(kind)) {
     await forgetRecentFolder(path);
     throw folderError(kind, path);
   }
@@ -68,12 +68,13 @@ async function showFolder(folder: string, view: 'keep' | 'show' | 'reveal'): Pro
   await recordRecentFolder(folder);
 }
 
-// A failed check is taken as one that ran out of time: listing the folder reports the problem.
-async function kindOf(path: string): Promise<PathKind> {
+/** A failed check is taken as one that ran out of time: listing the folder reports the problem. */
+export async function kindOf(path: string, onFailure: (err: unknown) => void = () => {}): Promise<PathKind> {
   try {
     const [kind] = await classifyPaths([path]);
     return kind ?? 'unknown';
-  } catch {
+  } catch (err) {
+    onFailure(err);
     return 'unknown';
   }
 }

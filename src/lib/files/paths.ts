@@ -1,6 +1,7 @@
 // Path helpers with no imports from the app, so any module can use them without a cycle.
 
 import type { Platform } from '../os/platform';
+import type { PathKind } from './types';
 
 /** True for `target` and every path inside it. Exact case, as Rust spells both; on macOS and Linux a backslash is part of a name. */
 export function isAtOrUnder(path: string, target: string, platform: Platform): boolean {
@@ -8,6 +9,11 @@ export function isAtOrUnder(path: string, target: string, platform: Platform): b
   if (!path.startsWith(target)) return false;
   const next = path[target.length];
   return next === '/' || (next === '\\' && platform === 'windows');
+}
+
+/** True for a path that is no longer a folder: missing, or now a file. */
+export function isGone(kind: PathKind | null | undefined): kind is 'missing' | 'file' {
+  return kind === 'missing' || kind === 'file';
 }
 
 /** Where the last `/` or `\` is, or -1. */

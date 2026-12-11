@@ -4,10 +4,10 @@ import { load, type Store } from '@tauri-apps/plugin-store';
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docs, restoreDoc, type ViewMode } from '../docs/store.svelte';
 import { docIdOfPanel } from '../editor/views';
-import { closeFolder, folderGeneration, openFolder } from '../files/folder';
+import { closeFolder, folderGeneration, kindOf, openFolder } from '../files/folder';
+import { isGone } from '../files/paths';
 import { folderName } from '../files/tree.svelte';
-import type { PathKind } from '../files/types';
-import { classifyPaths, pathsExist } from '../ipc';
+import { pathsExist } from '../ipc';
 import {
   restoreSidebarMode,
   restoreSidebarWidth,
@@ -310,25 +310,14 @@ function folderChangedSince(mark: FolderMark): boolean {
  */
 async function restoreFolder(folder: string | null, mark: FolderMark): Promise<string | undefined> {
   if (folderChangedSince(mark)) return undefined;
-  const kind = folder === null ? null : await folderKind(folder);
+  const kind = folder === null ? null : await kindOf(folder, (err) => console.error('Could not check the saved folder:', err));
   if (folderChangedSince(mark)) return undefined;
-  if (folder === null || kind === 'missing' || kind === 'file') {
+  if (folder === null || isGone(kind)) {
     if (sidebar.folder !== null) closeFolder();
     return folder ?? undefined;
   }
   await openFolder(folder, { keepView: true });
   return undefined;
-}
-
-// A failed check is kept like one that ran out of time: listing the folder reports the problem.
-async function folderKind(folder: string): Promise<PathKind> {
-  try {
-    const [kind] = await classifyPaths([folder]);
-    return kind ?? 'unknown';
-  } catch (err) {
-    console.error('Could not check the saved folder:', err);
-    return 'unknown';
-  }
 }
 
 interface SavedDoc {
