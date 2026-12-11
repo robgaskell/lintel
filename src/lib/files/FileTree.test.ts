@@ -670,6 +670,21 @@ describe('the unsaved mark (sidebar spec items 8 and 16)', () => {
     expect(name).toContain('nicht gespeicherte Änderungen');
     expect(name).toBe(t('a11y.treeUnsaved', { name: 'chapter-2.md' }));
   });
+
+  it('names every row in German with the name it shows: file, folder and unsaved file (label in name)', async () => {
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    const { container } = await withDirtyChapter();
+
+    const rows = items(container);
+    expect(rowNames(container)).toEqual(expect.arrayContaining(['drafts', 'chapter-2.md', 'todo.md']));
+    for (const row of rows) {
+      const shown = row.querySelector(':scope > .row .name')!.textContent!;
+      expect(label(row), shown).toContain(shown);
+    }
+    expect(label(item(container, 'chapter-2.md'))).toBe('chapter-2.md, nicht gespeicherte Änderungen');
+    expect(container.querySelector('[role="tree"]')?.getAttribute('aria-label')).toBe('Dateien in notes');
+  });
 });
 
 describe('the active file (sidebar spec item 8)', () => {

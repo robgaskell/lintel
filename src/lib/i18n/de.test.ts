@@ -250,6 +250,17 @@ describe('German names and keys', () => {
     }
   });
 
+  // names.* show under the field and errors.names.* come from Rust: the same reasons (Ruling 151).
+  it('words each name refusal the same under the field and from Rust, with one word for an item (sidebar spec item 16)', () => {
+    const messages: Record<string, unknown> = de.messages;
+    const refusals = Object.keys(messages).filter((key) => key.startsWith('names.'));
+    expect(refusals).toHaveLength(10);
+    for (const key of refusals) expect(messages[`errors.${key}`], key).toBe(messages[key]);
+    expect(messages['names.trailing']).toBe('Ein Name darf nicht mit einem Leerzeichen oder einem Punkt enden.');
+    expect(messages['names.exists']).toBe('Hier gibt es bereits ein Element namens {name}.');
+    expect(messages['files.moreNotShown']).toBe('Weitere Elemente werden nicht angezeigt.');
+  });
+
   it('finds two items sharing a letter, and a label with two', () => {
     expect(accessKeyProblems(['&Kopieren', '&Kürzen', 'Rock && Roll'])).toEqual(['&Kürzen and &Kopieren share k']);
     expect(accessKeyProblems(['&A&B'])).toEqual(['&A&B has 2 access keys']);

@@ -171,6 +171,29 @@ describe('where New File and New Folder put the field (sidebar spec item 11)', (
     expect(field()!.getAttribute('aria-label')).toBe('Name des neuen Ordners');
   });
 
+  // The field shows no words of its own, so its name has nothing visible to leave out.
+  it.each([
+    ['Neue Datei', 'Name der neuen Datei'],
+    ['Neuer Ordner', 'Name des neuen Ordners'],
+  ])('names the field opened by %s in German, on the field and its row, with its error as its description (label in name)', async (button, name) => {
+    setUiLanguage('de');
+    onTestFinished(() => setUiLanguage('en'));
+    const { getByRole } = await showNotes();
+    await fireEvent.click(getByRole('button', { name: button }));
+    flushSync();
+
+    const input = field()!;
+    const row = input.closest<HTMLElement>('[role="treeitem"]')!;
+    expect(input.getAttribute('aria-label')).toBe(name);
+    expect(row.getAttribute('aria-label')).toBe(name);
+    expect(row.querySelector(':scope > .row')!.textContent!.trim()).toBe('');
+
+    await type('todo.md');
+    const problem = document.getElementById(input.getAttribute('aria-describedby')!)!;
+    expect(row.contains(problem)).toBe(true);
+    expect(problem.textContent).toBe('Hier gibt es bereits ein Element namens todo.md.');
+  });
+
   it("puts it first in a folder row's children, and opens the folder", async () => {
     const { container } = await showNotes();
 
@@ -788,16 +811,22 @@ describe('the rename field (sidebar spec item 10)', () => {
     expect(rowNamed('chapter-2.md').contains(input)).toBe(true);
   });
 
-  it('names the field with the old name and the verb in German too', async () => {
+  it('names the field in German with the name it shows and the menu verb, with its error as its description (label in name)', async () => {
     setUiLanguage('de');
     onTestFinished(() => setUiLanguage('en'));
     await showChapters();
 
     await pressF2('chapter-2.md');
 
-    const label = field()!.getAttribute('aria-label')!;
-    expect(label).toContain('chapter-2.md');
-    expect(label).toContain('umbenennen');
+    const input = field()!;
+    const label = input.getAttribute('aria-label')!;
+    expect(label).toBe('chapter-2.md umbenennen');
+    expect(label).toContain(input.value);
+
+    await type('Todo');
+    const problem = document.getElementById(input.getAttribute('aria-describedby')!)!;
+    expect(input.closest('[role="treeitem"]')!.contains(problem)).toBe(true);
+    expect(problem.textContent).toBe('Hier gibt es bereits ein Element namens Todo.md.');
   });
 
   it("selects a folder's whole name", async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { setReloadNoticeShower } from '../docs/reload';
@@ -6,13 +6,14 @@ import { createDoc, docs, type DocState, type ViewMode } from '../docs/store.sve
 import { activeFind } from '../editor/views';
 import type { LintIssue } from '../lint/lint';
 import { lintIssues } from '../lint/lintState.svelte';
+import { cancelNew, startNew, startRename } from '../files/fileActions';
 import { findNode, setTreeRoot, toggleFolder } from '../files/tree.svelte';
 import type { FolderListing } from '../files/types';
 import { listFolder } from '../ipc';
 import { outlineSources } from '../layout/outline.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
 import type { Workspace } from '../layout/workspace';
-import { getRecent, knownRecent } from '../os/recent';
+import { getRecent, getRecentFolders, knownRecent, knownRecentFolders } from '../os/recent';
 import { syncWindowTitle } from '../os/windowTitle';
 import type { UpdateState } from '../os/updater';
 import { DEFAULT_SETTINGS, settings } from '../settings/settings.svelte';
@@ -230,12 +231,12 @@ const FIXTURE_FOLDER = '/fixture-folder';
 const FIXTURE_FOLDER_NAMES = new Set(['fixture-folder', 'fixture-dir']);
 
 // What may stay outside ⟦…⟧, each with its reason. Anything else is English the catalog missed.
-const GLYPHS = new Set(['B', 'I', 'H', '×', '↑', '↓', '·']);
+const GLYPHS = new Set(['B', 'I', 'H', '×', '↑', '↓', '·', '●']);
 // Brackets, plus signs, macOS symbols and one key; a key name such as Ctrl is a catalog entry.
 const SHORTCUT = /^\(?[+⇧⌥⌃⌘]*[A-Z0-9\\]?\)?$/u;
 const EXCEPTIONS: { reason: string; allows: (token: string, where: Where) => boolean }[] = [
   {
-    reason: 'formatting glyphs: B, I, H on the formatting buttons, × close marks, ↑ ↓ find arrows, · separators',
+    reason: 'formatting glyphs: B, I, H on the formatting buttons, × close marks, ↑ ↓ find arrows, · separators, ● unsaved marks',
     allows: (token, where) => where.kind === 'text' && GLYPHS.has(token),
   },
   {
@@ -251,7 +252,11 @@ const EXCEPTIONS: { reason: string; allows: (token: string, where: Where) => boo
     allows: (_token, where) => where.kind === 'title' && where.whole === FIXTURE_FOLDER,
   },
   {
-    reason: 'the fixture folder and sub-folder names in the Files header and tree: data, not text',
+    reason: "a recent folder's path under its name: data, not text",
+    allows: (token, where) => where.kind === 'text' && token === FIXTURE_FOLDER,
+  },
+  {
+    reason: 'the fixture folder and sub-folder names in the Files header, tree and recent folders: data, not text',
     allows: (token, where) => where.kind === 'text' && FIXTURE_FOLDER_NAMES.has(token),
   },
   {
@@ -505,6 +510,70 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     setTreeRoot(FIXTURE_FOLDER);
     await vi.waitFor(() => expect(container.querySelector('.sidebar .note')?.textContent).toMatch(/⟦This folder is no longer there\.~+⟧/u));
     flushSync();
+    expect(leaks(container)).toEqual([]);
+  });
+
+  it('shows Files with no folder and its recent folders only from the catalog (sidebar spec item 16)', async () => {
+    sidebar.mode = 'files';
+    vi.mocked(knownRecent).mockResolvedValue([]);
+    vi.mocked(getRecent).mockResolvedValue([]);
+    vi.mocked(getRecentFolders).mockResolvedValue([FIXTURE_FOLDER]);
+    vi.mocked(knownRecentFolders).mockResolvedValue([FIXTURE_FOLDER]);
+    onTestFinished(() => {
+      vi.mocked(getRecentFolders).mockResolvedValue([]);
+      vi.mocked(knownRecentFolders).mockResolvedValue([]);
+    });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('.sidebar .recent button')).not.toBeNull());
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(container.querySelector('.sidebar .recent button')?.getAttribute('title')).toBe(FIXTURE_FOLDER);
+    scanned(container);
+    expect(leaks(container)).toEqual([]);
+    expect(container.querySelector('.sidebar .recent-head')?.textContent).toMatch(/^⟦Recent folders~+⟧$/u);
+  });
+
+  it('shows the New fields, the Rename field with an error and an unsaved row only from the catalog (sidebar spec item 16)', async () => {
+    const listings: Record<string, FolderListing> = {
+      [FIXTURE_FOLDER]: {
+        entries: [
+          { name: 'fixture-dir', path: `${FIXTURE_FOLDER}/fixture-dir`, kind: 'folder', link: false },
+          { name: FIXTURE_NAME, path: `${FIXTURE_FOLDER}/${FIXTURE_NAME}`, kind: 'file', link: false },
+        ],
+        truncated: false,
+      },
+    };
+    vi.mocked(listFolder).mockImplementation(async (path) => structuredClone(listings[path] ?? { entries: [], truncated: false }));
+    vi.mocked(knownRecent).mockResolvedValue([]);
+    vi.mocked(getRecent).mockResolvedValue([]);
+    sidebar.mode = 'files';
+    sidebar.folder = FIXTURE_FOLDER;
+    const doc = createDoc({ path: `${FIXTURE_FOLDER}/${FIXTURE_NAME}`, raw: FIXTURE_TEXT, hash: 'h', mode: 'edit' });
+    doc.text = `${FIXTURE_TEXT}\n`;
+    const { container } = render(App);
+    await vi.waitFor(() => expect(container.querySelector('.sidebar [role="tree"]')).not.toBeNull());
+    // Before the fields open, so a refusal is worded in en-XA.
+    setUiLanguage('en-XA');
+    flushSync();
+
+    expect(container.querySelector('.sidebar [role="treeitem"] .unsaved')).not.toBeNull();
+    scanned(container);
+    expect(leaks(container)).toEqual([]);
+
+    for (const kind of ['file', 'folder'] as const) {
+      startNew(kind, null);
+      flushSync();
+      expect(container.querySelector('.sidebar [role="tree"] .new input')).not.toBeNull();
+      expect(leaks(container)).toEqual([]);
+      cancelNew(false);
+      flushSync();
+    }
+
+    startRename(findNode(`${FIXTURE_FOLDER}/${FIXTURE_NAME}`)!);
+    flushSync();
+    await fireEvent.input(container.querySelector<HTMLInputElement>('.sidebar input.rename')!, { target: { value: 'fixture/dir' } });
+    expect(container.querySelector('.sidebar .problem')?.textContent).toMatch(/^⟦.+~+⟧$/u);
     expect(leaks(container)).toEqual([]);
   });
 

@@ -11,19 +11,17 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Added
 
-- View > Files (Cmd+Shift+E on macOS, Ctrl+Shift+E on Windows and Linux) and View > Outline (Cmd+Shift+O or Ctrl+Shift+O) show the sidebar in that view and move focus into it.
+- A sidebar with two views, Files and Outline, in place of the outline down the side of the window. Outline shows the document's headings as before. The sidebar stays when no document is open, and it folds to a narrow strip. View > Files (Cmd+Shift+E on macOS, Ctrl+Shift+E on Windows and Linux) and View > Outline (Cmd+Shift+O or Ctrl+Shift+O) show the sidebar in that view and move focus into it.
 - Files shows the open folder as a tree you can use with the keyboard and a screen reader. It highlights the active tab's file, opening the folders above it, and shows ● after a file with unsaved changes.
-- File > Open Folder… and recent folders. Open Folder… opens a folder in the sidebar's Files view, in place of any folder already open. File > Close Folder closes it. Open tabs stay either way, and the folder comes back when Lintel restarts. File > Open Recent, and Files when no folder is open, list the last 5 folders you opened; Clear Menu clears them along with the recent files.
+- File > Open Folder…, File > Close Folder and recent folders. Open Folder… opens a folder in the sidebar's Files view, in place of any folder already open. File > Close Folder closes it. Open tabs stay either way, and the folder comes back when Lintel restarts. File > Open Recent, and Files when no folder is open, list the last 5 folders you opened; Clear Menu clears them along with the recent files.
 - Folders opened from the command line (`lintel ~/notes`), a second launch or a drop on a window now open in the sidebar's Files view, with any files given alongside. A window opens one folder; the status bar says how many others were not opened.
 - Files updates by itself when files or folders in the open folder are added, renamed or deleted outside Lintel. A network folder, or one too large to watch, updates each time you return to its window instead.
 - New File and New Folder in the Files header make a Markdown file or a folder in the open folder. Type the name in the field that opens in the tree; `.md` is added to a name with no extension. A name that would not work on every computer, or that is already taken, is refused with the reason under the field. A new file opens in a tab. Press F2 on a row to rename a file or folder in the same way; open tabs follow, with any unsaved changes, in every window.
-
 - Move to Trash moves a file or folder from Files to the Trash, or the Recycle Bin on Windows. Lintel never deletes anything for good: if the move fails, it says why and the item stays where it was.
 - Right-click a file or folder in Files for Open, Open to the Side, New File, New Folder, Rename…, Move to Trash, Reveal in Finder (Show in Explorer or Show in Folder) and Copy Path. Right-click the Files header or the space below the list for New File, New Folder and Collapse All. Shift+F10 or the Menu key opens a row's menu from the keyboard.
 
 ### Changed
 
-- The outline down the side of the window is now the Outline view of a sidebar. The sidebar stays when no document is open, and it folds to a narrow strip.
 - View > Show Outline is now View > Show Sidebar, and the toolbar's Outline button is now its Sidebar button.
 
 ### Fixed
