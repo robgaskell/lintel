@@ -74,7 +74,6 @@ export function showSidebar(mode: SidebarMode): void {
   sidebar.mode = mode;
 }
 
-/** True while the sidebar is shown, unfolded, in `mode`. */
 export function sidebarShows(mode: SidebarMode): boolean {
   return sidebar.visible && !sidebar.folded && sidebar.mode === mode;
 }

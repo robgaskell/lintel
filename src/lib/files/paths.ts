@@ -1,4 +1,4 @@
-// Path helpers with no imports from the app, so any module can use them without a cycle.
+// Path helpers that import nothing at run time, so any module can use them without a cycle.
 
 import type { Platform } from '../os/platform';
 import type { PathKind } from './types';
@@ -21,7 +21,6 @@ export function lastSeparator(path: string): number {
   return Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
 }
 
-/** `path` up to its last separator. */
 export function parentPath(path: string): string {
   return path.slice(0, lastSeparator(path));
 }
