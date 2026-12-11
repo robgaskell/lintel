@@ -250,17 +250,16 @@ describe('German names and keys', () => {
     }
   });
 
-  // names.* show under the field and errors.names.* come from Rust: the same reasons (Ruling 151).
+  // The field and Rust both show errors.names.*, so the reasons match (Ruling 151).
   it('words each name refusal the same under the field and from Rust, with one word for an item (sidebar spec item 16)', () => {
     const messages: Record<string, unknown> = de.messages;
-    const refusals = Object.keys(messages).filter((key) => key.startsWith('names.'));
+    const refusals = Object.keys(messages).filter((key) => key.startsWith('errors.names.'));
     expect(refusals).toHaveLength(10);
-    for (const key of refusals) expect(messages[`errors.${key}`], key).toBe(messages[key]);
-    expect(messages['names.trailing']).toBe('Ein Name darf nicht mit einem Leerzeichen oder einem Punkt enden.');
-    expect(messages['names.exists']).toBe('Hier gibt es bereits ein Element namens {name}.');
+    expect(messages['errors.names.trailing']).toBe('Ein Name darf nicht mit einem Leerzeichen oder einem Punkt enden.');
+    expect(messages['errors.names.exists']).toBe('Hier gibt es bereits ein Element namens {name}.');
     expect(messages['files.moreNotShown']).toBe('Weitere Elemente werden nicht angezeigt.');
-    expect(messages['names.dots']).toBe('„.“ und „..“ können nicht als Namen verwendet werden.');
-    expect(messages['names.hidden']).toBe('Lintel blendet node_modules und Namen aus, die mit einem Punkt beginnen. Daher kann dieser Name nicht verwendet werden.');
+    expect(messages['errors.names.dots']).toBe('„.“ und „..“ können nicht als Namen verwendet werden.');
+    expect(messages['errors.names.hidden']).toBe('Lintel blendet node_modules und Namen aus, die mit einem Punkt beginnen. Daher kann dieser Name nicht verwendet werden.');
     expect(messages['notice.folderMissing']).toBe('Der Ordner {name} aus der letzten Sitzung wurde nicht gefunden.');
     expect(messages['errors.folders.timedOut']).toBe('Der Ordner {name} hat nicht rechtzeitig geantwortet.');
   });

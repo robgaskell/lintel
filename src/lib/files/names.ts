@@ -40,7 +40,7 @@ export function nameProblem(name: string, kind: 'file' | 'folder', siblings: rea
 
 /** The reason as the field shows it. */
 export function nameProblemText(problem: NameProblem, name: string): string {
-  return t(`names.${problem}`, { name: problem === 'reserved' ? stem(name) : name });
+  return t(`errors.names.${problem}`, { name: problem === 'reserved' ? stem(name) : name });
 }
 
 /** Where a selection of the name without its extension ends. */

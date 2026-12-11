@@ -393,7 +393,7 @@ export const en = {
   'errors.files.renameFailed': 'Could not rename {name}: {reason}',
   'errors.files.openInTab': '{name} is still open in a tab. Close the tab first, or choose another name.',
   'errors.trash.failed': 'Could not move {name} to the Trash or Recycle Bin: {reason}',
-  // Why a new name is refused; the same as names.*, for Rust's check just before it acts.
+  // Why a new name is refused: shown under the field, and from Rust's check just before it acts.
   'errors.names.empty': 'A name cannot be empty or only spaces.',
   'errors.names.dots': '“.” and “..” cannot be used as names.',
   'errors.names.separator': 'A name cannot contain / or \\.',
@@ -598,17 +598,6 @@ export const en = {
   'files.newFolderField': 'Name of the new folder',
   // The accessible name of the field Rename shows in place of a row's name. `{name}` is the old name.
   'files.renameField': 'Rename {name}',
-  // Why a name typed for a new or renamed item is refused, shown under the field.
-  'names.empty': 'A name cannot be empty or only spaces.',
-  'names.dots': '“.” and “..” cannot be used as names.',
-  'names.separator': 'A name cannot contain / or \\.',
-  'names.badChar': 'A name cannot contain < > : " | ? * or control characters.',
-  'names.reserved': 'Windows keeps the name {name} for itself, so it cannot be used.',
-  'names.trailing': 'A name cannot end in a space or a dot.',
-  'names.notMarkdown': 'A Markdown file name ends in .md or .markdown.',
-  'names.tooLong': 'The name is too long.',
-  'names.hidden': 'Lintel hides names that start with a dot, and node_modules, so this name cannot be used.',
-  'names.exists': 'There is already an item called {name} here.',
   'outline.title': 'Outline',
   'outline.noHeadings': 'No headings',
   'outline.noDocument': 'Open a document to see its outline.',
