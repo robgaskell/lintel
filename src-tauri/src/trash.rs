@@ -17,13 +17,37 @@ pub struct OsTrash;
 #[cfg(not(test))]
 impl Trasher for OsTrash {
     fn trash(&self, path: &Path) -> Result<(), String> {
-        context().delete(path).map_err(|e| match e {
-            ::trash::Error::Os { description, .. } | ::trash::Error::Unknown { description } => {
-                description
-            }
-            other => other.to_string(),
-        })
+        context().delete(path).map_err(reason)
     }
+}
+
+/// The OS's own words, without the path: the message names the entry already.
+fn reason(e: ::trash::Error) -> String {
+    let text = match e {
+        ::trash::Error::Os { description, .. } | ::trash::Error::Unknown { description } => {
+            description
+        }
+        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
+        ::trash::Error::FileSystem { source, .. } => source.to_string(),
+        // Its fields hold paths, so only its name.
+        other => format!("{other:?}")
+            .split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    };
+    // macOS: "While deleting '<path>', `trashItemAtURL` failed: <NSError>".
+    let text = text.rsplit_once("failed: ").map_or(text.as_str(), |(_, rest)| rest);
+    let text = ns_error_text(text).unwrap_or(text);
+    text.replace('`', "").trim().to_owned()
+}
+
+/// The quoted description in `Error Domain=… Code=… "<text>" UserInfo={…}`.
+fn ns_error_text(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("Error Domain=")?;
+    let start = rest.find('"')? + 1;
+    let end = rest.rfind("\" UserInfo=").or_else(|| rest.rfind('"'))?;
+    rest.get(start..end)
 }
 
 // Finder, the crate's default, drives an AppleScript that needs Automation permission;
@@ -60,6 +84,56 @@ where
 mod tests {
     use crate::test_support::code_of;
 
+    /// What the first `{` at or after `from` encloses, nesting counted.
+    fn enclosed(code: &str, from: usize) -> &str {
+        let start = from + code[from..].find('{').unwrap() + 1;
+        let mut depth = 1;
+        for (i, c) in code[start..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth == 1 => return &code[start..start + i],
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        panic!("no closing brace");
+    }
+
+    // F8: the message names the entry already; the reason is the OS's own words.
+    #[test]
+    fn the_reason_is_the_os_text_without_the_path_or_backticks() {
+        let mac = ::trash::Error::Unknown {
+            description: concat!(
+                "While deleting '\"/Users/me/notes/x\"', `trashItemAtURL` failed: ",
+                "Error Domain=NSCocoaErrorDomain Code=513 \"“x” couldn’t be moved to the trash ",
+                "because you don’t have permission to access it.\" ",
+                "UserInfo={NSURL=file:///Users/me/notes/x}"
+            )
+            .to_owned(),
+        };
+        let windows = ::trash::Error::Os {
+            code: -2144927705,
+            description: "The device is not ready.".to_owned(),
+        };
+        let linux = ::trash::Error::Unknown {
+            description: "A mount points file could be opened, but the call to `getmntent` returned NULL.".to_owned(),
+        };
+        let other = ::trash::Error::CanonicalizePath {
+            original: "/Users/me/notes/x".into(),
+        };
+
+        assert_eq!(
+            super::reason(mac),
+            "“x” couldn’t be moved to the trash because you don’t have permission to access it."
+        );
+        assert_eq!(super::reason(windows), "The device is not ready.");
+        assert_eq!(
+            super::reason(linux),
+            "A mount points file could be opened, but the call to getmntent returned NULL."
+        );
+        assert_eq!(super::reason(other), "CanonicalizePath");
+    }
+
     /// The attributes written just above the item that starts at `at`.
     fn attributes_above(code: &str, at: usize) -> &str {
         let before = &code[..at];
@@ -85,6 +159,10 @@ mod tests {
         let function = trash[..call].rfind("fn ").expect("a function around it");
         let marked = attributes_above(&trash, function);
         assert!(marked.contains("#[cfg(target_os = \"macos\")]"), "{marked}");
+
+        // The adapter deletes through that context, not the crate's Finder default.
+        let body = enclosed(&trash, impl_os);
+        assert!(body.contains("context().delete("), "{body}");
 
         for code in [&trash, &folders] {
             for call in ["remove_file(", "remove_dir(", "remove_dir_all("] {

@@ -779,7 +779,8 @@ impl<'a> ReleasedWatches<'a> {
         let roots = std::mem::take(&mut self.roots).window_roots;
         // While the hold lasts, so no check reports the removal a second time.
         self.watcher.report_removed_under(path);
-        self.watcher.end_removal_hold(std::mem::take(&mut self.files));
+        self.files = Released::default();
+        self.watcher.end_removal_hold();
         roots
     }
 }
@@ -1940,6 +1941,39 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn count_markdown_is_incomplete_once_its_time_is_up() {
+        let dir = temp_dir("folders-count-time");
+        write(dir.join("a.md"));
+
+        let counted = count_markdown_in(&dir, &mut Budget::new(Duration::ZERO, ENTRY_BUDGET));
+
+        assert_eq!(counted, MarkdownCount { count: 0, complete: false });
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // The folder may hold more, so the prompt says "at least".
+    #[cfg(unix)]
+    #[test]
+    fn count_markdown_is_incomplete_when_a_sub_folder_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("folders-count-locked");
+        write(dir.join("a.md"));
+        let locked = dir.join("locked");
+        write(locked.join("b.md"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if running_as_root(&locked) {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+
+        let counted = count_markdown_in(&dir, &mut Budget::new(CHECK_BUDGET, ENTRY_BUDGET));
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(counted, MarkdownCount { count: 1, complete: false });
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     mod renaming {
         use super::*;
         use crate::folder_watch::{FolderSignal, FolderSink, Handler, OsWatch, Start};
@@ -2770,6 +2804,182 @@ mod tests {
 
             fn text_of(path: &Path) -> String {
                 fs::read_to_string(path).unwrap()
+            }
+
+            /// Waits until `label` hears that `path` now holds `content`.
+            fn hears_text(w: &World, label: &str, path: &Path, content: &str) {
+                let hash = files::sha256_hex(content.as_bytes());
+                let started = Instant::now();
+                loop {
+                    let left = WAIT.checked_sub(started.elapsed()).unwrap_or_default();
+                    match w.notices.recv_timeout(left) {
+                        Ok((l, Notice::Changed(e))) if l == label && e.path == text(path) && e.hash == hash => return,
+                        Ok(_) => {}
+                        Err(_) => panic!("{label} did not hear {content:?} at {}", path.display()),
+                    }
+                }
+            }
+
+            /// A trashed folder with a file another window keeps open, as a tab showing
+            /// "Deleted on disk" does.
+            fn trashed_with_a_tab(name: &str) -> (World, PathBuf, PathBuf) {
+                let w = world(name, fake_start());
+                let drafts = w.dir.join("notes").join("drafts");
+                let a = drafts.join("a.md");
+                put(&a, "a");
+                put(&w.dir.join("notes").join("other.md"), "o");
+                w.open("B", &a);
+                let fake = FakeTrash(|path: &Path| into_bin(&w.dir, path));
+                let (sink, _) = signals();
+                trash(&w, &fake, &sink, &drafts).unwrap();
+                w.watcher.flush();
+                (w, drafts, a)
+            }
+
+            // F1: dragged out of the Trash, as known-issues.md tells users to do.
+            #[test]
+            fn a_trashed_folder_put_back_is_watched_again() {
+                let (w, drafts, a) = trashed_with_a_tab("trash-put-back");
+
+                fs::rename(w.dir.join("bin").join("drafts"), &drafts).unwrap();
+                hears_text(&w, "B", &a, "a");
+                put(&a, "changed outside");
+
+                hears_text(&w, "B", &a, "changed outside");
+            }
+
+            #[test]
+            fn a_trashed_folder_made_again_is_watched_again_without_a_save() {
+                let (w, drafts, a) = trashed_with_a_tab("trash-made-again-no-save");
+
+                let other = w.dir.join("notes").join("other.md");
+                w.open("Z", &other);
+                fs::create_dir(&drafts).unwrap();
+                // An unrelated change makes a check, which must not forget the folder.
+                put(&other, "o2");
+                hears_text(&w, "Z", &other, "o2");
+                poll_until("the folder is watched again", || w.watcher.os_watching(&drafts));
+                put(&a, "new outside");
+
+                hears_text(&w, "B", &a, "new outside");
+            }
+
+            // F2: the link goes to the Trash by its own path; its target stays.
+            #[cfg(unix)]
+            #[test]
+            fn trashing_a_link_to_a_folder_trashes_the_link_and_never_its_target() {
+                let w = world("trash-link", fake_start());
+                let target = w.dir.join("elsewhere");
+                put(&target.join("keep.md"), "keep");
+                let notes = w.dir.join("notes");
+                fs::create_dir(&notes).unwrap();
+                let link = notes.join("link");
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+                let calls = Mutex::new(Vec::new());
+                let fake = FakeTrash(|path: &Path| {
+                    calls.lock().unwrap().push(path.to_path_buf());
+                    into_bin(&w.dir, path)
+                });
+                let (sink, _) = signals();
+
+                trash(&w, &fake, &sink, &link).unwrap();
+
+                assert_eq!(*calls.lock().unwrap(), vec![link.clone()]);
+                assert_eq!(text_of(&target.join("keep.md")), "keep");
+                assert!(fs::symlink_metadata(&link).is_err());
+            }
+
+            // F3, Ruling 128: one `held` slot, so a trash and a rename never overlap.
+            #[test]
+            fn a_trash_waits_for_a_running_rename() {
+                let w = world("trash-waits-rename", fake_start());
+                let (docs, other) = (w.dir.join("docs"), w.dir.join("other.md"));
+                put(&docs.join("a.md"), "a");
+                put(&other, "o");
+                w.open("A", &docs.join("a.md"));
+                // The rename then waits for the OS thread with the lock taken.
+                let free = w.watcher.hold_os_thread();
+                let calls = Mutex::new(0);
+                let fake = FakeTrash(|path: &Path| {
+                    *calls.lock().unwrap() += 1;
+                    into_bin(&w.dir, path)
+                });
+                let (sink, _) = signals();
+
+                let (registry, watcher, folders, heard) = (&w.registry, &w.watcher, &w.folders, &w.heard);
+                let folder = text(&docs);
+                thread::scope(|s| {
+                    let renamer = s.spawn(|| Renaming { registry, watcher, folders }.rename(heard, &folder, "ideas"));
+                    poll_until("the rename holds the folder", || watcher.rename_held());
+                    let trasher = s.spawn(|| trash_with(&fake, watcher, folders, &sink, &other));
+                    thread::sleep(Duration::from_millis(300));
+                    assert_eq!(*calls.lock().unwrap(), 0, "the trash ran during the rename");
+                    drop(free);
+                    renamer.join().unwrap().unwrap();
+                    trasher.join().unwrap().unwrap();
+                });
+                assert_eq!(*calls.lock().unwrap(), 1);
+            }
+
+            #[test]
+            fn a_rename_waits_for_a_running_trash() {
+                let w = world("rename-waits-trash", fake_start());
+                let (a, other) = (w.dir.join("a.md"), w.dir.join("other.md"));
+                put(&a, "a");
+                put(&other, "o");
+                let (started, running) = mpsc::channel::<()>();
+                let (go, wait) = mpsc::channel::<()>();
+                let (started, wait) = (Mutex::new(started), Mutex::new(wait));
+                let fake = FakeTrash(|path: &Path| {
+                    let _ = started.lock().unwrap().send(());
+                    let _ = wait.lock().unwrap().recv_timeout(WAIT);
+                    into_bin(&w.dir, path)
+                });
+                let (sink, _) = signals();
+
+                let (registry, watcher, folders, heard) = (&w.registry, &w.watcher, &w.folders, &w.heard);
+                let old = text(&other);
+                thread::scope(|s| {
+                    let trasher = s.spawn(|| trash_with(&fake, watcher, folders, &sink, &a));
+                    running.recv_timeout(WAIT).expect("the trash runs");
+                    let renamer = s.spawn(|| Renaming { registry, watcher, folders }.rename(heard, &old, "renamed"));
+                    thread::sleep(Duration::from_millis(300));
+                    assert!(other.exists(), "the rename ran during the trash");
+                    go.send(()).unwrap();
+                    trasher.join().unwrap().unwrap();
+                    renamer.join().unwrap().unwrap();
+                });
+                assert!(w.dir.join("renamed.md").exists());
+            }
+
+            // F5: reported while the hold lasts, so no check reports it a second time.
+            #[test]
+            fn the_removal_is_reported_while_the_hold_lasts() {
+                let dir = files::canonical(&temp_dir("trash-hold-order")).unwrap();
+                let a = dir.join("drafts").join("a.md");
+                put(&a, "a");
+                let me: Arc<std::sync::OnceLock<std::sync::Weak<Watcher>>> = Arc::default();
+                let (send, heard) = mpsc::channel();
+                let watcher = Arc::new(Watcher::new({
+                    let me = Arc::clone(&me);
+                    move |_, notice| {
+                        let held = me.get().and_then(std::sync::Weak::upgrade).map(|w| w.rename_held());
+                        let _ = send.send((notice, held));
+                    }
+                }));
+                me.set(Arc::downgrade(&watcher)).unwrap();
+                watcher.watch("B", text(&a), &files::sha256_hex(b"a")).unwrap();
+                watcher.flush();
+                let (folder_sink, _) = signals();
+                let folders = FolderWatches::new(folder_sink, fake_start());
+                let fake = FakeTrash(|path: &Path| into_bin(&dir, path));
+                let (sink, _) = signals();
+
+                trash_with(&fake, &watcher, &folders, &sink, &dir.join("drafts")).unwrap();
+
+                let removed: Vec<_> = heard.try_iter().filter(|(n, _)| matches!(n, Notice::Removed(_))).collect();
+                assert_eq!(removed.len(), 1, "{removed:?}");
+                assert_eq!(removed[0].1, Some(true));
             }
         }
     }
