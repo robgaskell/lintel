@@ -6,7 +6,7 @@ import { createDoc, docs, type DocState, type ViewMode } from '../docs/store.sve
 import { activeFind } from '../editor/views';
 import type { LintIssue } from '../lint/lint';
 import { lintIssues } from '../lint/lintState.svelte';
-import { cancelNew, startNew, startRename } from '../files/fileActions';
+import { cancelNew, cancelRename, startNew, startRename } from '../files/fileActions';
 import { findNode, setTreeRoot, toggleFolder } from '../files/tree.svelte';
 import type { FolderListing } from '../files/types';
 import { listFolder } from '../ipc';
@@ -534,7 +534,7 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
     expect(container.querySelector('.sidebar .recent-head')?.textContent).toMatch(/^⟦Recent folders~+⟧$/u);
   });
 
-  it('shows the New fields, the Rename field with an error and an unsaved row only from the catalog (sidebar spec item 16)', async () => {
+  it('shows the New fields, both fields with an error, an unsaved row and an empty folder under a field only from the catalog (sidebar spec item 16)', async () => {
     const listings: Record<string, FolderListing> = {
       [FIXTURE_FOLDER]: {
         entries: [
@@ -570,11 +570,31 @@ describe('The document window in en-XA (spec item 3, Ruling 39)', () => {
       flushSync();
     }
 
+    startNew('file', null);
+    flushSync();
+    await fireEvent.input(container.querySelector<HTMLInputElement>('.sidebar .new input')!, { target: { value: FIXTURE_NAME } });
+    expect(container.querySelector('.sidebar .new .problem')?.textContent).not.toBe('');
+    expect(leaks(container)).toEqual([]);
+    cancelNew(false);
+    flushSync();
+
     startRename(findNode(`${FIXTURE_FOLDER}/${FIXTURE_NAME}`)!);
     flushSync();
     await fireEvent.input(container.querySelector<HTMLInputElement>('.sidebar input.rename')!, { target: { value: 'fixture/dir' } });
     expect(container.querySelector('.sidebar .problem')?.textContent).toMatch(/^⟦.+~+⟧$/u);
     expect(leaks(container)).toEqual([]);
+    cancelRename(false);
+
+    // An empty folder shows its note under the New field (Ruling 93).
+    listings[FIXTURE_FOLDER] = { entries: [], truncated: false };
+    setTreeRoot(FIXTURE_FOLDER);
+    await vi.waitFor(() => expect(container.querySelector('.sidebar .note')).not.toBeNull());
+    startNew('file', null);
+    flushSync();
+    expect(container.querySelector('.sidebar [role="tree"] .new input')).not.toBeNull();
+    expect(container.querySelector('.sidebar [role="tree"] + .note')).not.toBeNull();
+    expect(leaks(container)).toEqual([]);
+    cancelNew(false);
   });
 
   it('shows the front matter card, an outline row, a refused image, a find count and an empty lint list only from the catalog', async () => {

@@ -824,7 +824,7 @@ describe('missingFolderNotice', () => {
 
     setUiLanguage('de');
     onTestFinished(() => setUiLanguage('en'));
-    expect(missingFolderNotice('/Users/me/notes')).toBe('Der Ordner notes der letzten Sitzung wurde nicht gefunden.');
+    expect(missingFolderNotice('/Users/me/notes')).toBe('Der Ordner notes aus der letzten Sitzung wurde nicht gefunden.');
   });
 });
 

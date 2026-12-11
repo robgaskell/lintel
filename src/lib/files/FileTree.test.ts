@@ -671,19 +671,16 @@ describe('the unsaved mark (sidebar spec items 8 and 16)', () => {
     expect(name).toBe(t('a11y.treeUnsaved', { name: 'chapter-2.md' }));
   });
 
-  it('names every row in German with the name it shows: file, folder and unsaved file (label in name)', async () => {
+  it('names every row in German by the name it shows: file, folder and unsaved file (label in name)', async () => {
     setUiLanguage('de');
     onTestFinished(() => setUiLanguage('en'));
-    const { container } = await withDirtyChapter();
+    const { container, getByRole } = await withDirtyChapter();
 
-    const rows = items(container);
-    expect(rowNames(container)).toEqual(expect.arrayContaining(['drafts', 'chapter-2.md', 'todo.md']));
-    for (const row of rows) {
-      const shown = row.querySelector(':scope > .row .name')!.textContent!;
-      expect(label(row), shown).toContain(shown);
+    for (const name of ['todo.md', 'drafts', 'journal', 'README.md', 'chapter-10.md', 'old']) {
+      expect(getByRole('treeitem', { name })).toBe(item(container, name));
     }
-    expect(label(item(container, 'chapter-2.md'))).toBe('chapter-2.md, nicht gespeicherte Änderungen');
-    expect(container.querySelector('[role="tree"]')?.getAttribute('aria-label')).toBe('Dateien in notes');
+    expect(getByRole('treeitem', { name: 'chapter-2.md, nicht gespeicherte Änderungen' })).toBe(item(container, 'chapter-2.md'));
+    expect(getByRole('tree', { name: 'Dateien in notes' })).toBe(container.querySelector('[role="tree"]'));
   });
 });
 

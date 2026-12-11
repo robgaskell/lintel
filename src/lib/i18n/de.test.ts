@@ -259,6 +259,10 @@ describe('German names and keys', () => {
     expect(messages['names.trailing']).toBe('Ein Name darf nicht mit einem Leerzeichen oder einem Punkt enden.');
     expect(messages['names.exists']).toBe('Hier gibt es bereits ein Element namens {name}.');
     expect(messages['files.moreNotShown']).toBe('Weitere Elemente werden nicht angezeigt.');
+    expect(messages['names.dots']).toBe('„.“ und „..“ können nicht als Namen verwendet werden.');
+    expect(messages['names.hidden']).toBe('Lintel blendet node_modules und Namen aus, die mit einem Punkt beginnen. Daher kann dieser Name nicht verwendet werden.');
+    expect(messages['notice.folderMissing']).toBe('Der Ordner {name} aus der letzten Sitzung wurde nicht gefunden.');
+    expect(messages['errors.folders.timedOut']).toBe('Der Ordner {name} hat nicht rechtzeitig geantwortet.');
   });
 
   it('finds two items sharing a letter, and a label with two', () => {
