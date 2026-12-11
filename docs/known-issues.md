@@ -161,11 +161,11 @@ file in another window stays open, marked "Deleted on disk", with its text kept.
 
 ## The Files menu from the keyboard opens at the mouse pointer
 
-On Windows and Linux, Shift+F10 and the Menu key open a row's menu in Files at the mouse
+Shift+F10, and the Menu key on Windows and Linux, open a row's menu in Files at the mouse
 pointer, not next to the row, as the editor's menu does.
 
-On macOS, Shift+F10 opens neither the Files menu nor the editor's menu: the web view sends no
-menu event for it. Right-click or Control-click instead.
+On macOS, Shift+F10 does not open the editor's menu: the web view sends no menu event for it,
+so right-click or Control-click in the editor instead.
 
 ## Windows and Linux: the Files menu's key hints
 

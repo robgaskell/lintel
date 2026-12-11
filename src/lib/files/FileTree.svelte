@@ -20,7 +20,7 @@
     trashItem,
   } from './fileActions';
   import { selectionEnd } from './names';
-  import { openTreeMenu } from './treeMenu';
+  import { openTreeMenu, showTreeMenu } from './treeMenu';
   import { RowFlags } from './rowFlags.svelte';
   import {
     folderName,
@@ -138,6 +138,18 @@
     const trashChord =
       event.metaKey && event.key === 'Backspace' && !event.altKey && !event.ctrlKey && !event.shiftKey && currentPlatform() === 'macos';
     if ((event.metaKey && !trashChord) || event.isComposing || ((event.altKey || event.ctrlKey) && !isAltGr(event))) return;
+    // WebKit on macOS sends no contextmenu for Shift+F10; elsewhere the browser's own one opens the menu (Ruling 159).
+    if (event.key === 'F10' && event.shiftKey && !event.altKey && currentPlatform() === 'macos') {
+      const item = event.target as HTMLElement;
+      const row = item.getAttribute('role') === 'treeitem' ? rows[indexOf(item)] : undefined;
+      if (!row) return;
+      event.preventDefault();
+      // No mouse button is involved, so there is no release to wait for.
+      showTreeMenu(row.kind === 'entry' ? { kind: 'row', node: row.node } : { kind: 'header' }).catch((err) =>
+        console.error('Files menu failed', err),
+      );
+      return;
+    }
     // Shift only types capitals.
     if (event.shiftKey && [...event.key].length !== 1) return;
     const item = event.target as HTMLElement;

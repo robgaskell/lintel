@@ -912,6 +912,44 @@ describe('the Files menus (sidebar spec items 8 and 15)', () => {
     expect(writeText).toHaveBeenCalledWith('/notes/drafts');
   });
 
+  const onAgent = (agent: string) => {
+    const spy = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent);
+    onTestFinished(() => spy.mockRestore());
+  };
+  const shiftF10 = () => {
+    const event = new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(event);
+    return event;
+  };
+
+  it('shows the focused row’s menu on Shift+F10 on macOS, where WebKit sends no contextmenu (Ruling 159)', async () => {
+    onAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+
+    const event = shiftF10();
+    await settle();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(popupMenu).toHaveBeenCalledTimes(1);
+    expect(native.menus.at(-1)!.items.filter((e) => e.enabled === false).map((e) => e.text)).toEqual(['Open', 'Open to the Side']);
+    choose('tree-copy-path');
+    await settle();
+    expect(writeText).toHaveBeenCalledWith('/notes/drafts');
+  });
+
+  it('leaves Shift+F10 to the browser’s contextmenu off macOS, so the menu opens once', async () => {
+    onAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    const { container } = await showNotes();
+    focusOn(container, 'drafts');
+
+    const event = shiftF10();
+    await settle();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(popupMenu).not.toHaveBeenCalled();
+  });
+
   it('waits for the mouse buttons to be released before popupMenu', async () => {
     const { container } = await showNotes();
 
