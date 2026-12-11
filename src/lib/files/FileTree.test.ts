@@ -14,7 +14,7 @@ import FileTree from './FileTree.svelte';
 import { RowFlags } from './rowFlags.svelte';
 import { startNew } from './fileActions';
 import { askInPage, pendingTrashPrompt } from './trashPrompt.svelte';
-import { findNode, folderTree, listChildren, revealPath, selectedPath, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
+import { applyFolderChange, findNode, folderTree, listChildren, revealPath, selectedPath, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
 
 vi.mock('../ipc', () => ({
@@ -938,6 +938,36 @@ describe('the Files menus (sidebar spec items 8 and 15)', () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(native.menus).toHaveLength(0);
+  });
+
+  it('shows no menu on the name field’s row outside its input (M1)', async () => {
+    const { container } = await showNotes();
+    startNew('file', null);
+    flushSync();
+
+    const event = contextMenu(container.querySelector('[role="treeitem"].new > .row')!);
+    await settle();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(native.menus).toHaveLength(0);
+  });
+
+  it('acts on no row that left the tree while its menu was open, so Delete still works elsewhere (F2)', async () => {
+    const { container } = await showNotes();
+    contextMenu(item(container, 'todo.md'));
+    await settle();
+    listings['/notes']!.entries = listings['/notes']!.entries.filter((entry) => entry.name !== 'todo.md');
+    await applyFolderChange({ root: '/notes', paths: ['/notes/todo.md'], rescan: false, rootGone: false });
+    flushSync();
+
+    choose('tree-rename');
+    await settle();
+    flushSync();
+    focusOn(container, 'README.md');
+    await press('Delete');
+
+    expect(container.querySelector('input.rename')).toBeNull();
+    expect(pendingTrashPrompt.current).not.toBeNull();
   });
 
   it('shows no menu while the Move to Trash prompt is open (Ruling 143)', async () => {

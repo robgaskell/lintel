@@ -157,6 +157,17 @@ for a large folder.
 Move to Trash closes the item's tabs only in the window you used it in. A tab of a trashed
 file in another window stays open, marked "Deleted on disk", with its text kept.
 
+## The Files menu from the keyboard opens at the mouse pointer
+
+Shift+F10 and the Menu key open a row's menu in Files at the mouse pointer, not next to the
+row, as the editor's menu does.
+
+## Windows and Linux: the Files menu's key hints
+
+On Windows the Files menu shows F2 and Delete next to Rename… and Move to Trash, but pressing
+them while the menu is open does nothing. Linux shows no keys there. Both keys still work on a
+row in the tree.
+
 ## Lint is off for very large files
 
 Lintel does not lint documents over 1,000,000 bytes (about 1 MB), so typing stays quick. The

@@ -14,6 +14,7 @@ import FilesPanel from './FilesPanel.svelte';
 import { closeFolder, openFolder } from './folder';
 import { recentMayHaveChanged } from '../os/recent';
 import { applyFolderChange, findNode, folderTree, setTreeRoot, toggleFolder } from './tree.svelte';
+import { cancelNew, cancelRename, startNew, startRename } from './fileActions';
 import type { FolderEntry, FolderListing } from './types';
 
 vi.mock('../ipc', () => ({
@@ -728,6 +729,26 @@ describe('FilesPanel menus (sidebar spec item 15)', () => {
         ['Collapse All', true],
       ],
     ]);
+  });
+
+  it('leaves the New and Rename fields to the browser’s text menu (M2)', async () => {
+    const { container } = await showFolder('/home/me/notes');
+
+    startNew('file', null);
+    flushSync();
+    const newEvent = contextMenu(container.querySelector('[role="treeitem"].new input')!);
+    await settle();
+    cancelNew(false);
+    flushSync();
+
+    startRename(findNode('/home/me/notes/todo.md')!);
+    flushSync();
+    const renameEvent = contextMenu(container.querySelector('input.rename')!);
+    await settle();
+    cancelRename(false);
+
+    expect([newEvent.defaultPrevented, renameEvent.defaultPrevented]).toEqual([false, false]);
+    expect(native.menus).toHaveLength(0);
   });
 
   it('shows no Files menu with no folder open', async () => {

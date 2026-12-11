@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
+import { Menu } from '@tauri-apps/api/menu';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { message } from '@tauri-apps/plugin-dialog';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import { setTopLine, topLineOf } from '../docs/cursor.svelte';
 import { createDoc, docs, untitledCounter } from '../docs/store.svelte';
-import { listFolder, popupMenu } from '../ipc';
+import { listFolder, normalizePath, popupMenu } from '../ipc';
 import { Workspace } from '../layout/workspace';
 import { setWorkspace } from '../os/open';
 import { startNew, startRename, trashItem } from './fileActions';
 import { askInPage, pendingTrashPrompt } from './trashPrompt.svelte';
-import { findNode, folderTree, setTreeRoot, toggleFolder, type TreeNode } from './tree.svelte';
+import { applyFolderChange, findNode, folderTree, setTreeRoot, toggleFolder, type TreeNode } from './tree.svelte';
 import { runTreeAction, showTreeMenu, treeMenuItems, type TreeMenuTarget } from './treeMenu';
 import type { FolderEntry, FolderListing } from './types';
 
@@ -85,8 +88,10 @@ beforeEach(async () => {
   pendingTrashPrompt.current = null;
   vi.mocked(listFolder).mockReset().mockImplementation(async (path) => structuredClone(listings[path]!));
   vi.mocked(popupMenu).mockReset().mockImplementation(async () => {});
-  vi.mocked(writeText).mockClear();
-  vi.mocked(revealItemInDir).mockClear();
+  vi.mocked(writeText).mockReset().mockImplementation(async () => {});
+  vi.mocked(revealItemInDir).mockReset().mockImplementation(async () => {});
+  vi.mocked(normalizePath).mockReset().mockImplementation(async (path) => path);
+  vi.mocked(message).mockClear();
   vi.mocked(startNew).mockClear();
   vi.mocked(startRename).mockClear();
   vi.mocked(trashItem).mockClear();
@@ -218,6 +223,34 @@ describe('showTreeMenu', () => {
     expect(popupMenu).not.toHaveBeenCalled();
   });
 
+  it('pops up only the newest of two overlapping menus, and closes the older (M3)', async () => {
+    let finishFirst!: () => void;
+    const realNew = vi.mocked(Menu.new).getMockImplementation()!;
+    vi.mocked(Menu.new).mockImplementationOnce(async (opts) => {
+      await new Promise<void>((resolve) => (finishFirst = resolve));
+      return realNew(opts);
+    });
+    const first = showTreeMenu(row('/notes/todo.md'));
+    await showTreeMenu(header);
+    finishFirst();
+    await first;
+
+    expect(native.menus.map((menu) => menu.items.length)).toEqual([3, 11]);
+    expect(vi.mocked(popupMenu).mock.calls).toEqual([[native.menus[0]!.rid]]);
+    expect(native.menus[1]!.close).toHaveBeenCalledTimes(1);
+    expect(native.menus[0]!.close).not.toHaveBeenCalled();
+  });
+
+  it('shows the reason when a chosen item fails (M4)', async () => {
+    vi.mocked(revealItemInDir).mockRejectedValueOnce('No such file or directory');
+    await showTreeMenu(row('/notes/todo.md'));
+
+    shownItem('tree-reveal').action!(shownItem('tree-reveal').id!);
+    await settle();
+
+    expect(message).toHaveBeenCalledWith('No such file or directory', { title: 'Lintel', kind: 'error' });
+  });
+
   it('runs the chosen item for the row the menu was shown for', async () => {
     await showTreeMenu(row('/notes/drafts'));
 
@@ -308,9 +341,79 @@ describe('runTreeAction', () => {
     await runTreeAction('tree-open-side', row('/notes/todo.md'));
     flushSync();
 
-    expect(openView).toHaveBeenCalledWith(todo.id, { referenceId: active, direction: 'right' });
+    expect(openView).toHaveBeenCalledWith(todo.id, { referenceId: active, direction: 'right', ownTopLine: true });
     expect(ws.groupCount()).toBe(2);
     expect(docs.size).toBe(1);
+  });
+
+  it('starts the second view at the doc’s own top line, not the active view’s (F1)', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: 't\n'.repeat(300), hash: 'h', mode: 'edit' });
+    ws.openDoc(todo);
+    flushSync();
+    const todoView = ws.activePanelId()!;
+    setTopLine(todoView, 7);
+    ws.openDoc(createDoc({ path: '/notes/plan.md', raw: 'p\n'.repeat(300), hash: 'h', mode: 'edit' }));
+    flushSync();
+    setTopLine(ws.activePanelId()!, 240);
+    const openView = vi.spyOn(ws, 'openView');
+
+    await runTreeAction('tree-open-side', row('/notes/todo.md'));
+    flushSync();
+
+    expect(topLineOf(openView.mock.results[0]!.value as string)).toBe(7);
+  });
+
+  it('finds the open doc by its normalised path, as a symlink or another spelling reaches it (F6)', async () => {
+    const todo = createDoc({ path: '/shared/todo.md', raw: 't', hash: 'h', mode: 'edit' });
+    ws.openDoc(todo);
+    flushSync();
+    vi.mocked(normalizePath).mockImplementation(async (path) => (path === '/notes/todo.md' ? '/shared/todo.md' : path));
+
+    await runTreeAction('tree-open-side', row('/notes/todo.md'));
+    flushSync();
+
+    expect(ws.groupCount()).toBe(2);
+    expect(docs.size).toBe(1);
+  });
+
+  it('falls back to the tree’s path when it cannot be normalised', async () => {
+    ws.openDoc(createDoc({ path: '/notes/todo.md', raw: 't', hash: 'h', mode: 'edit' }));
+    flushSync();
+    vi.mocked(normalizePath).mockRejectedValueOnce('gone');
+
+    await runTreeAction('tree-open-side', row('/notes/todo.md'));
+    flushSync();
+
+    expect(ws.groupCount()).toBe(2);
+  });
+
+  it('asks for no view when no group is active (M18)', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: 't', hash: 'h', mode: 'edit' });
+    ws.openDoc(todo);
+    flushSync();
+    vi.spyOn(ws, 'activePanelId').mockReturnValue(null);
+    const openView = vi.spyOn(ws, 'openView');
+
+    await runTreeAction('tree-open-side', row('/notes/todo.md'));
+
+    expect(openView).not.toHaveBeenCalled();
+  });
+
+  it('does nothing for a row that left the tree while the menu was open (F2)', async () => {
+    const target = row('/notes/todo.md');
+    vi.mocked(listFolder).mockImplementation(async (path) => {
+      const listing = structuredClone(listings[path]!);
+      if (path === '/notes') listing.entries = listing.entries.filter((entry) => entry.name !== 'todo.md');
+      return listing;
+    });
+    await applyFolderChange({ root: '/notes', paths: ['/notes/todo.md'], rescan: false, rootGone: false });
+    expect(findNode('/notes/todo.md')).toBeNull();
+
+    for (const id of ['tree-rename', 'tree-trash', 'tree-new-file', 'tree-new-folder', 'tree-reveal', 'tree-copy-path']) {
+      await runTreeAction(id, target);
+    }
+
+    expect([startRename, trashItem, startNew, revealItemInDir, writeText].map((fn) => vi.mocked(fn).mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
   });
 
   it('opens nothing for a folder row', async () => {

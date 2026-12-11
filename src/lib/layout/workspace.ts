@@ -176,9 +176,7 @@ export class Workspace {
 
   /** Activates the doc's most recently active view, for callers that hold a doc id. */
   activateDoc(docId: string): void {
-    const views = this.panelIdsOf(docId);
-    const last = this.lastActivePanel.get(docId);
-    const panelId = last !== undefined && views.includes(last) ? last : views[0];
+    const panelId = this.recentViewOf(docId);
     if (panelId !== undefined) this.activate(panelId);
   }
 
@@ -288,15 +286,16 @@ export class Workspace {
 
   /**
    * Adds a view of an open doc in a new group beside the view `referenceId`, scrolled to the
-   * line that view shows. Returns its panel id; null, adding nothing, when the doc is not open or
-   * that view has gone.
+   * line that view shows, or with `ownTopLine` the line of the doc's own most recent view (else 1).
+   * Returns its panel id; null, adding nothing, when the doc is not open or that view has gone.
    */
-  openView(docId: string, opts: { referenceId: string; direction: 'right' | 'below' }): string | null {
+  openView(docId: string, opts: { referenceId: string; direction: 'right' | 'below'; ownTopLine?: boolean }): string | null {
     const doc = docs.get(docId);
     if (!doc || !this.api.getPanel(opts.referenceId)) return null;
     const panelId = nextViewPanelId(docId, this.api.panels.map((panel) => panel.id));
     // Set first: the pane reads it as it mounts, inside addPanel.
-    setStartTopLine(panelId, topLineOf(opts.referenceId));
+    const lineFrom = opts.ownTopLine ? this.recentViewOf(docId) : opts.referenceId;
+    setStartTopLine(panelId, lineFrom === undefined ? 1 : topLineOf(lineFrom));
     const params: PanelParams = { docId };
     const moved = this.panesMovedBy(() =>
       this.api.addPanel({
@@ -435,6 +434,12 @@ export class Workspace {
     if (docs.has(docId) && !(await closeDocWithPrompt(docId))) return false;
     this.removeViews(docId);
     return true;
+  }
+
+  private recentViewOf(docId: string): string | undefined {
+    const views = this.panelIdsOf(docId);
+    const last = this.lastActivePanel.get(docId);
+    return last !== undefined && views.includes(last) ? last : views[0];
   }
 
   private panelIdsOf(docId: string): string[] {

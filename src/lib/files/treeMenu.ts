@@ -6,14 +6,14 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { findByPath } from '../docs/store.svelte';
 import { t } from '../i18n/index.svelte';
 import { rejectionText } from '../i18n/uiError';
-import { popupMenu } from '../ipc';
+import { normalizePath, popupMenu } from '../ipc';
 import { revealLabel, type TabMenuItem } from '../layout/tabMenu';
 import { untilButtonsReleased } from '../os/buttonRelease';
 import { openPaths, requireWorkspace } from '../os/open';
 import { currentPlatform, type Platform } from '../os/platform';
 import { startNew, startRename, trashItem } from './fileActions';
 import { pendingTrashPrompt } from './trashPrompt.svelte';
-import { collapseAll, folderTree, type TreeNode } from './tree.svelte';
+import { collapseAll, findNode, folderTree, type TreeNode } from './tree.svelte';
 
 /** A file or folder row, or the header and the space below the rows. */
 export type TreeMenuTarget = { kind: 'row'; node: TreeNode } | { kind: 'header' };
@@ -83,6 +83,8 @@ export async function showTreeMenu(target: TreeMenuTarget, released: Promise<boo
 }
 
 export function runTreeAction(id: string, target: TreeMenuTarget): unknown {
+  // The row may have left the tree while its menu was open; a stale node would wedge the fields.
+  if (target.kind === 'row' && findNode(target.node.entry.path) !== target.node) return;
   if (id === 'tree-new-file' || id === 'tree-new-folder') {
     return startNew(id === 'tree-new-file' ? 'file' : 'folder', target.kind === 'row' ? target.node : null);
   }
@@ -106,13 +108,14 @@ export function runTreeAction(id: string, target: TreeMenuTarget): unknown {
   }
 }
 
-// A file open here gets a second view; openPaths would only activate it.
-function openToSide(path: string): unknown {
-  const doc = findByPath(path);
+// A file open here gets a second view; openPaths would only activate it. Docs keep the
+// normalised path, so a symlink or another spelling must be normalised to find one.
+async function openToSide(path: string): Promise<unknown> {
+  const doc = findByPath(await normalizePath(path).catch(() => path));
   if (!doc) return openPaths([path], { side: 'right' });
   const workspace = requireWorkspace();
   const active = workspace.activePanelId();
-  return active !== null && workspace.openView(doc.id, { referenceId: active, direction: 'right' });
+  return active !== null && workspace.openView(doc.id, { referenceId: active, direction: 'right', ownTopLine: true });
 }
 
 function buildMenu(items: TreeMenuItem[], target: TreeMenuTarget, n: number): Promise<Menu> {
