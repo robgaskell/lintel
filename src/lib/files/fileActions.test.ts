@@ -5,7 +5,8 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { ask, message } from '@tauri-apps/plugin-dialog';
 import { setUiLanguage } from '../i18n/index.svelte';
 import type { UiError } from '../i18n/uiError';
-import { createDoc, docs } from '../docs/store.svelte';
+import { Text } from '@codemirror/state';
+import { createDoc, docs, setEditorText } from '../docs/store.svelte';
 import { classifyPaths, countMarkdown, createFile, createFolder, listFolder, renameEntry, trashEntry } from '../ipc';
 import { sidebar } from '../layout/sidebar.svelte';
 import WindowSidebar from '../layout/WindowSidebar.svelte';
@@ -1892,6 +1893,51 @@ describe('edits made while the move runs (Ruling 138 F1)', () => {
 
     expect(docs.has(doc.id)).toBe(false);
     expect(workspace.closeDoc).toHaveBeenCalledExactlyOnceWith(doc.id);
+  });
+});
+
+describe('tabs during the move, opened or edited in the editor (Ruling 139)', () => {
+  beforeEach(setUpTrash);
+
+  async function trashHeld(name: string, during: () => void) {
+    const release = holdTrash();
+    await pressDelete(name);
+    answer(true);
+    await done();
+    during();
+    release();
+    await done();
+  }
+
+  it('keeps a tab opened under the item after the answer, as deleted on disk', async () => {
+    await showNotes();
+    let opened!: ReturnType<typeof openDoc>;
+    await trashHeld('drafts', () => (opened = openDoc(`${ROOT}/drafts/chapter.md`)));
+
+    expect(docs.has(opened.id)).toBe(true);
+    expect(docs.get(opened.id)!.external).toBe('deleted');
+    expect(workspace.closeDoc).not.toHaveBeenCalled();
+  });
+
+  it("closes a tab whose editor text is the same since the answer", async () => {
+    await showNotes();
+    const doc = openDoc(`${ROOT}/todo.md`);
+    setEditorText(doc, Text.of(['edited in the editor']));
+    await trashHeld('todo.md', () => {});
+
+    expect(docs.has(doc.id)).toBe(false);
+    expect(workspace.closeDoc).toHaveBeenCalledExactlyOnceWith(doc.id);
+  });
+
+  it('keeps a tab whose editor text changed since the answer, with its edits', async () => {
+    await showNotes();
+    const doc = openDoc(`${ROOT}/todo.md`);
+    setEditorText(doc, Text.of(['edited in the editor']));
+    await trashHeld('todo.md', () => setEditorText(doc, Text.of(['typed while the move ran'])));
+
+    expect(docs.get(doc.id)!.external).toBe('deleted');
+    expect(docs.get(doc.id)!.text).toBe('typed while the move ran');
+    expect(workspace.closeDoc).not.toHaveBeenCalled();
   });
 });
 
