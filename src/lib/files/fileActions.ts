@@ -6,12 +6,12 @@ import { docs, hasUnsavedEdits, removeDoc, textSource, type DocState } from '../
 import { plural, t } from '../i18n/index.svelte';
 import { uiErrorText } from '../i18n/uiError';
 import { countMarkdown, createFile, createFolder, renameEntry, trashEntry } from '../ipc';
-import { sidebar } from '../layout/sidebar.svelte';
+import { sidebarShows, sidebar } from '../layout/sidebar.svelte';
 import { openPaths, requireWorkspace } from '../os/open';
 import { currentPlatform, type Platform } from '../os/platform';
 import { replaceRecentPaths } from '../os/recent';
 import { announce } from '../ui/announce';
-import { nameProblem, nameProblemText, withMarkdownExtension } from './names';
+import { finalName, nameProblem, nameProblemText } from './names';
 import {
   findNode,
   focusRow,
@@ -24,6 +24,7 @@ import {
   newField,
   renameField,
   revealPath,
+  treeWritable,
   visibleRows,
   type FolderTree,
   type NewField,
@@ -47,8 +48,7 @@ let showNotice: (text: string) => void = () => {};
  * folder, which then opens; a file's own folder; or the root for null.
  */
 export function startNew(kind: 'file' | 'folder', where: TreeNode | null, from: HTMLElement | null = focused()): void {
-  const tree = folderTree.current;
-  if (trashing || tree === null || tree.rootGone || tree.rootError) return;
+  if (trashing || !treeWritable(folderTree.current)) return;
   const parent = where === null || where.entry.kind === 'folder' ? where : folderOf(where);
   if (parent && !parent.expanded) {
     parent.expanded = true;
@@ -90,10 +90,9 @@ export async function commitNew(name: string, how: 'enter' | 'blur' = 'enter'): 
     newField.current = null;
     starter = null;
   }
-  // The parent node belongs to this tree; listing it in another would mix their paths.
-  if (folderTree.current !== tree) return;
   if (field.kind === 'folder') tree.madeHere.add(path);
-  await listFresh(field.parent);
+  // The parent node belongs to this tree; listing it in another would mix their paths.
+  await listFresh(tree, field.parent);
   if (folderTree.current !== tree) return;
 
   if (field.kind === 'file') await openPaths([path]);
@@ -116,13 +115,7 @@ export function cancelNew(giveBackFocus: boolean): void {
 export function fieldShown(field: NewField | RenameField): boolean {
   const tree = folderTree.current;
   return (
-    isOpen(field) &&
-    sidebar.visible &&
-    !sidebar.folded &&
-    sidebar.mode === 'files' &&
-    tree?.root === sidebar.folder &&
-    !tree.rootGone &&
-    tree.rootError === null
+    isOpen(field) && sidebarShows('files') && treeWritable(tree) && tree.root === sidebar.folder
   );
 }
 
@@ -157,12 +150,16 @@ function isOpen(field: NewField | RenameField): boolean {
 /** Why the field's name is refused, as shown under it, or null. */
 export function newNameProblem(name: string): string | null {
   const field = newField.current;
+  return field === null ? null : problemIn(field.parent, name, field.kind, null);
+}
+
+// `self` is the name being renamed, which may stay.
+function problemIn(parent: TreeNode | null, name: string, kind: 'file' | 'folder', self: string | null): string | null {
   const tree = folderTree.current;
-  if (field === null || tree === null) return null;
-  const siblings = ((field.parent ? field.parent.children : tree.top) ?? []).map((node) => node.entry.name);
-  const problem = nameProblem(name, field.kind, siblings, null, currentPlatform());
-  if (problem === null) return null;
-  return nameProblemText(problem, field.kind === 'file' ? withMarkdownExtension(name) : name);
+  if (tree === null) return null;
+  const siblings = ((parent ? parent.children : tree.top) ?? []).map((node) => node.entry.name);
+  const problem = nameProblem(name, kind, siblings, self, currentPlatform());
+  return problem === null ? null : nameProblemText(problem, finalName(name, kind));
 }
 
 // The listed folder holding `node`, or null for the root.
@@ -175,8 +172,7 @@ function folderOf(node: TreeNode): TreeNode | null {
 
 /** Opens the rename field in `node`'s row; the open folder itself has no row, so it is never renamed. */
 export function startRename(node: TreeNode): void {
-  const tree = folderTree.current;
-  if (renaming || trashing || tree === null || tree.rootGone || tree.rootError) return;
+  if (renaming || trashing || !treeWritable(folderTree.current)) return;
   newField.current = null;
   starter = null;
   renameField.current = { node, path: node.entry.path, problem: null, busy: false };
@@ -228,7 +224,7 @@ async function rename(field: RenameField, name: string, how: 'enter' | 'blur', t
   // A folder no longer listed has nothing left to show.
   if (folderTree.current === tree && (parent === null || findNode(parent.entry.path) === parent)) {
     followRename(from, to);
-    await listFresh(parent);
+    await listFresh(tree, parent);
     if (folderTree.current === tree) await revealPath(to);
   }
   const ours = renameField.current === field;
@@ -247,21 +243,16 @@ export function cancelRename(giveBackFocus: boolean): void {
 /** Why the rename field's name is refused, as shown under it, or null. */
 export function renameNameProblem(name: string): string | null {
   const field = renameField.current;
-  const tree = folderTree.current;
-  if (field === null || tree === null) return null;
+  if (field === null) return null;
   const { kind, name: self } = field.node.entry;
-  const parent = folderOf(field.node);
-  const siblings = ((parent ? parent.children : tree.top) ?? []).map((node) => node.entry.name);
-  const problem = nameProblem(name, kind, siblings, self, currentPlatform());
-  if (problem === null) return null;
-  return nameProblemText(problem, kind === 'file' ? withMarkdownExtension(name) : name);
+  return problemIn(folderOf(field.node), name, kind, self);
 }
 
 /** True when `name`, with .md added for a file, is the item's name now: no rename (Ruling 116). */
 export function renameUnchanged(name: string): boolean {
   const entry = renameField.current?.node.entry;
   if (entry === undefined) return false;
-  return (entry.kind === 'file' ? withMarkdownExtension(name) : name) === entry.name;
+  return finalName(name, entry.kind) === entry.name;
 }
 
 function focusLost(): boolean {
@@ -288,10 +279,6 @@ export function trashPrompt(node: TreeNode, count: MarkdownCount | null, unsaved
   };
 }
 
-export function confirmTrash(prompt: PromptText): Promise<boolean> {
-  return askInPage(prompt);
-}
-
 /**
  * Asks, then moves the item to the Trash, closes this window's tabs of it or inside it with no
  * Save prompt, and lists its folder again (Ruling 135). A failed move closes no tab. Does
@@ -299,7 +286,7 @@ export function confirmTrash(prompt: PromptText): Promise<boolean> {
  */
 export async function trashItem(node: TreeNode): Promise<void> {
   const tree = folderTree.current;
-  if (trashing || renaming || tree === null || tree.rootGone || tree.rootError) return;
+  if (trashing || renaming || !treeWritable(tree)) return;
   if (newField.current !== null || renameField.current !== null || node.entry.path === tree.root) return;
   trashing = true;
   try {
@@ -315,7 +302,7 @@ async function trash(node: TreeNode, tree: FolderTree): Promise<void> {
   // With no count the prompt still asks; the count only informs.
   const count = node.entry.kind === 'folder' ? await countMarkdown(path).catch(() => null) : null;
   const unsaved = docsAtOrUnder(path, platform).filter((doc) => hasUnsavedEdits(doc)).length;
-  const confirmed = await confirmTrash(trashPrompt(node, count, unsaved, platform));
+  const confirmed = await askInPage(trashPrompt(node, count, unsaved, platform));
   // The inert window took focus from the row; it goes back while the move runs.
   focusRow(path);
   if (!confirmed) return;
@@ -337,7 +324,7 @@ async function trash(node: TreeNode, tree: FolderTree): Promise<void> {
   // Found after the move: a folder an outside change removed meanwhile is not listed again.
   const parent = folderOf(node);
   forgetTrashed(path);
-  await listFresh(parent);
+  await listFresh(tree, parent);
   if (folderTree.current !== tree || !focusLeftWithRow()) return;
   const next = candidates.find((candidate) => findNode(candidate) !== null);
   if (next !== undefined) focusRow(next);
@@ -393,7 +380,14 @@ function rowsAround(tree: FolderTree, node: TreeNode): string[] {
 // The tree is gone with its last row; New File is the next control in Files.
 async function focusFilesHeader(): Promise<void> {
   await tick();
-  document.querySelector<HTMLElement>('.files .head button:not(:disabled)')?.focus();
+  document.querySelector<HTMLElement>(HEAD_BUTTON)?.focus();
+}
+
+const HEAD_BUTTON = '.files .head button:not(:disabled)';
+
+/** Focuses the Files tree's tab stop, else the first header button that works (Ruling 42). */
+export function focusFilesStop(): void {
+  (document.querySelector<HTMLElement>('.files [role="tree"] [tabindex="0"]') ?? document.querySelector<HTMLElement>(HEAD_BUTTON))?.focus();
 }
 
 // Focus went with the row: to the body, or kept by the removed row as WebView2 can.

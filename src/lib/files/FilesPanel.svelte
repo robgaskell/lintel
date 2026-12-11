@@ -9,10 +9,10 @@
   import { getRecentFolders, onRecentChanged } from '../os/recent';
   import { settings } from '../settings/settings.svelte';
   import FileTree from './FileTree.svelte';
-  import { startNew } from './fileActions';
+  import { focusFilesStop, startNew } from './fileActions';
   import { openTreeMenu } from './treeMenu';
   import { chooseFolder, closeFolder, openRecentFolder, shortHome } from './folder';
-  import { collapseAll, folderName, folderTree, listChildren, newField, setTreeRoot, sortTree } from './tree.svelte';
+  import { collapseAll, folderName, folderTree, listChildren, newField, setTreeRoot, sortTree, treeWritable } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.
   let {}: { panelId: string | null } = $props();
@@ -76,7 +76,7 @@
 
   const tree = $derived(folderTree.current?.root === sidebar.folder ? folderTree.current : null);
   // Nothing can be made in a folder that is gone or cannot be read (Ruling 93).
-  const cannotMake = $derived(!tree || tree.rootGone || tree.rootError !== null);
+  const cannotMake = $derived(!treeWritable(tree));
   // New File works in a folder with no Markdown: the tree is drawn to hold the field (Ruling 93).
   const fieldAtRoot = $derived(newField.current !== null && newField.current.parent === null);
   let panel = $state<HTMLElement>();
@@ -101,11 +101,10 @@
     void tick().then(() => {
       const lost = document.activeElement === null || document.activeElement === document.body;
       if (!lost && !panel?.contains(document.activeElement)) return;
-      const target =
-        panel?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]') ??
-        panel?.querySelector<HTMLElement>('.actions .primary') ??
-        panel?.querySelector<HTMLElement>('.head button:not(:disabled)');
-      target?.focus();
+      // Only a gone folder shows these buttons, and then there is no tree.
+      const openFolder = panel?.querySelector<HTMLElement>('.actions .primary');
+      if (openFolder) openFolder.focus();
+      else focusFilesStop();
     });
   });
 
@@ -120,9 +119,7 @@
     const hadFocus = event.currentTarget === document.activeElement;
     await listChildren(null);
     await tick();
-    if (!hadFocus) return;
-    const target = panel?.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]') ?? panel?.querySelector<HTMLElement>('.head button:not(:disabled)');
-    target?.focus();
+    if (hadFocus) focusFilesStop();
   }
 </script>
 
@@ -173,13 +170,13 @@
         <p>{uiErrorText(tree.rootError)}</p>
         <button type="button" onclick={retryRoot}>{t('files.tryAgain')}</button>
       </div>
-    {:else if tree && (tree.top?.length || fieldAtRoot)}
-      <FileTree {tree} />
+    {:else if tree}
+      {#if tree.top?.length || fieldAtRoot}
+        <FileTree {tree} />
+      {/if}
       {#if tree.top?.length === 0}
         <p class="note">{t('files.noMarkdown')}</p>
       {/if}
-    {:else if tree?.top?.length === 0}
-      <p class="note">{t('files.noMarkdown')}</p>
     {/if}
   {/if}
 </div>

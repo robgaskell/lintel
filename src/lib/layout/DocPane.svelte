@@ -49,7 +49,7 @@
   import { createScrollLock, renderDelayMs } from '../render/scrollSync';
   import { textSource, type DocState, type ViewMode } from '../docs/store.svelte';
   import { outlineSources } from './outline.svelte';
-  import { sidebar } from './sidebar.svelte';
+  import { sidebarShows } from './sidebar.svelte';
   import { t } from '../i18n/index.svelte';
 
   // `panelId` names this view's tab; `doc.id` names the document it shows.
@@ -299,7 +299,7 @@
   // Nor while the outline is not shown: sidebar hidden, folded or in Files. Showing it extracts at once.
   let extracted = $state.raw<Heading[]>([]);
   let extractedText: string | null = null;
-  const outlineShown = () => sidebar.visible && !sidebar.folded && sidebar.mode === 'outline';
+  const outlineShown = () => sidebarShows('outline');
   let columnOpen = untrack(outlineShown);
   let seenSource: unknown = null;
   $effect(() => {

@@ -1239,7 +1239,7 @@ describe('a field whose folder or row a new listing drops (Ruling 101)', () => {
     const blurs = blurOnRemoval();
 
     change(ROOT, 'drafts');
-    await listFresh(null);
+    await listFresh(folderTree.current!, null);
     flushSync();
     await done();
 
@@ -1260,7 +1260,7 @@ describe('a field whose folder or row a new listing drops (Ruling 101)', () => {
     const blurs = blurOnRemoval();
 
     change(ROOT, 'todo.md');
-    await listFresh(null);
+    await listFresh(folderTree.current!, null);
     flushSync();
     await done();
 
@@ -1419,7 +1419,7 @@ describe('a rename under way (Ruling 122)', () => {
     await done();
 
     listings[ROOT]!.entries = listings[ROOT]!.entries.filter((e) => e.name !== 'drafts');
-    await listFresh(null);
+    await listFresh(folderTree.current!, null);
     await done();
     calls = [];
     release();
@@ -1449,7 +1449,7 @@ describe('listings around a renamed folder (Ruling 122 F3, F4)', () => {
     await toggleFolder(findNode(`${ROOT}/drafts`)!);
     await done();
     const release = holdListing(ROOT);
-    void listFresh(null);
+    void listFresh(folderTree.current!, null);
     await done();
 
     await pressF2('drafts');
@@ -1759,7 +1759,7 @@ describe('the tree after Move to Trash (Ruling 137)', () => {
     expect(folderTree.current!.madeHere.has(`${ROOT}/drafts/empty`)).toBe(false);
 
     listings = before;
-    await listFresh(null);
+    await listFresh(folderTree.current!, null);
     await done();
     expect(rowNamed('drafts').getAttribute('aria-expanded')).toBe('false');
     expect(findNode(`${ROOT}/drafts`)!.children).toBeNull();
@@ -1769,7 +1769,7 @@ describe('the tree after Move to Trash (Ruling 137)', () => {
     await showNotes();
     await pressDelete('todo.md');
     const release = holdListing(ROOT);
-    void listFresh(null);
+    void listFresh(folderTree.current!, null);
     await done();
 
     answer(true);
@@ -1980,7 +1980,7 @@ describe('focus when the folder changes during the move (Ruling 138 F2)', () => 
     answer(true);
     await done();
     await trashOnDisk(`${ROOT}/drafts`);
-    await listFresh(null);
+    await listFresh(folderTree.current!, null);
     await done();
 
     release();
@@ -1998,7 +1998,7 @@ describe('focus when the folder changes during the move (Ruling 138 F2)', () => 
     answer(true);
     await done();
     await trashOnDisk(`${ROOT}/zeta.md`);
-    await listFresh(null);
+    await listFresh(folderTree.current!, null);
     await done();
 
     release();
@@ -2016,7 +2016,7 @@ describe('focus when the folder changes during the move (Ruling 138 F2)', () => 
     answer(true);
     await done();
     await trashOnDisk(`${ROOT}/drafts`);
-    await listFresh(null);
+    await listFresh(folderTree.current!, null);
     await done();
     calls = [];
 
@@ -2120,7 +2120,7 @@ describe('the trashed row leaves at once (Ruling 138 F4)', () => {
     await done();
     const held = holdTwoListings(dir);
     await pressDelete(name);
-    void listFresh(dir === ROOT ? null : findNode(dir));
+    void listFresh(folderTree.current!, dir === ROOT ? null : findNode(dir));
     await done();
 
     answer(true);

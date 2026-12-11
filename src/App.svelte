@@ -33,7 +33,7 @@
   import { pendingTrashPrompt } from './lib/files/trashPrompt.svelte';
   import { clearSelection, folderTree, relistAll, revealPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
-  import { revealSidebar, sidebar } from './lib/layout/sidebar.svelte';
+  import { revealSidebar, sidebar, sidebarShows } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
   import WindowSidebar from './lib/layout/WindowSidebar.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
@@ -248,7 +248,7 @@
     setCloseFolderEnabled(hasFolder).catch((err) => console.error('Could not update File > Close Folder:', err));
   });
 
-  const filesShown = $derived(sidebar.visible && !sidebar.folded && sidebar.mode === 'files' && sidebar.folder !== null);
+  const filesShown = $derived(sidebarShows('files') && sidebar.folder !== null);
   // Turns true when the root is first listed, or listed by Try Again after it failed.
   const filesListed = $derived(folderTree.current?.root === sidebar.folder && folderTree.current?.top != null);
 

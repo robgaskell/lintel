@@ -18,6 +18,11 @@ export function withMarkdownExtension(name: string): string {
   return extensionStart(name) === null ? `${name}.md` : name;
 }
 
+/** The name an item gets: for a file, withMarkdownExtension's. */
+export function finalName(name: string, kind: 'file' | 'folder'): string {
+  return kind === 'file' ? withMarkdownExtension(name) : name;
+}
+
 /**
  * The first rule `name` breaks, in the spec's order, or null. The extension and length rules
  * apply to files only. `self` is the name being renamed, which the exists rule skips.
@@ -30,11 +35,12 @@ export function nameProblem(name: string, kind: 'file' | 'folder', siblings: rea
   if (RESERVED.test(stem(name))) return 'reserved';
   if (name.endsWith(' ') || name.endsWith('.')) return 'trailing';
   if (kind === 'file' && !isMarkdownName(withMarkdownExtension(name))) return 'notMarkdown';
-  const final = kind === 'file' ? withMarkdownExtension(name) : name;
+  const final = finalName(name, kind);
   if (encoder.encode(final).length > MAX_BYTES) return 'tooLong';
   if (name.startsWith('.') || name === 'node_modules') return 'hidden';
-  const same = sameName(platform);
-  if (siblings.some((sibling) => sibling !== self && same(sibling, final))) return 'exists';
+  const fold = folded(platform);
+  const key = fold(final);
+  if (siblings.some((sibling) => sibling !== self && fold(sibling) === key)) return 'exists';
   return null;
 }
 
@@ -64,9 +70,7 @@ function isMarkdownName(name: string): boolean {
   return /\.(md|markdown)$/i.test(name);
 }
 
-// APFS and NTFS ignore case by default; Linux file systems do not.
-function sameName(platform: Platform): (a: string, b: string) => boolean {
-  if (platform === 'linux') return (a, b) => a === b;
-  const fold = (name: string) => name.normalize('NFC').toLowerCase();
-  return (a, b) => fold(a) === fold(b);
+// Two names are the same when folded alike. APFS and NTFS ignore case by default; Linux file systems do not.
+function folded(platform: Platform): (name: string) => string {
+  return platform === 'linux' ? (name) => name : (name) => name.normalize('NFC').toLowerCase();
 }

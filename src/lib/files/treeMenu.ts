@@ -13,7 +13,7 @@ import { openPaths, requireWorkspace } from '../os/open';
 import { currentPlatform, type Platform } from '../os/platform';
 import { startNew, startRename, trashItem } from './fileActions';
 import { pendingTrashPrompt } from './trashPrompt.svelte';
-import { collapseAll, findNode, folderTree, type TreeNode } from './tree.svelte';
+import { collapseAll, findNode, folderTree, treeWritable, type TreeNode } from './tree.svelte';
 
 /** A file or folder row, or the header and the space below the rows. */
 export type TreeMenuTarget = { kind: 'row'; node: TreeNode } | { kind: 'header' };
@@ -30,9 +30,8 @@ let lastMenu: Menu | null = null;
 
 /** The items of the menu for `target`, in frame 5's order (spec item 15). */
 export function treeMenuItems(target: TreeMenuTarget, platform: Platform, hints: boolean): TreeMenuItem[] {
-  const tree = folderTree.current;
-  // As the header's buttons: nothing can be made in a folder that is gone or cannot be read.
-  const canMake = tree !== null && !tree.rootGone && tree.rootError === null;
+  // As the header's buttons.
+  const canMake = treeWritable(folderTree.current);
   const row = target.kind === 'row';
   const make: TreeMenuItem[] = [
     { id: 'tree-new-file', label: t('menu.tree.newFile'), enabled: canMake },

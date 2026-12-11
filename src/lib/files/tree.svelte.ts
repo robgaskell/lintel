@@ -89,6 +89,11 @@ let lastAsk = 0;
 const underWay = new WeakMap<object, Promise<void>>();
 let lastReveal = 0;
 
+/** False for no tree, or one whose folder is gone or cannot be read: nothing can be made or changed in it (Ruling 93). */
+export function treeWritable(tree: FolderTree | null): tree is FolderTree {
+  return tree !== null && !tree.rootGone && tree.rootError === null;
+}
+
 /** Replaces the tree with one for `root`, and lists its top level. */
 export function setTreeRoot(root: string | null): void {
   byPath = new Map();
@@ -218,10 +223,12 @@ export async function relistAll(): Promise<void> {
   await Promise.all([listAgain(tree, null), ...listed.map((node) => listAgain(tree, node))]);
 }
 
-/** Lists `node`'s folder, or the root for null, in a listing that starts after any under way. */
-export function listFresh(node: TreeNode | null): Promise<void> {
-  const tree = folderTree.current;
-  return tree === null ? Promise.resolve() : listAgain(tree, node);
+/**
+ * Lists `node`'s folder, or the root for null, in a listing that starts after any under way.
+ * Does nothing once `tree` is no longer this window's tree.
+ */
+export function listFresh(tree: FolderTree, node: TreeNode | null): Promise<void> {
+  return folderTree.current === tree ? listAgain(tree, node) : Promise.resolve();
 }
 
 // The listing of each folder (or the tree, for its root) waiting for the one under way.

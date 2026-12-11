@@ -1,8 +1,8 @@
 export const MIN_WIDTH = 160;
-export const MAX_WIDTH = 480;
-export const DEFAULT_WIDTH = 210;
+const MAX_WIDTH = 480;
+const DEFAULT_WIDTH = 210;
 // The tab groups keep at least this much of the window.
-export const MIN_DOCK_WIDTH = 320;
+const MIN_DOCK_WIDTH = 320;
 
 export type SidebarMode = 'files' | 'outline';
 
@@ -72,6 +72,11 @@ export function showSidebar(mode: SidebarMode): void {
   sidebar.visible = true;
   sidebar.folded = false;
   sidebar.mode = mode;
+}
+
+/** True while the sidebar is shown, unfolded, in `mode`. */
+export function sidebarShows(mode: SidebarMode): boolean {
+  return sidebar.visible && !sidebar.folded && sidebar.mode === mode;
 }
 
 export function setSidebarFolded(folded: boolean): void {
