@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use crate::files::{self, link_walk_refusal, Links, RealLinks, CHECK_BUDGET};
 use crate::folder_watch::{FolderChange, FolderSignal, FolderSink, FolderWatches};
 use crate::trash::{AppTrash, Trasher};
 use crate::ui_error::UiError;
-use crate::watch::{Released, Watcher};
+use crate::watch::{lock, Watcher};
 use crate::windows::PathRegistry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -276,7 +276,7 @@ where
 static STUCK: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
 
 fn stuck_paths() -> MutexGuard<'static, Vec<(PathBuf, u64)>> {
-    STUCK.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&STUCK)
 }
 
 /// The path one call's worker thread is reading. Past the deadline that path is marked stuck,
@@ -301,7 +301,7 @@ impl Reading {
     }
 
     fn now(&self) -> MutexGuard<'_, Option<PathBuf>> {
-        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.now)
     }
 
     /// None while `path` is still stuck in an earlier read.
@@ -754,7 +754,7 @@ impl Renaming<'_> {
             return Err(open_in_tab(&base_name(Path::new(&open))));
         }
 
-        let _one_at_a_time = RENAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one_at_a_time = lock(&RENAMES);
         let inside = self.folders.labels_under(&source);
         let mut released = ReleasedWatches::release(self.watcher, self.folders, &source);
         if let Err(e) = rename_no_replace(&source, &target) {
@@ -784,8 +784,8 @@ impl Renaming<'_> {
 struct ReleasedWatches<'a> {
     watcher: &'a Watcher,
     folders: &'a FolderWatches,
-    files: Released,
-    roots: Released,
+    files: Vec<PathBuf>,
+    roots: Vec<(String, PathBuf)>,
     moves: Vec<PathMove>,
 }
 
@@ -803,10 +803,10 @@ impl<'a> ReleasedWatches<'a> {
     /// After a trash, nothing released is watched again. Answers each window whose folder
     /// was trashed, with that folder.
     fn removed(mut self, path: &Path) -> Vec<(String, PathBuf)> {
-        let roots = std::mem::take(&mut self.roots).window_roots;
+        let roots = std::mem::take(&mut self.roots);
         // While the hold lasts, so no check reports the removal a second time.
         self.watcher.report_removed_under(path);
-        self.files = Released::default();
+        self.files = Vec::new();
         self.watcher.end_removal_hold();
         roots
     }
@@ -914,7 +914,7 @@ pub(crate) fn trash_with(
     let shown = base_name(path);
     let entry = entry_path(path).map_err(|e| trash_failed(&shown, &e.to_string()))?;
     // A trash and a rename never overlap (Ruling 128).
-    let one_at_a_time = RENAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    let one_at_a_time = lock(&RENAMES);
     let released = ReleasedWatches::release(watcher, folders, &entry);
     trasher
         .trash(&entry)

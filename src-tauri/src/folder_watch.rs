@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, Runtime, State, Window};
 use crate::files;
 use crate::folders::{followed, is_skipped_name, PathMove};
 use crate::ui_error::UiError;
-use crate::watch::Released;
+use crate::watch::lock;
 
 pub const FOLDER_CHANGED: &str = "lintel://folder-changed";
 pub const FOLDER_WATCH_FAILED: &str = "lintel://folder-watch-failed";
@@ -191,8 +191,8 @@ impl FolderWatches {
     }
 
     /// Ends the watch of each window whose folder equals `path` or lies under it, before a
-    /// rename there, so no handle blocks it on Windows.
-    pub(crate) fn release_under(&self, path: &Path) -> Released {
+    /// rename there, so no handle blocks it on Windows. Answers each window and its folder.
+    pub(crate) fn release_under(&self, path: &Path) -> Vec<(String, PathBuf)> {
         let mut window_roots = Vec::new();
         let mut debouncers = Vec::new();
         {
@@ -211,16 +211,13 @@ impl FolderWatches {
         for mut debouncer in debouncers {
             debouncer.close();
         }
-        Released {
-            file_folders: Vec::new(),
-            window_roots,
-        }
+        window_roots
     }
 
     /// Watches each released window's folder again, where `moves` took it, unless the window
     /// has closed its folder or opened another meanwhile.
-    pub(crate) fn restore(&self, released: Released, moves: &[PathMove]) {
-        for (label, root) in released.window_roots {
+    pub(crate) fn restore(&self, released: Vec<(String, PathBuf)>, moves: &[PathMove]) {
+        for (label, root) in released {
             let unchanged = lock(&self.entries)
                 .get(&label)
                 .is_some_and(|entry| Path::new(&entry.root) == root);
@@ -438,12 +435,6 @@ pub(crate) fn watch_error(e: &notify::Error) -> UiError {
             [("reason", e.to_string())],
         ),
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]
@@ -1349,16 +1340,15 @@ mod tests {
         let mut released = app
             .state::<FolderWatches>()
             .release_under(Path::new("/n/docs"));
-        released.window_roots.sort();
+        released.sort();
 
         assert_eq!(
-            released.window_roots,
+            released,
             [
                 ("main".to_owned(), PathBuf::from("/n/docs")),
                 ("w-1".to_owned(), PathBuf::from(&inner)),
             ]
         );
-        assert!(released.file_folders.is_empty());
         // On the calling thread, so no handle is left open when the rename runs.
         assert!(logged(&fake.log, "dropped /n/docs"));
         assert!(logged(&fake.log, &format!("dropped {inner}")));
@@ -1382,10 +1372,7 @@ mod tests {
             logged(&fake.log, "dropped /n/slow")
         });
         assert_eq!(entry(&app, "main"), Some(("/n/slow".to_owned(), false)));
-        assert_eq!(
-            released.window_roots,
-            [("main".to_owned(), PathBuf::from("/n/slow"))]
-        );
+        assert_eq!(released, [("main".to_owned(), PathBuf::from("/n/slow"))]);
     }
 
     #[test]

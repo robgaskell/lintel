@@ -43,15 +43,6 @@ pub struct FileRemovedEvent {
     pub path: String,
 }
 
-/// The OS watches a rename ended, to start again once it is done.
-#[derive(Debug, Default)]
-pub(crate) struct Released {
-    /// Folders whose per-file watch ended; filled by Watcher.
-    pub(crate) file_folders: Vec<PathBuf>,
-    /// Each window folder watch ended, by label; filled by FolderWatches.
-    pub(crate) window_roots: Vec<(String, PathBuf)>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Changed(FileChangedEvent),
@@ -504,8 +495,8 @@ impl Watcher {
 
     /// Ends every per-file OS watch of a folder that equals `path` or lies under it, before a
     /// rename there: Windows refuses to rename a folder with a handle open inside it. The
-    /// folders stay unwatched until `restore`.
-    pub(crate) fn release_under(&self, path: &Path) -> Released {
+    /// folders stay unwatched until `restore`. Answers the folders released.
+    pub(crate) fn release_under(&self, path: &Path) -> Vec<PathBuf> {
         let file_folders: Vec<PathBuf> = {
             let mut files = self.lock();
             while files.saves_running.keys().any(|key| key.starts_with(path)) {
@@ -516,7 +507,7 @@ impl Watcher {
             under.cloned().collect()
         };
         if file_folders.is_empty() {
-            return Released::default();
+            return file_folders;
         }
         let (done, finished) = mpsc::channel();
         self.os_request(OsRequest::Release {
@@ -525,21 +516,17 @@ impl Watcher {
         });
         // A stalled mount can hold the thread; the rename then reports what the OS says.
         let _ = finished.recv_timeout(RELEASE_WAIT);
-        Released {
-            file_folders,
-            window_roots: Vec::new(),
-        }
+        file_folders
     }
 
     /// Carries the watches along `moves`, then watches the released folders again where the
     /// moves took them, and any folder a watch added there meanwhile.
-    pub(crate) fn restore(&self, released: Released, moves: &[PathMove]) {
+    pub(crate) fn restore(&self, released: Vec<PathBuf>, moves: &[PathMove]) {
         // Before the hold ends, so a save waiting on it learns that its file moved.
         for PathMove { from, to } in moves {
             self.move_under(Path::new(from), Path::new(to));
         }
         let mut folders: BTreeSet<PathBuf> = released
-            .file_folders
             .iter()
             .map(|folder| followed(folder, moves))
             .collect();
@@ -1087,7 +1074,8 @@ fn folder_of(key: &Path) -> &Path {
     key.parent().unwrap_or(key)
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+/// Locks `mutex`, going on after a panic poisoned it.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2128,7 +2116,7 @@ mod tests {
         assert_eq!(os_watched_paths(&watcher), std::slice::from_ref(&docs));
 
         let released = watcher.release_under(&docs);
-        assert_eq!(released.file_folders, std::slice::from_ref(&docs));
+        assert_eq!(released, std::slice::from_ref(&docs));
         assert_eq!(os_watched_paths(&watcher), [] as [PathBuf; 0]);
 
         // A watch made meanwhile must not take the old folder's handle again.
@@ -2151,7 +2139,7 @@ mod tests {
 
         let released = watcher.release_under(&root.join("docs"));
 
-        assert!(released.file_folders.is_empty());
+        assert!(released.is_empty());
         assert_eq!(os_watched_paths(&watcher).len(), 2);
     }
 
@@ -2320,7 +2308,7 @@ mod tests {
         watcher: &Arc<Watcher>,
         held: &Path,
         a: &str,
-        rename: impl FnOnce(Released),
+        rename: impl FnOnce(Vec<PathBuf>),
     ) -> Result<String, UiError> {
         let released = watcher.release_under(held);
         let saver = {
