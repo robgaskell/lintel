@@ -2029,6 +2029,22 @@ mod tests {
         assert_quiet(&notices);
     }
 
+    // Both removes must run: a folder left in `removed` keeps its OS watch off for good.
+    #[test]
+    fn came_back_forgets_a_folder_both_lost_and_removed() {
+        let folder = PathBuf::from("/n/docs");
+        let mut files = Files::default();
+        files.folder_counts.insert(folder.clone(), 1);
+        files.lost.insert(folder.clone());
+        files.removed.insert(folder.clone(), None);
+
+        assert!(files.came_back(&folder));
+
+        assert!(!files.lost.contains(&folder));
+        assert!(!files.removed.contains_key(&folder));
+        assert!(files.wants(&folder));
+    }
+
     #[test]
     fn a_rescan_checks_every_watched_file() {
         let dir = TempDir::new();

@@ -1481,6 +1481,36 @@ describe('listings around a renamed folder (Ruling 122 F3, F4)', () => {
     expect(rowNames(container)).toEqual(['final', 'chapter.md', 'todo.md']);
   });
 
+  it('drops a listing of a sub-folder asked before a rename inside it, but not the root\'s', async () => {
+    const drafts = `${ROOT}/drafts`;
+    listings[drafts]!.entries.push(folder(drafts, 'part'));
+    listings[`${drafts}/part`] = { entries: [file(`${drafts}/part`, 'scene.md')], truncated: false };
+    const { container } = await showNotes();
+    await toggleFolder(findNode(drafts)!);
+    await done();
+    await toggleFolder(findNode(`${drafts}/part`)!);
+    await done();
+    const releaseDrafts = holdListing(drafts);
+    void listFresh(folderTree.current!, findNode(drafts));
+    const releaseRoot = holdListing(ROOT, true);
+    void listFresh(folderTree.current!, null);
+    await done();
+
+    await pressF2('part');
+    await type('final');
+    press(field()!, 'Enter');
+    await done();
+    listings[ROOT]!.entries.push(file(ROOT, 'new.md'));
+    releaseDrafts();
+    releaseRoot();
+    await done();
+
+    expect(findNode(`${drafts}/final`)?.expanded).toBe(true);
+    expect(findNode(`${drafts}/part`)).toBeNull();
+    expect(findNode(`${ROOT}/new.md`)).not.toBeNull();
+    expect(rowNames(container)).toContain('scene.md');
+  });
+
   it('leaves a sibling whose name only starts the same alone', async () => {
     listings[ROOT]!.entries.push(folder(ROOT, 'drafts2'));
     listings[`${ROOT}/drafts2`] = { entries: [file(`${ROOT}/drafts2`, 'b.md')], truncated: false };

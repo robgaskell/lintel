@@ -1110,6 +1110,21 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    // Ruling 71: a path the check never reached may still be a file, so a recent file or a
+    // session tab on a slow mount is kept.
+    #[cfg(unix)]
+    #[test]
+    fn paths_exist_counts_a_path_it_had_no_time_to_check_as_present() {
+        let dir = temp_dir();
+        let paths = crate::test_support::slow_missing_paths(&dir, 100_000);
+
+        let found = block_on(paths_exist(paths));
+
+        assert_eq!(found.first(), Some(&false));
+        assert_eq!(found.last(), Some(&true));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn checks_over_budget_count_as_present() {
         let paths = vec!["/gone".to_owned(), "/slow".to_owned(), "/after".to_owned()];

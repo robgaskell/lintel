@@ -665,6 +665,19 @@ describe('restoring the folder (sidebar spec item 12)', () => {
     expect(result.missingFolder).toBeUndefined();
   });
 
+  it('logs why the check of the saved folder failed', async () => {
+    const failure = new Error('no answer');
+    vi.mocked(classifyPaths).mockRejectedValueOnce(failure);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    store().data.set('version', 1);
+    store().data.set('window:w-f6', session({}, { label: 'w-f6', folder: '/notes' }));
+
+    await restoreWindow('w-f6');
+
+    expect(error).toHaveBeenCalledWith('Could not check the saved folder:', failure);
+  });
+
   it('keeps the folder and still lays out the tabs when the check fails (Ruling 57)', async () => {
     vi.mocked(classifyPaths).mockRejectedValueOnce(new Error('no answer'));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});

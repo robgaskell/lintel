@@ -1608,6 +1608,21 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    // Ruling 30: a path the check never reached is Unknown, not Missing, so a slow mount is
+    // neither dropped from the recent folders nor closed on restore.
+    #[cfg(unix)]
+    #[test]
+    fn classify_paths_calls_a_path_it_had_no_time_to_check_unknown() {
+        let dir = temp_dir("folders-classify-slow");
+        let paths = crate::test_support::slow_missing_paths(&dir, 100_000);
+
+        let kinds = block_on(classify_paths(paths));
+
+        assert_eq!(kinds.first(), Some(&PathKind::Missing));
+        assert_eq!(kinds.last(), Some(&PathKind::Unknown));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_check_that_blocks_is_unknown_within_the_budget() {
         fn blocking(path: &Path) -> PathKind {

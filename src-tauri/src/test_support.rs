@@ -238,6 +238,24 @@ fn without_comments(code: &str) -> String {
     out
 }
 
+/// `count` paths to nothing whose every lookup walks a 31-link symlink chain of about 400
+/// steps a link, so checking them all takes far longer than CHECK_BUDGET on any machine.
+/// For tests of what a check gives a path it never reached.
+#[cfg(unix)]
+pub fn slow_missing_paths(dir: &Path, count: usize) -> Vec<String> {
+    use std::os::unix::fs::symlink;
+    std::fs::create_dir(dir.join("d")).unwrap();
+    // 200 trips into d and back, within macOS's 1024-byte limit on a link's target.
+    let detour = "d/../".repeat(200);
+    symlink(format!("{detour}."), dir.join("link-0")).unwrap();
+    for n in 1..31 {
+        let target = format!("{detour}link-{}", n - 1);
+        symlink(target, dir.join(format!("link-{n}"))).unwrap();
+    }
+    let path = dir.join("link-30").join("missing");
+    vec![path.to_string_lossy().into_owned(); count]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
