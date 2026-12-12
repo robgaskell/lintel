@@ -13,7 +13,7 @@
     setReloadNoticeShower,
   } from './lib/docs/reload';
   import { countWords, saveStateOf } from './lib/docs/stats';
-  import { docs, setWatchFailureReporter, textSource } from './lib/docs/store.svelte';
+  import { docs, onDocMoved, setWatchFailureReporter, textSource } from './lib/docs/store.svelte';
   import { setEditorEscape } from './lib/editor/setup';
   import {
     clearPendingGoTos,
@@ -27,10 +27,15 @@
     viewForPanel,
   } from './lib/editor/views';
   import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
+  import { setFileActionNoticeShower } from './lib/files/fileActions';
+  import { listenForFolderChanges } from './lib/files/folderEvents';
+  import { listenForPathsMoved } from './lib/files/pathsMoved';
+  import { pendingTrashPrompt } from './lib/files/trashPrompt.svelte';
+  import { clearSelection, folderTree, relistAll, revealPath } from './lib/files/tree.svelte';
   import { readFocusTarget, shownPreview } from './lib/layout/DocPane.svelte';
-  import { outline } from './lib/layout/outline.svelte';
+  import { revealSidebar, sidebar, sidebarShows } from './lib/layout/sidebar.svelte';
   import { activeTabState } from './lib/layout/tabMenu';
-  import WindowOutline from './lib/layout/WindowOutline.svelte';
+  import WindowSidebar from './lib/layout/WindowSidebar.svelte';
   import { configStatus, currentConfig, followDocConfigs, refreshConfigsOnFocus } from './lib/lint/config';
   import type { LintIssue } from './lib/lint/lint';
   import { relint } from './lib/lint/lintExtension';
@@ -39,7 +44,8 @@
   import {
     menuShortcuts,
     relabelAppMenu,
-    setOutlineChecked,
+    setCloseFolderEnabled,
+    setSidebarChecked,
     setSplitEnabled,
     setTabMenuState,
     setToolbarChecked,
@@ -48,14 +54,16 @@
     type MenuHandlers,
   } from './lib/os/menu';
   import { listenTabSwitchKeys, makeMenuHandlers } from './lib/os/menuHandlers';
+  import { setMenuBlocked } from './lib/os/menuGate';
   import { listenMenuKeys } from './lib/os/menuKeys';
   import { isUnhandledEscape, keepUnhandledEscape } from './lib/os/escapeKey';
   import { listenForDrops, listenForOpenFiles, setOpenNoticeShower, setWorkspace } from './lib/os/open';
   import { currentPlatform } from './lib/os/platform';
   import { listenForQuitRequests } from './lib/os/quit';
-  import { getRecent, knownRecent, onRecentChanged } from './lib/os/recent';
+  import { getRecent, knownRecent, onRecentChanged, refreshRecentFolders } from './lib/os/recent';
   import {
     listenForForgets,
+    missingFolderNotice,
     missingNotice,
     restoreAllWindows,
     restoreWindow,
@@ -81,6 +89,7 @@
   import { setLintNoticeShower } from './lib/lint/nextLintProblem';
   import { followTheme, resolvedTheme } from './lib/theme/theme';
   import Announcer from './lib/ui/Announcer.svelte';
+  import ConfirmDialog from './lib/ui/ConfirmDialog.svelte';
   import { announce, withdraw } from './lib/ui/announce';
   import EmptyState, { openFileButton } from './lib/ui/EmptyState.svelte';
   import LintList from './lib/ui/LintList.svelte';
@@ -213,11 +222,46 @@
     return () => clearTimeout(timer);
   });
 
-  // Pin, mode and outline changes fire no layout event, so they are watched here (Ruling 209).
+  // Pin, mode and sidebar changes fire no layout event, so they are watched here (Ruling 209).
   $effect(() => {
     for (const doc of docs.values()) void [doc.pinned, doc.mode];
-    void [outline.visible, outline.collapsed, outline.width];
+    void [sidebar.visible, sidebar.folded, sidebar.width, sidebar.mode, sidebar.folder];
     untrack(() => scheduleWindowSave(label));
+  });
+
+  // Every reveal ticks View > Show Sidebar, wherever it came from (Ruling 60). The menu bar
+  // follows the focused window, and the first build reads the sidebar itself (Ruling 235).
+  let sidebarTicked = sidebar.visible;
+  $effect(() => {
+    const visible = sidebar.visible;
+    if (visible === sidebarTicked) return;
+    sidebarTicked = visible;
+    void getCurrentWindow()
+      .isFocused()
+      .then((focused) => (focused ? setSidebarChecked(visible) : undefined))
+      .catch((err) => console.error('Could not tick View > Show Sidebar:', err));
+  });
+
+  // File > Close Folder follows this window's folder (Ruling 59).
+  $effect(() => {
+    const hasFolder = sidebar.folder !== null;
+    setCloseFolderEnabled(hasFolder).catch((err) => console.error('Could not update File > Close Folder:', err));
+  });
+
+  const filesShown = $derived(sidebarShows('files') && sidebar.folder !== null);
+  // Turns true when the root is first listed, or listed by Try Again after it failed.
+  const filesListed = $derived(folderTree.current?.root === sidebar.folder && folderTree.current?.top != null);
+
+  // Files selects the active tab's file on a tab change, and each time it is shown, listed or
+  // gets a new folder (spec item 8). A new call stops the reveal before it.
+  $effect(() => {
+    const path = active?.path ?? null;
+    const shown = filesShown;
+    void filesListed;
+    untrack(() => {
+      if (shown && path !== null) void revealPath(path);
+      else clearSelection();
+    });
   });
 
   // Set in onMount, where the workspace is.
@@ -400,12 +444,22 @@
     // Before any doc arrives, so each one's lint config is looked up (Ruling 284).
     const stopConfigs = followDocConfigs();
     const fileEvents = listenForFileEvents(label);
+    const stopFolderEvents = listenForFolderChanges(label, (text) => showNotice(text));
+    // A path change fires no layout event, so the session is saved here (spec item 12).
+    const stopDocMoves = onDocMoved((doc) => {
+      for (const panelId of workspace.panelIdsInOrder()) {
+        if (docIdOfPanel(panelId) === doc.id) workspace.refreshTab(panelId);
+      }
+      scheduleWindowSave(label);
+    });
+    const stopPathsMoved = listenForPathsMoved(label);
     // Last: it tells the window that opened this one that it can hand a doc over.
     const stopAdoption = listenForAdoption(fileEvents.ready);
     const stopDrops = listenForDrops();
     setOpenNoticeShower(({ text, details }) => showNotice(text, details));
     setSpellNoticeShower((text) => showNotice(text));
     setLintNoticeShower((text) => showNotice(text));
+    setFileActionNoticeShower((text) => showNotice(text));
     // onActiveChange makes no first call, so read the current value too (Ruling 111).
     activePanelId = workspace.activePanelId();
     const stopActive = workspace.onActiveChange((id) => {
@@ -443,11 +497,15 @@
     const stopRecent = onRecentChanged(() => {
       if (docs.size === 0) loadRecent();
     });
+    // In the background, here and on focus, so a gone folder leaves the menu even with a folder open (Ruling 74).
+    void refreshRecentFolders();
+    setMenuBlocked(() => pendingTrashPrompt.current !== null);
     handlers = makeMenuHandlers({
       workspace,
       currentWindow: getCurrentWindow,
-      outline,
-      setOutlineChecked,
+      sidebar,
+      revealSidebar,
+      setSidebarChecked,
       setToolbarChecked,
       focusActiveView,
     });
@@ -504,13 +562,18 @@
     async function restoreSession() {
       try {
         await fileEvents.ready;
-        const { missing } = await restoreWindow(label);
+        const { missing, missingFolder } = await restoreWindow(label);
         if (disposed) return;
         takeOpenedFiles();
-        if (missing.length > 0) showNotice(missingNotice(missing.length));
+        // One notice, files first, so neither replaces the other (Ruling 63).
+        const gone = [
+          ...(missing.length > 0 ? [missingNotice(missing.length)] : []),
+          ...(missingFolder === undefined ? [] : [missingFolderNotice(missingFolder)]),
+        ];
+        if (gone.length > 0) showNotice(gone.join('. '));
         // The tick follows the focused window; this one may have taken focus before its
-        // restore set the outline (Ruling 235).
-        if (await getCurrentWindow().isFocused()) await setOutlineChecked(outline.visible);
+        // restore set the sidebar (Ruling 235).
+        if (await getCurrentWindow().isFocused()) await setSidebarChecked(sidebar.visible);
         if (label === 'main') await restoreAllWindows();
       } catch (err) {
         console.error('Could not restore the last session:', err);
@@ -527,17 +590,23 @@
       return handleCloseRequested(event, workspace);
     });
     // The menu bar is shared: the focused window builds it, and its tick shows that
-    // window's outline (Rulings 110, 188).
+    // window's sidebar (Rulings 110, 188).
     const unlistenFocus = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) return;
       takeAppMenu();
+      void refreshRecentFolders();
+      // An unwatched folder (a network one, or a failed watch) catches up here (spec item 9).
+      if (folderTree.current?.watchFallback) void relistAll();
       // A config file made nearer to a doc while this window was in the background.
       refreshConfigsOnFocus();
-      setOutlineChecked(outline.visible).catch((err) =>
-        console.error('Could not tick View > Show Outline:', err),
+      setSidebarChecked(sidebar.visible).catch((err) =>
+        console.error('Could not tick View > Show Sidebar:', err),
       );
       syncSplit();
       syncTabMenu();
+      setCloseFolderEnabled(sidebar.folder !== null).catch((err) =>
+        console.error('Could not update File > Close Folder:', err),
+      );
     });
     return () => {
       disposed = true;
@@ -556,6 +625,9 @@
       stopActive();
       stopUpdates();
       fileEvents.stop();
+      stopFolderEvents();
+      stopDocMoves();
+      stopPathsMoved();
       stopLayout();
       stopQuit();
       stopUpdateState();
@@ -576,10 +648,10 @@
   });
 </script>
 
-<!-- Inert while an update installs, so Tab cannot reach anything under the overlay. -->
-<div class="app" inert={installing}>
+<!-- Inert while an update installs or a prompt is open, so Tab cannot reach anything under it. -->
+<div class="app" inert={installing || pendingTrashPrompt.current !== null}>
   {#if settings.showToolbar && handlers}
-    <WindowToolbar {handlers} {canSplit} outlineVisible={outline.visible} />
+    <WindowToolbar {handlers} {canSplit} sidebarVisible={sidebar.visible} />
   {/if}
   {#if updateBar && update?.version}
     <UpdateBanner
@@ -590,9 +662,20 @@
     />
   {/if}
   <div class="work">
-    <!-- One column left of every group, full height (spec item 7). -->
-    <WindowOutline panelId={activePanelId} />
-    <main class="dock" bind:this={host}></main>
+    <!-- One sidebar left of every group, full height, also with no tabs (sidebar spec item 1). -->
+    <WindowSidebar panelId={activePanelId} />
+    <!-- The empty state covers only this box, never the sidebar. -->
+    <div class="main-area">
+      <main class="dock" bind:this={host}></main>
+      {#if docs.size === 0 && handlers}
+        <EmptyState
+          {recent}
+          onOpen={handlers.open}
+          onNew={handlers.newDoc}
+          onOpenRecent={handlers.openRecent}
+        />
+      {/if}
+    </div>
     {#if lintListOpen && issues}
       <LintList
         {issues}
@@ -601,14 +684,6 @@
         onFixAll={fixAllActive}
         onGoTo={goToIssue}
         onClose={(from) => closeLintList(from === 'outside' ? 'view' : 'opener')}
-      />
-    {/if}
-    {#if docs.size === 0 && handlers}
-      <EmptyState
-        {recent}
-        onOpen={handlers.open}
-        onNew={handlers.newDoc}
-        onOpenRecent={handlers.openRecent}
       />
     {/if}
   </div>
@@ -648,6 +723,13 @@
 {#if installing}
   <div class="installing">{t('a11y.installingUpdate')}</div>
 {/if}
+{#if pendingTrashPrompt.current}
+  {@const prompt = pendingTrashPrompt.current}
+  <!-- Outside .app, which is inert while it shows (Ruling 133). A new prompt starts on Cancel again. -->
+  {#key prompt.resolve}
+    <ConfirmDialog title={prompt.title} message={prompt.message} confirm={prompt.confirm} cancel={t('dialog.cancel')} onAnswer={prompt.resolve} />
+  {/key}
+{/if}
 <!-- Outside .app, so an install's inert never silences it. -->
 <Announcer />
 
@@ -665,7 +747,14 @@
     min-height: 0;
   }
 
-  /* dockview follows its own size, so the column's width needs no relayout call. */
+  .main-area {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* dockview follows its own size, so the sidebar's width needs no relayout call. */
   .dock {
     flex: 1;
     min-width: 0;

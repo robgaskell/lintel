@@ -5,13 +5,15 @@ import { getCurrentWindow, Window } from '@tauri-apps/api/window';
 import { message } from '@tauri-apps/plugin-dialog';
 import {
   claimPath,
+  classifyPaths,
   frontendReady,
   normalizePath,
-  pathsExist,
   readTextFile,
   releasePath,
+  type OpenFilesEvent,
   type ReadResult,
 } from '../ipc';
+import { openFolder } from '../files/folder';
 import { createDoc, docs, findByPath, isLargeFile, opening, setTabShower } from '../docs/store.svelte';
 import { imageReference, insertImageReferences, isImagePath } from '../editor/imageDrop';
 import { editorsLocked } from '../editor/setup';
@@ -23,14 +25,10 @@ import { plural, t } from '../i18n/index.svelte';
 import { rejectionText, uiErrorArgs, uiErrorText } from '../i18n/uiError';
 import { recordRecent } from './recent';
 
-type DocOpener = Pick<Workspace, 'openDoc' | 'activateDoc' | 'closeDoc'>;
+type DocOpener = Pick<Workspace, 'openDoc' | 'activateDoc' | 'closeDoc' | 'activePanelId'>;
 
-/** Sent by Rust with files opened from Finder, the `lintel` command or launch arguments. */
+/** Sent by Rust with files and a folder opened from Finder, the `lintel` command or launch arguments. */
 export const OPEN_FILES = 'lintel://open-files';
-
-export interface OpenFilesEvent {
-  paths: string[];
-}
 
 export interface OpenOptions {
   /**
@@ -38,12 +36,14 @@ export interface OpenOptions {
    * fail are named in a status-bar notice, never a dialog (Ruling 238).
    */
   fromOutside?: boolean;
+  /** A new doc opens in a new group right of the active group. An open doc is only activated. */
+  side?: 'right';
 }
 
-/** A status-bar notice: `text` names the files, `details` says why each failed. */
+/** A status-bar notice: `text` names what failed; `details`, if any, says why each did. */
 export interface OpenNotice {
   text: string;
-  details: string;
+  details: string | null;
 }
 
 /** Drops of more files open only this many (Ruling 242). */
@@ -91,10 +91,10 @@ export function setWorkspace(target: Workspace): void {
  */
 export async function openPaths(paths: string[], options: OpenOptions = {}): Promise<void> {
   if (!options.fromOutside) {
-    await openEach(paths, false, (failure) => showOpenError(failureText(failure)));
+    await openEach(paths, false, (failure) => showOpenError(failureText(failure)), options.side);
     return;
   }
-  const failures = await openEach(paths, true, null);
+  const failures = await openEach(paths, true, null, options.side);
   if (failures.length > 0) showNotice(noticeFor(failures));
 }
 
@@ -103,6 +103,7 @@ async function openEach(
   paths: string[],
   fromOutside: boolean,
   report: ((failure: Failure) => Promise<unknown>) | null,
+  side?: 'right',
 ): Promise<Failure[]> {
   const target = requireWorkspace();
   const failures: Failure[] = [];
@@ -110,10 +111,16 @@ async function openEach(
     let path = given;
     let failed: { error: unknown } | null;
     try {
-      failed = await openOne(target, given, fromOutside, (normalised) => {
-        path = normalised;
-        opening.add(path);
-      });
+      failed = await openOne(
+        target,
+        given,
+        fromOutside,
+        (normalised) => {
+          path = normalised;
+          opening.add(path);
+        },
+        side,
+      );
     } finally {
       opening.delete(path);
     }
@@ -140,13 +147,13 @@ function noticeFor(failures: Failure[]): OpenNotice {
  */
 export function listenForOpenFiles(): void {
   const label = getCurrentWindow().label;
-  const open = (paths: string[]) =>
-    openPaths(paths, { fromOutside: true }).catch((err) => console.error('Could not open files:', err));
+  const open = (event: OpenFilesEvent) =>
+    openFromOutside(event).catch((err) => console.error('Could not open files:', err));
   const ready = () =>
     frontendReady()
       .then(open)
       .catch((err) => console.error('Could not take files opened from outside:', err));
-  listen<OpenFilesEvent>(OPEN_FILES, ({ payload }) => void open(payload.paths), {
+  listen<OpenFilesEvent>(OPEN_FILES, ({ payload }) => void open(payload), {
     target: { kind: 'WebviewWindow', label },
   })
     .then(() => {
@@ -154,6 +161,40 @@ export function listenForOpenFiles(): void {
       return ready();
     })
     .catch((err) => console.error('Could not listen for files opened from outside:', err));
+}
+
+// One status-bar notice covers the folder, the files and the folders not opened (Rulings 238, 80).
+async function openFromOutside({ paths, folder, folders_not_opened }: OpenFilesEvent): Promise<void> {
+  const folderFailed = folder === null ? null : await openFolderHere(folder);
+  const failures = await openEach(paths, true, null);
+  // The list of files goes last: it has no full stop.
+  const notice = joinNotices([
+    folderFailed,
+    notOpenedNotice(folders_not_opened),
+    failures.length > 0 ? noticeFor(failures) : null,
+  ]);
+  if (notice) showNotice(notice);
+}
+
+// Focus stays put, and a failure is noted in the status bar, never a dialog (Ruling 79).
+async function openFolderHere(folder: string): Promise<OpenNotice | null> {
+  try {
+    await openFolder(folder, { fromOutside: true });
+    return null;
+  } catch (error) {
+    return { text: failureText({ given: folder, error }), details: null };
+  }
+}
+
+function notOpenedNotice(n: number): OpenNotice | null {
+  return n > 0 ? { text: plural('notice.foldersNotOpened', n), details: null } : null;
+}
+
+function joinNotices(notices: (OpenNotice | null)[]): OpenNotice | null {
+  const shown = notices.filter((notice) => notice !== null);
+  if (shown.length === 0) return null;
+  const details = shown.flatMap(({ details }) => (details === null ? [] : [details]));
+  return { text: shown.map(({ text }) => text).join(' '), details: details.length > 0 ? details.join('\n') : null };
 }
 
 /**
@@ -226,8 +267,9 @@ async function dropTarget(position: Point): Promise<DropTarget | null> {
   return active ? { panelId: active, point: null } : null;
 }
 
-// Folders are skipped; any file that is not an image opens as File > Open's "All files"
-// would, and one dialog reports every failure (Rulings 232, 44 b).
+// The first folder opens in this window and the status bar counts the rest (Rulings 79, 80).
+// Any file that is not an image opens as File > Open's "All files" would, and one dialog
+// reports every failure (Rulings 232, 44 b).
 async function takeDrop(paths: string[], position: Point): Promise<void> {
   if (paths.length === 0) return;
   try {
@@ -235,8 +277,14 @@ async function takeDrop(paths: string[], position: Point): Promise<void> {
       console.error('Could not find where the files were dropped:', err);
       return null;
     });
-    const isFile = await pathsExist(paths);
-    const files = paths.filter((_, i) => isFile[i]);
+    const kinds = await classifyPaths(paths);
+    // A path that could not be checked is tried as a file, so opening it says what is wrong.
+    const files = paths.filter((_, i) => kinds[i] === 'file' || kinds[i] === 'unknown');
+    const folders = paths.filter((_, i) => kinds[i] === 'folder');
+    if (folders.length > 0) {
+      const notice = joinNotices([await openFolderHere(folders[0]), notOpenedNotice(folders.length - 1)]);
+      if (notice) showNotice(notice);
+    }
     const taken = files.slice(0, MAX_DROPPED_FILES);
     const failures = await insertImages(taken.filter(isImagePath), target);
     const opened = await openEach(taken.filter((path) => !isImagePath(path)), false, null);
@@ -258,7 +306,7 @@ async function takeDrop(paths: string[], position: Point): Promise<void> {
  */
 async function insertImages(images: string[], target: DropTarget | null): Promise<string[]> {
   if (images.length === 0) return [];
-  // A path that fails to normalise is still the file pathsExist found.
+  // A path that fails to normalise is still the file classifyPaths found.
   const normalised = await Promise.all(images.map((path) => normalizePath(path).catch(() => path)));
   const view = target && viewForPanel(target.panelId);
   const doc = target && docs.get(docIdOfPanel(target.panelId));
@@ -280,6 +328,7 @@ async function openOne(
   given: string,
   fromOutside: boolean,
   claiming: (path: string) => void,
+  side?: 'right',
 ): Promise<{ error: unknown } | null> {
   let path = given;
   let claimed = false;
@@ -314,7 +363,8 @@ async function openOne(
     const large = isLargeFile(raw);
     const doc = createDoc({ path, raw, hash, mode: large ? 'edit' : settings.defaultMode });
     if (large) largeFileNotices.add(doc.id);
-    target.openDoc(doc);
+    if (side) target.openDoc(doc, { referenceId: target.activePanelId() ?? undefined, direction: side });
+    else target.openDoc(doc);
   }
   // Not awaited: a slow store must not hold up the next file (Ruling 71).
   void recordRecent(path);

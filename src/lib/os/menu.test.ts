@@ -5,7 +5,7 @@ import { openSearchPanel, search } from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { createDoc } from '../docs/store.svelte';
-import { outline } from '../layout/outline.svelte';
+import { sidebar } from '../layout/sidebar.svelte';
 import { registerFind, registerView, setActiveDocSource, setEditorsLocked, viewPanelId } from '../editor/views';
 import { closeFollower, dispatchToDoc, followDoc } from '../editor/docState';
 import { editorExtensions } from '../editor/setup';
@@ -18,16 +18,18 @@ import {
   menuShortcuts,
   relabelAppMenu,
   runHistory,
-  setOutlineChecked,
+  setCloseFolderEnabled,
+  setSidebarChecked,
   setSplitEnabled,
   setTabMenuState,
   setToolbarChecked,
   syncAppMenu,
   takeAppMenu,
 } from './menu';
+import { setMenuBlocked } from './menuGate';
 import { listenMenuKeys, PAIR_MS } from './menuKeys';
-import type { Platform } from './platform';
-import { getRecent, knownRecent } from './recent';
+import { currentPlatform, type Platform } from './platform';
+import { getRecent, getRecentFolders, knownRecent, knownRecentFolders } from './recent';
 import { focusedSettingsWindow } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { misspellingAt, spellExtension, type SpellConfig } from '../spell/spellExtension';
@@ -129,6 +131,8 @@ const recentList = vi.hoisted(() => ({ changed: new Set<() => void>() }));
 vi.mock('./recent', () => ({
   getRecent: vi.fn(),
   knownRecent: vi.fn(),
+  knownRecentFolders: vi.fn(),
+  getRecentFolders: vi.fn(),
   onRecentChanged: (cb: () => void) => {
     recentList.changed.add(cb);
     return () => recentList.changed.delete(cb);
@@ -142,14 +146,18 @@ beforeEach(async () => {
   vi.mocked(getRecent).mockImplementation(async (limit) => ['/notes/a.md'].slice(0, limit));
   vi.mocked(knownRecent).mockReset();
   vi.mocked(knownRecent).mockImplementation(async (limit) => ['/notes/a.md'].slice(0, limit));
+  vi.mocked(knownRecentFolders).mockReset();
+  vi.mocked(knownRecentFolders).mockResolvedValue([]);
+  vi.mocked(getRecentFolders).mockReset();
   await loadSettings();
   vi.mocked(Menu.new).mockClear();
   vi.mocked(CheckMenuItem.new).mockClear();
   await setSplitEnabled(true);
+  await setCloseFolderEnabled(false);
   await setTabMenuState(NO_TAB);
   vi.mocked(MenuItem.new).mockClear();
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
-  outline.visible = true;
+  sidebar.visible = true;
   thisWindow.label = 'main';
   thisWindow.isFocused.mockReset();
   thisWindow.isFocused.mockResolvedValue(true);
@@ -383,11 +391,13 @@ describe('menuEntries', () => {
     const common = {
       new: 'New',
       open: 'Open…',
+      'open-folder': 'Open Folder…',
       'open-recent': 'Open Recent',
       'clear-recent': 'Clear Menu',
       save: 'Save',
       'save-as': 'Save As…',
       'close-tab': 'Close Tab',
+      'close-folder': 'Close Folder',
       print: 'Print…',
       'export-pdf': 'Export as PDF…',
       'export-html': 'Export as HTML…',
@@ -403,7 +413,9 @@ describe('menuEntries', () => {
       'mode-edit': 'Edit',
       'mode-split': 'Split',
       'mode-read': 'Read',
-      'toggle-outline': 'Show Outline',
+      'toggle-sidebar': 'Show Sidebar',
+      'show-files': 'Files',
+      'show-outline': 'Outline',
       'show-toolbar': 'Show Toolbar',
       'split-right': 'Split Right',
       'split-down': 'Split Down',
@@ -463,8 +475,8 @@ describe('menuEntries', () => {
   it('enables Export as Word along with the other items', () => {
     const entries = menuEntries(handlers(), [], 'macos') as Entry[];
     const ready = [
-      ...['settings', 'new', 'open', 'save', 'save-as', 'close-tab', 'undo', 'redo', 'find', 'toggle-outline'],
-      ...['split-right', 'split-down', 'print', 'export-pdf', 'export-html', 'export-docx'],
+      ...['settings', 'new', 'open', 'save', 'save-as', 'close-tab', 'undo', 'redo', 'find', 'toggle-sidebar'],
+      ...['show-files', 'show-outline', 'split-right', 'split-down', 'print', 'export-pdf', 'export-html', 'export-docx'],
     ];
     for (const id of [...ready, 'mode-edit', 'mode-split', 'mode-read']) {
       expect(byId(entries, id).enabled).not.toBe(false);
@@ -504,35 +516,53 @@ describe('menuEntries', () => {
     },
   );
 
-  it('makes View > Show Outline a check item that follows the outline and toggles it (Ruling 110)', () => {
+  it('makes View > Show Sidebar a check item with no key that follows the sidebar and toggles it (sidebar spec item 2)', () => {
     const h = handlers();
-    const item = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-outline') as Entry & {
+    const item = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-sidebar') as Entry & {
       checked?: boolean;
     };
-    expect(item.text).toBe('Show Outline');
-    expect(item.checked).toBe(true);
+    expect([item.text, item.accelerator, item.checked]).toEqual(['Show Sidebar', undefined, true]);
 
     item.action!();
-    expect(h.toggleOutline).toHaveBeenCalledOnce();
+    expect(h.toggleSidebar).toHaveBeenCalledOnce();
 
-    outline.visible = false;
-    const hidden = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-outline') as { checked?: boolean };
+    sidebar.visible = false;
+    const hidden = byId(menuEntries(h, [], 'macos') as Entry[], 'toggle-sidebar') as { checked?: boolean };
     expect(hidden.checked).toBe(false);
   });
 
   it.each(['macos', 'windows', 'linux'] as const)(
-    'puts Show Toolbar after Show Outline in View as a check item that follows the setting on %s',
+    'lists Show Sidebar, Files, Outline, then Show Toolbar after the mode items in View on %s (sidebar spec item 3)',
     (platform) => {
       const h = handlers();
       const view = (menuEntries(h, [], platform) as Entry[]).find((e) => e.text === 'View')!;
       const ids = view.items!.map((e) => e.id);
-      expect(ids.indexOf('show-toolbar')).toBe(ids.indexOf('toggle-outline') + 1);
-      const item = byId(view.items!, 'show-toolbar') as Entry & { checked?: boolean };
+      const start = ids.indexOf('mode-read') + 2;
+      expect(view.items![start - 1]).toMatchObject({ item: 'Separator' });
+      expect(ids.slice(start, start + 4)).toEqual(['toggle-sidebar', 'show-files', 'show-outline', 'show-toolbar']);
+
+      const files = byId(view.items!, 'show-files');
+      const outline = byId(view.items!, 'show-outline');
+      expect([files.text, files.accelerator]).toEqual(['Files', 'CmdOrCtrl+Shift+E']);
+      expect([outline.text, outline.accelerator]).toEqual(['Outline', 'CmdOrCtrl+Shift+O']);
+      files.action!();
+      expect(h.showFiles).toHaveBeenCalledOnce();
+      outline.action!();
+      expect(h.showOutline).toHaveBeenCalledOnce();
+      expect(h.toggleSidebar).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['macos', 'windows', 'linux'] as const)(
+    'makes Show Toolbar a check item that follows the setting on %s',
+    (platform) => {
+      const h = handlers();
+      const item = byId(menuEntries(h, [], platform) as Entry[], 'show-toolbar') as Entry & { checked?: boolean };
       expect([item.text, item.accelerator, item.checked]).toEqual(['Show Toolbar', undefined, true]);
 
       item.action!();
       expect(h.toggleToolbar).toHaveBeenCalledOnce();
-      expect(h.toggleOutline).not.toHaveBeenCalled();
+      expect(h.toggleSidebar).not.toHaveBeenCalled();
 
       settings.showToolbar = false;
       const hidden = byId(menuEntries(h, [], platform) as Entry[], 'show-toolbar') as { checked?: boolean };
@@ -1022,6 +1052,46 @@ describe('menuEntries', () => {
     expect(h.openRecent).toHaveBeenCalledWith('/R&D/a.md');
   });
 
+  describe('recent folders (sidebar spec item 13)', () => {
+    const shown = (recent: Entry) => recent.items!.map((e) => e.text ?? String(e.item));
+
+    it('lists the files, a separator, the folders, a separator, then Clear Menu', () => {
+      const lists = { files: ['/notes/a.md'], folders: ['/Users/rob/notes', '/work'] };
+      const recent = byId(menuEntries(handlers(), lists, 'macos') as Entry[], 'open-recent');
+
+      expect(shown(recent)).toEqual(['/notes/a.md', 'Separator', '/Users/rob/notes/', '/work/', 'Separator', 'Clear Menu']);
+    });
+
+    it('ends each folder with the Windows separator on Windows, once', () => {
+      const lists = { files: [], folders: ['C:\\Users\\rob\\notes', 'D:\\'] };
+      const recent = byId(menuEntries(handlers(), lists, 'windows') as Entry[], 'open-recent');
+
+      expect(shown(recent)).toEqual(['C:\\Users\\rob\\notes\\', 'D:\\', 'Separator', 'Clear Menu']);
+    });
+
+    it('doubles & in a folder label and opens the real folder', () => {
+      const h = handlers();
+      const recent = byId(menuEntries(h, { files: [], folders: ['/R&D'] }, 'linux') as Entry[], 'open-recent');
+
+      expect(recent.items![0].text).toBe('/R&&D/');
+      recent.items![0].action!();
+      expect(h.openRecentFolder).toHaveBeenCalledWith('/R&D');
+      expect(h.openRecent).not.toHaveBeenCalled();
+    });
+
+    it('is enabled when either list has entries, with no separator left dangling', () => {
+      const entry = (files: string[], folders: string[]) =>
+        byId(menuEntries(handlers(), { files, folders }, 'macos') as Entry[], 'open-recent');
+
+      expect(entry([], ['/notes']).enabled).toBe(true);
+      expect(shown(entry([], ['/notes']))).toEqual(['/notes/', 'Separator', 'Clear Menu']);
+      expect(entry(['/a.md'], []).enabled).toBe(true);
+      expect(shown(entry(['/a.md'], []))).toEqual(['/a.md', 'Separator', 'Clear Menu']);
+      expect(entry([], []).enabled).toBe(false);
+      expect(shown(entry([], []))).toEqual(['Clear Menu']);
+    });
+  });
+
   it('leaves Open Recent out when the list is null (recentLimit 0)', () => {
     for (const platform of ['macos', 'windows', 'linux'] as const) {
       const ids = flatten(menuEntries(handlers(), null, platform) as Entry[]).map((e) => e.id);
@@ -1103,7 +1173,7 @@ describe('buildAppMenu', () => {
     expect(vi.mocked(Menu.new)).toHaveBeenCalledTimes(2);
   });
 
-  it('builds Show Outline as a check item and ticks it without a rebuild (Ruling 110)', async () => {
+  it('builds Show Sidebar as a check item and ticks it without a rebuild (Ruling 110)', async () => {
     const h = handlers();
     await buildAppMenu(h, []);
     const first = await vi.mocked(CheckMenuItem.new).mock.results[0].value;
@@ -1114,7 +1184,7 @@ describe('buildAppMenu', () => {
     );
     expect(view?.items).toContain(first);
 
-    await setOutlineChecked(false);
+    await setSidebarChecked(false);
 
     expect(first.setChecked).toHaveBeenLastCalledWith(false);
     expect(Menu.new).toHaveBeenCalledOnce();
@@ -1158,6 +1228,62 @@ describe('buildAppMenu', () => {
     const second = await splitsBuilt();
     expect(second.map((item) => item.enabled)).toEqual([true, true]);
     for (const item of first) expect(item.close).toHaveBeenCalled();
+  });
+
+  describe('File > Open Folder… and Close Folder (sidebar spec item 6)', () => {
+    const closeFolderBuilt = async () =>
+      (await Promise.all(vi.mocked(MenuItem.new).mock.results.map((r) => r.value))).filter((item) =>
+        /^close-folder#/.test(item.id),
+      );
+
+    it.each(['macos', 'windows', 'linux'] as const)('puts Open Folder… after Open… and Close Folder after Close Tab, with no shortcut, on %s', (platform) => {
+      const h = handlers();
+      const entries = menuEntries(h, ['/notes/a.md'], platform) as Entry[];
+      const fileIds = entries.find((e) => e.text === 'File')!.items!.map((e) => e.id);
+
+      expect(fileIds.indexOf('open-folder')).toBe(fileIds.indexOf('open') + 1);
+      expect(fileIds.indexOf('close-folder')).toBe(fileIds.indexOf('close-tab') + 1);
+      expect(byId(entries, 'open-folder').accelerator).toBeUndefined();
+      expect(byId(entries, 'close-folder').accelerator).toBeUndefined();
+
+      byId(entries, 'open-folder').action!();
+      byId(entries, 'close-folder').action!();
+      expect(h.openFolder).toHaveBeenCalledOnce();
+      expect(h.closeFolder).toHaveBeenCalledOnce();
+    });
+
+    it('greys out Close Folder with no folder, and enables it without a rebuild once one opens', async () => {
+      expect(byId(menuEntries(handlers(), [], 'macos'), 'close-folder').enabled).toBe(false);
+      expect(byId(menuEntries(handlers(), [], 'macos'), 'open-folder').enabled).not.toBe(false);
+      await buildAppMenu(handlers(), []);
+      const [item] = await closeFolderBuilt();
+      expect(item.enabled).toBe(false);
+
+      await setCloseFolderEnabled(true);
+      expect(item.enabled).toBe(true);
+      await setCloseFolderEnabled(false);
+      expect(item.enabled).toBe(false);
+      expect(Menu.new).toHaveBeenCalledOnce();
+    });
+
+    it('builds Close Folder enabled when the window has a folder, and keeps a change made mid-build', async () => {
+      await setCloseFolderEnabled(true);
+      await buildAppMenu(handlers(), []);
+      const [first] = await closeFolderBuilt();
+      expect(first.enabled).toBe(true);
+
+      vi.mocked(MenuItem.new).mockClear();
+      const real = vi.mocked(MenuItem.new).getMockImplementation()!;
+      vi.mocked(MenuItem.new).mockImplementationOnce(async (opts) => {
+        const item = await real(opts);
+        void setCloseFolderEnabled(false); // the folder closes mid-build
+        return item;
+      });
+      await buildAppMenu(handlers(), []);
+      const [second] = await closeFolderBuilt();
+      expect(second.enabled).toBe(false);
+      expect(first.close).toHaveBeenCalled();
+    });
   });
 
   describe('the Window menu tab items (spec item 8)', () => {
@@ -1319,11 +1445,11 @@ describe('buildAppMenu', () => {
     });
   });
 
-  it('re-ticks the item when the outline is toggled while the menu is being built', async () => {
+  it('re-ticks the item when the sidebar is toggled while the menu is being built', async () => {
     const real = vi.mocked(CheckMenuItem.new).getMockImplementation()!;
     vi.mocked(CheckMenuItem.new).mockImplementationOnce(async (opts) => {
       const item = await real(opts);
-      outline.visible = false; // a toggle lands mid-build
+      sidebar.visible = false; // a toggle lands mid-build
       return item;
     });
 
@@ -1337,17 +1463,17 @@ describe('buildAppMenu', () => {
   it('moves the tick to the new item after a rebuild, which starts with the current value', async () => {
     const h = handlers();
     await buildAppMenu(h, []);
-    const [first] = await checkItems('toggle-outline');
-    outline.visible = false;
+    const [first] = await checkItems('toggle-sidebar');
+    sidebar.visible = false;
 
     await buildAppMenu(h, ['/notes/a.md']);
-    const [, second] = await checkItems('toggle-outline');
+    const [, second] = await checkItems('toggle-sidebar');
     expect(second.checked).toBe(false);
     expect(first.close).toHaveBeenCalled();
 
-    click('toggle-outline');
-    expect(h.toggleOutline).toHaveBeenCalledOnce();
-    await setOutlineChecked(true);
+    click('toggle-sidebar');
+    expect(h.toggleSidebar).toHaveBeenCalledOnce();
+    await setSidebarChecked(true);
     expect(second.setChecked).toHaveBeenLastCalledWith(true);
     expect(first.setChecked).not.toHaveBeenCalledWith(true);
   });
@@ -1360,7 +1486,7 @@ describe('buildAppMenu', () => {
       (entry) => (entry as { text?: string }).text === 'View',
     );
     expect(view?.items).toContain(item);
-    expect(await checkItems('toggle-outline')).toHaveLength(1);
+    expect(await checkItems('toggle-sidebar')).toHaveLength(1);
 
     await setToolbarChecked(false);
 
@@ -1394,23 +1520,23 @@ describe('buildAppMenu', () => {
     expect(second.setChecked).toHaveBeenLastCalledWith(false);
     expect(first.setChecked).not.toHaveBeenCalled();
   });
-  it('closes the unused Show Outline and Show Toolbar items when a build is given up (Rulings 37, 198)', async () => {
+  it('closes the unused Show Sidebar and Show Toolbar items when a build is given up (Rulings 37, 198)', async () => {
     const h = handlers();
     await buildAppMenu(h, []);
     thisWindow.isFocused.mockResolvedValue(false);
 
     await buildAppMenu(h, ['/notes/a.md']);
 
-    const [shownOutline, unusedOutline] = await checkItems('toggle-outline');
+    const [shownSidebar, unusedSidebar] = await checkItems('toggle-sidebar');
     const [shownToolbar, unusedToolbar] = await checkItems('show-toolbar');
-    expect(unusedOutline.close).toHaveBeenCalled();
+    expect(unusedSidebar.close).toHaveBeenCalled();
     expect(unusedToolbar.close).toHaveBeenCalled();
-    expect(shownOutline.close).not.toHaveBeenCalled();
+    expect(shownSidebar.close).not.toHaveBeenCalled();
     expect(shownToolbar.close).not.toHaveBeenCalled();
     // The shown menu's items still take the ticks.
-    await setOutlineChecked(false);
+    await setSidebarChecked(false);
     await setToolbarChecked(false);
-    expect(shownOutline.setChecked).toHaveBeenLastCalledWith(false);
+    expect(shownSidebar.setChecked).toHaveBeenLastCalledWith(false);
     expect(shownToolbar.setChecked).toHaveBeenLastCalledWith(false);
   });
 });
@@ -1506,6 +1632,38 @@ describe('syncAppMenu', () => {
     await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
     expect(openRecentIn(lastBuild())).toBeUndefined();
     expect(getRecent).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  // The menu never waits on the disk for folders (Ruling 67): only the Files list checks them.
+  it('shows the stored recent folders, at most 5 and at most recentLimit, unchecked', async () => {
+    vi.mocked(knownRecentFolders).mockImplementation(async (limit) => ['/notes', '/work'].slice(0, limit));
+    await updateSettings({ recentLimit: 20 });
+    const stop = syncAppMenu(handlers(), vi.fn());
+
+    const end = currentPlatform() === 'windows' ? '\\' : '/';
+
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalled());
+    await settle();
+    expect(knownRecentFolders).toHaveBeenLastCalledWith(5);
+    expect(recentTexts()).toEqual(['/notes/a.md', '', `/notes${end}`, `/work${end}`, '', 'Clear Menu']);
+
+    await updateSettings({ recentLimit: 1 });
+    await vi.waitFor(() => expect(knownRecentFolders).toHaveBeenLastCalledWith(1));
+    await settle();
+    expect(recentTexts()).toEqual(['/notes/a.md', '', `/notes${end}`, '', 'Clear Menu']);
+    expect(getRecentFolders).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('keeps the folders when the check drops a gone recent file', async () => {
+    vi.mocked(knownRecentFolders).mockResolvedValue(['/notes']);
+    vi.mocked(getRecent).mockResolvedValue([]);
+    const end = currentPlatform() === 'windows' ? '\\' : '/';
+    const stop = syncAppMenu(handlers(), vi.fn());
+
+    await vi.waitFor(() => expect(Menu.new).toHaveBeenCalledTimes(2));
+    expect(recentTexts()).toEqual([`/notes${end}`, '', 'Clear Menu']);
     stop();
   });
 
@@ -1932,5 +2090,29 @@ describe('the About version', () => {
     expect(newMenu).toHaveBeenCalledTimes(3);
     expect(getVersion).toHaveBeenCalledOnce();
     expect(about(newMenu).item).toMatchObject({ About: { version: '9.8.7' } });
+  });
+});
+
+describe('the menu while an in-page prompt is open (Ruling 133)', () => {
+  it('runs no item, by click or by key, until the prompt closes', () => {
+    let blocked = true;
+    setMenuBlocked(() => blocked);
+    onTestFinished(() => setMenuBlocked(() => false));
+    const h = handlers();
+    const entries = menuEntries(h, ['/a.md'], 'macos');
+    const closeTab = menuShortcuts(h, 'macos').find((s) => s.id === 'close-tab')!;
+
+    byId(entries, 'save').action!('save');
+    byId(entries, 'close-folder').action!('close-folder');
+    flatten(entries).find((e) => e.text === '/a.md')!.action!();
+    closeTab.action();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.closeFolder).not.toHaveBeenCalled();
+    expect(h.openRecent).not.toHaveBeenCalled();
+    expect(h.closeTab).not.toHaveBeenCalled();
+
+    blocked = false;
+    byId(entries, 'close-folder').action!('close-folder');
+    expect(h.closeFolder).toHaveBeenCalledOnce();
   });
 });

@@ -1,6 +1,11 @@
 import type { MenuShortcut } from './menu';
 import type { Platform } from './platform';
 
+/** AltGr arrives as Ctrl+Alt on Windows, and types characters on many layouts. */
+export function isAltGr(e: KeyboardEvent): boolean {
+  return e.getModifierState('AltGraph');
+}
+
 /**
  * Runs the menu's shortcuts from the page off macOS. On Windows, WebView2 keeps most menu
  * accelerators from the host (v0.2 Ruling 58), so the page reads each item's accelerator
@@ -19,8 +24,7 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
   if (redo && ctrlY) table.push({ ...redo, chord: ctrlY });
   const onKeydown = (e: KeyboardEvent) => {
     if (e.isComposing) return;
-    // AltGr arrives as Ctrl+Alt on Windows, and types characters on many layouts.
-    if (e.getModifierState('AltGraph')) return;
+    if (isAltGr(e)) return;
     const hit = table.find((entry) => matches(entry.chord, e));
     if (!hit || (EDITOR_OWNED.has(hit.id) && inEditor(e.target))) return;
     if (TEXT_ONLY.has(hit.id) && inEditor(e.target) && !inText(e.target)) {
@@ -39,7 +43,7 @@ export function listenMenuKeys(shortcuts: MenuShortcut[], platform: Platform): (
 
 // A held key must not reopen a dialog or card the first press already opened, nor skip past
 // the card Next Misspelling or Next Lint Problem just opened, nor spin focus round the areas
-// faster than a screen reader can name them.
+// faster than a screen reader can name them, nor keep pulling focus into the sidebar.
 const NO_REPEAT = new Set([
   'print',
   'open',
@@ -50,6 +54,8 @@ const NO_REPEAT = new Set([
   'show-fixes',
   'focus-next-area',
   'focus-previous-area',
+  'show-files',
+  'show-outline',
 ]);
 
 // With focus in the editor, its own keymap runs these, on its history and search panel.

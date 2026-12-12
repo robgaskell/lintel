@@ -21,3 +21,10 @@ export function untilButtonsReleased(event: MouseEvent, target: Window = window)
     target.addEventListener('blur', onBlur);
   });
 }
+
+// Menu key or Shift+F10. Pointer Events give it pointerId -1; an engine without them may give
+// no position, and a real click at 0, 0 would be on the window's edge.
+export function openedByKeyboard(event: MouseEvent): boolean {
+  if ((event as Partial<PointerEvent>).pointerId === -1) return true;
+  return event.clientX === 0 && event.clientY === 0;
+}

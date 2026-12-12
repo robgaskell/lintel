@@ -1,5 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { readFocusTarget } from '../layout/DocPane.svelte';
+import { sidebarStop } from '../layout/sidebarStop';
 import { openFileButton } from '../ui/EmptyState.svelte';
 
 /** One stop of F6: the box that counts as the area, and what takes focus there. */
@@ -10,12 +11,12 @@ interface Area {
 }
 
 /**
- * Moves focus to the next (1) or previous (-1) area of the window: the toolbar, the outline,
+ * Moves focus to the next (1) or previous (-1) area of the window: the toolbar, the sidebar,
  * the active pane's shown view and the status bar, skipping any that are not there.
  * Focus in no area goes to the shown view (Ruling 107).
  */
 export function focusArea(direction: 1 | -1, root: HTMLElement, activePanelId: string | null): void {
-  const areas = [toolbarArea(root), outlineArea(root), documentArea(root, activePanelId), statusArea(root)].filter(
+  const areas = [toolbarArea(root), sidebarArea(root), documentArea(root, activePanelId), statusArea(root)].filter(
     (area): area is Area => area !== null && usable(area.stop),
   );
   if (areas.length === 0) return;
@@ -42,14 +43,11 @@ function toolbarArea(root: HTMLElement): Area | null {
   return stop ? { container: toolbar, stop } : null;
 }
 
-// The edge and the rail count as the outline. The stop is the heading list's one tab stop, the
-// current heading, so Enter goes to it; with no headings, Collapse Outline (Ruling 120).
-function outlineArea(root: HTMLElement): Area | null {
-  const column = root.querySelector('.outline-column');
-  const nav = column?.querySelector('nav.outline');
-  const rows = nav?.querySelector('.rows');
-  const stop = nav ? ((rows && firstControl(rows)) ?? firstControl(nav)) : column?.querySelector<HTMLElement>('button.expand');
-  return column && stop ? { container: column, stop } : null;
+// The edge, the strip and the mode bar count as the sidebar (spec item 17).
+function sidebarArea(root: HTMLElement): Area | null {
+  const side = root.querySelector('.sidebar');
+  const stop = side && sidebarStop(side);
+  return side && stop ? { container: side, stop } : null;
 }
 
 // The pane's whole group counts, so focus on its tab strip, formatting toolbar or find bar

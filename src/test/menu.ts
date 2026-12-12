@@ -19,12 +19,15 @@ export function handlers(): MenuHandlers {
     newDoc: vi.fn(),
     open: vi.fn(),
     openRecent: vi.fn(),
+    openRecentFolder: vi.fn(async () => {}),
     clearRecent: vi.fn(),
     save: vi.fn(),
     saveAs: vi.fn(),
     closeTab: vi.fn(),
     setMode: vi.fn(),
-    toggleOutline: vi.fn(),
+    toggleSidebar: vi.fn(),
+    showFiles: vi.fn(),
+    showOutline: vi.fn(),
     toggleToolbar: vi.fn(),
     print: vi.fn(),
     exportPdf: vi.fn(),
@@ -39,6 +42,8 @@ export function handlers(): MenuHandlers {
     openGithub: vi.fn(),
     focusNextArea: vi.fn(),
     focusPreviousArea: vi.fn(),
+    openFolder: vi.fn(async () => {}),
+    closeFolder: vi.fn(),
   };
 }
 

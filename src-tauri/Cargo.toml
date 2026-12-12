@@ -35,6 +35,8 @@ tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "=2.14.1"
 # Hunspell-compatible checker for the SCOWL dictionaries in dictionaries/ (spell checker spec).
 spellbook = "=0.4.2"
+# Move to Trash (sidebar spec item 14); Lintel never deletes permanently.
+trash = "=5.4.0"
 
 # Tauri's mock runtime, so tests can drive real windows and events.
 [dev-dependencies]
@@ -55,6 +57,6 @@ core-foundation = "=0.10.1"
 # WindowFromPoint, to find the window under a drop (Ruling 42), and COM's cast for the
 # WebView2 settings below; tauri already builds it.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
 # WebView2's settings, to turn off its browser keys (Ruling 20); wry already builds it.
 webview2-com = "=0.39.1"

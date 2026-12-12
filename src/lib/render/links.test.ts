@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   classifyHref,
@@ -119,6 +120,20 @@ describe('isMarkdownPath', () => {
     expect(isMarkdownPath('/a/b.MARKDOWN')).toBe(true);
     expect(isMarkdownPath('/a/b.mdx')).toBe(false);
     expect(isMarkdownPath('/a/md')).toBe(false);
+  });
+
+  // Ruling 29: the sidebar lists, from Rust, the same files the front end treats as Markdown.
+  it("uses the same extensions as Rust's folders.rs", () => {
+    const read = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+    const rust = read('src-tauri/src/folders.rs').match(/const MARKDOWN_EXTENSIONS: \[&str; \d+\] = \[([^\]]*)\];/);
+    const ts = read('src/lib/render/links.ts').match(/function isMarkdownPath[\s\S]*?\/\\\.\(([\w|]+)\)\$\/i/);
+    const rustExtensions = [...(rust?.[1] ?? '').matchAll(/"(\w+)"/g)].map((m) => m[1]!).sort();
+
+    expect(rustExtensions).toEqual((ts?.[1] ?? '').split('|').sort());
+    for (const ext of rustExtensions) {
+      expect(isMarkdownPath(`/a/b.${ext}`)).toBe(true);
+      expect(isMarkdownPath(`/a/b.${ext.toUpperCase()}`)).toBe(true);
+    }
   });
 });
 

@@ -12,6 +12,12 @@ On Linux, a drive that ignores letter case, such as a USB stick formatted as FAT
 lets one file be opened as `Notes.md` and as `notes.md`. Lintel then opens it in two tabs,
 and saving one can overwrite edits made in the other. Open each file with one spelling.
 
+## Files does not highlight a linked Markdown file
+
+When a file in the open folder is a symbolic link to a Markdown file, Files lists it. If you
+open it, its tab knows it by the file it links to, so Files does not highlight its row as
+the active file and does not show ● when it has unsaved changes.
+
 ## Quitting or logging out during an update
 
 While an update installs, Lintel stays open when its last window is closed. It cannot
@@ -105,6 +111,67 @@ Lintel does not notice until you save that document or open a file from the fold
 Windows, if the folder of an open document is renamed (and probably if it is moved to the
 Recycle Bin), the tab shows "Deleted on disk" only after something else changes in that
 folder.
+
+The Files tree in the sidebar is affected the same way. If the open folder itself is deleted
+and put back, or renamed, the tree may not show it until you open the folder again.
+
+## Network folders that are not UNC paths may not update
+
+A folder on a network mount that is not a UNC path, such as NFS, or SMB under `/Volumes`
+on macOS, may send no change events. Its tree in Files does not update by itself. Collapse
+and expand a folder to refresh it. A folder opened by a UNC path (`\\server\share`) is not
+watched at all; its tree updates each time you return to its window.
+
+## Linux: a folder with many sub-folders updates only when you return to the window
+
+Linux limits how many folders one user can watch, and Lintel watches every folder inside the
+open folder. That includes folders Files does not show, such as `.git` and `node_modules`, so a
+small project with a large `node_modules` can use up the limit. Lintel then says the folder is
+too large to watch, and updates its tree each time you return to its window. Each window with
+the folder open uses its own share of the limit.
+
+## A network folder that stops answering can leave a read stuck
+
+If a network folder's server stops answering while Lintel lists it, Lintel stops waiting
+after 5 seconds and says the folder took too long. A folder inside the one being listed
+that stops answering is shown without being checked for Markdown files. The stuck read may
+stay in the background until the system gives up on the server, and keeps one of Lintel's
+threads busy until then. Lintel does not read that folder again while it is stuck. Move to
+Trash on a folder there also stops waiting after 5 seconds, and then asks without saying how
+many Markdown files the folder holds.
+
+## Rename can replace a file made at the same instant on some drives
+
+Rename in Files never replaces an item that already has the new name. On a drive without a
+safe rename, such as a FAT drive or some SMB or NFS network shares, Lintel checks the name
+and then renames. If another program makes a file with that name in that same instant, the
+rename can replace it. On other drives Lintel never replaces one.
+
+## Move to Trash cannot be undone in Lintel
+
+To get back an item that Files moved to the Trash, open the Trash (the Recycle Bin on
+Windows) and restore it there. On some macOS versions the Trash offers no Put Back for an
+item Lintel moved there; drag it out of the Trash instead. On Linux, an item on another
+drive goes to that drive's own trash folder. Where the drive has none Lintel can use, the
+item is copied into your home Trash and then removed from the drive, which can take a while
+for a large folder.
+
+Move to Trash closes the item's tabs only in the window you used it in. A tab of a trashed
+file in another window stays open, marked "Deleted on disk", with its text kept.
+
+## The Files menu from the keyboard opens at the mouse pointer
+
+Shift+F10, and the Menu key on Windows and Linux, open a row's menu in Files at the mouse
+pointer, not next to the row, as the editor's menu does.
+
+On macOS, Shift+F10 does not open the editor's menu: the web view sends no menu event for it,
+so right-click or Control-click in the editor instead.
+
+## Windows and Linux: the Files menu's key hints
+
+On Windows the Files menu shows F2 and Delete next to Rename… and Move to Trash, but pressing
+them while the menu is open does nothing. Linux shows no keys there. Both keys still work on a
+row in the tree.
 
 ## Lint is off for very large files
 
@@ -322,6 +389,10 @@ If you go back to 0.1.0 by reinstalling it, a document that was open only in a s
 Ctrl+W. The file is not changed. The updater never goes backwards, so reinstalling is the
 only way back.
 
+## Going back to 0.3.0 or earlier resets the outline
+
+If you open Lintel 0.3.0 or earlier after this version, the outline shows at its defaults (visible, unfolded, 210 px); tabs and layout still restore.
+
 ## Front matter that ends with `...` is not recognised
 
 Lintel reads front matter only between two `---` lines. A block closed with `...`, as Pandoc
@@ -390,9 +461,9 @@ or type. Read shows the same text in the preview.
 - Windows High Contrast themes.
 - Underlined access keys in the menus on Windows and Linux.
 
-### The outline's edge is a narrow drag target
+### The sidebar's edge is a narrow drag target
 
-The edge you drag to resize the outline is 4 px wide, and there is no way to resize it with
+The edge you drag to resize the sidebar is 4 px wide, and there is no way to resize it with
 single clicks. From the keyboard, press Tab until the edge has focus, then use the Left and
 Right Arrow keys.
 

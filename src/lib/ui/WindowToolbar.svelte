@@ -7,8 +7,8 @@
   let {
     handlers,
     canSplit,
-    outlineVisible,
-  }: { handlers: MenuHandlers; canSplit: boolean; outlineVisible: boolean } = $props();
+    sidebarVisible,
+  }: { handlers: MenuHandlers; canSplit: boolean; sidebarVisible: boolean } = $props();
 
   // A shortcut only where the menu item has one (Ruling 1), in the mode switch's form (Ruling 11).
 
@@ -46,8 +46,8 @@
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="1.5"></rect><path d="M3 12h18"></path></svg>
   </button>
   <span class="divider" aria-hidden="true"></span>
-  <button type="button" aria-label={t('toolbar.outline')} title={tip(t('toolbar.outline'))} aria-pressed={outlineVisible} onclick={() => handlers.toggleOutline()}>
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M8 12h12M12 18h8"></path></svg>
+  <button type="button" aria-label={t('toolbar.sidebar')} title={tip(t('toolbar.sidebar'))} aria-pressed={sidebarVisible} onclick={() => handlers.toggleSidebar()}>
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="1.5"></rect><path d="M9 4v16"></path></svg>
   </button>
 </div>
 

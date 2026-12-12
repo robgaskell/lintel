@@ -17,8 +17,9 @@ or both side by side. It checks your Markdown as you type and can fix what it fi
   edit another.
 - **Lint as you type.** 53 rules, each with its fixes, and **Fix all**. Set them up in
   Settings or with a `.markdownlint` file.
-- **Rich pages.** Mermaid diagrams, code highlighting, front matter, and an outline
-  of headings down the side.
+- **Rich pages.** Mermaid diagrams, code highlighting and front matter.
+- **Sidebar.** Open a folder to see its Markdown files, or see the outline of the open
+  document.
 - **Maths.** Formulas between `$` signs, drawn on the page, in print and in exports.
 - **Spelling.** English (UK) or English (US), with suggestions and your own saved words.
 - **Task lists.** Tick a task in Read view and the document changes with it.

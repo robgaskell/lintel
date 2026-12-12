@@ -20,7 +20,7 @@ import { openCardAtCursor } from '../editor/issueCard';
 import { runHistoryCommand } from '../editor/setup';
 import { docs } from '../docs/store.svelte';
 import { activeDocId, activeFind, activeView } from '../editor/views';
-import { outline } from '../layout/outline.svelte';
+import { sidebar } from '../layout/sidebar.svelte';
 import {
   newWindowLabel,
   pinLabel,
@@ -33,22 +33,37 @@ import { onSettingsChanged, settings } from '../settings/settings.svelte';
 import { focusedSettingsWindow, type SettingsSection } from '../../settings/settingsWindow';
 import { nextMisspelling } from '../spell/nextMisspelling';
 import { nextLintProblem } from '../lint/nextLintProblem';
+import { menuBlocked } from './menuGate';
 import { runOncePerPress } from './menuKeys';
 import { currentPlatform, type Platform } from './platform';
-import { getRecent, knownRecent, onRecentChanged } from './recent';
+import { getRecent, knownRecent, knownRecentFolders, onRecentChanged } from './recent';
 import { t, uiLanguage } from '../i18n/index.svelte';
+
+/** Open Recent's lists. A bare list is the files alone; null leaves Open Recent out. */
+export type RecentMenu = RecentLists | string[] | null;
+
+export interface RecentLists {
+  files: string[];
+  folders: string[];
+}
+
+// As the Files list shows (sidebar spec item 5).
+const RECENT_FOLDERS_SHOWN = 5;
 
 export interface MenuHandlers {
   quit(): void;
   newDoc(): void;
   open(): void;
   openRecent(path: string): void;
+  openRecentFolder(path: string): Promise<void>;
   clearRecent(): void;
   save(): void;
   saveAs(): void;
   closeTab(): void;
   setMode(mode: ViewMode): void;
-  toggleOutline(): void;
+  toggleSidebar(): void;
+  showFiles(): void;
+  showOutline(): void;
   toggleToolbar(): void;
   print(): void;
   exportPdf(): void;
@@ -65,6 +80,8 @@ export interface MenuHandlers {
   /** F6 and Shift+F6: move focus round the window's areas; nothing from Settings. */
   focusNextArea(): void;
   focusPreviousArea(): void;
+  openFolder(): Promise<void>;
+  closeFolder(): void;
 }
 
 export const REPO_URL = 'https://github.com/robgaskell/lintel';
@@ -79,15 +96,15 @@ type MenuEntry =
 
 let installing: Promise<void> = Promise.resolve();
 let generation = 0;
-// View > Show Outline in the current menu bar, kept so its tick can change without a rebuild.
-let outlineItem: CheckMenuItem | null = null;
+// View > Show Sidebar in the current menu bar, kept so its tick can change without a rebuild.
+let sidebarItem: CheckMenuItem | null = null;
 
-/** Ticks or clears View > Show Outline (Ruling 110). */
-export async function setOutlineChecked(checked: boolean): Promise<void> {
-  await outlineItem?.setChecked(checked);
+/** Ticks or clears View > Show Sidebar (Ruling 110). */
+export async function setSidebarChecked(checked: boolean): Promise<void> {
+  await sidebarItem?.setChecked(checked);
 }
 
-// Like the outline item, but it follows `settings.showToolbar`, which every window shares.
+// Like the sidebar item, but it follows `settings.showToolbar`, which every window shares.
 let toolbarItem: CheckMenuItem | null = null;
 
 export async function setToolbarChecked(checked: boolean): Promise<void> {
@@ -109,6 +126,15 @@ let splitEnabled = true;
 export async function setSplitEnabled(enabled: boolean): Promise<void> {
   splitEnabled = enabled;
   await Promise.all(splitItems.map((item) => item.setEnabled(enabled)));
+}
+
+// Like the splits: File > Close Folder, greyed out while the window has no folder.
+let closeFolderItem: MenuItem | null = null;
+let closeFolderEnabled = false;
+
+export async function setCloseFolderEnabled(enabled: boolean): Promise<void> {
+  closeFolderEnabled = enabled;
+  await closeFolderItem?.setEnabled(enabled);
 }
 
 const TAB_IDS: TabActionId[] = [
@@ -252,12 +278,16 @@ async function rebuild(h: MenuHandlers, isLatest: () => boolean, force: boolean)
   const limit = settings.recentLimit;
   // Null hides Open Recent.
   if (limit <= 0) return buildAppMenu(h, null, { force });
-  const known = await knownRecent(limit).catch((err) => {
+  const unread = (err: unknown) => {
     console.error('Could not read the Open Recent list:', err);
     return [];
-  });
+  };
+  const [known, folders] = await Promise.all([
+    knownRecent(limit).catch(unread),
+    knownRecentFolders(Math.min(limit, RECENT_FOLDERS_SHOWN)).catch(unread),
+  ]);
   if (!isLatest()) return;
-  await buildAppMenu(h, known, { force });
+  await buildAppMenu(h, { files: known, folders }, { force });
 
   let checked: string[];
   try {
@@ -267,7 +297,7 @@ async function rebuild(h: MenuHandlers, isLatest: () => boolean, force: boolean)
     return;
   }
   if (!isLatest() || sameList(known, checked)) return;
-  await buildAppMenu(h, checked, { force });
+  await buildAppMenu(h, { files: checked, folders }, { force });
 }
 
 function sameList(a: string[], b: string[]): boolean {
@@ -276,12 +306,12 @@ function sameList(a: string[], b: string[]): boolean {
 
 /**
  * Builds the native menu bar and replaces the current one; call again to rebuild.
- * `recent` null leaves Open Recent out; an empty list shows it disabled. Unless `force`,
+ * `recent` null leaves Open Recent out; empty lists show it disabled. Unless `force`,
  * a window that is no longer focused gives up and leaves the shown menu (Ruling 198).
  */
 export function buildAppMenu(
   h: MenuHandlers,
-  recent: string[] | null,
+  recent: RecentMenu,
   { force = false } = {},
 ): Promise<void> {
   // One at a time, so a slow build cannot overwrite a newer one.
@@ -290,17 +320,18 @@ export function buildAppMenu(
   return run;
 }
 
-async function install(h: MenuHandlers, recent: string[] | null, force: boolean): Promise<void> {
+async function install(h: MenuHandlers, recent: RecentMenu, force: boolean): Promise<void> {
   const version = await appVersion();
   // Taken after the wait, as the entries are built from the same values.
-  const checked = outline.visible;
+  const checked = sidebar.visible;
   const toolbarShown = settings.showToolbar;
   const splittable = splitEnabled;
+  const folderClosable = closeFolderEnabled;
   const tabsBuilt = tabState;
   const label = getCurrentWindow().label;
   const entries = menuEntries(h, recent, currentPlatform(), version);
   stampBuildIds(entries, `${label}#${++generation}`);
-  const check = await liveCheckItem(entries, 'toggle-outline');
+  const check = await liveCheckItem(entries, 'toggle-sidebar');
   const toolbarCheck = await liveCheckItem(entries, 'show-toolbar');
   const splits: MenuItem[] = [];
   for (const base of SPLIT_IDS) {
@@ -312,36 +343,41 @@ async function install(h: MenuHandlers, recent: string[] | null, force: boolean)
     const item = await liveMenuItem(entries, id);
     if (item) tabs.set(id, item);
   }
+  const closeFolder = await liveMenuItem(entries, 'close-folder');
   const menu = await Menu.new({ items: entries });
   // Focus can move while the menu is built; the window that has it then builds its own. A
   // forced build gives way too, to a window that took the menu meanwhile (Ruling 45).
   const unfocused = !force && !(await getCurrentWindow().isFocused());
   if (unfocused || !holdsMenu) {
     holdsMenu = false;
-    await Promise.all([menu, check, toolbarCheck, ...splits, ...tabs.values()].map((unused) => unused?.close()));
+    await Promise.all([menu, check, toolbarCheck, closeFolder, ...splits, ...tabs.values()].map((unused) => unused?.close()));
     return;
   }
   const previous = await menu.setAsAppMenu();
   holdsMenu = true;
   emit(MENU_OWNER, label).catch((err) => console.error('Could not announce the menu owner:', err));
-  const previousCheck = outlineItem;
+  const previousCheck = sidebarItem;
   const previousToolbarCheck = toolbarItem;
   const previousSplits = splitItems;
   const previousTabs = tabItems;
-  outlineItem = check;
+  const previousCloseFolder = closeFolderItem;
+  sidebarItem = check;
   toolbarItem = toolbarCheck;
   splitItems = splits;
   tabItems = tabs;
+  closeFolderItem = closeFolder;
   // Each menu holds native resources and action channels until closed (Ruling 37).
   await previous?.close();
   await previousCheck?.close();
   await previousToolbarCheck?.close();
   await Promise.all(previousSplits.map((item) => item.close()));
   await Promise.all([...previousTabs.values()].map((item) => item.close()));
-  // The outline, the toolbar setting or the active tab may have changed during the build.
-  if (outline.visible !== checked) await check?.setChecked(outline.visible);
+  await previousCloseFolder?.close();
+  // The sidebar, the toolbar setting or the active tab may have changed during the build.
+  if (sidebar.visible !== checked) await check?.setChecked(sidebar.visible);
   if (settings.showToolbar !== toolbarShown) await toolbarCheck?.setChecked(settings.showToolbar);
   if (splitEnabled !== splittable) await setSplitEnabled(splitEnabled);
+  if (closeFolderEnabled !== folderClosable) await setCloseFolderEnabled(closeFolderEnabled);
   if (!sameTabState(tabState, tabsBuilt)) await applyTabState(tabs, tabState);
 }
 
@@ -403,7 +439,7 @@ function aboutMetadata(mac: boolean, version: string | undefined): AboutMetadata
 /** The menu bar's contents. Each shortcut runs once per press, even if the page's key handler sees it too. */
 export function menuEntries(
   h: MenuHandlers,
-  recent: string[] | null,
+  recent: RecentMenu,
   platform: Platform,
   version?: string,
 ): MenuEntry[] {
@@ -456,7 +492,7 @@ function pairWithKeyPresses(entries: MenuEntry[]): MenuEntry[] {
  */
 function menuItems(
   h: MenuHandlers,
-  recent: string[] | null,
+  recent: RecentMenu,
   platform: Platform,
   version?: string,
 ): MenuEntry[] {
@@ -502,7 +538,8 @@ function menuItems(
     items: [
       { id: 'new', text: t('menu.new'), accelerator: 'CmdOrCtrl+N', action: () => h.newDoc() },
       { id: 'open', text: t('menu.open'), accelerator: 'CmdOrCtrl+O', action: () => h.open() },
-      ...(recent === null ? [] : [openRecentMenu(h, recent, separator)]),
+      { id: 'open-folder', text: t('menu.openFolder'), action: () => void h.openFolder() },
+      ...(recent === null ? [] : [openRecentMenu(h, recent, separator, platform)]),
       { id: 'save', text: t('menu.save'), accelerator: 'CmdOrCtrl+S', action: () => h.save() },
       {
         id: 'save-as',
@@ -511,6 +548,7 @@ function menuItems(
         action: () => h.saveAs(),
       },
       { id: 'close-tab', text: t('menu.closeTab'), accelerator: 'CmdOrCtrl+W', action: () => h.closeTab() },
+      { id: 'close-folder', text: t('menu.closeFolder'), enabled: closeFolderEnabled, action: () => h.closeFolder() },
       separator,
       {
         id: 'print',
@@ -595,11 +633,13 @@ function menuItems(
       mode('read', t('menu.modeRead'), '3'),
       separator,
       {
-        id: 'toggle-outline',
-        text: t('menu.showOutline'),
-        checked: outline.visible,
-        action: () => h.toggleOutline(),
+        id: 'toggle-sidebar',
+        text: t('menu.showSidebar'),
+        checked: sidebar.visible,
+        action: () => h.toggleSidebar(),
       },
+      { id: 'show-files', text: t('menu.viewFiles'), accelerator: 'CmdOrCtrl+Shift+E', action: () => h.showFiles() },
+      { id: 'show-outline', text: t('menu.viewOutline'), accelerator: 'CmdOrCtrl+Shift+O', action: () => h.showOutline() },
       {
         id: 'show-toolbar',
         text: t('menu.showToolbar'),
@@ -695,14 +735,22 @@ function menuItems(
     items: mac ? [github, notices] : [about, separator, github, notices],
   };
 
-  return [
-    ...(mac ? [app] : []),
-    file,
-    edit,
-    view,
-    window,
-    help,
-  ];
+  return blockable([...(mac ? [app] : []), file, edit, view, window, help]);
+}
+
+// No item acts under an in-page prompt, as under a native modal one (Ruling 133).
+function blockable(entries: MenuEntry[]): MenuEntry[] {
+  return entries.map((entry) => {
+    if ('items' in entry && entry.items) return { ...entry, items: blockable(entry.items as MenuEntry[]) } as SubmenuOptions;
+    if (!('action' in entry) || !entry.action) return entry;
+    const { action } = entry;
+    return {
+      ...entry,
+      action: (id: string) => {
+        if (!menuBlocked()) action(id);
+      },
+    };
+  });
 }
 
 /** The item id without the window and build suffix that `buildAppMenu` adds. */
@@ -723,23 +771,36 @@ function stampBuildIds(entries: MenuEntry[], build: string): void {
 
 function openRecentMenu(
   h: MenuHandlers,
-  recent: string[],
+  recent: RecentLists | string[],
   separator: PredefinedMenuItemOptions,
+  platform: Platform,
 ): SubmenuOptions {
+  const { files, folders } = Array.isArray(recent) ? { files: recent, folders: [] } : recent;
+  const groups: MenuEntry[][] = [
+    files.map((path) => ({ text: menuLabel(path), action: () => h.openRecent(path) })),
+    folders.map((path) => ({
+      text: menuLabel(withTrailingSeparator(path, platform)),
+      action: () => void h.openRecentFolder(path),
+    })),
+    [{ id: 'clear-recent', text: t('menu.clearRecent'), action: () => h.clearRecent() }],
+  ].filter((group) => group.length > 0);
   return {
     id: 'open-recent',
     text: t('menu.openRecent'),
-    enabled: recent.length > 0,
-    items: [
-      // Menus read a single & as a mnemonic marker and hide it.
-      ...recent.map((path) => ({
-        text: path.replaceAll('&', '&&'),
-        action: () => h.openRecent(path),
-      })),
-      ...(recent.length > 0 ? [separator] : []),
-      { id: 'clear-recent', text: t('menu.clearRecent'), action: () => h.clearRecent() },
-    ],
+    enabled: files.length + folders.length > 0,
+    items: groups.flatMap((group, i) => (i === 0 ? group : [separator, ...group])),
   };
+}
+
+// Menus read a single & as a mnemonic marker and hide it.
+function menuLabel(path: string): string {
+  return path.replaceAll('&', '&&');
+}
+
+// So a folder reads as one, as /Users/rob/notes/ (spec item 13).
+function withTrailingSeparator(path: string, platform: Platform): string {
+  const separator = platform === 'windows' ? '\\' : '/';
+  return path.endsWith('/') || path.endsWith('\\') ? path : path + separator;
 }
 
 async function onActive(command: (view: EditorView) => boolean): Promise<void> {

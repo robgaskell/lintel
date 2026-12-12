@@ -12,17 +12,23 @@ import { undo } from '@codemirror/commands';
 import { closeFollower, dispatchToDoc, followDoc } from './lib/editor/docState';
 import { editorExtensions, runHistoryCommand } from './lib/editor/setup';
 import { dropStalePrintRoot, listenBrowserPrint } from './lib/export/print';
-import { findLintConfig, readTextFile } from './lib/ipc';
+import { findLintConfig, listFolder, readTextFile, watchFolder } from './lib/ipc';
 import { fixAll, fixOne, type LintIssue } from './lib/lint/lint';
 import { relint } from './lib/lint/lintExtension';
 import { renderMarkdown } from './lib/render/markdown';
 import { lintIssues } from './lib/lint/lintState.svelte';
-import { outline, outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
+import { outlineSources, type OutlineSource } from './lib/layout/outline.svelte';
+import { listChildren, revealPath, selectedPath, setTreeRoot } from './lib/files/tree.svelte';
+import { askInPage } from './lib/files/trashPrompt.svelte';
+import type { FolderEntry, FolderListing } from './lib/files/types';
+import { menuBlocked } from './lib/os/menuGate';
+import { sidebar } from './lib/layout/sidebar.svelte';
 import type { Workspace } from './lib/layout/workspace';
 import {
   menuShortcuts,
   relabelAppMenu,
-  setOutlineChecked,
+  setCloseFolderEnabled,
+  setSidebarChecked,
   setSplitEnabled,
   setTabMenuState,
   syncAppMenu,
@@ -34,13 +40,13 @@ import { currentPlatform } from './lib/os/platform';
 import { listenForAdoption, listenForDragOut, listenForReveal, tooLargeToMove } from './lib/os/windows';
 import { listenForDrops, listenForOpenFiles, openPaths, setOpenNoticeShower } from './lib/os/open';
 import { listenForQuitRequests } from './lib/os/quit';
-import { knownRecent, recentMayHaveChanged } from './lib/os/recent';
+import { knownRecent, recentMayHaveChanged, recordRecentFolder, refreshRecentFolders } from './lib/os/recent';
 import { restoreAllWindows, restoreWindow, scheduleWindowSave } from './lib/os/session';
 import { dismissUpdate, listenForRestartRequests, restartToUpdate, type UpdateState } from './lib/os/updater';
 import { handleCloseRequested } from './lib/os/window';
 import { syncWindowTitle } from './lib/os/windowTitle';
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, settings } from './lib/settings/settings.svelte';
-import { eventModule, updateState } from './test/fakes';
+import { eventModule, fakeStore, listenCalls, updateState } from './test/fakes';
 import { cssRule, readSource } from './test/source';
 import { focusArea } from './lib/os/areas';
 import { applyTheme } from './lib/theme/theme';
@@ -48,6 +54,9 @@ import { nextMisspelling } from './lib/spell/nextMisspelling';
 import { nextLintProblem } from './lib/lint/nextLintProblem';
 import { spellExtension } from './lib/spell/spellExtension';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { open } from '@tauri-apps/plugin-dialog';
+import { closeFolder } from './lib/files/folder';
+import type { MenuHandlers } from './lib/os/menu';
 import App from './App.svelte';
 import { registerLanguage, setUiLanguage, t, uiLanguage } from './lib/i18n/index.svelte';
 import { en } from './lib/i18n/en';
@@ -81,6 +90,8 @@ const fake = vi.hoisted(() => ({
   realWorkspace: false,
   workspace: null as unknown,
   setTitle: vi.fn(async (_title: string) => {}),
+  panels: [] as string[],
+  refreshTab: vi.fn((_panelId: string) => {}),
 }));
 
 vi.mock('./lib/layout/workspace', async (importOriginal) => {
@@ -99,6 +110,8 @@ vi.mock('./lib/layout/workspace', async (importOriginal) => {
     }
     isVisible = (id: string) => fake.active !== null && docIdOfPanel(fake.active) === id;
     panelIdsToSide = () => [];
+    panelIdsInOrder = () => fake.panels;
+    refreshTab = fake.refreshTab;
     refreshTabs() {}
     dispose() {}
   }
@@ -139,7 +152,8 @@ vi.mock('./lib/os/menu', () => ({
   menuShortcuts: vi.fn(() => []),
   syncAppMenu: vi.fn(() => () => {}),
   relabelAppMenu: vi.fn(),
-  setOutlineChecked: vi.fn(async () => {}),
+  setSidebarChecked: vi.fn(async () => {}),
+  setCloseFolderEnabled: vi.fn(async () => {}),
   setSplitEnabled: vi.fn(async () => {}),
   setTabMenuState: vi.fn(async () => {}),
   setToolbarChecked: vi.fn(async () => {}),
@@ -171,7 +185,10 @@ vi.mock('./lib/os/open', () => ({
   openPaths: vi.fn(async () => {}),
   newUntitled: vi.fn(),
   largeFileNotices: new Set(),
+  requireWorkspace: () => ({ toJSON: () => ({ grid: 'saved' }), panelIdsInOrder: () => [] }),
 }));
+// Only the real session test below reaches the store.
+vi.mock('@tauri-apps/plugin-store', () => import('./test/fakes').then((f) => f.storeModule));
 vi.mock('./lib/docs/store.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/docs/store.svelte')>()),
   setWatchFailureReporter: vi.fn(),
@@ -204,6 +221,7 @@ vi.mock('./lib/os/updater', () => ({
 }));
 vi.mock('./lib/os/session', async (importOriginal) => ({
   missingNotice: (await importOriginal<typeof import('./lib/os/session')>()).missingNotice,
+  missingFolderNotice: (await importOriginal<typeof import('./lib/os/session')>()).missingFolderNotice,
   restoreWindow: vi.fn(async () => ({ restored: 0, missing: [] })),
   restoreAllWindows: vi.fn(async () => {}),
   scheduleWindowSave: vi.fn(),
@@ -216,13 +234,42 @@ vi.mock('./lib/os/recent', () => ({
   recentMayHaveChanged: vi.fn(),
   recordRecent: vi.fn(),
   clearRecent: vi.fn(),
+  recordRecentFolder: vi.fn(async () => {}),
+  refreshRecentFolders: vi.fn(async () => {}),
+  getRecentFolders: vi.fn(async () => []),
+  knownRecentFolders: vi.fn(async () => []),
 }));
+vi.mock('@tauri-apps/api/path', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tauri-apps/api/path')>()),
+  homeDir: vi.fn(async () => '/Users/me'),
+}));
+// What the sidebar's Files lists, by folder path.
+const folders = vi.hoisted(() => ({
+  listings: {} as Record<string, FolderListing>,
+  // A folder's listing waits for its gate, when it has one.
+  gates: {} as Record<string, Promise<void>>,
+  fails: new Set<string>(),
+}));
+vi.mock('./lib/files/tree.svelte', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./lib/files/tree.svelte')>();
+  return { ...real, revealPath: vi.fn(real.revealPath) };
+});
 vi.mock('./lib/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/ipc')>()),
   findLintConfig: vi.fn(async () => null),
   readTextFile: vi.fn(),
+  normalizePath: vi.fn(async (path: string) => path),
   watchPath: vi.fn(async () => {}),
   unwatchPath: vi.fn(async () => {}),
+  watchFolder: vi.fn(async () => {}),
+  unwatchFolder: vi.fn(async () => {}),
+  listFolder: vi.fn(async (path: string) => {
+    await folders.gates[path];
+    if (folders.fails.delete(path)) throw new Error(`cannot list ${path}`);
+    const found = folders.listings[path];
+    if (!found) throw new Error(`no listing for ${path}`);
+    return structuredClone(found);
+  }),
 }));
 // Fix and Fix all reach markdownlint only through this module; the lint source is stubbed (Rulings 23, 275).
 vi.mock('./lib/lint/lint', () => ({ fixAll: vi.fn(), fixOne: vi.fn() }));
@@ -274,9 +321,14 @@ beforeEach(() => {
   fake.fileEventsReady = Promise.resolve();
   fake.realWorkspace = false;
   fake.workspace = null;
-  outline.visible = true;
-  outline.collapsed = false;
-  outline.width = 210;
+  fake.panels = [];
+  sidebar.visible = true;
+  sidebar.folded = false;
+  sidebar.width = 210;
+  sidebar.mode = 'outline';
+  sidebar.folder = null;
+  setTreeRoot(null);
+  selectedPath.current = null;
   outlineSources.clear();
   Object.assign(settings, structuredClone(DEFAULT_SETTINGS));
   localStorage.clear();
@@ -646,6 +698,29 @@ describe('App update ready (Ruling 343)', () => {
     expect(root.inert).toBeFalsy();
   });
 
+  it('shows the Move to Trash prompt outside .app, with .app inert and the menu blocked until it is answered (Ruling 133)', async () => {
+    const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    const { container, getByRole, queryByRole } = render(App);
+    const root = container.querySelector<HTMLElement>('.app')!;
+    expect(menuBlocked()).toBe(false);
+
+    const answer = askInPage({ title: 'Move “a.md” to the Trash?', message: '', confirm: 'Move to Trash' });
+    flushSync();
+    const prompt = getByRole('alertdialog', { name: 'Move “a.md” to the Trash?' });
+    expect(prompt.closest('.app')).toBeNull();
+    expect(root.inert).toBe(true);
+    expect(menuBlocked()).toBe(true);
+    expect(document.activeElement).toBe(within(prompt).getByRole('button', { name: 'Cancel' }));
+
+    await fireEvent.keyDown(prompt, { key: 'Escape' });
+    flushSync();
+    await expect(answer).resolves.toBe(false);
+    expect(queryByRole('alertdialog')).toBeNull();
+    expect(root.inert).toBeFalsy();
+    expect(menuBlocked()).toBe(false);
+  });
+
   it('reads Installing update… through the announcer, which stays outside the inert content (spec item 5)', async () => {
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
     fake.active = a.id;
@@ -900,17 +975,17 @@ describe('App update bar (spec item 4)', () => {
   });
 });
 
-describe('App outline tick (Ruling 120)', () => {
-  it('ticks Show Outline to match this window when it gains focus', async () => {
+describe('App Show Sidebar tick (Ruling 120)', () => {
+  it('ticks Show Sidebar to match this window when it gains focus', async () => {
     render(App);
     await vi.waitFor(() => expect(fake.focusHandler).not.toBeNull());
 
-    outline.visible = false;
+    sidebar.visible = false;
     fake.focusHandler!({ payload: false });
-    expect(setOutlineChecked).not.toHaveBeenCalled();
+    expect(setSidebarChecked).not.toHaveBeenCalled();
 
     fake.focusHandler!({ payload: true });
-    expect(setOutlineChecked).toHaveBeenCalledWith(false);
+    expect(setSidebarChecked).toHaveBeenCalledWith(false);
   });
 });
 
@@ -1005,13 +1080,13 @@ describe('App with several windows (M4.3)', () => {
   });
 });
 
-describe('App outline column (v0.2 items 7, 8)', () => {
-  const column = (container: HTMLElement) => container.querySelector<HTMLElement>('.outline-column');
+describe('App sidebar (v0.2 items 7, 8; sidebar spec item 1)', () => {
+  const column = (container: HTMLElement) => container.querySelector<HTMLElement>('.sidebar');
   function headings(id: string, text: string) {
     outlineSources.set(id, { headings: [{ level: 1, text, id: 'h', line: 1 }], activeLine: 1, pick: vi.fn() });
   }
 
-  it("puts the column first in the work area, left of the dock, for the active tab's headings", () => {
+  it("puts the sidebar first in the work area, left of the dock, for the active tab's headings", () => {
     const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
     const b = createDoc({ path: '/b.md', raw: '# B\n', hash: 'h', mode: 'edit' });
     headings(a.id, 'A');
@@ -1021,18 +1096,36 @@ describe('App outline column (v0.2 items 7, 8)', () => {
 
     const work = container.querySelector('.work')!;
     expect(work.firstElementChild).toBe(column(container));
-    expect(column(container)?.nextElementSibling?.classList.contains('dock')).toBe(true);
+    expect(column(container)?.nextElementSibling?.firstElementChild?.classList.contains('dock')).toBe(true);
     expect(column(container)?.textContent).toContain('A');
 
     setActive(b.id);
     expect(column(container)?.textContent).toContain('B');
   });
 
-  it('shows no column in an empty window, so the empty state stays centred (Ruling 9 of the v0.2 ledger)', async () => {
+  // Replaces Ruling 9 of the v0.2 ledger, which hid the column in an empty window.
+  it('keeps the sidebar in an empty window, with the empty state wholly right of it (frames 3, 4)', async () => {
     const { container, getByRole } = render(App);
     await vi.waitFor(() => expect(getByRole('button', { name: 'Open a file' })).toBeTruthy());
 
-    expect(column(container)).toBeNull();
+    const side = column(container)!;
+    expect(side).not.toBeNull();
+    expect(side.textContent).toContain('Open a document to see its outline.');
+    const empty = container.querySelector('.empty-state')!;
+    const wrapper = side.nextElementSibling!;
+    expect(empty.parentElement).toBe(wrapper);
+    expect(wrapper.parentElement?.classList.contains('work')).toBe(true);
+    expect(wrapper.querySelector('.dock')).not.toBeNull();
+    expect(side.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(side.contains(empty)).toBe(false);
+  });
+
+  it('gives the dock and the empty state one box that takes the rest of the row', () => {
+    const css = readSource('src/App.svelte').replace(/\r\n/g, '\n');
+    const rule = cssRule(css, '.main-area');
+    expect(rule).toMatch(/position: relative;/);
+    expect(rule).toMatch(/flex: 1;/);
+    expect(rule).toMatch(/min-width: 0;/);
   });
 
   it('starts at the top of the work area with the toolbar hidden too', () => {
@@ -1046,23 +1139,58 @@ describe('App outline column (v0.2 items 7, 8)', () => {
     expect(container.querySelector('.work')?.firstElementChild).toBe(column(container));
   });
 
-  it('keeps Outline pressed while the column is collapsed (Ruling 9 of the v0.2 ledger)', async () => {
+  it('keeps Sidebar pressed while the sidebar is folded (Ruling 9 of the v0.2 ledger)', async () => {
     const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
     headings(a.id, 'A');
     fake.active = a.id;
     const { container, getByRole } = render(App);
     await vi.waitFor(() => expect(container.querySelector('[role="toolbar"][aria-label="Window"]')).not.toBeNull());
 
-    await fireEvent.click(getByRole('button', { name: 'Collapse Outline' }));
+    await fireEvent.click(getByRole('button', { name: 'Fold Sidebar' }));
 
-    expect(getByRole('button', { name: 'Expand Outline' })).toBeTruthy();
-    const pressed = container.querySelector('[aria-label="Window"] button[aria-label="Outline"]');
+    expect(getByRole('button', { name: 'Unfold Sidebar' })).toBeTruthy();
+    const pressed = container.querySelector('[aria-label="Window"] button[aria-label="Sidebar"]');
     expect(pressed?.getAttribute('aria-pressed')).toBe('true');
   });
 });
 
+describe('App View > Files and Outline (sidebar spec item 3)', () => {
+  it("shows a hidden, folded sidebar in Outline, unfolded in Files, focuses Files' stop and ticks Show Sidebar", async () => {
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    Object.assign(sidebar, { visible: false, folded: true, mode: 'outline' });
+    flushSync();
+    expect(container.querySelector('.sidebar')).toBeNull();
+
+    vi.mocked(menuShortcuts).mock.lastCall![0].showFiles();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('button', { name: 'Open Folder…' })));
+    expect({ visible: sidebar.visible, folded: sidebar.folded, mode: sidebar.mode }).toEqual({
+      visible: true,
+      folded: false,
+      mode: 'files',
+    });
+    expect(setSidebarChecked).toHaveBeenLastCalledWith(true);
+  });
+
+  it('focuses the current heading from View > Outline', async () => {
+    const a = createDoc({ path: '/a.md', raw: '# A\n', hash: 'h', mode: 'edit' });
+    outlineSources.set(a.id, { headings: [{ level: 1, text: 'Intro', id: 'h', line: 1 }], activeLine: 1, pick: vi.fn() });
+    fake.active = a.id;
+    const { getByRole } = render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    Object.assign(sidebar, { folded: true, mode: 'files' });
+    flushSync();
+
+    vi.mocked(menuShortcuts).mock.lastCall![0].showOutline();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(getByRole('link', { name: 'Intro, heading level 1' })));
+    expect({ folded: sidebar.folded, mode: sidebar.mode }).toEqual({ folded: false, mode: 'outline' });
+  });
+});
+
 describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
-  const column = () => document.querySelector<HTMLElement>('.app .outline-column');
+  const column = () => document.querySelector<HTMLElement>('.app .sidebar');
   const link = (text: string) => [...(column()?.querySelectorAll('a') ?? [])].find((a) => a.textContent === text);
   const settle = async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1097,9 +1225,9 @@ describe('App outline column beside real tab groups (v0.2 items 7, 8)', () => {
 
     const outlines = container.querySelectorAll('nav[aria-label="Outline"]');
     expect(outlines).toHaveLength(1);
-    const col = outlines[0].closest('.outline-column')!;
+    const col = outlines[0].closest('.sidebar')!;
     expect(col.parentElement?.classList.contains('work')).toBe(true);
-    expect(col.nextElementSibling?.classList.contains('dock')).toBe(true);
+    expect(col.nextElementSibling?.firstElementChild?.classList.contains('dock')).toBe(true);
     expect(col.parentElement?.previousElementSibling?.getAttribute('aria-label')).toBe('Window');
     expect(col.closest('[data-doc-pane], .dv-groupview')).toBeNull();
   });
@@ -1454,14 +1582,19 @@ describe('App window toolbar (v0.2 items 5, 6)', () => {
     expect(setSplitEnabled).toHaveBeenLastCalledWith(false);
   });
 
-  it('presses Outline while this window shows its outline', async () => {
+  it('presses Sidebar while this window shows its sidebar, and toggles it (sidebar spec item 2)', async () => {
     const { container } = render(App);
     await vi.waitFor(() => expect(toolbar(container)).not.toBeNull());
-    expect(button(container, 'Outline')?.getAttribute('aria-pressed')).toBe('true');
+    expect(button(container, 'Sidebar')?.getAttribute('aria-pressed')).toBe('true');
 
-    outline.visible = false;
+    sidebar.visible = false;
     flushSync();
-    expect(button(container, 'Outline')?.getAttribute('aria-pressed')).toBe('false');
+    expect(button(container, 'Sidebar')?.getAttribute('aria-pressed')).toBe('false');
+
+    await fireEvent.click(button(container, 'Sidebar')!);
+    await vi.waitFor(() => expect(sidebar.visible).toBe(true));
+    expect(button(container, 'Sidebar')?.getAttribute('aria-pressed')).toBe('true');
+    expect(setSidebarChecked).toHaveBeenLastCalledWith(true);
   });
 
   it('hides the toolbar while Show Toolbar is off, and follows a change saved in another window', async () => {
@@ -1806,7 +1939,7 @@ describe('App session (Rulings 205, 209, 212)', () => {
     expect(statusText(container)).not.toContain('not found');
   });
 
-  it('saves the session after a layout, pin, mode or outline change, collapse and width included', () => {
+  it('saves the session after a layout, pin, mode or sidebar change, fold and width included', () => {
     const a = createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
     render(App);
     flushSync();
@@ -1821,18 +1954,32 @@ describe('App session (Rulings 205, 209, 212)', () => {
     a.mode = 'read';
     flushSync();
     expect(save).toHaveBeenCalledTimes(3);
-    outline.visible = false;
+    sidebar.visible = false;
     flushSync();
     expect(save).toHaveBeenCalledTimes(4);
-    outline.collapsed = true;
+    sidebar.folded = true;
     flushSync();
     expect(save).toHaveBeenCalledTimes(5);
-    outline.width = 300;
+    sidebar.width = 300;
     flushSync();
     expect(save).toHaveBeenCalledTimes(6);
     a.text = 'typing is not a session change';
     flushSync();
     expect(save).toHaveBeenCalledTimes(6);
+    expect(save).toHaveBeenLastCalledWith('main');
+  });
+
+  it('saves the session after a sidebar mode change (sidebar spec item 12)', () => {
+    createDoc({ path: '/a.md', raw: 'one', hash: 'h', mode: 'edit' });
+    render(App);
+    flushSync();
+    const save = vi.mocked(scheduleWindowSave);
+    save.mockClear();
+
+    sidebar.mode = 'files';
+    flushSync();
+
+    expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenLastCalledWith('main');
   });
 });
@@ -1854,27 +2001,45 @@ describe('App after a restore (Ruling 235)', () => {
     await vi.waitFor(() => expect(live(container)?.textContent).toBe('1 file from last session was not found'));
   });
 
-  it('ticks View > Show Outline with the outline the restore brought back', async () => {
+  it('names a gone folder in the notice (sidebar spec item 12)', async () => {
+    vi.mocked(restoreWindow).mockResolvedValueOnce({ restored: 1, missing: [], missingFolder: '/Users/me/notes' });
+    const { container } = render(App);
+
+    await vi.waitFor(() => expect(live(container)?.textContent).toBe('The folder notes from last session was not found.'));
+  });
+
+  it('shows gone files and a gone folder in one notice, files first (Ruling 63)', async () => {
+    vi.mocked(restoreWindow).mockResolvedValueOnce({ restored: 0, missing: ['/a.md', '/b.md'], missingFolder: '/Users/me/notes' });
+    const { container } = render(App);
+
+    await vi.waitFor(() =>
+      expect(live(container)?.textContent).toBe(
+        '2 files from last session were not found. The folder notes from last session was not found.',
+      ),
+    );
+  });
+
+  it('ticks View > Show Sidebar with the sidebar the restore brought back', async () => {
     vi.mocked(restoreWindow).mockImplementationOnce(async () => {
-      outline.visible = false;
+      sidebar.visible = false;
       return { restored: 1, missing: [] };
     });
     render(App);
 
-    await vi.waitFor(() => expect(setOutlineChecked).toHaveBeenLastCalledWith(false));
+    await vi.waitFor(() => expect(setSidebarChecked).toHaveBeenLastCalledWith(false));
   });
 
   it('leaves the tick to the focused window when this one is in the background', async () => {
     fake.focused = false;
     vi.mocked(restoreWindow).mockImplementationOnce(async () => {
-      outline.visible = false;
+      sidebar.visible = false;
       return { restored: 1, missing: [] };
     });
     render(App);
     await vi.waitFor(() => expect(restoreWindow).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(setOutlineChecked).not.toHaveBeenCalledWith(false);
+    expect(setSidebarChecked).not.toHaveBeenCalledWith(false);
   });
 });
 
@@ -2572,7 +2737,7 @@ describe('App with two panels of one doc (M4.1)', () => {
     outlineSources.set(panel2, outlineOf('Second view'));
     fake.active = a.id;
     const { container } = render(App);
-    const column = () => container.querySelector('.outline-column')?.textContent;
+    const column = () => container.querySelector('.sidebar')?.textContent;
 
     expect(statusText(container)).toContain('Ln 1, Col 2 · 2 words · Saved');
     expect(column()).toContain('First view');
@@ -3183,5 +3348,434 @@ describe('App notices in an empty window keep focus in the page (Ruling 54)', ()
 
     expect(container.querySelector('.notice-bar .notice-text')?.tagName).toBe('SPAN');
     expect(document.activeElement).toBe(openFile());
+  });
+});
+
+describe('App Files shows the active file (sidebar spec item 8)', () => {
+  const entry = (dir: string, name: string, kind: 'file' | 'folder'): FolderEntry => ({ name, path: `${dir}/${name}`, kind, link: false });
+  // plan.md is three folders deep: journal, y2026 and q4.
+  const PLAN = '/notes/journal/y2026/q4/plan.md';
+  let scroll: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    folders.listings = {
+      '/notes': { entries: [entry('/notes', 'journal', 'folder'), entry('/notes', 'todo.md', 'file')], truncated: false },
+      '/notes/journal': { entries: [entry('/notes/journal', 'y2026', 'folder')], truncated: false },
+      '/notes/journal/y2026': { entries: [entry('/notes/journal/y2026', 'q4', 'folder')], truncated: false },
+      '/notes/journal/y2026/q4': { entries: [entry('/notes/journal/y2026/q4', 'plan.md', 'file')], truncated: false },
+      '/other': { entries: [entry('/other', 'b.md', 'file')], truncated: false },
+    };
+    folders.gates = {};
+    folders.fails.clear();
+    scroll = vi.fn();
+    // jsdom has no scrollIntoView.
+    Element.prototype.scrollIntoView = scroll as unknown as Element['scrollIntoView'];
+    onTestFinished(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+  });
+
+  const selectedRow = (container: HTMLElement) => container.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]');
+  const selectedName = (container: HTMLElement) => selectedRow(container)?.querySelector(':scope > .row .name')?.textContent;
+
+  async function expectPlanRevealed(container: HTMLElement) {
+    await vi.waitFor(() => expect(selectedName(container)).toBe('plan.md'));
+    await vi.waitFor(() => expect(scroll.mock.contexts).toContain(selectedRow(container)!.querySelector(':scope > .row')));
+    const open = [...container.querySelectorAll('[role="treeitem"][aria-expanded="true"]')].map((el) => el.querySelector(':scope > .row .name')?.textContent);
+    expect(open).toEqual(['journal', 'y2026', 'q4']);
+  }
+
+  function planOpen() {
+    const doc = createDoc({ path: PLAN, raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    fake.active = doc.id;
+    sidebar.folder = '/notes';
+    return doc;
+  }
+
+  it('reveals a file three folders deep when its tab becomes active, without moving focus', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    const plan = createDoc({ path: PLAN, raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    fake.active = todo.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(selectedName(container)).toBe('todo.md'));
+    const before = getByRole('button', { name: 'Fold Sidebar' });
+    before.focus();
+
+    setActive(plan.id);
+
+    await expectPlanRevealed(container);
+    expect(document.activeElement).toBe(before);
+  });
+
+  it('reveals it when the Files tab is chosen from Outline', async () => {
+    planOpen();
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('tab', { name: 'Files' })).toBeTruthy());
+
+    await fireEvent.click(getByRole('tab', { name: 'Files' }));
+
+    await expectPlanRevealed(container);
+  });
+
+  it('reveals it when the sidebar unfolds in Files', async () => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files', folded: true });
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('button', { name: 'Unfold Sidebar' })).toBeTruthy());
+
+    await fireEvent.click(getByRole('button', { name: 'Unfold Sidebar' }));
+
+    await expectPlanRevealed(container);
+  });
+
+  it('reveals it when a hidden sidebar in Files is shown', async () => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files', visible: false });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    expect(container.querySelector('.sidebar')).toBeNull();
+
+    sidebar.visible = true;
+    flushSync();
+
+    await expectPlanRevealed(container);
+  });
+
+  it('reveals it when Files gets a new folder while shown', async () => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files', folder: '/other' });
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('treeitem', { name: 'b.md' })).toBeTruthy());
+
+    sidebar.folder = '/notes';
+    flushSync();
+
+    await expectPlanRevealed(container);
+  });
+
+  const listed = (path: string) => vi.mocked(listFolder).mock.calls.filter(([p]) => p === path).length;
+
+  it('selects nothing when an untitled tab becomes active, and stops the reveal under way', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    const plan = createDoc({ path: PLAN, raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    const untitled = createDoc({ path: null, raw: '', hash: '', mode: 'edit' });
+    fake.active = todo.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(selectedName(container)).toBe('todo.md'));
+    let open!: () => void;
+    folders.gates['/notes/journal'] = new Promise((resolve) => (open = resolve));
+
+    setActive(plan.id);
+    await vi.waitFor(() => expect(listed('/notes/journal')).toBe(1));
+    setActive(untitled.id);
+    open();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+
+    expect(selectedRow(container)).toBeNull();
+    expect(listed('/notes/journal/y2026')).toBe(0);
+  });
+
+  it.each([
+    ['hidden', { visible: false }],
+    ['folded', { folded: true }],
+    ['in Outline', { mode: 'outline' }],
+  ])('reveals nothing while the sidebar is %s', async (_name, state) => {
+    planOpen();
+    Object.assign(sidebar, { mode: 'files' }, state);
+    render(App);
+    await vi.waitFor(() => expect(vi.mocked(menuShortcuts).mock.lastCall).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(revealPath).not.toHaveBeenCalled();
+    expect(listFolder).not.toHaveBeenCalled();
+  });
+
+  it('reveals once per change it watches, not again when the tree lists its root again', async () => {
+    const todo = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    const plan = planOpen();
+    fake.active = todo.id;
+    Object.assign(sidebar, { mode: 'files' });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(selectedName(container)).toBe('todo.md'));
+    // Once when Files is shown, once more when its root is listed.
+    expect(vi.mocked(revealPath).mock.calls.length).toBeLessThanOrEqual(2);
+    vi.mocked(revealPath).mockClear();
+
+    setActive(plan.id);
+    await expectPlanRevealed(container);
+    await listChildren(null);
+    flushSync();
+    expect(revealPath).toHaveBeenCalledTimes(1);
+
+    // Dropping the tree changes what App watches, once; making it again must not count.
+    vi.mocked(revealPath).mockClear();
+    setTreeRoot(null);
+    flushSync();
+    await expectPlanRevealed(container);
+    expect(revealPath).toHaveBeenCalledTimes(2);
+  });
+
+  it('reveals the active file once Try Again lists a root that failed', async () => {
+    planOpen();
+    sidebar.mode = 'files';
+    folders.fails.add('/notes');
+    const { container, getByRole } = render(App);
+    await vi.waitFor(() => expect(getByRole('button', { name: 'Try Again' })).toBeTruthy());
+    expect(selectedRow(container)).toBeNull();
+
+    await fireEvent.click(getByRole('button', { name: 'Try Again' }));
+
+    await expectPlanRevealed(container);
+  });
+});
+
+// Ruling 74 (F1, F3): with a folder open or Files hidden too, so a gone folder leaves the menu.
+describe('App recent folders (sidebar spec item 13)', () => {
+  it('checks the recent folders at start and each time the window gains focus', async () => {
+    vi.mocked(refreshRecentFolders).mockClear();
+    sidebar.folder = '/notes';
+    render(App);
+    await vi.waitFor(() => expect(fake.focusHandler).not.toBeNull());
+    expect(refreshRecentFolders).toHaveBeenCalledOnce();
+
+    fake.focusHandler!({ payload: false });
+    expect(refreshRecentFolders).toHaveBeenCalledOnce();
+    fake.focusHandler!({ payload: true });
+    expect(refreshRecentFolders).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('App watching the open folder (sidebar spec item 9)', () => {
+  const entry = (dir: string, name: string): FolderEntry => ({ name, path: `${dir}/${name}`, kind: 'file', link: false });
+  const listed = (path: string) => vi.mocked(listFolder).mock.calls.filter(([p]) => p === path).length;
+  const FAILED = 'Lintel cannot watch this folder for changes (no access). It updates the list when you return to the window.';
+
+  beforeEach(() => {
+    folders.listings = { '/notes': { entries: [entry('/notes', 'todo.md')], truncated: false } };
+    folders.gates = {};
+    folders.fails.clear();
+  });
+
+  it('after a watch failure says so once, and re-lists the folder each time the window gains focus', async () => {
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container } = render(App);
+    await vi.waitFor(() => expect(listed('/notes')).toBe(1));
+    await vi.waitFor(() => expect(fake.focusHandler).not.toBeNull());
+    fake.focusHandler!({ payload: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(listed('/notes')).toBe(1);
+
+    const failure = { code: 'folders.watchFailed', args: { reason: 'no access' }, message: 'Rust English' };
+    await eventModule.emit('lintel://folder-watch-failed', { root: '/notes', error: failure });
+    await vi.waitFor(() => expect(statusText(container)).toContain(FAILED));
+
+    fake.focusHandler!({ payload: false });
+    fake.focusHandler!({ payload: true });
+    await vi.waitFor(() => expect(listed('/notes')).toBe(2));
+    fake.focusHandler!({ payload: true });
+    await vi.waitFor(() => expect(listed('/notes')).toBe(3));
+  });
+});
+
+describe('App Open Folder and Close Folder (sidebar spec item 6)', () => {
+  const entry = (dir: string, name: string, kind: 'file' | 'folder'): FolderEntry => ({ name, path: `${dir}/${name}`, kind, link: false });
+
+  beforeEach(() => {
+    // The menu is built once the settings load; another test may have left the load waiting.
+    vi.mocked(loadSettings).mockImplementation(async () => settings);
+    folders.listings = {
+      '/notes': { entries: [entry('/notes', 'drafts', 'folder'), entry('/notes', 'todo.md', 'file')], truncated: false },
+      '/notes/drafts': { entries: [entry('/notes/drafts', 'plan.md', 'file')], truncated: false },
+      '/other': { entries: [entry('/other', 'b.md', 'file')], truncated: false },
+    };
+    folders.gates = {};
+    folders.fails.clear();
+    Element.prototype.scrollIntoView = vi.fn() as unknown as Element['scrollIntoView'];
+    onTestFinished(() => {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+  });
+
+  async function menuHandlers(): Promise<MenuHandlers> {
+    await vi.waitFor(() => expect(syncAppMenu).toHaveBeenCalled());
+    return vi.mocked(syncAppMenu).mock.lastCall![0];
+  }
+
+  it('ticks View > Show Sidebar when File > Open Folder… shows a hidden sidebar (Ruling 60)', async () => {
+    sidebar.visible = false;
+    render(App);
+    const h = await menuHandlers();
+    vi.mocked(setSidebarChecked).mockClear();
+    vi.mocked(open).mockResolvedValueOnce('/notes');
+
+    await h.openFolder();
+
+    expect(sidebar).toMatchObject({ visible: true, mode: 'files', folder: '/notes' });
+    await vi.waitFor(() => expect(setSidebarChecked).toHaveBeenLastCalledWith(true));
+  });
+
+  it("reveals the active tab's file in the new tree when a folder opens while Files is shown", async () => {
+    const plan = createDoc({ path: '/notes/drafts/plan.md', raw: '# Plan\n', hash: 'h', mode: 'edit' });
+    fake.active = plan.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/other' });
+    const { container } = render(App);
+    const h = await menuHandlers();
+    await vi.waitFor(() => expect(container.querySelector('[role="tree"]')).not.toBeNull());
+    vi.mocked(open).mockResolvedValueOnce('/notes');
+
+    await h.openFolder();
+
+    await vi.waitFor(() =>
+      expect(container.querySelector('[role="treeitem"][aria-selected="true"] > .row .name')?.textContent).toBe('plan.md'),
+    );
+  });
+
+  it('enables File > Close Folder as a folder opens and closes, and again when the window gains focus (Ruling 59)', async () => {
+    render(App);
+    const h = await menuHandlers();
+    await vi.waitFor(() => expect(setCloseFolderEnabled).toHaveBeenLastCalledWith(false));
+    vi.mocked(open).mockResolvedValueOnce('/notes');
+
+    await h.openFolder();
+    await vi.waitFor(() => expect(setCloseFolderEnabled).toHaveBeenLastCalledWith(true));
+
+    closeFolder();
+    await vi.waitFor(() => expect(setCloseFolderEnabled).toHaveBeenLastCalledWith(false));
+
+    sidebar.folder = '/notes';
+    flushSync();
+    vi.mocked(setCloseFolderEnabled).mockClear();
+    fake.focusHandler!({ payload: true });
+    expect(setCloseFolderEnabled).toHaveBeenCalledWith(true);
+  });
+
+  it('closes the folder from File > Close Folder, keeping the tabs, and Files says no folder is open', async () => {
+    const a = createDoc({ path: '/notes/todo.md', raw: '# Todo\n', hash: 'h', mode: 'edit' });
+    fake.active = a.id;
+    Object.assign(sidebar, { mode: 'files', folder: '/notes' });
+    const { container } = render(App);
+    const h = await menuHandlers();
+
+    h.closeFolder();
+
+    await vi.waitFor(() => expect(sidebar.folder).toBeNull());
+    flushSync();
+    expect(docs.has(a.id)).toBe(true);
+    expect(container.querySelector('.files .note')?.textContent?.trim()).toBe('No folder open.');
+  });
+
+  it('writes the folder to session.json 1 s after it opens, and none 1 s after it closes (Ruling 64)', async () => {
+    const real = await vi.importActual<typeof import('./lib/os/session')>('./lib/os/session');
+    vi.mocked(restoreWindow).mockImplementationOnce(real.restoreWindow);
+    vi.mocked(scheduleWindowSave).mockImplementation(real.scheduleWindowSave);
+    onTestFinished(() => void vi.mocked(scheduleWindowSave).mockReset());
+    const stored = () => fakeStore('session.json').data.get('window:main') as { folder?: string | null } | undefined;
+    render(App);
+    await vi.waitFor(() => expect(restoreAllWindows).toHaveBeenCalled());
+    vi.useFakeTimers();
+
+    sidebar.folder = '/notes';
+    flushSync();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(stored()?.folder).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stored()?.folder).toBe('/notes');
+
+    closeFolder();
+    flushSync();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stored()?.folder).toBeNull();
+  });
+
+  it('saves the session when a folder opens or closes (Ruling 58)', async () => {
+    render(App);
+    flushSync();
+    const save = vi.mocked(scheduleWindowSave);
+    save.mockClear();
+
+    sidebar.folder = '/notes';
+    flushSync();
+    expect(save).toHaveBeenCalledTimes(1);
+
+    closeFolder();
+    flushSync();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith('main');
+  });
+});
+
+describe('App following a rename (sidebar spec item 10)', () => {
+  const PATHS_MOVED = 'lintel://paths-moved';
+  const pathsMovedListens = () => listenCalls.filter((c) => c.event === PATHS_MOVED);
+
+  beforeEach(() => {
+    listenCalls.length = 0;
+    folders.listings = {
+      '/n/notes/drafts': { entries: [], truncated: false },
+      '/n/ideas/drafts': { entries: [], truncated: false },
+    };
+    folders.gates = {};
+    folders.fails.clear();
+  });
+
+  it('listens for moves sent to this window only, once per mount', async () => {
+    fake.label = 'window-3';
+    const { unmount } = render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(pathsMovedListens()).toEqual([
+      { event: PATHS_MOVED, options: { target: { kind: 'WebviewWindow', label: 'window-3' } } },
+    ]);
+    unmount();
+  });
+
+  it('stops following moves once unmounted', async () => {
+    const a = createDoc({ path: '/n/notes/a.md', raw: 'a\n', hash: 'h', mode: 'edit' });
+    const { unmount } = render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await eventModule.emit(PATHS_MOVED, { moves: [{ from: '/n/notes/a.md', to: '/n/notes/c.md' }] });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(a.path).toBe('/n/notes/a.md');
+  });
+
+  it("retitles each of the doc's tabs and the window, and saves the session", async () => {
+    const a = createDoc({ path: '/n/notes/a.md', raw: 'a\n', hash: 'h', mode: 'edit' });
+    const b = createDoc({ path: '/n/other/b.md', raw: 'b\n', hash: 'h', mode: 'edit' });
+    fake.panels = [a.id, b.id, `${a.id}~2`];
+    setActive(a.id);
+    render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    vi.mocked(scheduleWindowSave).mockClear();
+
+    await eventModule.emit(PATHS_MOVED, { moves: [{ from: '/n/notes/a.md', to: '/n/notes/c.md' }] });
+
+    await vi.waitFor(() => expect(a.path).toBe('/n/notes/c.md'));
+    expect(fake.refreshTab.mock.calls).toEqual([[a.id], [`${a.id}~2`]]);
+    expect(scheduleWindowSave).toHaveBeenCalledWith('main');
+    flushSync();
+    await vi.waitFor(() => expect(fake.setTitle).toHaveBeenLastCalledWith('c.md — Lintel'));
+  });
+
+  it('switches a folder inside the moved one, watches it there, and keeps the mode, fold and recent folders', async () => {
+    Object.assign(sidebar, { mode: 'files', folded: true, folder: '/n/notes/drafts' });
+    render(App);
+    await vi.waitFor(() => expect(pathsMovedListens()).toHaveLength(1));
+    vi.mocked(watchFolder).mockClear();
+
+    await eventModule.emit(PATHS_MOVED, { moves: [{ from: '/n/notes', to: '/n/ideas' }] });
+
+    await vi.waitFor(() => expect(sidebar.folder).toBe('/n/ideas/drafts'));
+    expect(watchFolder).toHaveBeenCalledExactlyOnceWith('/n/ideas/drafts');
+    expect(sidebar).toMatchObject({ mode: 'files', folded: true });
+    expect(recordRecentFolder).not.toHaveBeenCalled();
   });
 });
