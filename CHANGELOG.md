@@ -15,6 +15,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Right-clicking or double-clicking a row in Files no longer leaves part of its name selected.
 - "0 lint warnings" in the status bar is shown in the bar's normal text colour, not the orange of a real warning.
 - Recent files in an empty window show your home folder as `~` on macOS and Linux, as Recent folders in the sidebar already did.
+- The Move to Trash question sits in the middle of the window. In a small window it scrolls, so all of it can be read.
 
 ## [0.4.0] - 2026-12-15
 

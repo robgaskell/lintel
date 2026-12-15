@@ -58,14 +58,19 @@
     /* Above every other layer, dockview's drop target (9999) included (Ruling 138 F3). */
     z-index: 10000;
     display: flex;
-    align-items: flex-start;
     justify-content: center;
-    padding-top: 15vh;
+    box-sizing: border-box;
+    padding: 16px;
+    overflow: auto;
     background: rgb(0 0 0 / 0.25);
   }
 
+  /* Auto margins centre it. Unlike align-items: center, they never push its top out of
+     reach when it is taller than the window, so it scrolls whole (WCAG 1.4.10). */
   .dialog {
+    flex: none;
     box-sizing: border-box;
+    margin: auto;
     width: min(420px, calc(100vw - 32px));
     padding: 18px 20px 16px;
     border: 1px solid var(--border);
@@ -87,6 +92,7 @@
   p {
     margin: 0 0 4px;
     line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   .buttons {
