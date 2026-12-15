@@ -277,6 +277,8 @@
 {/if}
 
 <style>
+  /* A double-click, or a right-click on macOS, would select part of a row's name. The
+     -webkit- form is for WebKit on macOS and Linux. */
   .sidebar {
     position: relative;
     display: flex;
@@ -286,6 +288,13 @@
     min-height: 0;
     background: var(--sidebar-bg);
     border-right: 1px solid var(--toolbar-border);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .sidebar :global(input) {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   /* The strip replaces v0.2's 28 px rail (spec item 2, frame 7). */

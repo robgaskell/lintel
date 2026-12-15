@@ -517,6 +517,18 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
     expect(press(holder.querySelector('button')!, 0)).toBe(true);
   });
 
+  it('selects no text in a Files or Outline row, and still does in a name field', () => {
+    outlineSources.set('a', source('Intro'));
+    render(WindowSidebar, { panelId: 'a' });
+    const css = readSource('src/lib/layout/WindowSidebar.svelte').replace(/\r\n/g, '\n');
+
+    for (const prefix of ['', '-webkit-']) {
+      expect(cssRule(css, '.sidebar')).toMatch(new RegExp(`(^|\\s)${prefix}user-select: none;`));
+      expect(cssRule(css, '.sidebar :global(input)')).toMatch(new RegExp(`(^|\\s)${prefix}user-select: text;`));
+    }
+    expect(column()!.contains(nav()!.querySelector('a.row'))).toBe(true);
+  });
+
   it('still cancels a press on an element that is not editable', () => {
     render(WindowSidebar, { panelId: 'a' });
     const holder = column()!.appendChild(document.createElement('div'));
