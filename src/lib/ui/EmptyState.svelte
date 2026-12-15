@@ -7,7 +7,9 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { isMac } from '../os/platform';
+  import { homeDir } from '@tauri-apps/api/path';
+  import { currentPlatform, isMac } from '../os/platform';
+  import { shortHome } from '../files/paths';
   import { t, tParts } from '../i18n/index.svelte';
 
   let {
@@ -23,7 +25,15 @@
   } = $props();
 
   const mac = isMac();
+  const platform = currentPlatform();
   let openButton = $state<HTMLButtonElement>();
+  let home = $state('');
+
+  onMount(() => {
+    homeDir()
+      .then((path) => (home = path))
+      .catch((err) => console.error('Could not find the home folder:', err));
+  });
 
   // Checked a tick after mount: the last tab's pane, which may hold focus, leaves the page
   // after its doc leaves the store (Ruling 31). Focus on a control still in the page stays.
@@ -62,7 +72,7 @@
           <li>
             <button type="button" class="recent" title={path} onclick={() => onOpenRecent(path)}>
               <span class="name">{name}</span>
-              <span class="folder">{folder}</span>
+              <span class="folder">{shortHome(folder, home, platform)}</span>
             </button>
           </li>
         {/each}

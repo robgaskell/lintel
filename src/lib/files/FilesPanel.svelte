@@ -11,7 +11,8 @@
   import FileTree from './FileTree.svelte';
   import { focusFilesStop, startNew } from './fileActions';
   import { openTreeMenu } from './treeMenu';
-  import { chooseFolder, closeFolder, openRecentFolder, shortHome } from './folder';
+  import { chooseFolder, closeFolder, openRecentFolder } from './folder';
+  import { shortHome } from './paths';
   import { collapseAll, folderName, folderTree, listChildren, newField, setTreeRoot, sortTree, treeWritable } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.

@@ -33,3 +33,12 @@ export function parentPath(path: string): string {
 export function isNetworkPath(path: string): boolean {
   return /^[\\/]{2}/.test(path);
 }
+
+/** `path` with the home folder as `~` on macOS and Linux; Windows shows paths as they are (spec item 5). */
+export function shortHome(path: string, home: string, platform: Platform): string {
+  if (platform === 'windows') return path;
+  const base = home.replace(/\/+$/, '');
+  if (base === '') return path;
+  if (path === base) return '~';
+  return path.startsWith(`${base}/`) ? `~${path.slice(base.length)}` : path;
+}

@@ -5,7 +5,6 @@ import { t } from '../i18n/index.svelte';
 import { uiErrorText, type UiError } from '../i18n/uiError';
 import { classifyPaths, normalizePath, unwatchFolder, watchFolder } from '../ipc';
 import { revealSidebar, showSidebar, sidebar } from '../layout/sidebar.svelte';
-import type { Platform } from '../os/platform';
 import { forgetRecentFolder, recordRecentFolder } from '../os/recent';
 import { folderWatchFailed } from './folderEvents';
 import { isGone, lastSeparator } from './paths';
@@ -102,15 +101,6 @@ export function closeFolder(): void {
   sidebar.folder = null;
   setTreeRoot(null);
   unwatchFolder().catch((err) => console.error('Could not stop watching the folder:', err));
-}
-
-/** `path` with the home folder as `~` on macOS and Linux; Windows shows paths as they are (spec item 5). */
-export function shortHome(path: string, home: string, platform: Platform): string {
-  if (platform === 'windows') return path;
-  const base = home.replace(/\/+$/, '');
-  if (base === '') return path;
-  if (path === base) return '~';
-  return path.startsWith(`${base}/`) ? `~${path.slice(base.length)}` : path;
 }
 
 /** The native folder picker, starting in the window's folder, else the active tab's. */

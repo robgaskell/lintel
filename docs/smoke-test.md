@@ -321,6 +321,7 @@ Run on macOS, Windows and Linux, with two documents open in one window.
 - [ ] Delete in the editor (macOS, Windows and Linux): open `todo.md` from the tree, so its row is selected, and put the cursor in its editor. Press Delete, and Cmd+Backspace on macOS (Ctrl+Backspace on Windows and Linux): each deletes text only, no prompt opens, and no file leaves the tree or goes to the Trash.
 - [ ] Linux (IBus): on Ubuntu with IBus running, press Ctrl+Shift+E in the editor: the sidebar shows Files. If IBus starts emoji input instead, the item keeps its shortcut; write it down for docs/known-issues.md.
 - [ ] Row text (macOS, Windows and Linux): in Files, right-click a file row, then press Escape to close the menu. Double-click another row. No part of either name stays selected. Press F2 on a row: in the rename field you can still select text with the mouse and with Shift+Arrow keys.
+- [ ] Recent files (macOS and Linux): close every tab. Under Recent, a file in your home folder shows its folder as `~` or `~/…`, as Recent folders does in Files; pointing at it shows the full path. On Windows both lists show full paths.
 
 ## Languages
 
