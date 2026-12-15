@@ -4,13 +4,22 @@ import { load, type Store } from '@tauri-apps/plugin-store';
 import { setStartTopLine, topLineOf } from '../docs/cursor.svelte';
 import { docs, restoreDoc, type ViewMode } from '../docs/store.svelte';
 import { docIdOfPanel } from '../editor/views';
+import { closeFolder, folderGeneration, kindOf, openFolder } from '../files/folder';
+import { isGone } from '../files/paths';
+import { folderName } from '../files/tree.svelte';
 import { pathsExist } from '../ipc';
-import { outline, restoreOutlineWidth } from '../layout/outline.svelte';
+import {
+  restoreSidebarMode,
+  restoreSidebarWidth,
+  sidebar,
+  type SidebarMode,
+  type SidebarState,
+} from '../layout/sidebar.svelte';
 import type { Workspace } from '../layout/workspace';
 import { SETTINGS_LABEL } from '../../settings/settingsWindow';
 import { largeFileNotices, requireWorkspace } from './open';
 import { createAppWindow, docWindowLabels, setRestoring } from './windows';
-import { plural } from '../i18n/index.svelte';
+import { plural, t } from '../i18n/index.svelte';
 
 /**
  * Persisted in session.json. The store holds key "version" (= 1) and one key per window,
@@ -25,9 +34,19 @@ export interface WindowSession {
   label: string;
   layout: unknown; // dockview toJSON() output, stored as-is
   tabs: Record<string, PersistedTab>; // keyed by panel id (a doc's first view: its DocState.id)
-  outlineVisible: boolean;
-  outlineCollapsed: boolean; // missing in a v0.1.0 session = false
-  outlineWidth: number; // px, integer 160-480; missing or out of range = 210
+  // Up to v0.3.0 these were outlineVisible, outlineCollapsed and outlineWidth; readSession still reads them.
+  sidebarVisible: boolean;
+  sidebarFolded: boolean; // missing in a v0.1.0 session = false
+  sidebarWidth: number; // px, integer 160-480; missing or out of range = 210
+  sidebarMode: SidebarMode; // missing or unknown = 'outline'
+  folder: string | null; // the open folder; missing in an older session = null
+}
+
+/** What restoreWindow brought back. `missingFolder` is the saved folder when it was gone. */
+export interface RestoreResult {
+  restored: number;
+  missing: string[];
+  missingFolder?: string;
 }
 
 export interface PersistedTab {
@@ -48,7 +67,7 @@ const MODES: readonly ViewMode[] = ['edit', 'split', 'read'];
 /** This window's session as it stands: one tab per view, each with its own line. Untitled docs are left out. */
 export function toWindowSession(
   ws: Pick<Workspace, 'toJSON' | 'panelIdsInOrder'>,
-  column: { visible: boolean; collapsed: boolean; width: number },
+  side: SidebarState,
   label: string = getCurrentWindow().label,
 ): WindowSession {
   const tabs: Record<string, PersistedTab> = {};
@@ -63,15 +82,22 @@ export function toWindowSession(
     label,
     layout: ws.toJSON(),
     tabs,
-    outlineVisible: column.visible,
-    outlineCollapsed: column.collapsed,
-    outlineWidth: column.width,
+    sidebarVisible: side.visible,
+    sidebarFolded: side.folded,
+    sidebarWidth: side.width,
+    sidebarMode: side.mode,
+    folder: side.folder,
   };
 }
 
 /** "1 file from last session was not found", for the status bar (Ruling 212). */
 export function missingNotice(count: number): string {
   return plural('notice.missingFromSession', count);
+}
+
+/** "The folder notes from last session was not found.", for the status bar. */
+export function missingFolderNotice(path: string): string {
+  return t('notice.folderMissing', { name: folderName(path) });
 }
 
 let pending: ReturnType<typeof setTimeout> | undefined;
@@ -96,20 +122,21 @@ export function scheduleWindowSave(label: string): void {
 
 /**
  * Writes only the key `window:<label>`, at once; any pending save is folded in. A window
- * other than main with no saved tabs is removed instead, so it does not come back empty.
+ * other than main with no saved tabs and no folder is removed instead, so it does not come back empty.
  */
 export function saveWindowSession(label: string): Promise<void> {
   cancelPendingSave();
   return oneAtATime(async () => {
     if (restoreState.get(label) !== 'done' || forgotten.has(label)) return;
-    const session = toWindowSession(requireWorkspace(), outline, label);
+    const session = toWindowSession(requireWorkspace(), sidebar, label);
     const store = await sessionStore();
     // A session of another version was ignored at launch; the first save starts over (Ruling 210).
     if ((await store.get('version')) !== VERSION) {
       await store.clear();
       await store.set('version', VERSION);
     }
-    if (label !== MAIN && Object.keys(session.tabs).length === 0) await store.delete(KEY_PREFIX + label);
+    const empty = Object.keys(session.tabs).length === 0 && session.folder === null;
+    if (label !== MAIN && empty) await store.delete(KEY_PREFIX + label);
     else await store.set(KEY_PREFIX + label, session);
     await store.save();
   });
@@ -176,7 +203,9 @@ export function whenRestored(): Promise<void> {
  * Reopens this window's tabs from the last session under their old ids, then lays them
  * out as saved (Ruling 204). Files that are gone are returned in `missing`.
  */
-export async function restoreWindow(label: string): Promise<{ restored: number; missing: string[] }> {
+export async function restoreWindow(label: string): Promise<RestoreResult> {
+  // Before any await: a folder opened from outside from here on wins (Ruling 82).
+  const folderMark = markFolder();
   let found = false;
   let outcome: 'done' | 'failed' = 'failed';
   try {
@@ -188,7 +217,7 @@ export async function restoreWindow(label: string): Promise<{ restored: number; 
     found = true;
     setRestoring(true);
     try {
-      const result = await rebuild(session);
+      const result = await rebuild(session, folderMark);
       outcome = 'done';
       return result;
     } finally {
@@ -220,7 +249,7 @@ export async function restoreAllWindows(): Promise<void> {
   }
 }
 
-async function rebuild(session: WindowSession): Promise<{ restored: number; missing: string[] }> {
+async function rebuild(session: WindowSession, folderMark: FolderMark): Promise<RestoreResult> {
   const ws = requireWorkspace();
   const saved = savedDocs(session.tabs);
   // Checked first, so a gone file is counted, not shown as an error dialog.
@@ -244,15 +273,51 @@ async function rebuild(session: WindowSession): Promise<{ restored: number; miss
       missing.push(tab.path);
     }
   }
-  outline.visible = session.outlineVisible;
-  outline.collapsed = session.outlineCollapsed;
-  outline.width = session.outlineWidth;
+  sidebar.width = session.sidebarWidth;
+  // A folder opened meanwhile keeps the view its opener gave it.
+  if (!folderChangedSince(folderMark)) {
+    sidebar.visible = session.sidebarVisible;
+    sidebar.folded = session.sidebarFolded;
+    sidebar.mode = session.sidebarMode;
+  }
+  const missingFolder = await restoreFolder(session.folder, folderMark);
   try {
     ws.fromJSON(session.layout);
   } catch (err) {
     console.error('Could not restore the tab layout:', err);
   }
-  return { restored, missing };
+  return { restored, missing, missingFolder };
+}
+
+interface FolderMark {
+  folder: string | null;
+  generation: number;
+}
+
+function markFolder(): FolderMark {
+  return { folder: sidebar.folder, generation: folderGeneration() };
+}
+
+// The generation also catches an open still checking its path, which has not set the folder yet.
+function folderChangedSince(mark: FolderMark): boolean {
+  return sidebar.folder !== mark.folder || folderGeneration() !== mark.generation;
+}
+
+/**
+ * Opens the saved folder as it was saved, with no normalize_path: that can block on a dead
+ * mount (Ruling 57). A folder now missing, or now a file, is dropped and returned. A folder
+ * opened or closed since the restore began wins (Rulings 64, 82).
+ */
+async function restoreFolder(folder: string | null, mark: FolderMark): Promise<string | undefined> {
+  if (folderChangedSince(mark)) return undefined;
+  const kind = folder === null ? null : await kindOf(folder, (err) => console.error('Could not check the saved folder:', err));
+  if (folderChangedSince(mark)) return undefined;
+  if (folder === null || isGone(kind)) {
+    if (sidebar.folder !== null) closeFolder();
+    return folder ?? undefined;
+  }
+  await openFolder(folder, { keepView: true });
+  return undefined;
 }
 
 interface SavedDoc {
@@ -292,10 +357,18 @@ async function readSession(label: string): Promise<WindowSession | null> {
     label,
     layout: value.layout,
     tabs,
-    outlineVisible: value.outlineVisible !== false,
-    outlineCollapsed: value.outlineCollapsed === true,
-    outlineWidth: restoreOutlineWidth(value.outlineWidth),
+    sidebarVisible: typeof value.sidebarVisible === 'boolean' ? value.sidebarVisible : value.outlineVisible !== false,
+    sidebarFolded: typeof value.sidebarFolded === 'boolean' ? value.sidebarFolded : value.outlineCollapsed === true,
+    sidebarWidth: savedWidth(value.sidebarWidth, value.outlineWidth),
+    sidebarMode: restoreSidebarMode(value.sidebarMode),
+    folder: typeof value.folder === 'string' && value.folder !== '' ? value.folder : null,
   };
+}
+
+// A bad new width falls back to a good old one, not straight to 210.
+function savedWidth(sidebarWidth: unknown, outlineWidth: unknown): number {
+  const width = restoreSidebarWidth(sidebarWidth);
+  return width === sidebarWidth ? width : restoreSidebarWidth(outlineWidth);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

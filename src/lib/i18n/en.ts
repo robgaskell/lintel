@@ -30,7 +30,7 @@ export const en = {
   'a11y.statusBar': 'Status bar',
   'a11y.focusNextArea': 'Focus Next Area',
   'a11y.focusPreviousArea': 'Focus Previous Area',
-  'a11y.outlineWidth': '{px} pixels',
+  'a11y.sidebarWidth': '{px} pixels',
   // A diagram's name when its source has no accTitle line.
   'a11y.diagram': 'Diagram',
   // An image box's reason in print and export, which must not name a local path (Ruling 133).
@@ -43,6 +43,7 @@ export const en = {
   // A tab's name is its title, then these states, joined by commas (spec item 1).
   'a11y.tabPinned': 'pinned',
   'a11y.tabUnsaved': 'unsaved changes',
+  'a11y.treeUnsaved': '{name}, unsaved changes',
   'a11y.tabUpdated': 'updated',
   'a11y.tabDeletedOnDisk': 'deleted on disk',
   'a11y.tabChangedOnDisk': 'changed on disk',
@@ -229,11 +230,13 @@ export const en = {
   'menu.exit': 'Exit',
   'menu.new': 'New',
   'menu.open': 'Open…',
+  'menu.openFolder': 'Open Folder…',
   'menu.openRecent': 'Open Recent',
   'menu.clearRecent': 'Clear Menu',
   'menu.save': 'Save',
   'menu.saveAs': 'Save As…',
   'menu.closeTab': 'Close Tab',
+  'menu.closeFolder': 'Close Folder',
   'menu.print': 'Print…',
   'menu.exportPdf': 'Export as PDF…',
   'menu.exportHtml': 'Export as HTML…',
@@ -245,7 +248,9 @@ export const en = {
   'menu.modeEdit': 'Edit',
   'menu.modeSplit': 'Split',
   'menu.modeRead': 'Read',
-  'menu.showOutline': 'Show Outline',
+  'menu.showSidebar': 'Show Sidebar',
+  'menu.viewFiles': 'Files',
+  'menu.viewOutline': 'Outline',
   'menu.showToolbar': 'Show Toolbar',
   'menu.splitRight': 'Split Right',
   'menu.splitDown': 'Split Down',
@@ -299,6 +304,14 @@ export const en = {
   'menu.tab.revealMacos': 'Reveal in Finder',
   'menu.tab.revealWindows': 'Show in Explorer',
   'menu.tab.revealLinux': 'Show in Folder',
+  'menu.tree.open': 'Open',
+  'menu.tree.openToSide': 'Open to the Side',
+  'menu.tree.newFile': 'New File',
+  'menu.tree.newFolder': 'New Folder',
+  'menu.tree.rename': 'Rename…',
+  'menu.tree.trash': 'Move to Trash',
+  'menu.tree.trashWindows': 'Move to Recycle Bin',
+  'menu.tree.collapseAll': 'Collapse All',
 
   // The editor's right-click menu (Ruling 52). Cut, Copy, Paste and Select All are native items,
   // which muda names in English with Windows access keys unless Lintel names them (Ruling 31).
@@ -334,6 +347,17 @@ export const en = {
   'dialog.replaceNewer': '{title} changed on disk. Replace it with your version?',
   'dialog.openInAnotherTab': '{name} is already open in another tab.',
   'dialog.openInAnotherWindow': '{name} is open in another window. Close it there first, or choose another name.',
+  'dialog.trashTitle': 'Move “{name}” to the Trash?',
+  'dialog.trashTitleWindows': 'Move “{name}” to the Recycle Bin?',
+  'dialog.trashConfirm': 'Move to Trash',
+  'dialog.trashConfirmWindows': 'Move to Recycle Bin',
+  'dialog.trashUnsaved': 'It is open with unsaved changes. The tab closes and the changes are lost.',
+  'dialog.trashFolderCount': { one: 'It holds {n} Markdown file.', other: 'It holds {n} Markdown files.' },
+  'dialog.trashFolderAtLeast': { one: 'It holds at least {n} Markdown file.', other: 'It holds at least {n} Markdown files.' },
+  'dialog.trashFolderUnsaved': {
+    one: '{n} is open with unsaved changes. Its tab closes and the changes are lost.',
+    other: '{n} are open with unsaved changes. Their tabs close and the changes are lost.',
+  },
   // `{reason}` is a whole sentence, often Rust's own error text.
   'dialog.couldNotOpen': 'Could not open {path}: {reason}',
   // Rust's read_text_file says the same (files.rs).
@@ -362,8 +386,32 @@ export const en = {
   'errors.files.imageTooBig': '{path} is larger than 10 MB, so it is not shown.',
   'errors.files.notImageFile': 'Not an image file.',
   'errors.files.changedOnDisk': 'The file changed on disk since Lintel last read it.',
+  'errors.files.movedWhileSaving': 'The file was moved while Lintel was saving it.',
   'errors.files.notSaved': 'Could not save {path}: {reason}',
   'errors.files.readOnly': 'This file is read-only.',
+  'errors.files.createFailed': 'Could not create {name}: {reason}',
+  'errors.files.renameFailed': 'Could not rename {name}: {reason}',
+  'errors.files.openInTab': '{name} is still open in a tab. Close the tab first, or choose another name.',
+  'errors.trash.failed': 'Could not move {name} to the Trash or Recycle Bin: {reason}',
+  // Why a new name is refused: shown under the field, and from Rust's check just before it acts.
+  'errors.names.empty': 'A name cannot be empty or only spaces.',
+  'errors.names.dots': '“.” and “..” cannot be used as names.',
+  'errors.names.separator': 'A name cannot contain / or \\.',
+  'errors.names.badChar': 'A name cannot contain < > : " | ? * or control characters.',
+  'errors.names.reserved': 'Windows keeps the name {name} for itself, so it cannot be used.',
+  'errors.names.trailing': 'A name cannot end in a space or a dot.',
+  'errors.names.notMarkdown': 'A Markdown file name ends in .md or .markdown.',
+  'errors.names.tooLong': 'The name is too long.',
+  'errors.names.hidden': 'Lintel hides names that start with a dot, and node_modules, so this name cannot be used.',
+  'errors.names.exists': 'There is already an item called {name} here.',
+  'errors.folders.notFound': 'Could not find the folder {name}.',
+  'errors.folders.unreadable': 'Could not read the folder {name}.',
+  'errors.folders.notAFolder': '{name} is not a folder.',
+  'errors.folders.timedOut': 'The folder {name} took too long to answer.',
+  'errors.folders.outsideFolder': 'Lintel only changes items inside the open folder.',
+  'errors.folders.watchLimit': 'This folder is too large to watch. Lintel updates the list when you return to the window.',
+  'errors.folders.watchFailed':
+    'Lintel cannot watch this folder for changes ({reason}). It updates the list when you return to the window.',
   'errors.lintConfig.timedOut': 'Looking for a lint config took too long.',
   'errors.lintConfig.crashed': 'Looking for a lint config failed unexpectedly.',
   'errors.lintConfig.notRead': 'Could not read the file: {reason}',
@@ -433,12 +481,22 @@ export const en = {
 
   // Status bar notices. `{names}` lists file names, joined by commas.
   'notice.couldNotOpenFiles': { one: 'Could not open {n} file: {names}', other: 'Could not open {n} files: {names}' },
+  'notice.foldersNotOpened': {
+    one: 'Lintel opens one folder per window. {n} folder was not opened.',
+    other: 'Lintel opens one folder per window. {n} folders were not opened.',
+  },
   'notice.missingFromSession': {
     one: '{n} file from last session was not found',
     other: '{n} files from last session were not found',
   },
+  // `{name}` is the folder's own name, not its path.
+  'notice.folderMissing': 'The folder {name} from last session was not found.',
   'notice.reloaded': '{title} reloaded from disk',
   'notice.liveReloadOff': 'Live reload is off: {reason}',
+  // Read out after a rename in the Files tree. `{name}` is the new name.
+  'notice.renamed': 'Renamed to {name}.',
+  'notice.movedToTrash': 'Moved {name} to the Trash.',
+  'notice.movedToRecycleBin': 'Moved {name} to the Recycle Bin.',
 
   // Tab titles Lintel makes up. `{n}` is a string, so it is never grouped (Ruling 34).
   'doc.untitled': 'Untitled-{n}',
@@ -462,7 +520,7 @@ export const en = {
   'toolbar.redo': 'Redo',
   'toolbar.splitRight': 'Split Right',
   'toolbar.splitDown': 'Split Down',
-  'toolbar.outline': 'Outline',
+  'toolbar.sidebar': 'Sidebar',
   // The B, I and H buttons show a glyph, so a translation names them with it as a word, e.g. "Fett, B".
   // No brackets: the tooltip adds "(keys)" after the name (Rulings 42 and 96).
   'toolbar.formatting': 'Formatting',
@@ -513,11 +571,36 @@ export const en = {
   'lintList.fixLabel': 'Fix {rule} on line {line}',
   // Rows past the first 500.
   'lintList.more': { one: 'and {n} more', other: 'and {n} more' },
+  // The sidebar's frame: its mode tabs, the fold buttons and its edge.
+  'sidebar.modes': 'Sidebar view',
+  'sidebar.files': 'Files',
+  'sidebar.outline': 'Outline',
+  'sidebar.fold': 'Fold Sidebar',
+  'sidebar.unfold': 'Unfold Sidebar',
+  'sidebar.resize': 'Resize sidebar',
+  'files.noFolder': 'No folder open.',
+  'files.openFolder': 'Open Folder…',
+  'files.closeFolder': 'Close Folder',
+  'files.recentFolders': 'Recent folders',
+  // The open folder's tree: its name, the header button and the states in place of rows.
+  'files.tree': 'Files in {name}',
+  'files.collapseAll': 'Collapse All',
+  'files.tryAgain': 'Try Again',
+  // The description of a tree row that says a folder could not be listed.
+  'files.tryAgainHint': 'Press Enter to try again.',
+  'files.moreNotShown': 'More items not shown.',
+  'files.noMarkdown': 'No Markdown files in this folder.',
+  'files.rootGone': 'This folder is no longer there.',
+  'files.newFile': 'New File',
+  'files.newFolder': 'New Folder',
+  // The accessible names of the field New File and New Folder show as a row.
+  'files.newFileField': 'Name of the new file',
+  'files.newFolderField': 'Name of the new folder',
+  // The accessible name of the field Rename shows in place of a row's name. `{name}` is the old name.
+  'files.renameField': 'Rename {name}',
   'outline.title': 'Outline',
-  'outline.collapse': 'Collapse Outline',
-  'outline.expand': 'Expand Outline',
-  'outline.resize': 'Resize Outline',
   'outline.noHeadings': 'No headings',
+  'outline.noDocument': 'Open a document to see its outline.',
   // Rows past the first 5,000.
   'outline.moreHeadings': { one: '… {n} more heading', other: '… {n} more headings' },
   // The find bar in Read. Both numbers are counts, so both are grouped (Ruling 56).

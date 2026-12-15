@@ -2,6 +2,8 @@ mod appearance;
 #[cfg(any(windows, test))]
 mod browser_keys;
 mod files;
+mod folder_watch;
+mod folders;
 mod lint_config;
 mod menu_popup;
 mod notices;
@@ -14,6 +16,7 @@ mod spelling;
 mod startup;
 #[cfg(test)]
 mod test_support;
+mod trash;
 mod ui_error;
 mod updater;
 mod watch;
@@ -57,6 +60,9 @@ pub fn run() {
         .on_window_event(windows::on_doc_window_event)
         .setup(|app| {
             app.manage(watch::Watcher::for_app(app.handle().clone()));
+            app.manage(folder_watch::FolderWatches::for_app(app.handle().clone()));
+            #[cfg(not(test))]
+            app.manage(trash::AppTrash(Box::new(trash::OsTrash)));
             let args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
             setup_app(app, args, std::env::current_dir().ok());
             Ok(())
@@ -68,6 +74,15 @@ pub fn run() {
             files::read_text_file,
             files::write_text_file,
             files::write_binary_file,
+            folders::list_folder,
+            folders::classify_paths,
+            folders::create_file,
+            folders::create_folder,
+            folders::rename_entry,
+            folders::count_markdown,
+            folders::trash_entry,
+            folder_watch::watch_folder,
+            folder_watch::unwatch_folder,
             remote::fetch_remote_image,
             windows::claim_path,
             windows::release_path,
@@ -95,6 +110,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Lintel")
         .run(on_run_event);
+}
+
+/// For tests/folder_cap.rs only: list_folder's entry count and `truncated`, or its error.
+#[doc(hidden)]
+pub fn list_folder_counts(path: String) -> Result<(usize, bool), String> {
+    tauri::async_runtime::block_on(folders::list_folder(path))
+        .map(|listing| (listing.entries.len(), listing.truncated))
+        .map_err(|e| e.message)
 }
 
 /// Every plugin, in the order it is registered; plugins set up in this order (Ruling 237).
@@ -366,6 +389,7 @@ mod tests {
     #[cfg(not(windows))]
     mod open_routes {
         use super::*;
+        use std::path::Path;
         use std::sync::Arc;
         use tauri::test::{mock_builder, MockRuntime};
         use tauri::{Listener, WebviewUrl, WebviewWindowBuilder};
@@ -398,14 +422,14 @@ mod tests {
         fn a_second_launch_opens_its_files_from_its_own_folder() {
             let (app, heard) = app();
             on_second_instance(app.handle(), args(&["lintel", "a.md"]), "/tmp/x".to_owned());
-            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/x/a.md"]}"#]);
+            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/x/a.md"],"folder":null,"folders_not_opened":0}"#]);
         }
 
         #[test]
         fn setup_opens_the_launch_arguments() {
             let (app, heard) = app();
             setup_app(&app, args(&["lintel", "a.md", "-v"]), Some("/tmp/x".into()));
-            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/x/a.md"]}"#]);
+            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/x/a.md"],"folder":null,"folders_not_opened":0}"#]);
         }
 
         #[test]
@@ -421,7 +445,7 @@ mod tests {
 
             assert_eq!(
                 *heard.lock().unwrap(),
-                [r#"{"paths":["/tmp/x/a.md","/tmp/held.md"]}"#]
+                [r#"{"paths":["/tmp/x/a.md","/tmp/held.md"],"folder":null,"folders_not_opened":0}"#]
             );
             assert!(!file.exists(), "they open once");
             std::fs::remove_dir_all(&dir).unwrap();
@@ -438,17 +462,56 @@ mod tests {
 
             setup_app(&app, args(&["lintel", "a.md", "b.md"]), Some("/tmp/x".into()));
 
-            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/held.md"]}"#]);
+            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/held.md"],"folder":null,"folders_not_opened":0}"#]);
             assert!(!marker.exists(), "once only");
             setup_app(&app, args(&["lintel", "a.md"]), Some("/tmp/x".into()));
-            assert_eq!(heard.lock().unwrap().last().unwrap(), r#"{"paths":["/tmp/x/a.md"]}"#);
+            assert_eq!(heard.lock().unwrap().last().unwrap(), r#"{"paths":["/tmp/x/a.md"],"folder":null,"folders_not_opened":0}"#);
+        }
+
+        // The payload a window gets for `folder` alone.
+        fn folder_event(folder: &Path) -> String {
+            serde_json::to_string(&open_queue::OpenFilesEvent {
+                paths: Vec::new(),
+                folder: Some(folder.to_string_lossy().into_owned()),
+                folders_not_opened: 0,
+            })
+            .unwrap()
+        }
+
+        // `lintel ~/notes`: the shell gives the folder as an absolute path (spec item 6).
+        #[test]
+        fn a_folder_given_to_a_second_launch_or_at_launch_opens_as_the_folder() {
+            let dir = crate::test_support::temp_dir("argv-folder");
+            let (app, heard) = app();
+            let folder = dir.to_string_lossy().into_owned();
+
+            on_second_instance(app.handle(), args(&["lintel", &folder]), "/tmp/x".to_owned());
+            setup_app(&app, args(&["lintel", &folder]), Some("/tmp/x".into()));
+
+            assert_eq!(*heard.lock().unwrap(), [folder_event(&dir), folder_event(&dir)]);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_folder_held_while_the_last_run_installed_an_update_opens_as_the_folder() {
+            let dir = crate::test_support::temp_dir("held-folder-launch");
+            let (app, heard) = app();
+            let file = open_queue::held_file(app.handle()).unwrap();
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, serde_json::to_string(&[&dir]).unwrap()).unwrap();
+
+            setup_app(&app, args(&["lintel"]), Some("/tmp/x".into()));
+
+            assert_eq!(*heard.lock().unwrap(), [folder_event(&dir)]);
+            assert!(!file.exists(), "it opens once");
+            std::fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]
         fn setup_leaves_relative_paths_relative_when_its_folder_is_unknown() {
             let (app, heard) = app();
             setup_app(&app, args(&["lintel", "a.md"]), None);
-            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["a.md"]}"#]);
+            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["a.md"],"folder":null,"folders_not_opened":0}"#]);
         }
 
         // The last run's relaunch writes the marker; this run's setup must find it there.
@@ -472,7 +535,21 @@ mod tests {
             let (app, heard) = app();
             let urls = vec![Url::parse("file:///tmp/my%20notes.md").unwrap()];
             on_run_event(app.handle(), RunEvent::Opened { urls });
-            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/my notes.md"]}"#]);
+            assert_eq!(*heard.lock().unwrap(), [r#"{"paths":["/tmp/my notes.md"],"folder":null,"folders_not_opened":0}"#]);
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn a_folder_macos_opens_with_lintel_opens_as_the_folder() {
+            let dir = crate::test_support::temp_dir("opened-folder");
+            let (app, heard) = app();
+            let urls = vec![Url::from_directory_path(&dir).unwrap()];
+            on_run_event(app.handle(), RunEvent::Opened { urls });
+            let folder = heard.lock().unwrap()[0].clone();
+            let folder: serde_json::Value = serde_json::from_str(&folder).unwrap();
+            assert_eq!(folder["paths"], serde_json::json!([]));
+            assert!(Path::new(folder["folder"].as_str().unwrap()).is_dir());
+            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -734,6 +811,31 @@ mod tests {
             );
             let permission = format!("allow-{}", command.replace('_', "-"));
             assert!(granted.contains(&serde_json::json!(permission)));
+        }
+    }
+
+    #[test]
+    fn only_document_windows_may_use_folder_commands() {
+        let main: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let settings: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/settings.json")).unwrap();
+        let build = include_str!("../build.rs");
+        for command in [
+            "list_folder",
+            "classify_paths",
+            "watch_folder",
+            "unwatch_folder",
+            "create_file",
+            "create_folder",
+            "rename_entry",
+            "count_markdown",
+            "trash_entry",
+        ] {
+            assert!(build.contains(&format!("\"{command}\"")), "{command} in build.rs");
+            let permission = serde_json::json!(format!("allow-{}", command.replace('_', "-")));
+            assert!(main["permissions"].as_array().unwrap().contains(&permission), "{permission}");
+            assert!(!settings["permissions"].as_array().unwrap().contains(&permission), "{permission}");
         }
     }
 

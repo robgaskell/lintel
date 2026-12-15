@@ -4,18 +4,25 @@ import { listen } from '@tauri-apps/api/event';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  classifyPaths,
   claimPath,
+  countMarkdown,
   FILE_CHANGED,
   FILE_REMOVED,
+  listFolder,
   NoAnswerError,
   onSpellingWordsChanged,
   popupMenu,
+  renameEntry,
   spellAddWord,
   spellCheck,
   SPELLING_WORDS_CHANGED,
   spellRemoveWord,
   spellSuggest,
   spellWords,
+  trashEntry,
+  unwatchFolder,
+  watchFolder,
   WATCH_FAILED,
   windowAt,
   writeTextFile,
@@ -52,6 +59,55 @@ describe('claimPath', () => {
   it('asks Rust not to reveal it when told so (Ruling 322)', async () => {
     await claimPath('/notes/a.md', { reveal: false });
     expect(invoke).toHaveBeenCalledWith('claim_path', { path: '/notes/a.md', reveal: false });
+  });
+});
+
+describe('listFolder and classifyPaths', () => {
+  it('asks Rust for one level of a folder', async () => {
+    const listing = { entries: [{ name: 'a.md', path: '/n/a.md', kind: 'file', link: false }], truncated: false };
+    vi.mocked(invoke).mockResolvedValueOnce(listing);
+    expect(await listFolder('/n')).toEqual(listing);
+    expect(invoke).toHaveBeenCalledWith('list_folder', { path: '/n' });
+  });
+
+  it('asks Rust what each path is, in order', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(['file', 'unknown']);
+    expect(await classifyPaths(['/n/a.md', '/share/b'])).toEqual(['file', 'unknown']);
+    expect(invoke).toHaveBeenCalledWith('classify_paths', { paths: ['/n/a.md', '/share/b'] });
+  });
+});
+
+describe('renameEntry (sidebar spec item 10)', () => {
+  it('asks Rust to rename the entry and gives back its new path', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce('/n/Notes.md');
+    expect(await renameEntry('/n/notes.md', 'Notes.md')).toBe('/n/Notes.md');
+    expect(invoke).toHaveBeenCalledWith('rename_entry', { path: '/n/notes.md', newName: 'Notes.md' });
+  });
+});
+
+describe('countMarkdown and trashEntry (sidebar spec item 14)', () => {
+  it('asks Rust how many Markdown files a folder holds', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ count: 3, complete: false });
+    expect(await countMarkdown('/n/drafts')).toEqual({ count: 3, complete: false });
+    expect(invoke).toHaveBeenCalledWith('count_markdown', { path: '/n/drafts' });
+  });
+
+  it('asks Rust to move the entry to the Trash', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    await trashEntry('/n/drafts');
+    expect(invoke).toHaveBeenCalledWith('trash_entry', { path: '/n/drafts' });
+  });
+});
+
+describe('watchFolder and unwatchFolder (sidebar spec item 9)', () => {
+  it("asks Rust to watch a folder for this window, in place of its last", async () => {
+    await watchFolder('/notes');
+    expect(invoke).toHaveBeenCalledWith('watch_folder', { path: '/notes' });
+  });
+
+  it("asks Rust to stop watching this window's folder", async () => {
+    await unwatchFolder();
+    expect(invoke).toHaveBeenCalledWith('unwatch_folder');
   });
 });
 

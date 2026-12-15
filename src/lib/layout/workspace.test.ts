@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../settings/settings.svelte';
 import { fakePreviewLayout } from '../../test/layout';
 import { fakeHitTest, mouse } from '../../test/pointerDrag';
 import { applyTheme } from '../theme/theme';
-import { outline } from './outline.svelte';
+import { sidebar } from './sidebar.svelte';
 import {
   DockviewWillShowOverlayLocationEvent,
   getPanelData,
@@ -82,7 +82,7 @@ function tabFor(id: string): HTMLElement {
 beforeEach(() => {
   docs.clear();
   untitledCounter.n = 0;
-  outline.visible = true;
+  sidebar.visible = true;
   messageDialog.mockReset();
   host = document.createElement('div');
   document.body.append(host);

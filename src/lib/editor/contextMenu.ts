@@ -2,7 +2,7 @@ import { Menu, type MenuItemOptions, type PredefinedMenuItemOptions } from '@tau
 import { redo, undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
 import { popupMenu } from '../ipc';
-import { untilButtonsReleased } from '../os/buttonRelease';
+import { openedByKeyboard, untilButtonsReleased } from '../os/buttonRelease';
 import {
   addToDictionary,
   followMisspelling,
@@ -68,13 +68,6 @@ function misspellingAtMouse(view: EditorView, event: MouseEvent): Misspelling | 
   const pos = view.posAtCoords({ x, y });
   const word = pos === null ? null : misspellingAt(view.state, pos);
   return word && insideWord(view, word, x, y) ? word : null;
-}
-
-// Menu key or Shift+F10. Pointer Events give it pointerId -1; an engine without them may give
-// no position, and a real click at 0, 0 would be on the window's edge, not the text.
-function openedByKeyboard(event: MouseEvent): boolean {
-  if ((event as Partial<PointerEvent>).pointerId === -1) return true;
-  return event.clientX === 0 && event.clientY === 0;
 }
 
 // A word can wrap: only its first line has a left edge, and only its last a right edge.

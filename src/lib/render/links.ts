@@ -1,3 +1,4 @@
+import { isNetworkPath } from '../files/paths';
 import { slugify } from './markdown';
 
 /** What a click on a preview link should do. */
@@ -96,12 +97,6 @@ function resolveLocal(docPath: string | null, path: string): string | null {
   const sep = root.includes('\\') ? '\\' : '/';
   const folder = rest.split(/[\\/]/).slice(0, -1);
   return joinUnder(root, [...folder, ...path.split(/[\\/]/)], sep);
-}
-
-// Two leading separators in any mix mean UNC, \\?\ or \\.\ on Windows: opening one
-// connects to another host and can leak the user's password hash (Ruling 94).
-function isNetworkPath(path: string): boolean {
-  return /^[\\/]{2}/.test(path);
 }
 
 function decode(text: string): string {

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
+import type { FolderListing, MarkdownCount, PathKind } from './files/types';
 import { t } from './i18n/index.svelte';
 import type { UiError } from './i18n/uiError';
 
@@ -42,6 +43,74 @@ export function normalizePath(path: string): Promise<string> {
 /** Whether each path is an existing file, in the same order. Never rejects for a missing path. */
 export function pathsExist(paths: string[]): Promise<boolean[]> {
   return invoke<boolean[]>('paths_exist', { paths });
+}
+
+/**
+ * One level of a folder: its Markdown files, and the sub-folders that hold one at some depth.
+ * Rejects with a UiError (folders.*) when the folder cannot be listed.
+ */
+export function listFolder(path: string): Promise<FolderListing> {
+  return invoke<FolderListing>('list_folder', { path });
+}
+
+/** What each path is, in the same order. Never rejects. */
+export function classifyPaths(paths: string[]): Promise<PathKind[]> {
+  return invoke<PathKind[]>('classify_paths', { paths });
+}
+
+/**
+ * Makes an empty Markdown file in `folder`, adding `.md` to a name with no extension, and
+ * returns its path. Rejects with a UiError (names.*, files.createFailed, folders.outsideFolder);
+ * never replaces a file.
+ */
+export function createFile(folder: string, name: string): Promise<string> {
+  return invoke<string>('create_file', { folder, name });
+}
+
+/**
+ * Makes a folder in `folder` and returns its path. Rejects with a UiError (names.*,
+ * files.createFailed, folders.outsideFolder).
+ */
+export function createFolder(folder: string, name: string): Promise<string> {
+  return invoke<string>('create_folder', { folder, name });
+}
+
+/**
+ * Renames the file or folder at `path` in its folder and returns the new path. Rust moves the
+ * claims and watches and tells each window concerned (PathsMoved). Rejects with a UiError
+ * (names.*, files.renameFailed, files.openInTab, folders.outsideFolder); a name already taken is
+ * refused, not replaced.
+ */
+export function renameEntry(path: string, newName: string): Promise<string> {
+  return invoke<string>('rename_entry', { path, newName });
+}
+
+/**
+ * How many Markdown files the folder holds; `complete` is false when Rust could not look at all
+ * of it. Rejects with a UiError (folders.timedOut, folders.unreadable, folders.outsideFolder).
+ */
+export function countMarkdown(path: string): Promise<MarkdownCount> {
+  return invoke<MarkdownCount>('count_markdown', { path });
+}
+
+/**
+ * Moves the file or folder at `path` to the Trash or Recycle Bin; never deletes it. Rejects
+ * with a UiError (trash.failed, folders.outsideFolder).
+ */
+export function trashEntry(path: string): Promise<void> {
+  return invoke<void>('trash_entry', { path });
+}
+
+/**
+ * Watches `path` for this window, in place of its last folder. It answers at once; a watch
+ * that cannot start is reported later by the folder-watch-failed event.
+ */
+export function watchFolder(path: string): Promise<void> {
+  return invoke<void>('watch_folder', { path });
+}
+
+export function unwatchFolder(): Promise<void> {
+  return invoke<void>('unwatch_folder');
 }
 
 /** A local png, jpg, gif, webp or svg (10 MB at most) as a `data:` URI. Rejects with a message otherwise. */
@@ -187,9 +256,17 @@ export function handoffStatus(since: number): Promise<HandoffStatus> {
   return invoke<HandoffStatus>('handoff_status', { since });
 }
 
-/** Marks this window ready for files opened from outside; resolves to those sent before any was. */
-export function frontendReady(): Promise<string[]> {
-  return invoke<string[]>('frontend_ready');
+/** Files and a folder opened from outside Lintel: argv, a second launch, Finder. */
+export interface OpenFilesEvent {
+  paths: string[];
+  folder: string | null;
+  /** Folders after the first; a window opens one (sidebar spec item 6). */
+  folders_not_opened: number;
+}
+
+/** Marks this window ready for files opened from outside; resolves to what was sent before any was. */
+export function frontendReady(): Promise<OpenFilesEvent> {
+  return invoke<OpenFilesEvent>('frontend_ready');
 }
 
 export const SPELL_LANGS = ['en-GB', 'en-US'] as const;

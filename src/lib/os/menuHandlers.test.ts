@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { message, open } from '@tauri-apps/plugin-dialog';
+import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { docs, saveDoc, saveDocAs, type DocState } from '../docs/store.svelte';
+import { setMenuBlocked } from './menuGate';
 import { listenTabSwitchKeys, makeMenuHandlers, tabSwitchKey, type MenuHandlerDeps } from './menuHandlers';
 import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
@@ -19,6 +21,7 @@ import { focusArea } from './areas';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 import { en } from '../i18n/en';
 import { pseudoLocalize } from '../i18n/pseudo';
+import { chooseFolder, closeFolder, openRecentFolder } from '../files/folder';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn() }));
 vi.mock('../docs/store.svelte', () => ({ docs: new Map(), saveDoc: vi.fn(), saveDocAs: vi.fn() }));
@@ -40,12 +43,16 @@ vi.mock('../settings/settings.svelte', async (importOriginal) => {
 });
 vi.mock('../layout/tabMenu', () => ({ runTabAction: vi.fn(async () => {}) }));
 vi.mock('./areas', () => ({ focusArea: vi.fn() }));
+vi.mock('../files/folder', () => ({ chooseFolder: vi.fn(async () => {}), closeFolder: vi.fn(), openRecentFolder: vi.fn(async () => {}) }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ getAllWebviewWindows: vi.fn(async () => [] as unknown[]) }));
 vi.mock('../../settings/settingsWindow', () => ({
+  SETTINGS_LABEL: 'settings',
   focusedSettingsWindow: vi.fn(async () => null),
   openSettingsWindow: vi.fn(async () => {}),
 }));
 
 const mainWindow = {
+  label: 'main',
   destroy: vi.fn(async () => {}),
   unminimize: vi.fn(async () => {}),
   show: vi.fn(async () => {}),
@@ -54,6 +61,7 @@ const mainWindow = {
 };
 
 function deps(): MenuHandlerDeps {
+  const sidebar = { visible: true };
   return {
     workspace: {
       activeDocId: vi.fn(() => 'doc-1'),
@@ -73,8 +81,11 @@ function deps(): MenuHandlerDeps {
       setPinned: vi.fn(),
     },
     currentWindow: vi.fn(() => mainWindow),
-    outline: { visible: true },
-    setOutlineChecked: vi.fn(async () => {}),
+    sidebar,
+    revealSidebar: vi.fn(() => {
+      sidebar.visible = true;
+    }),
+    setSidebarChecked: vi.fn(async () => {}),
     setToolbarChecked: vi.fn(async () => {}),
     focusActiveView: vi.fn(),
   };
@@ -83,6 +94,7 @@ function deps(): MenuHandlerDeps {
 beforeEach(() => {
   vi.clearAllMocks();
   mainWindow.isFocused.mockResolvedValue(true);
+  vi.mocked(getAllWebviewWindows).mockResolvedValue([] as never);
   vi.mocked(focusedSettingsWindow).mockResolvedValue(null);
   docs.clear();
   settings.showToolbar = true;
@@ -317,6 +329,174 @@ describe('makeMenuHandlers', () => {
     await vi.waitFor(() => expect(d.workspace.split).toHaveBeenLastCalledWith('doc-1~2', 'right'));
   });
 
+  it('opens the folder picker from File > Open Folder… and closes the folder from Close Folder (sidebar spec item 6)', async () => {
+    const h = makeMenuHandlers(deps());
+
+    await h.openFolder();
+    expect(chooseFolder).toHaveBeenCalledOnce();
+
+    h.closeFolder();
+    await vi.waitFor(() => expect(closeFolder).toHaveBeenCalledOnce());
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  // Ruling 96: on macOS the shared menu bar can take a click before this window's rebuild.
+  it('leaves the folder alone on macOS when another window is focused', async () => {
+    vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
+    mainWindow.isFocused.mockResolvedValue(false);
+    const h = makeMenuHandlers(deps());
+
+    await h.openFolder();
+    h.closeFolder();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(chooseFolder).not.toHaveBeenCalled();
+    expect(closeFolder).not.toHaveBeenCalled();
+  });
+
+  it('acts on Windows and Linux even when isFocused says no (Ruling 17)', async () => {
+    vi.mocked(isMac).mockReturnValue(false);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+    mainWindow.isFocused.mockResolvedValue(false);
+    const h = makeMenuHandlers(deps());
+
+    await h.openFolder();
+    h.closeFolder();
+
+    await vi.waitFor(() => expect(closeFolder).toHaveBeenCalledOnce());
+    expect(chooseFolder).toHaveBeenCalledOnce();
+  });
+
+  describe('File > Open… (Ruling 96)', () => {
+    beforeEach(() => void vi.mocked(open).mockResolvedValue(null));
+
+    it('on macOS, does nothing when another window is focused', async () => {
+    vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
+      mainWindow.isFocused.mockResolvedValue(false);
+
+      await makeMenuHandlers(deps()).open();
+
+      expect(mainWindow.isFocused).toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('on macOS, opens the picker when this window is focused', async () => {
+      await makeMenuHandlers(deps()).open();
+
+      expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('on Windows and Linux, opens the picker even when isFocused says no (Ruling 17)', async () => {
+      vi.mocked(isMac).mockReturnValue(false);
+      onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+      mainWindow.isFocused.mockResolvedValue(false);
+
+      await makeMenuHandlers(deps()).open();
+
+      expect(open).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('macOS, this window unfocused (Ruling 96)', () => {
+    const windows = (otherFocused: boolean, settingsFocused = false) =>
+      vi.mocked(getAllWebviewWindows).mockResolvedValue([
+        mainWindow,
+        { label: 'w-1', isFocused: async () => otherFocused },
+        { label: 'settings', isFocused: async () => settingsFocused },
+      ] as never);
+
+    beforeEach(() => {
+      vi.mocked(open).mockResolvedValue(null);
+      mainWindow.isFocused.mockResolvedValue(false);
+    });
+
+    it('brings this window forward and acts when no document window is focused', async () => {
+      windows(false);
+      const h = makeMenuHandlers(deps());
+
+      await h.open();
+      await h.openFolder();
+
+      expect(mainWindow.setFocus).toHaveBeenCalledTimes(2);
+      expect(open).toHaveBeenCalledOnce();
+      expect(chooseFolder).toHaveBeenCalledOnce();
+    });
+
+    it('does nothing when another document window is focused', async () => {
+      windows(true);
+      const h = makeMenuHandlers(deps());
+
+      await h.open();
+      await h.openFolder();
+
+      expect(open).not.toHaveBeenCalled();
+      expect(chooseFolder).not.toHaveBeenCalled();
+      expect(mainWindow.setFocus).not.toHaveBeenCalled();
+    });
+
+    it('does not count the Settings window as another document window', async () => {
+      windows(false, true);
+
+      await makeMenuHandlers(deps()).open();
+
+      expect(open).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('Windows and Linux, this window unfocused and another document window focused (Ruling 17)', () => {
+    it('Open… and Open Folder… still act here and never move focus', async () => {
+      vi.mocked(isMac).mockReturnValue(false);
+      onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
+      vi.mocked(open).mockResolvedValue(null);
+      mainWindow.isFocused.mockResolvedValue(false);
+      vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
+      const h = makeMenuHandlers(deps());
+
+      await h.open();
+      await h.openFolder();
+
+      expect(open).toHaveBeenCalledOnce();
+      expect(chooseFolder).toHaveBeenCalledOnce();
+      expect(mainWindow.setFocus).not.toHaveBeenCalled();
+      expect(mainWindow.unminimize).not.toHaveBeenCalled();
+    });
+  });
+
+  it('shows a failed Open Folder… in a dialog', async () => {
+    vi.mocked(chooseFolder).mockRejectedValueOnce(new Error('no picker'));
+
+    await makeMenuHandlers(deps()).openFolder();
+
+    expect(message).toHaveBeenCalledWith('no picker', { title: 'Lintel', kind: 'error' });
+  });
+
+  // Ruling 69: in this window, as Open Folder… is. Ruling 74: opened as recorded, and dropped if gone.
+  it('opens a recent folder in this window, then asks for the list to be read again (sidebar spec item 13)', async () => {
+    await makeMenuHandlers(deps()).openRecentFolder('/notes');
+
+    expect(openRecentFolder).toHaveBeenCalledWith('/notes');
+    expect(recentMayHaveChanged).toHaveBeenCalledOnce();
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it('shows a recent folder that fails to open in a dialog, and still asks for the list again', async () => {
+    vi.mocked(openRecentFolder).mockRejectedValueOnce(new Error('folder gone'));
+
+    await makeMenuHandlers(deps()).openRecentFolder('/gone');
+
+    expect(message).toHaveBeenCalledWith('folder gone', { title: 'Lintel', kind: 'error' });
+    expect(recentMayHaveChanged).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a recent folder unopened on macOS when another window is focused', async () => {
+    vi.mocked(getAllWebviewWindows).mockResolvedValue([{ label: 'w-1', isFocused: async () => true }] as never);
+    mainWindow.isFocused.mockResolvedValue(false);
+
+    await makeMenuHandlers(deps()).openRecentFolder('/notes');
+
+    expect(openRecentFolder).not.toHaveBeenCalled();
+  });
+
   it('opens several Markdown files, with no All files filter on macOS', async () => {
     vi.mocked(open).mockResolvedValue(['/a.md', '/b.md']);
     makeMenuHandlers(deps()).open();
@@ -330,7 +510,8 @@ describe('makeMenuHandlers', () => {
   });
 
   it('adds an All files filter elsewhere', async () => {
-    vi.mocked(isMac).mockReturnValueOnce(false);
+    vi.mocked(isMac).mockReturnValue(false);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
     vi.mocked(open).mockResolvedValue(null);
     makeMenuHandlers(deps()).open();
 
@@ -345,7 +526,8 @@ describe('makeMenuHandlers', () => {
     registerLanguage({ tag: 'en-XA', nativeName: 'XA', messages: pseudoLocalize(en) });
     setUiLanguage('en-XA');
     onTestFinished(() => setUiLanguage('en'));
-    vi.mocked(isMac).mockReturnValueOnce(false);
+    vi.mocked(isMac).mockReturnValue(false);
+    onTestFinished(() => void vi.mocked(isMac).mockReturnValue(true));
     vi.mocked(open).mockResolvedValue(null);
     makeMenuHandlers(deps()).open();
 
@@ -380,17 +562,31 @@ describe('makeMenuHandlers', () => {
     expect(message).not.toHaveBeenCalled();
   });
 
-  it('toggles the outline and ticks the menu item to match (Ruling 110)', async () => {
+  it('toggles the sidebar and ticks Show Sidebar to match (sidebar spec item 2)', async () => {
     const d = deps();
     const h = makeMenuHandlers(d);
 
-    h.toggleOutline();
-    await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(false));
-    expect(d.outline.visible).toBe(false);
+    h.toggleSidebar();
+    await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(false));
+    expect(d.sidebar.visible).toBe(false);
 
-    h.toggleOutline();
-    await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(true));
-    expect(d.outline.visible).toBe(true);
+    h.toggleSidebar();
+    await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(true));
+    expect(d.sidebar.visible).toBe(true);
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['showFiles', 'files'],
+    ['showOutline', 'outline'],
+  ] as const)('reveals the sidebar in its mode from %s, and ticks Show Sidebar (sidebar spec item 3)', async (handler, mode) => {
+    const d = deps();
+    d.sidebar.visible = false;
+
+    makeMenuHandlers(d)[handler]();
+
+    await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(true));
+    expect(d.revealSidebar).toHaveBeenCalledExactlyOnceWith(mode);
     expect(message).not.toHaveBeenCalled();
   });
 
@@ -620,18 +816,34 @@ describe('makeMenuHandlers', () => {
       expect(message).not.toHaveBeenCalled();
     });
 
-    it('keeps the outline on Show Outline and puts back the tick the menu flipped (Ruling 157)', async () => {
+    it('keeps the sidebar on Show Sidebar and puts back the tick the menu flipped (Ruling 157)', async () => {
       const d = deps();
       const h = makeMenuHandlers(d);
 
-      h.toggleOutline();
-      await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenCalledWith(true));
-      expect(d.outline.visible).toBe(true);
+      h.toggleSidebar();
+      await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenCalledWith(true));
+      expect(d.sidebar.visible).toBe(true);
 
-      d.outline.visible = false;
-      h.toggleOutline();
-      await vi.waitFor(() => expect(d.setOutlineChecked).toHaveBeenLastCalledWith(false));
-      expect(d.outline.visible).toBe(false);
+      d.sidebar.visible = false;
+      h.toggleSidebar();
+      await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(false));
+      expect(d.sidebar.visible).toBe(false);
+      expect(message).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing for View > Files and Outline (sidebar spec item 3)', async () => {
+      const d = deps();
+      d.sidebar.visible = false;
+      const h = makeMenuHandlers(d);
+
+      h.showFiles();
+      h.showOutline();
+
+      await vi.waitFor(() => expect(focusedSettingsWindow).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(d.revealSidebar).not.toHaveBeenCalled();
+      expect(d.setSidebarChecked).not.toHaveBeenCalled();
+      expect(d.sidebar.visible).toBe(false);
       expect(message).not.toHaveBeenCalled();
     });
 
@@ -687,6 +899,20 @@ describe('makeMenuHandlers', () => {
       expect(mainWindow.unminimize).toHaveBeenCalledTimes(3);
       expect(mainWindow.show).toHaveBeenCalledTimes(3);
       expect(mainWindow.setFocus).toHaveBeenCalledTimes(3);
+    });
+
+    // The folder is the document window's, so it comes forward to show the change.
+    it('brings the main window forward for Open Folder… and Close Folder, then acts there', async () => {
+      const order: string[] = [];
+      mainWindow.setFocus.mockImplementation(async () => void order.push('focus'));
+      vi.mocked(chooseFolder).mockImplementation(async () => void order.push('choose'));
+      vi.mocked(closeFolder).mockImplementation(() => void order.push('close'));
+      const h = makeMenuHandlers(deps());
+
+      await h.openFolder();
+      h.closeFolder();
+
+      await vi.waitFor(() => expect(order).toEqual(['focus', 'choose', 'focus', 'close']));
     });
   });
 
@@ -773,6 +999,20 @@ describe('tab switching keys (Ruling 167)', () => {
     await vi.waitFor(() => expect(d.workspace.nextTab).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(d.workspace.nextTab).toHaveBeenCalledOnce();
+  });
+
+  it('switches no tab while an in-page prompt is open (Ruling 133)', () => {
+    setMenuBlocked(() => true);
+    onTestFinished(() => setMenuBlocked(() => false));
+    const h = { nextTab: vi.fn(), previousTab: vi.fn() };
+    const stop = listenTabSwitchKeys(h, 'macos');
+    onTestFinished(stop);
+
+    document.body.dispatchEvent(key('Tab', { ctrlKey: true }));
+    document.body.dispatchEvent(key('Tab', { ctrlKey: true, shiftKey: true }));
+
+    expect(h.nextTab).not.toHaveBeenCalled();
+    expect(h.previousTab).not.toHaveBeenCalled();
   });
 
   it('runs the handler before the editor sees the key, until stopped', () => {

@@ -1,9 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow, Window, WindowEvent};
 
+use crate::folder_watch::FolderWatches;
+use crate::folders::{follow, PathMove};
 use crate::open_queue::{self, OpenQueue};
 use crate::watch::Watcher;
 use crate::SETTINGS;
@@ -31,6 +34,9 @@ struct Claims {
     next_handoff: u64,
     /// The window each completed hand-over went to, oldest first.
     adopters: Vec<String>,
+    /// (label, path) for each claim a rename moved away, so a save that read the path before
+    /// the window heard of the move is refused (Ruling 114).
+    moved_away: HashSet<(String, String)>,
 }
 
 /// Where hand-overs stand app-wide, for a quit round (Ruling 235).
@@ -62,12 +68,13 @@ impl Handoff {
 
 impl PathRegistry {
     /// The label of another window that owns `path`, or None once `label` owns it.
-    fn claim(&self, label: &str, path: &str) -> Option<String> {
-        let paths = &mut self.claims().paths;
-        match paths.get(path) {
+    pub(crate) fn claim(&self, label: &str, path: &str) -> Option<String> {
+        let mut claims = self.claims();
+        match claims.paths.get(path) {
             Some(owner) if owner != label => Some(owner.clone()),
             _ => {
-                paths.insert(path.to_owned(), label.to_owned());
+                claims.paths.insert(path.to_owned(), label.to_owned());
+                claims.moved_away.remove(&(label.to_owned(), path.to_owned()));
                 None
             }
         }
@@ -114,6 +121,7 @@ impl PathRegistry {
             // A third window may have the file if the opener closed meanwhile; it keeps it.
             let owner = claims.paths.get(&path);
             if owner.is_none_or(|owner| *owner == handoff.from) {
+                claims.moved_away.remove(&(handoff.to.clone(), path.clone()));
                 claims.paths.insert(path, handoff.to);
             }
         }
@@ -153,6 +161,7 @@ impl PathRegistry {
     pub fn drop_window(&self, label: &str) {
         let mut claims = self.claims();
         claims.paths.retain(|_, owner| owner != label);
+        claims.moved_away.retain(|(owner, _)| owner != label);
         claims
             .handoffs
             .retain(|_, h| h.left_to.as_deref() != Some(label));
@@ -166,6 +175,58 @@ impl PathRegistry {
                 handoff.left_to = Some(handoff.from.clone());
             }
         }
+    }
+
+    /// Moves every claim, and every pending hand-over's path, that equals `from` or lies
+    /// under it, to the same place under `to`. Returns each moved claim's window and move.
+    pub(crate) fn move_under(&self, from: &Path, to: &Path) -> Vec<(String, PathMove)> {
+        let new_path = |path: &str| {
+            follow(Path::new(path), from, to).map(|p| p.to_string_lossy().into_owned())
+        };
+        let mut claims = self.claims();
+        let moved: Vec<(String, String, String)> = claims
+            .paths
+            .iter()
+            .filter_map(|(path, label)| Some((path.clone(), new_path(path)?, label.clone())))
+            .collect();
+        for (old, _, _) in &moved {
+            claims.paths.remove(old);
+        }
+        let mut moves = Vec::new();
+        for (old, new, label) in moved {
+            claims.paths.insert(new.clone(), label.clone());
+            // A rename back to an earlier name claims that name again (final review F1).
+            claims.moved_away.remove(&(label.clone(), new.clone()));
+            claims.moved_away.insert((label.clone(), old.clone()));
+            moves.push((label, PathMove { from: old, to: new }));
+        }
+        // Else a hand-over decided after the move would claim the old path. The window it
+        // goes to will own the doc, so it hears of the move too.
+        for handoff in claims.handoffs.values_mut() {
+            let Some(old) = handoff.path.clone() else {
+                continue;
+            };
+            if let Some(new) = new_path(&old) {
+                handoff.path = Some(new.clone());
+                let told = (handoff.to.clone(), PathMove { from: old, to: new });
+                if !moves.contains(&told) {
+                    moves.push(told);
+                }
+            }
+        }
+        moves
+    }
+
+    pub(crate) fn claimed(&self) -> Vec<String> {
+        self.claims().paths.keys().cloned().collect()
+    }
+
+    /// True when a rename moved `label`'s claim on `path` elsewhere, and `label` has not
+    /// claimed `path` again since.
+    pub(crate) fn moved_away(&self, label: &str, path: &str) -> bool {
+        self.claims()
+            .moved_away
+            .contains(&(label.to_owned(), path.to_owned()))
     }
 
     #[cfg(test)]
@@ -293,16 +354,21 @@ fn front_open(focus: &FocusOrder, open: Vec<String>) -> Option<String> {
     focused.or_else(|| open.into_iter().min())
 }
 
-/// The app's window-event hook: keeps the registry, focus order, open queue and file watches
-/// current, and hands the app menu on when a document window closes.
+/// The app's window-event hook: keeps the registry, focus order, open queue, file watches and
+/// folder watches current, and hands the app menu on when a document window closes.
 pub fn on_doc_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     let app = window.app_handle();
     let open = || app.webview_windows().into_keys().collect();
     let registry = window.state::<PathRegistry>();
     let focus = window.state::<FocusOrder>();
     let claim = on_window_event(&registry, &focus, window.label(), event, open);
-    if let (WindowEvent::Destroyed, Some(watcher)) = (event, window.try_state::<Watcher>()) {
-        watcher.drop_window(window.label());
+    if matches!(event, WindowEvent::Destroyed) {
+        if let Some(watcher) = window.try_state::<Watcher>() {
+            watcher.drop_window(window.label());
+        }
+        if let Some(folders) = window.try_state::<FolderWatches>() {
+            folders.drop_window(window.label());
+        }
     }
     open_queue::lock(&window.state::<Mutex<OpenQueue>>()).window_event(
         window.label(),
@@ -749,6 +815,21 @@ mod tests {
     }
 
     #[test]
+    fn a_path_handed_back_to_a_window_a_rename_took_it_from_is_its_own_again() {
+        let registry = PathRegistry::default();
+        registry.claim("w-1", A);
+        registry.move_under(Path::new(A), Path::new("/notes/b.md"));
+        assert!(registry.moved_away("w-1", A));
+        // A new a.md, opened in main, then dragged to w-1.
+        registry.claim("main", A);
+        let id = registry.begin_handoff("main", "w-1", Some(A.to_owned()));
+
+        assert!(registry.complete_handoff("w-1", id));
+
+        assert!(!registry.moved_away("w-1", A));
+    }
+
+    #[test]
     fn a_cancelled_hand_over_leaves_the_path_with_the_opener() {
         let registry = PathRegistry::default();
         registry.claim("main", A);
@@ -851,6 +932,100 @@ mod tests {
         registry.claim("w-2", A);
         assert!(registry.complete_handoff("w-1", id));
         assert_eq!(registry.claim("w-1", A), Some("w-2".to_owned()));
+    }
+
+    /// `parts` joined below `/n` with the OS's separator, as claim keys are.
+    fn under_n(parts: &[&str]) -> String {
+        let mut path = Path::new("/n").to_path_buf();
+        path.extend(parts);
+        path.to_string_lossy().into_owned()
+    }
+
+    fn moved(from: &str, to: &str) -> PathMove {
+        PathMove {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_move_takes_every_claim_at_or_under_the_old_folder_and_no_other() {
+        let registry = PathRegistry::default();
+        let (a, b) = (under_n(&["docs", "a.md"]), under_n(&["docs", "sub", "b.md"]));
+        let beside = under_n(&["docs2", "c.md"]);
+        registry.claim("main", &a);
+        registry.claim("w-1", &b);
+        registry.claim("w-2", &beside);
+
+        let mut moves = registry.move_under(
+            Path::new(&under_n(&["docs"])),
+            Path::new(&under_n(&["old"])),
+        );
+        moves.sort();
+
+        let (new_a, new_b) = (under_n(&["old", "a.md"]), under_n(&["old", "sub", "b.md"]));
+        assert_eq!(
+            moves,
+            [
+                ("main".to_owned(), moved(&a, &new_a)),
+                ("w-1".to_owned(), moved(&b, &new_b)),
+            ]
+        );
+        assert_eq!(registry.claim("w-3", &new_a), Some("main".to_owned()));
+        assert_eq!(registry.claim("w-3", &new_b), Some("w-1".to_owned()));
+        assert_eq!(registry.claim("w-3", &beside), Some("w-2".to_owned()));
+        assert_eq!(registry.claim("w-3", &a), None, "the old path is free");
+    }
+
+    #[test]
+    fn a_file_move_takes_the_claim_on_the_file_itself() {
+        let registry = PathRegistry::default();
+        let (old, new) = (under_n(&["notes.md"]), under_n(&["Notes.md"]));
+        registry.claim("main", &old);
+
+        let moves = registry.move_under(Path::new(&old), Path::new(&new));
+
+        assert_eq!(moves, [("main".to_owned(), moved(&old, &new))]);
+        assert_eq!(registry.claim("w-1", &new), Some("main".to_owned()));
+    }
+
+    #[test]
+    fn a_hand_over_pending_across_a_move_completes_at_the_new_path() {
+        let registry = PathRegistry::default();
+        let (old, new) = (under_n(&["docs", "a.md"]), under_n(&["old", "a.md"]));
+        registry.claim("main", &old);
+        let id = registry.begin_handoff("main", "w-1", Some(old.clone()));
+
+        registry.move_under(
+            Path::new(&under_n(&["docs"])),
+            Path::new(&under_n(&["old"])),
+        );
+        assert!(registry.complete_handoff("w-1", id));
+
+        assert_eq!(registry.claim("w-2", &new), Some("w-1".to_owned()));
+        assert_eq!(registry.claim("w-2", &old), None, "no stale claim at the old path");
+    }
+
+    #[test]
+    fn a_move_also_names_the_window_a_pending_hand_over_goes_to() {
+        let registry = PathRegistry::default();
+        let (old, new) = (under_n(&["docs", "a.md"]), under_n(&["old", "a.md"]));
+        registry.claim("main", &old);
+        registry.begin_handoff("main", "w-1", Some(old.clone()));
+
+        let mut moves = registry.move_under(
+            Path::new(&under_n(&["docs"])),
+            Path::new(&under_n(&["old"])),
+        );
+        moves.sort();
+
+        assert_eq!(
+            moves,
+            [
+                ("main".to_owned(), moved(&old, &new)),
+                ("w-1".to_owned(), moved(&old, &new)),
+            ]
+        );
     }
 
     #[test]
@@ -1111,8 +1286,8 @@ mod tests {
             on_doc_window_event(&w1, &WindowEvent::Destroyed);
             open_queue::open_from_outside(app.handle(), vec!["/b.md".to_owned()]);
 
-            assert_eq!(*in_w1.lock().unwrap(), [r#"{"paths":["/a.md"]}"#]);
-            assert_eq!(*in_main.lock().unwrap(), [r#"{"paths":["/b.md"]}"#]);
+            assert_eq!(*in_w1.lock().unwrap(), [r#"{"paths":["/a.md"],"folder":null,"folders_not_opened":0}"#]);
+            assert_eq!(*in_main.lock().unwrap(), [r#"{"paths":["/b.md"],"folder":null,"folders_not_opened":0}"#]);
         }
     }
 }

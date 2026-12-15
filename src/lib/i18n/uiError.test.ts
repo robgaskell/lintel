@@ -157,6 +157,29 @@ describe("Rust's error codes", () => {
     expect(orphans).toEqual([]);
   });
 
+  it('include the Files sidebar errors, each naming the folder', () => {
+    const folders = found.filter(({ file }) => file === 'folders.rs');
+    for (const code of ['folders.notFound', 'folders.unreadable', 'folders.notAFolder']) {
+      expect(folders.find((error) => error.code === code)?.args).toEqual(['name']);
+    }
+  });
+
+  it('include the folder watch errors, the limit naming nothing and the other its reason', () => {
+    const watch = found.filter(({ file }) => file === 'folder_watch.rs');
+    expect(watch.find((error) => error.code === 'folders.watchLimit')?.args).toEqual([]);
+    expect(watch.find((error) => error.code === 'folders.watchFailed')?.args).toEqual(['reason']);
+  });
+
+  it('include the rename failure, naming the item and the reason', () => {
+    const folders = found.filter(({ file }) => file === 'folders.rs');
+    expect(folders.find((error) => error.code === 'files.renameFailed')?.args).toEqual(['name', 'reason']);
+  });
+
+  it('include the trash failure, naming the item and the reason', () => {
+    const folders = found.filter(({ file }) => file === 'folders.rs');
+    expect(folders.find((error) => error.code === 'trash.failed')?.args).toEqual(['name', 'reason']);
+  });
+
   it('name one English text each', () => {
     const seen = new Map<string, string>();
     const clashes = found.flatMap(({ code, english }) => {

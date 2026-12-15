@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State, Window};
 
 use crate::files;
+use crate::folders::{follow, followed, PathMove};
 use crate::ui_error::UiError;
 
 pub const FILE_CHANGED: &str = "lintel://file-changed";
@@ -24,6 +25,7 @@ pub const FILE_REMOVED: &str = "lintel://file-removed";
 pub const WATCH_FAILED: &str = "lintel://watch-failed";
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
 // Another program may still have the file open; Windows then refuses the read.
 const READ_RETRY: Duration = Duration::from_millis(100);
 // FSEvents keeps watching a folder that goes away and reports it when it is put back;
@@ -68,10 +70,16 @@ struct Folders {
 pub struct Watcher {
     files: Arc<Mutex<Files>>,
     sink: Sink,
+    /// Signalled when a save or a rename ends.
+    gate: Condvar,
     /// Owned by the OS watcher thread; tests look at it here.
     #[cfg(test)]
     folders: Arc<Mutex<Folders>>,
-    os_requests: Sender<OsRequest>,
+    /// The handler holds it weakly, so the thread ends with the Watcher.
+    os_requests: Arc<Sender<OsRequest>>,
+    /// Whether each held save had heard of its move when the last hold ended.
+    #[cfg(test)]
+    held_saves_at_hold_end: Mutex<Vec<bool>>,
 }
 
 struct WatchRead {
@@ -88,9 +96,14 @@ enum OsRequest {
     Sync { folder: PathBuf, renew: bool },
     /// Check these paths, as an event would.
     Check(HashSet<PathBuf>),
+    /// End the watch of every folder at or under `under`, then answer.
+    Release { under: PathBuf, done: Sender<()> },
     /// Answers once every earlier request is done.
     #[cfg(test)]
     Flush(Sender<()>),
+    /// Keeps the thread busy until the test lets go.
+    #[cfg(test)]
+    Hold(Receiver<()>),
 }
 
 #[derive(Default)]
@@ -100,13 +113,37 @@ struct Files {
     /// Watched folders that disappeared. Where the OS ends their watch, it is renewed when a
     /// file in them is watched or saved again.
     lost: HashSet<PathBuf>,
+    /// Folders a trash removed, whose OS watch is gone, each with the nearest folder still
+    /// there, watched meanwhile so that their return is noticed (Ruling 132).
+    removed: HashMap<PathBuf, Option<PathBuf>>,
+    /// The path a rename is moving: folders at or under it stay unwatched and unchecked until
+    /// the rename is done. One rename runs at a time (folders.rs).
+    held: Option<PathBuf>,
+    /// Lintel's own saves running now, by file, watched or not.
+    saves_running: HashMap<PathBuf, usize>,
+    /// Saves waiting on a rename, by number: the file each would write, and whether the
+    /// rename moved it.
+    held_saves: HashMap<u64, (PathBuf, bool)>,
+    next_held_save: u64,
 }
 
 impl Files {
     /// Whether the OS should watch `folder` now.
     fn wants(&self, folder: &Path) -> bool {
-        self.folder_counts.contains_key(folder)
+        let holds_files = self.folder_counts.contains_key(folder)
             && (OS_WATCH_SURVIVES || !self.lost.contains(folder))
+            && !self.removed.contains_key(folder);
+        let awaits_return = self.removed.values().any(|guard| guard.as_deref() == Some(folder));
+        (holds_files || awaits_return) && !self.is_held(folder)
+    }
+
+    fn is_held(&self, path: &Path) -> bool {
+        self.held.as_ref().is_some_and(|held| path.starts_with(held))
+    }
+
+    /// Forgets that `folder` was lost or removed. True when it was either.
+    fn came_back(&mut self, folder: &Path) -> bool {
+        self.lost.remove(folder) | self.removed.remove(folder).is_some()
     }
 
     /// Counts one watched file fewer in `folder`. True when that was the last one.
@@ -120,6 +157,7 @@ impl Files {
         }
         self.folder_counts.remove(folder);
         self.lost.remove(folder);
+        self.removed.remove(folder);
         true
     }
 }
@@ -152,6 +190,24 @@ impl Watched {
     fn set_hash(&mut self, hash: Option<String>) {
         self.hash = hash;
         self.version += 1;
+    }
+
+    /// Takes in the watches of the file `moved` onto this path. Answers a notice for each watch
+    /// here that last heard of another file.
+    fn join(&mut self, moved: Watched) -> Vec<(String, Notice)> {
+        let notices = if self.hash == moved.hash {
+            Vec::new()
+        } else {
+            self.hash = moved.hash;
+            self.notices(|_, _| true)
+        };
+        self.version = self.version.max(moved.version) + 1;
+        self.saves += moved.saves;
+        self.missed |= moved.missed;
+        for (sub, count) in moved.subs {
+            *self.subs.entry(sub).or_insert(0) += count;
+        }
+        notices
     }
 
     /// A notice of `hash` for each watch that `send_to` accepts, by label and spelling.
@@ -189,9 +245,11 @@ impl Watcher {
             watcher: Err(not_started("")),
             watching: HashSet::new(),
         }));
+        let (os_requests, requests) = mpsc::channel();
+        let os_requests = Arc::new(os_requests);
         let (on_files, on_sink) = (Arc::clone(&files), Arc::clone(&sink));
         // Weak: the OS watcher owns this handler, so a strong reference would keep it alive.
-        let on_folders = Arc::downgrade(&folders);
+        let (on_folders, on_requests) = (Arc::downgrade(&folders), Arc::downgrade(&os_requests));
         let started = new_debouncer(
             DEBOUNCE,
             None,
@@ -201,6 +259,12 @@ impl Watcher {
                     let paths = events.iter().flat_map(|e| e.event.paths.iter().cloned());
                     let (notices, lost) = check(&on_files, paths.collect(), rescan);
                     drop_lost(&on_files, &on_folders, &lost);
+                    // A trashed folder may be back; the OS watcher thread looks.
+                    if !lock(&on_files).removed.is_empty() {
+                        if let Some(requests) = on_requests.upgrade() {
+                            let _ = requests.send(OsRequest::Check(HashSet::new()));
+                        }
+                    }
                     for (label, notice) in notices {
                         on_sink(&label, notice);
                     }
@@ -217,16 +281,18 @@ impl Watcher {
             eprintln!("{err}");
         }
         lock(&folders).watcher = started;
-        let (os_requests, requests) = mpsc::channel();
         let (os_files, os_folders, os_sink) =
             (Arc::clone(&files), Arc::clone(&folders), Arc::clone(&sink));
         thread::spawn(move || serve_os_requests(&requests, &os_files, &os_folders, &os_sink));
         Self {
             files,
             sink,
+            gate: Condvar::new(),
             #[cfg(test)]
             folders,
             os_requests,
+            #[cfg(test)]
+            held_saves_at_hold_end: Mutex::default(),
         }
     }
 
@@ -265,7 +331,7 @@ impl Watcher {
         let folder = folder_of(&key).to_path_buf();
         let mut notices = Vec::new();
         let mut files = self.lock();
-        let renew = folder_back && files.lost.remove(&folder);
+        let renew = folder_back && files.came_back(&folder);
         let existed = files.by_key.contains_key(&key);
         if !existed {
             *files.folder_counts.entry(folder.clone()).or_insert(0) += 1;
@@ -371,16 +437,40 @@ impl Watcher {
         write: impl FnOnce() -> Result<String, UiError>,
     ) -> Result<String, UiError> {
         let key = watch_key(path);
-        if let Some(watched) = self.lock().by_key.get_mut(&key) {
-            watched.saves += 1;
+        {
+            let mut files = self.lock();
+            // A save never overlaps a rename of its file or a folder above it, so the save's
+            // end finds its file (Rulings 106, 107). Other saves go ahead.
+            if files.is_held(&key) {
+                let id = files.next_held_save;
+                files.next_held_save += 1;
+                files.held_saves.insert(id, (key.clone(), false));
+                while files.is_held(&key) {
+                    files = self.wait(files);
+                }
+                if files.held_saves.remove(&id).is_some_and(|(_, moved)| moved) {
+                    return Err(files::moved_while_saving());
+                }
+            }
+            *files.saves_running.entry(key.clone()).or_insert(0) += 1;
+            if let Some(watched) = files.by_key.get_mut(&key) {
+                watched.saves += 1;
+            }
         }
         let written = write();
         let folder = folder_of(&key);
         let mut notices = Vec::new();
         let mut recheck = false;
         let mut files = self.lock();
+        if let Some(count) = files.saves_running.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                files.saves_running.remove(&key);
+            }
+        }
+        self.gate.notify_all();
         // The write landed in the folder, so it is back.
-        let renew = written.is_ok() && files.lost.remove(folder);
+        let renew = written.is_ok() && files.came_back(folder);
         if let Some(watched) = files.by_key.get_mut(&key) {
             // An unwatch and a new watch during the write start the count afresh.
             watched.saves = watched.saves.saturating_sub(1);
@@ -407,14 +497,186 @@ impl Watcher {
         written
     }
 
+    /// Ends every per-file OS watch of a folder that equals `path` or lies under it, before a
+    /// rename there: Windows refuses to rename a folder with a handle open inside it. The
+    /// folders stay unwatched until `restore`. Answers the folders released.
+    pub(crate) fn release_under(&self, path: &Path) -> Vec<PathBuf> {
+        let file_folders: Vec<PathBuf> = {
+            let mut files = self.lock();
+            while files.saves_running.keys().any(|key| key.starts_with(path)) {
+                files = self.wait(files);
+            }
+            files.held = Some(path.to_path_buf());
+            let under = files.folder_counts.keys().filter(|f| f.starts_with(path));
+            under.cloned().collect()
+        };
+        if file_folders.is_empty() {
+            return file_folders;
+        }
+        let (done, finished) = mpsc::channel();
+        self.os_request(OsRequest::Release {
+            under: path.to_path_buf(),
+            done,
+        });
+        // A stalled mount can hold the thread; the rename then reports what the OS says.
+        let _ = finished.recv_timeout(RELEASE_WAIT);
+        file_folders
+    }
+
+    /// Carries the watches along `moves`, then watches the released folders again where the
+    /// moves took them, and any folder a watch added there meanwhile.
+    pub(crate) fn restore(&self, released: Vec<PathBuf>, moves: &[PathMove]) {
+        // Before the hold ends, so a save waiting on it learns that its file moved.
+        for PathMove { from, to } in moves {
+            self.move_under(Path::new(from), Path::new(to));
+        }
+        let mut folders: BTreeSet<PathBuf> = released
+            .iter()
+            .map(|folder| followed(folder, moves))
+            .collect();
+        {
+            let mut files = self.lock();
+            #[cfg(test)]
+            {
+                *lock(&self.held_saves_at_hold_end) =
+                    files.held_saves.values().map(|(_, moved)| *moved).collect();
+            }
+            if let Some(held) = files.held.take() {
+                let held = followed(&held, moves);
+                let added = files.folder_counts.keys().filter(|f| f.starts_with(&held));
+                folders.extend(added.cloned());
+            }
+            self.gate.notify_all();
+        }
+        for folder in folders {
+            self.os_request(OsRequest::Sync {
+                folder,
+                renew: false,
+            });
+        }
+    }
+
+    /// Tells each window watching a file that equals `path` or lies under it that the file
+    /// is gone, as after a trash.
+    pub(crate) fn report_removed_under(&self, path: &Path) {
+        let notices = {
+            let mut files = self.lock();
+            let mut notices = Vec::new();
+            for (_, watched) in files.by_key.iter_mut().filter(|(key, _)| key.starts_with(path)) {
+                watched.set_hash(None);
+                notices.extend(watched.notices(|_, _| true));
+            }
+            notices
+        };
+        self.send(notices);
+    }
+
+    /// Ends a trash's hold without watching again (Ruling 129): the folders under it are gone
+    /// until they come back, by Put Back or made again (Ruling 132).
+    pub(crate) fn end_removal_hold(&self) {
+        {
+            let mut files = self.lock();
+            let files = &mut *files;
+            if let Some(held) = files.held.take() {
+                let under = files.folder_counts.keys().filter(|f| f.starts_with(&held));
+                let gone: Vec<PathBuf> = under.cloned().collect();
+                files.removed.extend(gone.into_iter().map(|folder| (folder, None)));
+            }
+            self.gate.notify_all();
+        }
+        // The OS watcher thread then watches where each would come back.
+        self.os_request(OsRequest::Check(HashSet::new()));
+    }
+
+    /// Carries each watch of a file that equals `from` or lies under it to its path under `to`,
+    /// joining any watch already there. The front end spells watched paths canonically, so
+    /// spellings move the same way.
+    pub(crate) fn move_under(&self, from: &Path, to: &Path) {
+        let moved = |path: &Path| follow(path, from, to);
+        let mut notices = Vec::new();
+        let mut guard = self.lock();
+        let files = &mut *guard;
+        let keys: Vec<PathBuf> = files.by_key.keys().filter(|k| k.starts_with(from)).cloned().collect();
+        let mut carried = Vec::new();
+        for key in keys {
+            if let (Some(mut watched), Some(new)) = (files.by_key.remove(&key), moved(&key)) {
+                watched.subs = std::mem::take(&mut watched.subs)
+                    .into_iter()
+                    .map(|((label, spelling), count)| {
+                        let spelling = moved(Path::new(&spelling))
+                            .map_or(spelling, |p| p.to_string_lossy().into_owned());
+                        ((label, spelling), count)
+                    })
+                    .collect();
+                carried.push((new, watched));
+            }
+        }
+        let counts: Vec<(PathBuf, usize)> = files
+            .folder_counts
+            .iter()
+            .filter(|(folder, _)| folder.starts_with(from))
+            .map(|(folder, count)| (folder.clone(), *count))
+            .collect();
+        for (folder, count) in counts {
+            files.folder_counts.remove(&folder);
+            if let Some(new) = moved(&folder) {
+                *files.folder_counts.entry(new).or_insert(0) += count;
+            }
+        }
+        // A stale tab may still watch the path (final review F2): both keep watching it.
+        for (new, watched) in carried {
+            if let Some(there) = files.by_key.get_mut(&new) {
+                notices.extend(there.join(watched));
+                files.remove_folder(folder_of(&new));
+            } else {
+                files.by_key.insert(new, watched);
+            }
+        }
+        for (path, was_moved) in files.held_saves.values_mut() {
+            *was_moved |= path.starts_with(from);
+        }
+        files.lost = files.lost.drain().map(|f| moved(&f).unwrap_or(f)).collect();
+        files.removed = files
+            .removed
+            .drain()
+            .map(|(f, guard)| (moved(&f).unwrap_or(f), guard.map(|g| moved(&g).unwrap_or(g))))
+            .collect();
+        files.held = files.held.take().map(|h| moved(&h).unwrap_or(h));
+        drop(guard);
+        self.send(notices);
+    }
+
     fn os_request(&self, request: OsRequest) {
         // Fails only once the thread has ended: when the Watcher drops, or after a panic.
         let _ = self.os_requests.send(request);
     }
 
+    /// Keeps the OS watcher thread busy until the returned sender drops.
+    #[cfg(test)]
+    pub(crate) fn hold_os_thread(&self) -> Sender<()> {
+        let (free, held) = mpsc::channel();
+        self.os_request(OsRequest::Hold(held));
+        free
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rename_held(&self) -> bool {
+        self.lock().held.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn os_watching(&self, folder: &Path) -> bool {
+        lock(&self.folders).watching.contains(folder)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held_save_count(&self) -> usize {
+        self.lock().held_saves.len()
+    }
+
     /// Waits until the OS watcher thread has done every request sent so far.
     #[cfg(test)]
-    fn flush(&self) {
+    pub(crate) fn flush(&self) {
         let (done, finished) = mpsc::channel();
         self.os_request(OsRequest::Flush(done));
         // A stuck thread fails the test instead of hanging it.
@@ -429,6 +691,12 @@ impl Watcher {
 
     fn lock(&self) -> MutexGuard<'_, Files> {
         lock(&self.files)
+    }
+
+    fn wait<'a>(&self, files: MutexGuard<'a, Files>) -> MutexGuard<'a, Files> {
+        self.gate
+            .wait(files)
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -467,27 +735,113 @@ fn serve_os_requests(
     sink: &Sink,
 ) {
     for request in requests {
-        let checked = match request {
-            OsRequest::Sync { folder, renew } => match sync_folder(files, folders, &folder, renew) {
-                // Catches a change made before the watch began.
-                Ok(true) => HashSet::from([folder]),
-                Ok(false) => continue,
-                Err(err) => {
-                    eprintln!("{err}");
-                    send(sink, failed(files, &folder, &err));
-                    continue;
-                }
-            },
-            OsRequest::Check(paths) => paths,
-            #[cfg(test)]
-            OsRequest::Flush(done) => {
-                let _ = done.send(());
-                continue;
+        serve_os_request(request, files, folders, sink);
+        let back = revisit_removed(files, folders, sink);
+        if !back.is_empty() {
+            send(sink, check(files, back, false).0);
+        }
+    }
+}
+
+fn serve_os_request(
+    request: OsRequest,
+    files: &Mutex<Files>,
+    folders: &Arc<Mutex<Folders>>,
+    sink: &Sink,
+) {
+    let checked = match request {
+        OsRequest::Sync { folder, renew } => match sync_folder(files, folders, &folder, renew) {
+            // Catches a change made before the watch began.
+            Ok(true) => HashSet::from([folder]),
+            Ok(false) => return,
+            Err(err) => {
+                eprintln!("{err}");
+                send(sink, failed(files, &folder, &err));
+                return;
             }
-        };
-        let (notices, lost) = check(files, checked, false);
-        drop_lost(files, &Arc::downgrade(folders), &lost);
-        send(sink, notices);
+        },
+        OsRequest::Check(paths) => paths,
+        OsRequest::Release { under, done } => {
+            release_folders(folders, &under);
+            let _ = done.send(());
+            return;
+        }
+        #[cfg(test)]
+        OsRequest::Flush(done) => {
+            let _ = done.send(());
+            return;
+        }
+        #[cfg(test)]
+        OsRequest::Hold(free) => {
+            let _ = free.recv_timeout(Duration::from_secs(30));
+            return;
+        }
+    };
+    let (notices, lost) = check(files, checked, false);
+    drop_lost(files, &Arc::downgrade(folders), &lost);
+    send(sink, notices);
+}
+
+/// Watches again each folder a trash removed that is back, and for each other one the
+/// nearest folder still there, so that its return makes an event. Ends any such watch no
+/// longer needed. Answers the folders back, whose files are then checked.
+fn revisit_removed(files: &Mutex<Files>, folders: &Mutex<Folders>, sink: &Sink) -> HashSet<PathBuf> {
+    let removed: Vec<(PathBuf, Option<PathBuf>)> =
+        lock(files).removed.iter().map(|(f, g)| (f.clone(), g.clone())).collect();
+    let mut back = HashSet::new();
+    let mut guards = Vec::new();
+    for (folder, old) in removed {
+        // Stat outside the files lock, as every disk read is.
+        if folder.is_dir() {
+            back.insert(folder);
+            continue;
+        }
+        let guard = folder.ancestors().skip(1).find(|a| a.is_dir()).map(Path::to_path_buf);
+        if guard != old {
+            guards.push((folder, guard));
+        }
+    }
+    {
+        let mut files = lock(files);
+        for folder in &back {
+            files.came_back(folder);
+        }
+        for (folder, guard) in guards {
+            if let Some(slot) = files.removed.get_mut(&folder) {
+                *slot = guard;
+            }
+        }
+    }
+    for folder in &back {
+        if let Err(err) = sync_folder(files, folders, folder, true) {
+            eprintln!("{err}");
+            send(sink, failed(files, folder, &err));
+        }
+    }
+    // Guards come and go; a folder holding watched files is synced by its own requests.
+    let unheld: Vec<PathBuf> = {
+        let os = lock(folders);
+        let files = lock(files);
+        let guards = files.removed.values().flatten();
+        let wanted: Vec<PathBuf> = guards.filter(|g| !os.watching.contains(*g)).cloned().collect();
+        let stale = os.watching.iter().filter(|w| !files.folder_counts.contains_key(*w) && !files.wants(w));
+        stale.cloned().chain(wanted).collect()
+    };
+    for folder in unheld {
+        let _ = sync_folder(files, folders, &folder, false);
+    }
+    back
+}
+
+fn release_folders(folders: &Mutex<Folders>, under: &Path) {
+    let mut guard = lock(folders);
+    let os = &mut *guard;
+    let released: Vec<PathBuf> = os.watching.iter().filter(|f| f.starts_with(under)).cloned().collect();
+    for folder in released {
+        if let Ok(watcher) = os.watcher.as_mut() {
+            let _ = watcher.unwatch(&folder);
+        }
+        os.watching.remove(&folder);
     }
 }
 
@@ -579,11 +933,13 @@ struct DiskReads {
 }
 
 fn read_disk(files: &Mutex<Files>, paths: &HashSet<PathBuf>, rescan: bool) -> DiskReads {
+    // A folder being renamed is briefly gone; its files are not.
     let (folders, snapshot): (Vec<PathBuf>, Vec<(PathBuf, u64)>) = {
         let files = lock(files);
-        let folders = files.folder_counts.keys().cloned().collect();
-        let keys = files.by_key.iter().map(|(k, w)| (k.clone(), w.version));
-        (folders, keys.collect())
+        let folders = files.folder_counts.keys().filter(|f| !files.is_held(f));
+        let keys = files.by_key.iter().filter(|(k, _)| !files.is_held(k));
+        let keys = keys.map(|(k, w)| (k.clone(), w.version));
+        (folders.cloned().collect(), keys.collect())
     };
     // Windows sends no event for its watched folder's own rename, so any batch checks
     // whether a watched folder is gone; a rename alone is noticed at the next event.
@@ -617,6 +973,9 @@ fn apply_reads(files: &Mutex<Files>, reads: DiskReads) -> (Vec<(String, Notice)>
     let mut files = lock(files);
     let mut notices = Vec::new();
     for (key, version, now) in reads {
+        if files.is_held(&key) {
+            continue;
+        }
         let Some(watched) = files.by_key.get_mut(&key) else {
             continue;
         };
@@ -640,7 +999,9 @@ fn apply_reads(files: &Mutex<Files>, reads: DiskReads) -> (Vec<(String, Notice)>
     }
     let gone: Vec<PathBuf> = vanished
         .into_iter()
-        .filter(|f| files.folder_counts.contains_key(f) && !files.lost.contains(f))
+        .filter(|f| {
+            files.folder_counts.contains_key(f) && !files.lost.contains(f) && !files.is_held(f)
+        })
         .collect();
     files.lost.extend(gone.iter().cloned());
     (notices, gone)
@@ -716,7 +1077,8 @@ fn folder_of(key: &Path) -> &Path {
     key.parent().unwrap_or(key)
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+/// Locks `mutex`, going on after a panic poisoned it.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1667,6 +2029,22 @@ mod tests {
         assert_quiet(&notices);
     }
 
+    // Both removes must run: a folder left in `removed` keeps its OS watch off for good.
+    #[test]
+    fn came_back_forgets_a_folder_both_lost_and_removed() {
+        let folder = PathBuf::from("/n/docs");
+        let mut files = Files::default();
+        files.folder_counts.insert(folder.clone(), 1);
+        files.lost.insert(folder.clone());
+        files.removed.insert(folder.clone(), None);
+
+        assert!(files.came_back(&folder));
+
+        assert!(!files.lost.contains(&folder));
+        assert!(!files.removed.contains_key(&folder));
+        assert!(files.wants(&folder));
+    }
+
     #[test]
     fn a_rescan_checks_every_watched_file() {
         let dir = TempDir::new();
@@ -1717,6 +2095,410 @@ mod tests {
                 "args": {"folder": "/notes", "reason": "denied"},
                 "message": "Could not watch /notes: denied"})
         );
+    }
+
+    /// A fresh folder and its canonical path, which is how the front end spells paths.
+    fn canonical_dir() -> (TempDir, PathBuf) {
+        let dir = TempDir::new();
+        let real = files::canonical(&dir.0).unwrap();
+        (dir, real)
+    }
+
+    fn put(path: &Path, text: &str) -> String {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+
+    fn os_watched_paths(watcher: &Watcher) -> Vec<PathBuf> {
+        watcher.flush();
+        let folders = lock(&watcher.folders);
+        let os = folders.watcher.as_ref().unwrap();
+        os.watched_paths().unwrap().into_iter().map(|w| w.path).collect()
+    }
+
+    fn the_move(from: &Path, to: &Path) -> PathMove {
+        PathMove {
+            from: from.to_string_lossy().into_owned(),
+            to: to.to_string_lossy().into_owned(),
+        }
+    }
+
+    #[test]
+    fn a_released_folder_stays_unwatched_until_restored_even_when_a_file_there_is_watched() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        let a = put(&docs.join("a.md"), "a");
+        let b = put(&docs.join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "main", a, &hash("a"));
+        assert_eq!(os_watched_paths(&watcher), std::slice::from_ref(&docs));
+
+        let released = watcher.release_under(&docs);
+        assert_eq!(released, std::slice::from_ref(&docs));
+        assert_eq!(os_watched_paths(&watcher), [] as [PathBuf; 0]);
+
+        // A watch made meanwhile must not take the old folder's handle again.
+        watch_now(&watcher, "w-1", b, &hash("b"));
+        assert_eq!(os_watched_paths(&watcher), [] as [PathBuf; 0]);
+
+        watcher.restore(released, &[]);
+        assert_eq!(os_watched_paths(&watcher), [docs]);
+    }
+
+    #[test]
+    fn a_release_leaves_folders_beside_and_above_the_path_watched() {
+        let (_dir, root) = canonical_dir();
+        let top = put(&root.join("top.md"), "t");
+        let beside = put(&root.join("docs2").join("c.md"), "c");
+        put(&root.join("docs").join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "main", top, &hash("t"));
+        watch_now(&watcher, "main", beside, &hash("c"));
+
+        let released = watcher.release_under(&root.join("docs"));
+
+        assert!(released.is_empty());
+        assert_eq!(os_watched_paths(&watcher).len(), 2);
+    }
+
+    #[test]
+    fn a_moved_folder_s_watches_report_changes_at_the_new_path_and_nothing_at_the_old() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let released = watcher.release_under(&docs);
+        fs::rename(&docs, &old).unwrap();
+        watcher.move_under(&docs, &old);
+        watcher.restore(released, &[the_move(&docs, &old)]);
+        assert_eq!(os_watched_paths(&watcher), std::slice::from_ref(&old));
+
+        let new_a = put(&old.join("a.md"), "changed");
+        assert_eq!(next(&notices, "the write"), ("main".to_owned(), changed(&new_a, "changed")));
+        assert_quiet(&notices);
+    }
+
+    #[test]
+    fn a_check_while_a_folder_is_released_reports_none_of_its_files_gone() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let released = watcher.release_under(&docs);
+        fs::rename(&docs, root.join("old")).unwrap();
+        watcher.os_request(OsRequest::Check(HashSet::from([PathBuf::from(&a)])));
+        watcher.flush();
+
+        assert_quiet(&notices);
+        drop(released);
+    }
+
+    #[test]
+    fn a_save_that_overlaps_a_rename_leaves_outside_changes_reported_at_the_new_path() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+        let (writing, started) = mpsc::channel();
+        let (renamed, rename_done) = mpsc::channel();
+        let renamer = {
+            let (watcher, docs, old) = (Arc::clone(&watcher), docs.clone(), old.clone());
+            thread::spawn(move || {
+                started.recv().unwrap();
+                let released = watcher.release_under(&docs);
+                fs::rename(&docs, &old).unwrap();
+                watcher.move_under(&docs, &old);
+                watcher.restore(released, &[the_move(&docs, &old)]);
+                let _ = renamed.send(());
+            })
+        };
+
+        let saved = watcher.saving("main", &a, || {
+            writing.send(()).unwrap();
+            // Long enough for a rename that does not wait for the save to finish first.
+            let _ = rename_done.recv_timeout(Duration::from_secs(2));
+            fs::write(&a, "saved").map_err(not_started)?;
+            Ok(hash("saved"))
+        });
+        renamer.join().unwrap();
+        watcher.flush();
+
+        assert!(saved.is_ok(), "the save ran before the rename: {saved:?}");
+        let new_a = put(&old.join("a.md"), "outside");
+        assert_eq!(
+            next(&notices, "the outside write"),
+            ("main".to_owned(), changed(&new_a, "outside"))
+        );
+    }
+
+    #[test]
+    fn a_save_of_a_file_outside_a_rename_does_not_wait_for_it() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        put(&docs.join("a.md"), "a");
+        let other = put(&root.join("other").join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", other.clone(), &hash("b"));
+
+        let released = watcher.release_under(&docs);
+        let (done, finished) = mpsc::channel();
+        let saver = {
+            let watcher = Arc::clone(&watcher);
+            thread::spawn(move || {
+                let saved = watcher.saving("main", &other, || {
+                    fs::write(&other, "saved").map_err(not_started)?;
+                    Ok(hash("saved"))
+                });
+                let _ = done.send(saved.is_ok());
+            })
+        };
+        // A rename stuck on a dead mount must not hold up saves elsewhere (Ruling 107).
+        let saved = finished.recv_timeout(Duration::from_secs(2));
+        watcher.restore(released, &[]);
+        saver.join().unwrap();
+
+        assert_eq!(saved, Ok(true));
+    }
+
+    #[test]
+    fn a_save_under_a_folder_being_renamed_is_refused_and_outside_changes_stay_reported() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, &docs, &a, |released| {
+            fs::rename(&docs, &old).unwrap();
+            watcher.restore(released, &[the_move(&docs, &old)]);
+        });
+        watcher.flush();
+
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+        assert!(!docs.exists(), "the save wrote under the old path");
+        let new_a = put(&old.join("a.md"), "outside");
+        assert_eq!(
+            next(&notices, "the outside write"),
+            ("main".to_owned(), changed(&new_a, "outside"))
+        );
+    }
+
+    #[test]
+    fn restore_moves_the_watches_before_the_hold_on_a_waiting_save_ends() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, &docs, &a, |released| {
+            fs::rename(&docs, &old).unwrap();
+            watcher.restore(released, &[the_move(&docs, &old)]);
+        });
+
+        // Empty only if a spurious wake let the save go after the move, which is fine.
+        let heard = lock(&watcher.held_saves_at_hold_end).clone();
+        assert!(!heard.contains(&false), "the hold ended before the move: {heard:?}");
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+    }
+
+    /// Bounded, so a condition never met fails the test instead of hanging it.
+    fn poll_until(what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(10), "timed out waiting until {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Runs a real save of `a` that starts while `held` is released for a rename, then
+    /// lets `rename` finish that rename.
+    fn save_held_behind(
+        watcher: &Arc<Watcher>,
+        held: &Path,
+        a: &str,
+        rename: impl FnOnce(Vec<PathBuf>),
+    ) -> Result<String, UiError> {
+        let released = watcher.release_under(held);
+        let saver = {
+            let (watcher, a) = (Arc::clone(watcher), a.to_owned());
+            thread::spawn(move || watcher.saving("main", &a, || files::write_text(&a, "saved")))
+        };
+        poll_until("the save waits on the rename", || watcher.held_save_count() == 1);
+        rename(released);
+        saver.join().unwrap()
+    }
+
+    #[test]
+    fn a_save_held_behind_a_rename_that_moved_its_file_is_refused_and_writes_nothing() {
+        let (_dir, root) = canonical_dir();
+        let (docs, old) = (root.join("docs"), root.join("old"));
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, &docs, &a, |released| {
+            fs::rename(&docs, &old).unwrap();
+            watcher.move_under(&docs, &old);
+            watcher.restore(released, &[the_move(&docs, &old)]);
+        });
+
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+        assert!(!Path::new(&a).exists(), "the save wrote the old path");
+        assert_eq!(fs::read_to_string(old.join("a.md")).unwrap(), "a");
+    }
+
+    #[test]
+    fn a_save_held_behind_a_rename_of_its_own_file_leaves_no_stray_file() {
+        let (_dir, root) = canonical_dir();
+        let a = put(&root.join("a.md"), "a");
+        let b = root.join("b.md");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, Path::new(&a), &a, |released| {
+            fs::rename(&a, &b).unwrap();
+            watcher.move_under(Path::new(&a), &b);
+            watcher.restore(released, &[the_move(Path::new(&a), &b)]);
+        });
+
+        assert_eq!(saved.map_err(|e| e.code), Err("files.movedWhileSaving"));
+        assert!(!Path::new(&a).exists(), "the save wrote the old path");
+    }
+
+    #[test]
+    fn a_save_held_behind_a_rename_that_failed_writes_where_it_was() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        let a = put(&docs.join("a.md"), "a");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        watch_now(&watcher, "main", a.clone(), &hash("a"));
+
+        let saved = save_held_behind(&watcher, &docs, &a, |released| watcher.restore(released, &[]));
+
+        assert_eq!(saved.map_err(|e| e.code), Ok(hash("saved")));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "saved");
+    }
+
+    #[test]
+    fn a_rename_does_not_wait_for_a_save_of_a_file_outside_it() {
+        let (_dir, root) = canonical_dir();
+        let docs = root.join("docs");
+        put(&docs.join("a.md"), "a");
+        let other = put(&root.join("other").join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        let watcher = Arc::new(watcher);
+        let (writing, in_write) = mpsc::channel();
+        let (free, freed) = mpsc::channel::<()>();
+        let saver = {
+            let watcher = Arc::clone(&watcher);
+            thread::spawn(move || {
+                let _ = watcher.saving("main", &other, || {
+                    writing.send(()).unwrap();
+                    // Bounded, so a rename that waits for this save fails the test, not hangs it.
+                    let _ = freed.recv_timeout(Duration::from_secs(5));
+                    Ok(hash("b"))
+                });
+            })
+        };
+        in_write.recv_timeout(STUCK).unwrap();
+
+        let (done, finished) = mpsc::channel();
+        let renamer = {
+            let (watcher, docs) = (Arc::clone(&watcher), docs.clone());
+            thread::spawn(move || {
+                let released = watcher.release_under(&docs);
+                fs::rename(&docs, docs.with_file_name("old")).unwrap();
+                watcher.restore(released, &[]);
+                let _ = done.send(());
+            })
+        };
+        let renamed = finished.recv_timeout(Duration::from_secs(2));
+        free.send(()).unwrap();
+        saver.join().unwrap();
+        renamer.join().unwrap();
+
+        assert_eq!(renamed, Ok(()));
+    }
+
+    #[test]
+    fn a_release_with_no_watch_inside_does_not_wait_on_the_os_watcher_thread() {
+        let (_dir, root) = canonical_dir();
+        let top = put(&root.join("top.md"), "t");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "main", top.clone(), &hash("t"));
+        let (free, held) = mpsc::channel();
+        watcher.os_request(OsRequest::Hold(held));
+
+        let started = Instant::now();
+        let released = watcher.release_under(Path::new(&top));
+        let took = started.elapsed();
+        watcher.restore(released, &[]);
+        free.send(()).unwrap();
+
+        assert!(took < Duration::from_secs(1), "waited {took:?}");
+    }
+
+    // Final review F2: a stale tab may still watch the path a file moves onto.
+    #[test]
+    fn a_file_moved_onto_a_watched_path_keeps_every_window_s_watch_there() {
+        let (_dir, root) = canonical_dir();
+        let (a, b) = (put(&root.join("a.md"), "draft"), put(&root.join("b.md"), "old"));
+        let (watcher, notices) = watcher();
+        watch_now(&watcher, "A", a.clone(), &hash("draft"));
+        watch_now(&watcher, "B", b.clone(), &hash("old"));
+        thread::sleep(DEBOUNCE * 2);
+
+        // Held as a rename holds it, so no check races the move.
+        let released = watcher.release_under(&root);
+        fs::rename(&a, &b).unwrap();
+        watcher.restore(released, &[the_move(Path::new(&a), Path::new(&b))]);
+
+        {
+            let files = watcher.lock();
+            let subs: Vec<&str> = files.by_key[Path::new(&b)].subs.keys().map(|(l, _)| l.as_str()).collect();
+            assert_eq!(subs, ["A", "B"]);
+            assert_eq!(files.by_key.len(), 1);
+            assert_eq!(files.folder_counts.get(&root), Some(&1));
+        }
+        assert_eq!(next(&notices, "the move"), ("B".to_owned(), changed(&b, "draft")));
+        thread::sleep(DEBOUNCE * 2);
+        while notices.try_recv().is_ok() {}
+        fs::write(&b, "outside").unwrap();
+        let mut heard = vec![next(&notices, "an outside write"), next(&notices, "an outside write")];
+        heard.sort_by_key(|(label, _)| label.clone());
+        let want = |label: &str| (label.to_owned(), changed(&b, "outside"));
+        assert_eq!(heard, [want("A"), want("B")]);
+    }
+
+    #[test]
+    fn a_folder_moved_onto_a_watched_folder_adds_its_count_to_that_folder_s() {
+        let (_dir, root) = canonical_dir();
+        let (one, two) = (root.join("one"), root.join("two"));
+        let a = put(&one.join("a.md"), "a");
+        let b = put(&two.join("b.md"), "b");
+        let (watcher, _notices) = watcher();
+        watch_now(&watcher, "A", a, &hash("a"));
+        watch_now(&watcher, "B", b.clone(), &hash("b"));
+
+        watcher.move_under(&one, &two);
+        assert_eq!(watcher.lock().folder_counts.get(&two), Some(&2));
+
+        watcher.unwatch("B", &b);
+        assert_eq!(watcher.lock().folder_counts.get(&two), Some(&1));
     }
 
     mod in_the_app {
@@ -1777,6 +2559,7 @@ mod tests {
             block_on(files::write_text_file(
                 main,
                 app.state(),
+                app.state(),
                 path.clone(),
                 "mine".to_owned(),
                 None,
@@ -1798,6 +2581,7 @@ mod tests {
 
             let saved = block_on(files::write_text_file(
                 main,
+                app.state(),
                 app.state(),
                 path.clone(),
                 "mine".to_owned(),
@@ -1824,6 +2608,7 @@ mod tests {
 
             block_on(files::write_text_file(
                 main,
+                app.state(),
                 app.state(),
                 path.clone(),
                 "{ }".to_owned(),

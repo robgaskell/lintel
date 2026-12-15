@@ -1,0 +1,31 @@
+{
+  "label": "w-024",
+  "layout": {
+    "grid": {
+      "root": {
+        "type": "branch",
+        "data": [
+          {
+            "type": "leaf",
+            "data": { "views": ["id-024"], "activeView": "id-024", "id": "1" },
+            "size": 900
+          }
+        ],
+        "size": 700
+      },
+      "width": 900,
+      "height": 700,
+      "orientation": "HORIZONTAL"
+    },
+    "panels": {
+      "id-024": { "id": "id-024", "contentComponent": "doc", "title": "a.md" }
+    },
+    "activeGroup": "1"
+  },
+  "tabs": {
+    "id-024": { "path": "/notes/a.md", "pinned": false, "mode": "split", "topLine": 1 }
+  },
+  "outlineVisible": true,
+  "outlineCollapsed": true,
+  "outlineWidth": 300
+}

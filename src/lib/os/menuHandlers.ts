@@ -1,12 +1,15 @@
+import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { message, open } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
-import { focusedSettingsWindow, openSettingsWindow } from '../../settings/settingsWindow';
+import { SETTINGS_LABEL, focusedSettingsWindow, openSettingsWindow } from '../../settings/settingsWindow';
 import { docs, saveDoc, saveDocAs, type ViewMode } from '../docs/store.svelte';
 import { docIdOfPanel } from '../editor/views';
 import { exportDocx } from '../export/docx';
 import { exportHtml } from '../export/html';
 import { printDoc } from '../export/print';
+import { chooseFolder, closeFolder, openRecentFolder } from '../files/folder';
 import { copyNotices } from '../ipc';
+import type { SidebarMode } from '../layout/sidebar.svelte';
 import { runTabAction, type TabActionId } from '../layout/tabMenu';
 import type { Workspace } from '../layout/workspace';
 import { settings, updateSettings } from '../settings/settings.svelte';
@@ -16,6 +19,7 @@ import { newUntitled, openPaths } from './open';
 import { isMac, type Platform } from './platform';
 import { t } from '../i18n/index.svelte';
 import { uiErrorText } from '../i18n/uiError';
+import { menuBlocked } from './menuGate';
 import { quitApp } from './quit';
 import { clearRecent, recentMayHaveChanged } from './recent';
 import { closeTabOrWindow } from './window';
@@ -40,14 +44,16 @@ export interface MenuHandlerDeps {
     | 'setPinned'
   >;
   currentWindow(): {
+    label: string;
     destroy(): Promise<void>;
     unminimize(): Promise<void>;
     show(): Promise<void>;
     setFocus(): Promise<void>;
     isFocused(): Promise<boolean>;
   };
-  outline: { visible: boolean };
-  setOutlineChecked(checked: boolean): Promise<void>;
+  sidebar: { visible: boolean };
+  revealSidebar(mode: SidebarMode): void;
+  setSidebarChecked(checked: boolean): Promise<void>;
   setToolbarChecked(checked: boolean): Promise<void>;
   /** Focuses the active tab's shown view, or Open a file in an empty window. */
   focusActiveView(): void;
@@ -60,8 +66,9 @@ const REFOCUS_AFTER = new Set<TabActionId>(['tab-close-others', 'tab-close-right
 export function makeMenuHandlers({
   workspace,
   currentWindow,
-  outline,
-  setOutlineChecked,
+  sidebar,
+  revealSidebar,
+  setSidebarChecked,
   setToolbarChecked,
   focusActiveView,
 }: MenuHandlerDeps): MenuHandlers {
@@ -126,23 +133,52 @@ export function makeMenuHandlers({
 
   // Opening files from Settings acts in the main window, brought forward first. macOS
   // ignores focus for a minimised window, so it is unminimised and shown too (Ruling 156).
-  function inMain(action: () => void | Promise<void>): () => void {
+  function inMain(action: () => void | Promise<void>): () => Promise<void> {
     return guarded(async () => {
-      if (await focusedSettingsWindow()) {
-        const main = currentWindow();
-        await main.unminimize();
-        await main.show();
-        await main.setFocus();
+      if (await focusedSettingsWindow()) await bringForward();
+      await action();
+    });
+  }
+
+  // As inMain, for this window's own folder. The shared macOS menu bar can take a click
+  // before this window's rebuild (Ruling 96), so this window yields only when another
+  // document window has focus. With none focused, Rust sends the event here (Ruling 109).
+  // Elsewhere isFocused can be wrong (Ruling 17).
+  function inThisWindow(action: () => void | Promise<void>): () => Promise<void> {
+    return guarded(async () => {
+      if (await focusedSettingsWindow()) await bringForward();
+      else if (isMac() && !(await currentWindow().isFocused())) {
+        if (await otherDocWindowFocused()) return;
+        await bringForward();
       }
       await action();
     });
   }
 
+  async function otherDocWindowFocused(): Promise<boolean> {
+    const own = currentWindow().label;
+    const others = (await getAllWebviewWindows()).filter((w) => w.label !== own && w.label !== SETTINGS_LABEL);
+    return (await Promise.all(others.map((w) => w.isFocused()))).some(Boolean);
+  }
+
+  async function bringForward() {
+    const main = currentWindow();
+    await main.unminimize();
+    await main.show();
+    await main.setFocus();
+  }
+
   // The native item flips its own tick on click; setting it keeps the two in step.
-  async function toggleOutline() {
-    // From Settings the outline stays as it is, so the flipped tick is put back (Ruling 157).
-    if (!(await focusedSettingsWindow())) outline.visible = !outline.visible;
-    await setOutlineChecked(outline.visible);
+  async function toggleSidebar() {
+    // From Settings the sidebar stays as it is, so the flipped tick is put back (Ruling 157).
+    if (!(await focusedSettingsWindow())) sidebar.visible = !sidebar.visible;
+    await setSidebarChecked(sidebar.visible);
+  }
+
+  // Showing a hidden sidebar changes no native tick by itself.
+  async function showSidebarIn(mode: SidebarMode) {
+    revealSidebar(mode);
+    await setSidebarChecked(sidebar.visible);
   }
 
   // App-wide, so it works from Settings too. The tick is set to what was saved, or put back.
@@ -168,14 +204,19 @@ export function makeMenuHandlers({
   return {
     quit: guarded(() => quitApp(workspace)),
     newDoc: inMain(newUntitled),
-    open: inMain(chooseFiles),
+    open: inThisWindow(chooseFiles),
+    openFolder: inThisWindow(chooseFolder),
+    closeFolder: inThisWindow(closeFolder),
     openRecent: (path) => inMain(() => openRecent(path))(),
+    openRecentFolder: (path) => inThisWindow(() => openRecentFolderThenRefresh(path))(),
     clearRecent: guarded(clearRecent),
     save: forDoc(() => saveActive(false)),
     saveAs: forDoc(() => saveActive(true)),
     closeTab: guarded(closeTab),
     setMode: (mode) => forDoc(() => setMode(mode))(),
-    toggleOutline: guarded(toggleOutline),
+    toggleSidebar: guarded(toggleSidebar),
+    showFiles: forDoc(() => showSidebarIn('files')),
+    showOutline: forDoc(() => showSidebarIn('outline')),
     toggleToolbar: guarded(toggleToolbar),
     print: forDoc(() => printActive(false)),
     exportPdf: forDoc(() => printActive(true)),
@@ -220,7 +261,7 @@ export function listenTabSwitchKeys(
 ): () => void {
   const onKeydown = (e: KeyboardEvent) => {
     const direction = tabSwitchKey(e, platform);
-    if (!direction) return;
+    if (!direction || menuBlocked()) return;
     e.preventDefault();
     e.stopPropagation();
     if (direction === 'next') h.nextTab();
@@ -234,6 +275,15 @@ export function listenTabSwitchKeys(
 async function openRecent(path: string) {
   try {
     await openPaths([path]);
+  } finally {
+    recentMayHaveChanged();
+  }
+}
+
+// openRecentFolder drops a folder found gone at once; the lists are read again either way (Rulings 69, 74).
+async function openRecentFolderThenRefresh(path: string): Promise<void> {
+  try {
+    await openRecentFolder(path);
   } finally {
     recentMayHaveChanged();
   }
@@ -255,10 +305,11 @@ async function openNotices() {
 }
 
 // Menu actions are fire-and-forget, so errors are shown here: the sentence only, with no English "Error: ".
-function guarded(action: () => void | Promise<void>): () => void {
-  return () => {
+function guarded(action: () => void | Promise<void>): () => Promise<void> {
+  return () =>
     Promise.resolve()
       .then(action)
-      .catch((err) => message(uiErrorText(err), { title: 'Lintel', kind: 'error' }));
-  };
+      .catch(async (err) => {
+        await message(uiErrorText(err), { title: 'Lintel', kind: 'error' });
+      });
 }

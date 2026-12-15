@@ -14,6 +14,7 @@ use tauri::State;
 
 use crate::files;
 use crate::ui_error::UiError;
+use crate::watch::lock;
 
 // 1 MB = 1,000,000 bytes, as for the large-file guard (Ruling 357).
 const MAX_CONFIG_BYTES: u64 = 1_000_000;
@@ -134,12 +135,6 @@ impl Drop for Running {
     fn drop(&mut self) {
         lock(&self.set).remove(&self.folder);
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Runs `search` on its own thread. Past `budget` it is left to finish on its own.

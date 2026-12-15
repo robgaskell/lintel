@@ -163,10 +163,124 @@ impl Running {
     }
 }
 
+/// A source file's code above its test module, with comments taken out and strings kept,
+/// so a source check can match neither a comment nor its own test.
+pub fn code_of(source: &str) -> String {
+    let source = source.replace("\r\n", "\n");
+    let code = source
+        .split(concat!("#[cfg(test)]", "\nmod tests"))
+        .next()
+        .unwrap_or_default();
+    without_comments(code)
+}
+
+fn without_comments(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    // Copies chars[from..end] and answers where it stopped.
+    let copy = |out: &mut String, from: usize, end: usize| {
+        let end = end.min(chars.len());
+        out.extend(&chars[from..end]);
+        end
+    };
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        let after_ident = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
+        match (chars[i], next) {
+            ('/', Some('/')) => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            ('/', Some('*')) => {
+                i += 2;
+                while i < chars.len() && !(chars[i - 1] == '*' && chars[i] == '/') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            ('r', Some('"' | '#')) if !after_ident => {
+                let hashes = chars[i + 1..].iter().take_while(|&&c| c == '#').count();
+                let open = i + 1 + hashes;
+                if chars.get(open) != Some(&'"') {
+                    i = copy(&mut out, i, i + 1);
+                    continue;
+                }
+                let mut end = open + 1;
+                while end < chars.len()
+                    && !(chars[end] == '"'
+                        && chars[end + 1..].iter().take(hashes).filter(|&&c| c == '#').count() == hashes)
+                {
+                    end += 1;
+                }
+                i = copy(&mut out, i, end + 1 + hashes);
+            }
+            ('"', _) => {
+                let mut end = i + 1;
+                while end < chars.len() && chars[end] != '"' {
+                    end += if chars[end] == '\\' { 2 } else { 1 };
+                }
+                i = copy(&mut out, i, end + 1);
+            }
+            // A char literal; a lone quote is a lifetime.
+            ('\'', Some('\\')) => {
+                let mut end = i + 2;
+                while end < chars.len() && chars[end] != '\'' {
+                    end += 1;
+                }
+                i = copy(&mut out, i, end + 1);
+            }
+            ('\'', Some(_)) if chars.get(i + 2) == Some(&'\'') => i = copy(&mut out, i, i + 3),
+            _ => i = copy(&mut out, i, i + 1),
+        }
+    }
+    out
+}
+
+/// `count` paths to nothing whose every lookup walks a 31-link symlink chain of about 400
+/// steps a link, so checking them all takes far longer than CHECK_BUDGET on any machine.
+/// For tests of what a check gives a path it never reached.
+#[cfg(unix)]
+pub fn slow_missing_paths(dir: &Path, count: usize) -> Vec<String> {
+    use std::os::unix::fs::symlink;
+    std::fs::create_dir(dir.join("d")).unwrap();
+    // 200 trips into d and back, within macOS's 1024-byte limit on a link's target.
+    let detour = "d/../".repeat(200);
+    symlink(format!("{detour}."), dir.join("link-0")).unwrap();
+    for n in 1..31 {
+        let target = format!("{detour}link-{}", n - 1);
+        symlink(target, dir.join(format!("link-{n}"))).unwrap();
+    }
+    let path = dir.join("link-30").join("missing");
+    vec![path.to_string_lossy().into_owned(); count]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tauri::Manager;
+
+    #[test]
+    fn code_of_drops_comments_and_the_test_module_but_keeps_strings() {
+        let source = concat!(
+            "fn a() { b(\"// kept\"); } // gone\r\n",
+            "/* gone */ let c = r#\"/* kept */\"#; let d = '\"'; let e = r\"\\\";\n",
+            "fn f<'a>(x: &'a str) {}\n",
+            "#[cfg(test)]\nmod tests { gone(); }\n"
+        );
+
+        let code = code_of(source);
+
+        assert_eq!(
+            code,
+            concat!(
+                "fn a() { b(\"// kept\"); } \n",
+                " let c = r#\"/* kept */\"#; let d = '\"'; let e = r\"\\\";\n",
+                "fn f<'a>(x: &'a str) {}\n"
+            )
+        );
+    }
 
     #[test]
     fn mock_apps_keep_every_app_folder_in_the_temp_folder() {

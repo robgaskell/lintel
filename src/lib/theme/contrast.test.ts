@@ -48,7 +48,7 @@ function auditPairs(resolved: ResolvedTheme): Pair[] {
   ];
 }
 
-// The tokens of the Outline button's pressed border and of the toolbar it is drawn on.
+// The tokens of the Sidebar button's pressed border and of the toolbar it is drawn on.
 const pressed = (() => {
   const css = styleOf('src/lib/ui/WindowToolbar.svelte');
   const token = (selector: string, property: string) =>
@@ -100,7 +100,7 @@ describe('default palettes against the audit table (spec item 6)', () => {
     });
   }
 
-  it("reads the pressed Outline button's border and bar from WindowToolbar.svelte (Ruling 190)", () => {
+  it("reads the pressed Sidebar button's border and bar from WindowToolbar.svelte (Ruling 190)", () => {
     const v = cssVariables(DEFAULT_SETTINGS as Settings, 'light');
     expect(pressed).toEqual({ border: expect.stringMatching(/^--/), bar: expect.stringMatching(/^--/) });
     expect(v[pressed.border]).toMatch(/^#/);
@@ -180,7 +180,7 @@ describe('controls draw their edge in --control-border (spec item 6)', () => {
     expect(source('src/lib/ui/UpdateBanner.svelte')).not.toMatch(/--banner-button-line/);
   });
 
-  it('gives the pressed Outline button a border and the others a clear one of the same width', () => {
+  it('gives the pressed Sidebar button a border and the others a clear one of the same width', () => {
     const css = styleOf('src/lib/ui/WindowToolbar.svelte');
     expect(ruleFor(css, 'button')).toMatch(/border: 1px solid transparent;/);
     expect(ruleFor(css, "button[aria-pressed='true']")).toMatch(/border-color: var\(--control-border\);/);
@@ -220,4 +220,134 @@ describe("an image box's reason (Ruling 133)", () => {
       expect(contrastRatio(v[token!], v['--bg'])).toBeGreaterThanOrEqual(4.5);
     });
   }
+});
+
+// Ruling 11: every sidebar text token meets 4.5:1 on each background it sits on. The tokens are
+// read from the components, so what is checked is what is drawn.
+describe('the sidebar in each default palette (sidebar spec item 18)', () => {
+  const tokens = source('src/lib/theme/tokens.css');
+  const sidebarCss = styleOf('src/lib/layout/WindowSidebar.svelte');
+  const outlineCss = styleOf('src/lib/ui/Outline.svelte');
+  const treeCss = styleOf('src/lib/files/FileTree.svelte');
+  const filesCss = styleOf('src/lib/files/FilesPanel.svelte');
+  const tokenIn = (css: string, selector: string, property: string) =>
+    new RegExp(`(?:^|[;\\s])${property}:\\s*var\\((--[\\w-]+)\\)`).exec(ruleFor(css, selector))?.[1] ??
+    `missing ${property} of ${selector}`;
+
+  // The palette's own value, else followed through tokens.css's var() chain for that theme.
+  function colour(name: string, resolved: ResolvedTheme, v: Record<string, string>): string {
+    if (v[name]) return v[name];
+    const rules = [...(resolved === 'dark' ? [ruleFor(tokens, ":root[data-theme='dark']")] : []), ruleFor(tokens, ':root')];
+    for (const rule of rules) {
+      const value = new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+);`).exec(rule)?.[1]?.trim();
+      if (!value) continue;
+      const alias = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
+      return alias ? colour(alias, resolved, v) : value;
+    }
+    return `unknown ${name}`;
+  }
+
+  const bg = tokenIn(sidebarCss, '.sidebar', 'background');
+  const hover = tokenIn(outlineCss, '.row:hover', 'background');
+  const active = tokenIn(outlineCss, '.row.active', 'background');
+  const switchBg = tokenIn(sidebarCss, '.tabs', 'background');
+  const switchOn = tokenIn(sidebarCss, "[role='tab'][aria-selected='true']", 'background');
+  const stripOn = tokenIn(sidebarCss, ".strip button[aria-current='true']", 'background');
+
+  function sidebarPairs(): Pair[] {
+    const pairs: Pair[] = [];
+    const add = (what: string, fore: string, backs: string[], needed: 3 | 4.5) => {
+      for (const back of backs) pairs.push({ pair: `${what} (${fore} on ${back})`, fore, back, needed });
+    };
+    for (const selector of ['.row', '.level-1', '.level-2']) {
+      add(`row text ${selector}`, tokenIn(outlineCss, selector, 'color'), [bg], 4.5);
+    }
+    add('hovered row text', tokenIn(outlineCss, '.row:hover', 'color'), [hover], 4.5);
+    add('selected-row text', tokenIn(outlineCss, '.row.active', 'color'), [bg, active], 4.5);
+    add('outline header', tokenIn(outlineCss, '.label', 'color'), [bg], 4.5);
+    add('outline help', tokenIn(outlineCss, '.empty', 'color'), [bg], 4.5);
+    for (const path of ['src/lib/layout/OutlinePanel.svelte', 'src/lib/files/FilesPanel.svelte']) {
+      add(`help line in ${path}`, tokenIn(styleOf(path), '.note', 'color'), [bg], 4.5);
+    }
+    add('mode-tab text', tokenIn(sidebarCss, "[role='tab']", 'color'), [switchBg, switchOn], 4.5);
+    add('selected mode-tab text', tokenIn(sidebarCss, "[role='tab'][aria-selected='true']", 'color'), [switchBg, switchOn], 4.5);
+    add('inline error text', '--sidebar-error', [bg], 4.5);
+    // The Files tree (sidebar spec item 7): rows, their twisties, the cap row, the inline error and the header.
+    const treeHover = tokenIn(treeCss, '.row:hover', 'background');
+    const treeActive = tokenIn(treeCss, "[role='treeitem']:global([aria-selected='true']) > .row", 'background');
+    add('tree row text', tokenIn(treeCss, '.row', 'color'), [bg, treeHover, treeActive], 4.5);
+    add('twisty', tokenIn(treeCss, '.twisty', 'color'), [bg, treeHover, treeActive], 3);
+    add('folder icon', tokenIn(treeCss, '.icon', 'color'), [bg, treeHover, treeActive], 3);
+    add('cap row text', tokenIn(treeCss, '.more', 'color'), [bg], 4.5);
+    add('tree inline error text', tokenIn(treeCss, '.error', 'color'), [bg], 4.5);
+    add('Try Again text', tokenIn(treeCss, '.error button', 'color'), [tokenIn(treeCss, '.error button', 'background'), tokenIn(treeCss, '.error button:hover', 'background')], 4.5);
+    add('Files header', tokenIn(filesCss, '.name', 'color'), [bg], 4.5);
+    add('root error text', tokenIn(filesCss, '.error', 'color'), [bg], 4.5);
+    add('root Try Again text', tokenIn(filesCss, '.error button', 'color'), [tokenIn(filesCss, '.error button', 'background'), tokenIn(filesCss, '.error button:hover', 'background')], 4.5);
+    add('Collapse All icon', tokenIn(filesCss, '.head button', 'color'), [bg, tokenIn(filesCss, '.head button:hover', 'background')], 3);
+    add('Open Folder… text', tokenIn(filesCss, '.actions .primary', 'color'), [tokenIn(filesCss, '.actions .primary', 'background')], 4.5);
+    add('Close Folder text', tokenIn(filesCss, '.actions button', 'color'), [tokenIn(filesCss, '.actions button', 'background'), tokenIn(filesCss, '.actions button:not(.primary):hover', 'background')], 4.5);
+    add('Open Folder… edge', tokenIn(filesCss, '.actions .primary', 'background'), [bg], 3);
+    add('focus outline in the tree', '--accent', [treeActive], 3);
+    add('focus outline', '--accent', [bg, active, switchOn], 3);
+    add('strip icon', tokenIn(sidebarCss, '.strip button', 'color'), [bg], 3);
+    add('current strip icon', tokenIn(sidebarCss, ".strip button[aria-current='true']", 'color'), [stripOn], 3);
+    // The tint alone is about 1.2:1 on the strip, so a border marks the current mode (Ruling 190).
+    add('current strip button border', tokenIn(sidebarCss, ".strip button[aria-current='true']", 'border-color'), [bg], 3);
+    return pairs;
+  }
+
+  // --hover is a see-through rgba(); it is seen over the sidebar.
+  function solid(name: string, resolved: ResolvedTheme, v: Record<string, string>): string {
+    const value = colour(name, resolved, v);
+    const m = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(value);
+    if (!m) return value;
+    const base = colour(bg, resolved, v);
+    const alpha = Number(m[4]);
+    const mix = (i: number) => {
+      const under = parseInt(base.slice(1 + 2 * i, 3 + 2 * i), 16);
+      return Math.round(Number(m[i + 1]) * alpha + under * (1 - alpha)).toString(16).padStart(2, '0');
+    };
+    return `#${mix(0)}${mix(1)}${mix(2)}`;
+  }
+
+  function shortfalls(resolved: ResolvedTheme, v: Record<string, string>): string[] {
+    return sidebarPairs()
+      .map((p) => ({ ...p, ratio: contrastRatio(solid(p.fore, resolved, v), solid(p.back, resolved, v)) }))
+      .filter((p) => !(p.ratio >= p.needed))
+      .map((p) => `${p.pair}: ${p.ratio.toFixed(2)} to 1, needs ${p.needed} to 1`);
+  }
+
+  it("marks the strip's current mode by a border, not by colour alone, in a frame as wide as the others", () => {
+    expect(ruleFor(sidebarCss, '.strip button')).toMatch(/border: 1px solid transparent;/);
+    expect(tokenIn(sidebarCss, ".strip button[aria-current='true']", 'border-color')).toBe('--control-border');
+  });
+
+  it('draws on the sidebar tokens', () => {
+    expect([bg, hover, active, switchBg, switchOn, stripOn]).toEqual([
+      '--sidebar-bg',
+      '--sidebar-row-hover',
+      '--sidebar-active',
+      '--sidebar-switch-bg',
+      '--sidebar-switch-on',
+      '--sidebar-switch-on',
+    ]);
+  });
+
+  for (const resolved of ['light', 'dark'] as const) {
+    it(`meets every threshold in ${resolved}`, () => {
+      const v = cssVariables(DEFAULT_SETTINGS as Settings, resolved);
+      for (const p of sidebarPairs()) {
+        expect(solid(p.fore, resolved, v), p.pair).toMatch(/^#[0-9a-fA-F]{6}$/);
+        expect(solid(p.back, resolved, v), p.pair).toMatch(/^#[0-9a-fA-F]{6}$/);
+      }
+      expect(shortfalls(resolved, v)).toEqual([]);
+    });
+  }
+
+  it('fails a planted low-contrast value', () => {
+    const v = cssVariables(DEFAULT_SETTINGS as Settings, 'light');
+    expect(shortfalls('light', { ...v, '--muted': v['--chrome'] })).not.toEqual([]);
+    expect(shortfalls('dark', { ...cssVariables(DEFAULT_SETTINGS as Settings, 'dark'), '--accent-tint': '#888888' })).not.toEqual([]);
+  });
 });

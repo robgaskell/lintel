@@ -15,6 +15,7 @@ use tauri::{Runtime, State, Window};
 
 use crate::ui_error::UiError;
 use crate::watch::Watcher;
+use crate::windows::PathRegistry;
 
 // 1 MB = 1,000,000 bytes, as for the large-file guard.
 pub(crate) const MAX_IMAGE_BYTES: usize = 10_000_000;
@@ -107,9 +108,11 @@ pub(crate) fn canonical(path: &Path) -> io::Result<PathBuf> {
 #[tauri::command]
 pub async fn paths_exist(paths: Vec<String>) -> Vec<bool> {
     let count = paths.len();
-    tauri::async_runtime::spawn_blocking(move || check_within(paths, CHECK_BUDGET, may_be_file))
-        .await
-        .unwrap_or_else(|_| vec![true; count])
+    tauri::async_runtime::spawn_blocking(move || {
+        check_within(paths, CHECK_BUDGET, true, may_be_file)
+    })
+    .await
+    .unwrap_or_else(|_| vec![true; count])
 }
 
 // A stat on a network mount whose server is gone can block for minutes (Ruling 71).
@@ -127,13 +130,19 @@ fn may_be_file(path: &Path) -> bool {
     }
 }
 
-/// Runs `check` on each path, in order, on its own thread. Paths not answered within
-/// `budget` count as present; a stuck check is left to finish on its own.
-pub(crate) fn check_within<F>(paths: Vec<String>, budget: Duration, check: F) -> Vec<bool>
+/// Runs `check` on each path, in order, on its own thread. A path not answered within
+/// `budget` gets `unanswered`; a stuck check is left to finish on its own.
+pub(crate) fn check_within<T, F>(
+    paths: Vec<String>,
+    budget: Duration,
+    unanswered: T,
+    check: F,
+) -> Vec<T>
 where
-    F: Fn(&Path) -> bool + Send + 'static,
+    T: Clone + Send + 'static,
+    F: Fn(&Path) -> T + Send + 'static,
 {
-    let mut found = vec![true; paths.len()];
+    let mut found = vec![unanswered; paths.len()];
     let (send, answers) = mpsc::channel();
     thread::spawn(move || {
         for (i, path) in paths.iter().enumerate() {
@@ -145,7 +154,7 @@ where
     let deadline = Instant::now() + budget;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match answers.recv_timeout(left) {
-            Ok((i, present)) => found[i] = present,
+            Ok((i, answer)) => found[i] = answer,
             // Out of time, or every path answered.
             Err(_) => break,
         }
@@ -280,12 +289,14 @@ pub(crate) fn not_image_file() -> UiError {
 }
 
 /// What the walk needs from the filesystem; tests supply a fake.
-trait Links {
+pub(crate) trait Links {
     /// The target of `path` when `path` itself is a symlink. Must not follow the link.
     fn link_target(&self, path: &Path) -> Option<PathBuf>;
+    /// Whether `path`, every link followed, is a file. Call it only once the walk passed.
+    fn leads_to_file(&self, path: &Path) -> bool;
 }
 
-struct RealLinks;
+pub(crate) struct RealLinks;
 
 impl Links for RealLinks {
     // symlink_metadata and read_link read the link itself; neither opens what it points at.
@@ -296,13 +307,17 @@ impl Links for RealLinks {
         }
         fs::read_link(path).ok()
     }
+
+    fn leads_to_file(&self, path: &Path) -> bool {
+        fs::metadata(path).is_ok_and(|meta| meta.is_file())
+    }
 }
 
 /// Walks `path` one component at a time from the root, checking each symlink's target for a
 /// network prefix before following it. So no step opens a path through a link to a share,
 /// which on Windows would connect to that host (Ruling 116). A chain of more than 40 links
 /// is refused too, since its end was never checked (Rulings 118, 126).
-fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<UiError> {
+pub(crate) fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<UiError> {
     let mut resolved = PathBuf::new();
     let mut rest: VecDeque<PathBuf> = path.components().map(|c| PathBuf::from(c.as_os_str())).collect();
     let mut hops = 0;
@@ -341,13 +356,13 @@ fn link_walk_refusal(path: &Path, links: &impl Links) -> Option<UiError> {
 }
 
 /// Windows canonical paths carry `\\?\`, which would look like a network path on its own.
-fn resolves_to_network_path(canonical: &str) -> bool {
+pub(crate) fn resolves_to_network_path(canonical: &str) -> bool {
     is_network_path(&strip_verbatim_prefix(canonical))
 }
 
 /// Two leading separators in any mix (`//`, `\\`, `/\`, `\/`) mean UNC, `\\?\` or `\\.\` on
 /// Windows. Checked on every OS, so the rule is tested everywhere.
-fn is_network_path(path: &str) -> bool {
+pub(crate) fn is_network_path(path: &str) -> bool {
     let mut chars = path.chars();
     let is_sep = |c: Option<char>| matches!(c, Some('/' | '\\'));
     if is_sep(chars.next()) && is_sep(chars.next()) {
@@ -465,13 +480,30 @@ fn doctype_end(text: &str) -> Option<usize> {
 #[tauri::command]
 pub async fn write_text_file<R: Runtime>(
     window: Window<R>,
+    registry: State<'_, PathRegistry>,
     watcher: State<'_, Watcher>,
     path: String,
     text: String,
     expected_hash: Option<String>,
 ) -> Result<String, UiError> {
-    watcher.saving(window.label(), &path, || {
-        write_text_unless_changed(&path, &text, expected_hash.as_deref())
+    save_text(&registry, &watcher, window.label(), &path, &text, expected_hash.as_deref())
+}
+
+/// write_text_file's work, apart from the window.
+pub(crate) fn save_text(
+    registry: &PathRegistry,
+    watcher: &Watcher,
+    label: &str,
+    path: &str,
+    text: &str,
+    expected_hash: Option<&str>,
+) -> Result<String, UiError> {
+    watcher.saving(label, path, || {
+        // Checked inside the save, since a rename of the path waits for a save to end.
+        if registry.moved_away(label, path) {
+            return Err(moved_while_saving());
+        }
+        write_text_unless_changed(path, text, expected_hash)
     })
 }
 
@@ -481,6 +513,16 @@ pub(crate) fn changed_on_disk() -> UiError {
     UiError::new(
         "files.changedOnDisk",
         "The file changed on disk since Lintel last read it.",
+        [],
+    )
+}
+
+/// A save that waited on a rename which moved its file. Writing the old path would leave a
+/// stray file there, so the front end saves again where the file went (Ruling 112).
+pub(crate) fn moved_while_saving() -> UiError {
+    UiError::new(
+        "files.movedWhileSaving",
+        "The file was moved while Lintel was saving it.",
         [],
     )
 }
@@ -1068,12 +1110,27 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    // Ruling 71: a path the check never reached may still be a file, so a recent file or a
+    // session tab on a slow mount is kept.
+    #[cfg(unix)]
+    #[test]
+    fn paths_exist_counts_a_path_it_had_no_time_to_check_as_present() {
+        let dir = temp_dir();
+        let paths = crate::test_support::slow_missing_paths(&dir, 100_000);
+
+        let found = block_on(paths_exist(paths));
+
+        assert_eq!(found.first(), Some(&false));
+        assert_eq!(found.last(), Some(&true));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn checks_over_budget_count_as_present() {
         let paths = vec!["/gone".to_owned(), "/slow".to_owned(), "/after".to_owned()];
         let started = std::time::Instant::now();
 
-        let found = check_within(paths, std::time::Duration::from_millis(50), |path| {
+        let found = check_within(paths, std::time::Duration::from_millis(50), true, |path| {
             if path == Path::new("/slow") {
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
@@ -1267,6 +1324,10 @@ mod tests {
         fn link_target(&self, path: &Path) -> Option<PathBuf> {
             self.asked.borrow_mut().push(path.to_path_buf());
             self.links.get(path).cloned()
+        }
+
+        fn leads_to_file(&self, _: &Path) -> bool {
+            unreachable!("the walk reads links only")
         }
     }
 
