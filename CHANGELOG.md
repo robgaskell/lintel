@@ -17,6 +17,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Recent files in an empty window show your home folder as `~` on macOS and Linux, as Recent folders in the sidebar already did.
 - The Move to Trash question sits in the middle of the window. In a small window it scrolls, so all of it can be read.
 - Clicking a row in Files on macOS no longer shows the keyboard focus ring on it.
+- German: the notice about files missing from the last session now says „aus der letzten Sitzung“, as the one about a missing folder does.
 
 ## [0.4.0] - 2026-12-15
 
