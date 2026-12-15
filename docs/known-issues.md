@@ -119,7 +119,8 @@ and put back, or renamed, the tree may not show it until you open the folder aga
 
 A folder on a network mount that is not a UNC path, such as NFS, or SMB under `/Volumes`
 on macOS, may send no change events. Its tree in Files does not update by itself. Collapse
-and expand a folder to refresh it. A folder opened by a UNC path (`\\server\share`) is not
+and expand a folder to refresh it. For items at the top of the open folder, choose File >
+Close Folder and open the folder again. A folder opened by a UNC path (`\\server\share`) is not
 watched at all; its tree updates each time you return to its window.
 
 ## Linux: a folder with many sub-folders updates only when you return to the window

@@ -78,7 +78,10 @@ it and translate only the value. Do not add a key that `en.ts` lacks.
   `Outline.test.ts`, `DocPane.test.ts`, `names.test.ts`, `StatusBar.test.ts`,
   `LintList.test.ts`, `Toolbar.test.ts`, `SpellingSection.test.ts`,
   `WindowSidebar.test.ts`, `FilesPanel.test.ts` and your copy of `de.test.ts`. In the
-  first ten, add your tag to the list of languages. Where a test
+  first ten, add your tag to the list of languages. In `FilesPanel.test.ts`, the test that
+  puts New File and New Folder before Collapse All picks German's Collapse All title by
+  hand: add yours there too. `FileTree.test.ts` checks the German row names in two tests
+  of their own ("label in name"): copy them for your language. Where a test
   lists the words each language shows, such as the tab badges in `Tab.test.ts`, add your
   language's words too.
 

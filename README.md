@@ -8,7 +8,7 @@ Lintel is a desktop app for reading and editing Markdown files, for macOS, Windo
 Linux. Each file opens in a tab, which you can show as the raw Markdown, the rendered page,
 or both side by side. It checks your Markdown as you type and can fix what it finds.
 
-![Lintel with the sidebar open beside a document in Split view: the Markdown next to the rendered page, which shows a diagram](docs/images/lintel-split.png)
+![Lintel with the sidebar in Files showing the sample folder, beside a document in Split view: the Markdown next to the rendered page, which shows a table and a pie chart](docs/images/lintel-split.png)
 
 ## What it does
 

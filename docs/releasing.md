@@ -174,6 +174,15 @@ it once on each.
 
 ### 2. Make the new version
 
+`main` is protected, so the new version goes in by pull request. Start a branch from the
+newest `main` before you change anything. Set `new` to the new version first:
+
+```sh
+new=0.2.0
+git fetch origin
+git switch -c "release/v$new" origin/main
+```
+
 Change the version from the old one to the new one in all three of these files:
 
 - `src-tauri/tauri.conf.json` (`"version"`): the tag and `latest.json` must match it
@@ -182,12 +191,9 @@ Change the version from the old one to the new one in all three of these files:
 
 Turn `## [Unreleased]` in `CHANGELOG.md` into the new version, as in "Before you tag:
 write the release notes" above. Then update `src-tauri/Cargo.lock`, check that nothing
-else changed, and commit on a branch. `main` is protected, so the change goes in by pull
-request. Set `new` to the new version first:
+else changed, and commit:
 
 ```sh
-new=0.2.0
-git switch -c "release/v$new" main
 cargo check --manifest-path src-tauri/Cargo.toml
 git diff --stat    # the three files, CHANGELOG.md and src-tauri/Cargo.lock only
 git commit -am "Version $new"

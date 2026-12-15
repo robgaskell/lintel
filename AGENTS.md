@@ -53,7 +53,7 @@ CI runs the same checks on macOS, Windows and Ubuntu for every pull request.
 - Only the preview in a document pane renders task boxes as clickable (`renderMarkdown(text, { interactiveTasks: true })`). Export and print must not, or they carry `data-task-offset`.
 - jsdom has no CSS Highlight API and no `scrollIntoView`. Test both the Highlight path and the `<mark>` fallback.
 - The preview's patch replaces its children, so anything holding preview DOM nodes must re-run after each patch.
-- The `trash` crate moves items to the real user Trash, even under a scratch `HOME`. Trash goes through the `Trasher` trait in `trash.rs`, whose real adapter is never built into tests. No test may reach the real Trash or Recycle Bin, or a real Finder or Explorer reveal: mock `@tauri-apps/plugin-opener` in front-end tests.
+- On macOS and Windows the `trash` crate moves items to the real Trash or Recycle Bin, even under a scratch `HOME`. Trash goes through the `Trasher` trait in `trash.rs`, whose real adapter is never built into tests. No test may reach the real Trash or Recycle Bin, or a real Finder or Explorer reveal: mock `@tauri-apps/plugin-opener` in front-end tests.
 
 ## Running the app
 
@@ -67,7 +67,7 @@ Launch the binary inside the bundle with a scratch `HOME`.
 
 - Never touch an installed copy of Lintel.
 - Do not change the system's default app for `.md` files or click "Make default".
-- Never use Settings > Files > Install command-line tool in a dev build, or the installed `lintel` command. The script it writes opens the installed app, not the dev build.
+- Never use Settings > Files > Install command-line tool in a dev build, or the installed `lintel` command. On macOS and Linux the script it writes opens the installed app, not the dev build; on Windows it would point the installed `lintel` command at the dev build.
 - Drive a dev app by its process ID, never by the app's name, which can reach an installed Lintel.
 - An agent driving the app takes screenshots of the Lintel window only, never the full screen.
 - Before a build, check free disk space with `df -h`. Delete scratch `target/` and `node_modules` folders when you are done.
