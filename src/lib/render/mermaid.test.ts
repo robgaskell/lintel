@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { within } from '@testing-library/svelte';
 import { DEFAULT_SETTINGS } from '../settings/settings.svelte';
-import { sliceColours } from '../theme/theme';
+import { contrastRatio, sliceColours } from '../theme/theme';
 
 // Real mermaid cannot lay out under jsdom (no getBBox), so the module is mocked.
 const mermaid = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }));
@@ -103,7 +103,7 @@ describe('renderMermaidIn', () => {
       const palette = DEFAULT_SETTINGS.palettes[name];
       await renderMermaidIn(page(CAKES), name);
 
-      expect(slices(variables())).toEqual(sliceColours(palette));
+      expect(slices(variables())).toEqual(sliceColours(palette).slices);
       expect(variables()).toMatchObject({ pieOpacity: '1', pieSectionTextColor: palette.background });
     });
 
@@ -115,7 +115,18 @@ describe('renderMermaidIn', () => {
       await renderMermaidIn(container, 'dark');
 
       expect(mermaid.render.mock.calls.map(([, src]) => src)).toEqual([CAKES, 'graph TD; A', CAKES]);
-      expect(slices(variables())).toEqual(sliceColours(settings.palettes.dark));
+      expect(slices(variables())).toEqual(sliceColours(settings.palettes.dark).slices);
+    });
+
+    // On mid-greys the labels cannot be in the background colour (WCAG 1.4.3).
+    it.each(['#767676', '#777777'])('labels every slice at 4.5:1 on %s', async (background) => {
+      const { settings } = await import('../settings/settings.svelte');
+      settings.palettes.dark = { ...settings.palettes.dark, background };
+      await renderMermaidIn(page(CAKES), 'dark');
+
+      const label = variables().pieSectionTextColor;
+      expect(label).toBe(sliceColours(settings.palettes.dark).label);
+      for (const slice of slices(variables())) expect(contrastRatio(label, slice)).toBeGreaterThanOrEqual(4.5);
     });
 
     // Mermaid loads, and renders queue, after the key is read; the colours must match the key.
@@ -126,7 +137,7 @@ describe('renderMermaidIn', () => {
       settings.palettes.dark = { ...was, accent: '#FFB86C' };
       await drawing;
 
-      expect(slices(variables())).toEqual(sliceColours(was));
+      expect(slices(variables())).toEqual(sliceColours(was).slices);
     });
 
     it('finds a pie after front matter, a directive and comments', async () => {

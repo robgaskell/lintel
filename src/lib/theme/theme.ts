@@ -385,11 +385,12 @@ function accentTint(surface: string, p: Palette, most: number): string {
 }
 
 /**
- * Twelve chart colours: the accent's hue turned 150° at a time, each moved away from the
- * background until it reads at 4.5:1 on it, so a label in the background colour reads on it.
- * When twelve different colours cannot all reach 4.5:1, they reach 3:1 (WCAG 1.4.11).
+ * Twelve pie slice colours and a label colour that reads at 4.5:1 on each. The slices take the
+ * accent's hue turned 150° at a time, each moved away from the background until it reads at 4.5:1
+ * on it, with labels in the background colour. When twelve different colours cannot all reach
+ * 4.5:1, they reach 3:1 (WCAG 1.4.11) and the labels are black or white.
  */
-export function sliceColours(p: Palette): string[] {
+export function sliceColours(p: Palette): { slices: string[]; label: string } {
   const [hue, saturation, lightness] = hsl(p.accent);
   // A grey, white or black accent would give twelve greys.
   const s = Math.max(saturation, 0.5);
@@ -397,18 +398,27 @@ export function sliceColours(p: Palette): string[] {
   // Off the ends of the range, where every hue is black or white.
   const start = Math.round(Math.min(SLICE_LIGHTEST, Math.max(SLICE_DARKEST, lightness)) * 100);
   const hues = Array.from({ length: 12 }, (_, i) => (hue + i * 150) % 360);
-  const reaching = (needed: number) =>
+  const reaching = (fits: (colour: string) => boolean) =>
     hues.map((h) => {
       let colour = fromHsl(h, s, start / 100);
       for (let l = start; l >= SLICE_DARKEST * 100 && l <= SLICE_LIGHTEST * 100; l += step) {
         colour = fromHsl(h, s, l / 100);
-        if (contrastRatio(colour, p.background) >= needed) break;
+        if (fits(colour)) break;
       }
       return colour;
     });
-  const slices = reaching(MIN_CONTRAST);
-  const reached = slices.every((colour) => contrastRatio(colour, p.background) >= MIN_CONTRAST);
-  return reached && new Set(slices).size === slices.length ? slices : reaching(MIN_BOUNDARY_CONTRAST);
+  const onPage = (colour: string) => contrastRatio(colour, p.background) >= MIN_CONTRAST;
+  const slices = reaching(onPage);
+  if (slices.every(onPage) && new Set(slices).size === slices.length) return { slices, label: p.background };
+  // The slices move toward black or white, so the other one reads on them.
+  const label = step < 0 ? '#FFFFFF' : '#000000';
+  return {
+    slices: reaching(
+      (colour) =>
+        contrastRatio(colour, p.background) >= MIN_BOUNDARY_CONTRAST && contrastRatio(colour, label) >= MIN_CONTRAST,
+    ),
+    label,
+  };
 }
 
 function hsl(hex: string): [number, number, number] {

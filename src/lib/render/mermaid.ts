@@ -90,13 +90,13 @@ let pieVariables: { key: string; variables: Record<string, string> } | null = nu
 function pieColours(theme: DiagramTheme, key: string): Record<string, string> {
   if (pieVariables?.key !== key) {
     const p = settings.palettes[theme];
-    const slices = Object.fromEntries(sliceColours(p).map((colour, i) => [`pie${i + 1}`, colour]));
+    const { slices, label } = sliceColours(p);
     pieVariables = {
       key,
       variables: {
-        ...slices,
+        ...Object.fromEntries(slices.map((colour, i) => [`pie${i + 1}`, colour])),
         pieOpacity: '1',
-        pieSectionTextColor: p.background,
+        pieSectionTextColor: label,
         pieStrokeColor: p.background,
         pieOuterStrokeColor: p.background,
         pieTitleTextColor: p.text,

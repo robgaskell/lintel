@@ -356,7 +356,7 @@ describe('sliceColours (WCAG 1.4.11)', () => {
   ];
 
   it.each(custom)('gives twelve different colours at 4.5:1 on the background %#', (p) => {
-    const slices = sliceColours(p);
+    const { slices } = sliceColours(p);
     expect(slices).toHaveLength(12);
     expect(new Set(slices).size).toBe(12);
     for (const slice of slices) {
@@ -365,16 +365,29 @@ describe('sliceColours (WCAG 1.4.11)', () => {
     }
   });
 
-  // Mid-grey text on mid-grey: only near-black or near-white reads at 4.5:1, and those have no hue.
-  it('gives twelve different colours at 3:1 or more when 4.5:1 would leave them alike', () => {
-    const p: Palette = { background: '#777777', text: '#888888', accent: '#2563EB', link: '#2563EB', codeBackground: '#777777' };
-    const slices = sliceColours(p);
+  // Greys from black to white, and #767676. On mid-greys only near-black or near-white reads at
+  // 4.5:1, and those have no hue, so the slices drop to 3:1 and the labels go black or white.
+  const greys = [...Array.from({ length: 16 }, (_, i) => i * 0x11), 0x76].map(
+    (v) => `#${v.toString(16).padStart(2, '0').repeat(3).toUpperCase()}`,
+  );
+  const pages = greys.flatMap((background) =>
+    ['#2563EB', '#FFB86C', '#777777', '#FFFFFF', '#000000'].map((accent) => ({
+      ...DEFAULT_PALETTES.light,
+      background,
+      accent,
+    })),
+  );
+  it.each(pages)('on $background with accent $accent, twelve colours at 3:1, each labelled at 4.5:1', (p) => {
+    const { slices, label } = sliceColours(p);
     expect(new Set(slices).size).toBe(12);
-    for (const slice of slices) expect(contrastRatio(slice, p.background)).toBeGreaterThanOrEqual(3);
+    for (const slice of slices) {
+      expect(contrastRatio(slice, p.background)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(label, slice)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('starts from the accent when it already reads at 4.5:1', () => {
-    expect(sliceColours(DEFAULT_PALETTES.dark)[0]).toBe(DEFAULT_PALETTES.dark.accent);
+    expect(sliceColours(DEFAULT_PALETTES.dark).slices[0]).toBe(DEFAULT_PALETTES.dark.accent);
   });
 });
 
