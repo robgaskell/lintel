@@ -64,12 +64,14 @@ export function lookKey(theme: DiagramTheme): string {
   return `${theme}:${background}:${text}:${accent}`;
 }
 
-// Only a pie takes palette colours, so other diagrams keep their key, and their cache, when it changes.
-type Look = { theme: DiagramTheme; pie: boolean; key: string };
+// Only a pie takes palette colours, so other diagrams keep their key, and their cache, when it
+// changes. A pie's colours are read with its key, not when it renders: the palette can change
+// while it waits, and the render is cached under the key.
+type Look = { theme: DiagramTheme; key: string; pieVariables: Record<string, string> | null };
 
 function lookOf(source: string, theme: DiagramTheme, key: string): Look {
-  const pie = isPie(source);
-  return { theme, pie, key: pie ? key : theme };
+  if (!isPie(source)) return { theme, key: theme, pieVariables: null };
+  return { theme, key, pieVariables: pieColours(theme, key) };
 }
 
 // Mermaid's own test, after the front matter, directives and comments it strips first.
@@ -83,9 +85,9 @@ function isPie(source: string): boolean {
 
 let pieVariables: { key: string; variables: Record<string, string> } | null = null;
 
-// Opacity 1: mermaid's 0.7 would pull each slice back toward the page.
-function pieColours(theme: DiagramTheme): Record<string, string> {
-  const key = lookKey(theme);
+// `key` must be lookKey(theme) as it is now. Opacity 1: mermaid's 0.7 would pull each slice
+// back toward the page.
+function pieColours(theme: DiagramTheme, key: string): Record<string, string> {
   if (pieVariables?.key !== key) {
     const p = settings.palettes[theme];
     const slices = Object.fromEntries(sliceColours(p).map((colour, i) => [`pie${i + 1}`, colour]));
@@ -356,7 +358,7 @@ async function renderOne(source: string, look: Look, labels: Labels): Promise<Ou
       securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: look.theme === 'dark' ? 'dark' : 'default',
-      ...(look.pie ? { themeVariables: pieColours(look.theme) } : {}),
+      ...(look.pieVariables ? { themeVariables: look.pieVariables } : {}),
       // A 300-edge flowchart blocks the UI for seconds (Ruling 114).
       maxEdges: 200,
       maxTextSize: 20000,

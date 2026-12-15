@@ -118,6 +118,17 @@ describe('renderMermaidIn', () => {
       expect(slices(variables())).toEqual(sliceColours(settings.palettes.dark));
     });
 
+    // Mermaid loads, and renders queue, after the key is read; the colours must match the key.
+    it('draws a pie in the palette of its key when the palette changes before it renders', async () => {
+      const { settings } = await import('../settings/settings.svelte');
+      const was = settings.palettes.dark;
+      const drawing = renderMermaidIn(page(CAKES), 'dark');
+      settings.palettes.dark = { ...was, accent: '#FFB86C' };
+      await drawing;
+
+      expect(slices(variables())).toEqual(sliceColours(was));
+    });
+
     it('finds a pie after front matter, a directive and comments', async () => {
       await renderMermaidIn(page(`---\ntitle: Cakes\n---\n%%{init: {"pie": {"textPosition": 0.6}}}%%\n%% votes\n${CAKES}`), 'dark');
 
