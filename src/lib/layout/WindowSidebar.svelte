@@ -83,11 +83,13 @@
 
   // A text field takes the press, so a click places the caret and a drag selects (Ruling 94).
   // So does a left press on a Files row: WebKit shows the focus ring when script focuses it
-  // after a cancelled press.
+  // after a cancelled press. Not a row holding a name field, nor the reason under it: the
+  // field would lose focus and close (Ruling 122).
   function keepFocus(event: MouseEvent) {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
-    if (event.button === 0 && target?.closest('[role="tree"] [role="treeitem"]') && !target.closest('button')) return;
+    const row = target?.closest('[role="tree"] [role="treeitem"] > .row');
+    if (event.button === 0 && row && !row.querySelector('input') && !target?.closest('button')) return;
     event.preventDefault();
   }
 

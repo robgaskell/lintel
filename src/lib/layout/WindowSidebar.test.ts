@@ -515,6 +515,29 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
     expect(press(holder.querySelector('button')!, 0)).toBe(true);
   });
 
+  // Ruling 122: a name field closes when it loses focus, so a press beside it must not take focus.
+  it('keeps focus in a New or Rename field on a click on its reason or its blank row, and lets a real row take focus', async () => {
+    render(WindowSidebar, { panelId: 'a' });
+    const holder = column()!.appendChild(document.createElement('div'));
+    holder.innerHTML = `<ul role="tree">
+      <li role="treeitem" class="new"><div class="row"><span class="twisty"></span><input id="new"></div><p class="problem">Taken.</p></li>
+      <li role="treeitem" tabindex="-1"><div class="row"><span class="twisty"></span><input id="rename"></div><p class="problem">Taken.</p></li>
+      <li role="treeitem" tabindex="-1" id="real"><div class="row"><span class="name">b.md</span></div></li>
+    </ul>`;
+    const [newField, renameField] = [holder.querySelector<HTMLElement>('#new')!, holder.querySelector<HTMLElement>('#rename')!];
+
+    for (const field of [newField, renameField]) {
+      const item = field.closest('li')!;
+      for (const target of [item.querySelector<HTMLElement>('.problem')!, item.querySelector<HTMLElement>('.twisty')!]) {
+        field.focus();
+        await mouseClick(target);
+        expect(document.activeElement, target.className).toBe(field);
+      }
+    }
+    await mouseClick(holder.querySelector<HTMLElement>('.name')!);
+    expect(document.activeElement).not.toBe(renameField);
+  });
+
   it('selects no text in a Files or Outline row, and still does in a name field', () => {
     outlineSources.set('a', source('Intro'));
     render(WindowSidebar, { panelId: 'a' });
