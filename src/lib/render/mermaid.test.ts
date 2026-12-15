@@ -91,6 +91,36 @@ describe('renderMermaidIn', () => {
     expect(container.querySelector('svg')?.textContent).toBe('dark:graph TD; A-->B');
   });
 
+  describe('pie slices (WCAG 1.4.11)', () => {
+    const CAKES = 'pie title Cake vote\n  "Lemon drizzle" : 42\n  "Victoria sponge" : 31\n  "Carrot" : 27';
+
+    it.each(['light', 'dark'] as const)('colours every slice from the %s palette, at 3:1 or more on its background', async (name) => {
+      const { settings } = await import('../settings/settings.svelte');
+      const { contrastRatio } = await import('../theme/theme');
+      await renderMermaidIn(page(CAKES), name);
+
+      const vars = mermaid.initialize.mock.calls.at(-1)![0].themeVariables;
+      const background = settings.palettes[name].background;
+      for (let i = 1; i <= 12; i++) expect(contrastRatio(vars[`pie${i}`], background)).toBeGreaterThanOrEqual(3);
+      // Mermaid draws slices at 0.7 opacity by default, which pulls them toward the page.
+      expect(vars.pieOpacity).toBe('1');
+      expect(contrastRatio(vars.pieSectionTextColor, vars.pie1)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('follows a custom palette, and draws again when it changes', async () => {
+      const { settings } = await import('../settings/settings.svelte');
+      const { contrastRatio } = await import('../theme/theme');
+      const container = page(CAKES);
+      await renderMermaidIn(container, 'dark');
+      settings.palettes.dark = { ...settings.palettes.dark, background: '#30302E', accent: '#FFB86C' };
+      await renderMermaidIn(container, 'dark');
+
+      expect(mermaid.render).toHaveBeenCalledTimes(2);
+      const vars = mermaid.initialize.mock.calls.at(-1)![0].themeVariables;
+      for (let i = 1; i <= 12; i++) expect(contrastRatio(vars[`pie${i}`], '#30302E')).toBeGreaterThanOrEqual(3);
+    });
+  });
+
   it('keeps the block line on the diagram, so scroll sync still finds it', async () => {
     const container = page('graph TD; A', 'graph TD; B');
     await renderMermaidIn(container, 'light');

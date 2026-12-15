@@ -1,6 +1,8 @@
 import DOMPurify from 'dompurify';
 import type { Mermaid } from 'mermaid';
 import { t, uiLanguage } from '../i18n/index.svelte';
+import { settings, type Palette } from '../settings/settings.svelte';
+import { sliceColours } from '../theme/theme';
 
 export type DiagramTheme = 'light' | 'dark';
 
@@ -12,10 +14,12 @@ type Labels = 'html' | 'svg';
 /**
  * Replaces each `pre.mermaid-src` in `container` with its diagram, or with an error box.
  * Known diagrams go in before this returns, so a re-render never flashes (Ruling 100).
- * Diagrams already drawn in another theme or language are drawn again. Each call makes the previous
- * call's renders for this container stale (Ruling 115). Resolves to how many it placed.
+ * Diagrams already drawn in another theme, palette or language are drawn again. Each call
+ * makes the previous call's renders for this container stale (Ruling 115). Resolves to how
+ * many it placed.
  */
 export async function renderMermaidIn(container: HTMLElement, theme: DiagramTheme): Promise<number> {
+  const look = lookFor(theme);
   const generation = (generations.get(container) ?? 0) + 1;
   generations.set(container, generation);
   const request: Request = { container, generation };
@@ -30,10 +34,10 @@ export async function renderMermaidIn(container: HTMLElement, theme: DiagramThem
     const drawn = drawnFrom.get(el);
     if (!drawn) continue;
     diagrams += 1;
-    if (drawn.theme !== theme || drawn.language !== uiLanguage.tag) blocks.push({ el, source: drawn.source });
+    if (drawn.look !== look.key || drawn.language !== uiLanguage.tag) blocks.push({ el, source: drawn.source });
   }
   capacity = Math.max(MIN_CACHED, diagrams + 16);
-  const placed = await Promise.all(blocks.map(({ el, source }) => place(el, source, theme, request)));
+  const placed = await Promise.all(blocks.map(({ el, source }) => place(el, source, look, request)));
   return placed.filter(Boolean).length;
 }
 
@@ -47,10 +51,32 @@ export async function renderMermaidToSvg(
   options: { htmlLabels?: boolean } = {},
 ): Promise<string> {
   const labels: Labels = options.htmlLabels === false ? 'svg' : 'html';
-  const outcome = await outcomeFor(source, theme, labels, null);
+  const outcome = await outcomeFor(source, lookFor(theme), labels, null);
   if (outcome === null) throw new Error('The diagram render was cancelled.'); // not reached: no container
   if ('error' in outcome) throw new Error(outcome.error);
   return outcome.svg;
+}
+
+// The theme and the palette colours a diagram is drawn in; `key` names both.
+type Look = { theme: DiagramTheme; palette: Palette; key: string };
+
+function lookFor(theme: DiagramTheme): Look {
+  const { background, text, accent } = settings.palettes[theme];
+  return { theme, palette: { ...settings.palettes[theme] }, key: `${theme}:${background}:${text}:${accent}` };
+}
+
+// Opacity 1, as mermaid's 0.7 would pull each slice back toward the page.
+function pieColours(p: Palette): Record<string, string> {
+  const slices = Object.fromEntries(sliceColours(p).map((colour, i) => [`pie${i + 1}`, colour]));
+  return {
+    ...slices,
+    pieOpacity: '1',
+    pieSectionTextColor: p.background,
+    pieStrokeColor: p.background,
+    pieOuterStrokeColor: p.background,
+    pieTitleTextColor: p.text,
+    pieLegendTextColor: p.text,
+  };
 }
 
 // The call that asked for a render; null means a caller with no container, never stale.
@@ -62,14 +88,14 @@ function isCurrent(request: Request): boolean {
   return request === null || generations.get(request.container) === request.generation;
 }
 
-// Which source, theme and language each wrapper shows. Raw HTML cannot add entries, so a forged
+// Which source, look and language each wrapper shows. Raw HTML cannot add entries, so a forged
 // `mermaid-diagram` element is never treated as ours.
-const drawnFrom = new WeakMap<HTMLElement, { source: string; theme: DiagramTheme; language: string }>();
+const drawnFrom = new WeakMap<HTMLElement, { source: string; look: string; language: string }>();
 
-async function place(el: HTMLElement, source: string, theme: DiagramTheme, request: Request): Promise<boolean> {
+async function place(el: HTMLElement, source: string, look: Look, request: Request): Promise<boolean> {
   let outcome: Outcome | null;
   try {
-    outcome = cached(source, theme, 'html') ?? (await outcomeFor(source, theme, 'html', request));
+    outcome = cached(source, look, 'html') ?? (await outcomeFor(source, look, 'html', request));
   } catch (err) {
     outcome = { error: t('render.diagramsNotLoaded', { error: String(err) }) }; // not cached, so the next render retries
   }
@@ -77,7 +103,7 @@ async function place(el: HTMLElement, source: string, theme: DiagramTheme, reque
   const fenceLine = el.dataset.sourceLine;
   const wrapper = 'svg' in outcome ? diagramBox(outcome.svg, source) : errorBox(locateError(outcome.error, source, fenceLine));
   if (fenceLine !== undefined) wrapper.dataset.sourceLine = fenceLine;
-  drawnFrom.set(wrapper, { source, theme, language: uiLanguage.tag });
+  drawnFrom.set(wrapper, { source, look: look.key, language: uiLanguage.tag });
   el.replaceWith(wrapper);
   return true;
 }
@@ -212,9 +238,9 @@ let capacity = MIN_CACHED;
 const WORD_CACHED = 16;
 const caches: Record<Labels, Map<string, { source: string; outcome: Outcome }>> = { html: new Map(), svg: new Map() };
 
-function cached(source: string, theme: DiagramTheme, labels: Labels): Outcome | undefined {
+function cached(source: string, look: Look, labels: Labels): Outcome | undefined {
   const cache = caches[labels];
-  const key = cacheKey(source, theme, labels);
+  const key = cacheKey(source, look, labels);
   const entry = cache.get(key);
   if (entry?.source !== source) return undefined;
   cache.delete(key);
@@ -222,9 +248,9 @@ function cached(source: string, theme: DiagramTheme, labels: Labels): Outcome | 
   return entry.outcome;
 }
 
-function remember(source: string, theme: DiagramTheme, labels: Labels, outcome: Outcome) {
+function remember(source: string, look: Look, labels: Labels, outcome: Outcome) {
   const cache = caches[labels];
-  const key = cacheKey(source, theme, labels);
+  const key = cacheKey(source, look, labels);
   cache.delete(key);
   cache.set(key, { source, outcome });
   const limit = labels === 'svg' ? WORD_CACHED : capacity;
@@ -234,8 +260,8 @@ function remember(source: string, theme: DiagramTheme, labels: Labels, outcome: 
   }
 }
 
-function cacheKey(source: string, theme: DiagramTheme, labels: Labels): string {
-  return `${theme}:${labels}:${hash(source)}`;
+function cacheKey(source: string, look: Look, labels: Labels): string {
+  return `${look.key}:${labels}:${hash(source)}`;
 }
 
 // cyrb53: a fast 53-bit string hash. The entry also keeps its source, so a collision misses.
@@ -252,29 +278,29 @@ function hash(text: string): number {
   return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 }
 
-// One job per theme, label mode and source; every call that wants it is listed, so it runs while any is current.
+// One job per look, label mode and source; every call that wants it is listed, so it runs while any is current.
 type Job = { requests: Request[]; result: Promise<Outcome | null> };
 const running = new Map<string, Job>();
 
 /** Resolves null when every call that wanted this render went stale before it started. */
-function outcomeFor(source: string, theme: DiagramTheme, labels: Labels, request: Request): Promise<Outcome | null> {
-  const known = cached(source, theme, labels);
+function outcomeFor(source: string, look: Look, labels: Labels, request: Request): Promise<Outcome | null> {
+  const known = cached(source, look, labels);
   if (known) return Promise.resolve(known);
-  const key = cacheKey(source, theme, labels);
+  const key = cacheKey(source, look, labels);
   const existing = running.get(key);
   if (existing) {
     existing.requests.push(request);
     return existing.result;
   }
   const job: Job = { requests: [request], result: Promise.resolve(null) };
-  const work = queue.then(() => (job.requests.some(isCurrent) ? renderOne(source, theme, labels) : null));
+  const work = queue.then(() => (job.requests.some(isCurrent) ? renderOne(source, look, labels) : null));
   queue = work.then(
     () => {},
     () => {},
   );
   job.result = work
     .then((outcome) => {
-      if (outcome) remember(source, theme, labels, outcome);
+      if (outcome) remember(source, look, labels, outcome);
       return outcome;
     })
     .finally(() => running.delete(key));
@@ -292,9 +318,10 @@ let loaded: Promise<Mermaid> | null = null;
 let shownSetup: string | null = null;
 let renderCount = 0;
 
-async function renderOne(source: string, theme: DiagramTheme, labels: Labels): Promise<Outcome> {
+async function renderOne(source: string, look: Look, labels: Labels): Promise<Outcome> {
   const mermaid = await loadMermaid();
-  if (shownSetup !== `${theme}:${labels}`) {
+  const setup = `${look.key}:${labels}`;
+  if (shownSetup !== setup) {
     // initialize starts from mermaid's defaults, so the preview's setup has no htmlLabels key.
     const svgLabels = labels === 'svg' ? { htmlLabels: false } : {};
     mermaid.initialize({
@@ -302,7 +329,8 @@ async function renderOne(source: string, theme: DiagramTheme, labels: Labels): P
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
-      theme: theme === 'dark' ? 'dark' : 'default',
+      theme: look.theme === 'dark' ? 'dark' : 'default',
+      themeVariables: pieColours(look.palette),
       // A 300-edge flowchart blocks the UI for seconds (Ruling 114).
       maxEdges: 200,
       maxTextSize: 20000,
@@ -316,7 +344,7 @@ async function renderOne(source: string, theme: DiagramTheme, labels: Labels): P
         ...(labels === 'svg' ? ['htmlLabels', 'flowchart'] : []),
       ],
     });
-    shownSetup = `${theme}:${labels}`;
+    shownSetup = setup;
   }
   renderCount += 1;
   const id = `lintel-mermaid-${renderCount}`;

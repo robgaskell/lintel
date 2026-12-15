@@ -205,12 +205,21 @@
     untrack(() => patch(next, path, remote));
   });
 
+  // Pie slices take their colours from the palette, so a palette change draws again too.
+  let palette = untrack(() => paletteKey(theme));
   $effect(() => {
     const next = $resolvedTheme;
-    if (print || next === theme) return;
+    const nextPalette = paletteKey(next);
+    if (print || (next === theme && nextPalette === palette)) return;
     theme = next;
+    palette = nextPalette;
     untrack(drawDiagrams);
   });
+
+  function paletteKey(name: DiagramTheme): string {
+    const { background, text, accent } = settings.palettes[name];
+    return `${background}:${text}:${accent}`;
+  }
 
   onMount(() => {
     if (print) return;

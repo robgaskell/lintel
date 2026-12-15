@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Fixed
+
+- Pie chart slices take their colours from the theme's palette, and each stands out clearly from the page. In the dark theme the first slice was almost black.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

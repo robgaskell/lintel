@@ -733,6 +733,19 @@ describe('Preview diagrams', () => {
     await vi.waitFor(() => expect(container.querySelector('svg')?.textContent).toBe('dark:graph TD; Theme'));
   });
 
+  it('draws diagrams again when the palette of the shown theme changes', async () => {
+    applyTheme(withTheme('light'));
+    const was = settings.palettes.light;
+    onTestFinished(() => void (settings.palettes.light = was));
+    const { container } = show(diagram('Palette'));
+    await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
+
+    settings.palettes.light = { ...was, accent: '#B91C1C' };
+    flushSync();
+
+    await vi.waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(2));
+  });
+
   it('draws a new preview in the theme already applied', async () => {
     applyTheme(withTheme('dark'));
     const { container } = show(diagram('Late'));

@@ -15,6 +15,7 @@ import {
   resolveTheme,
   restoreTheme,
   setsWindowAppearance,
+  sliceColours,
   type PairId,
 } from './theme';
 import { setWindowAppearance } from '../ipc';
@@ -337,6 +338,30 @@ describe('cssVariables', () => {
     for (const key of ['--bg', '--text', '--accent', '--link', '--code-bg', '--chrome', '--border', '--muted', '--font-read', '--font-edit', '--size-read', '--size-edit']) {
       expect(keys).toContain(key);
     }
+  });
+});
+
+describe('sliceColours (WCAG 1.4.11)', () => {
+  const custom: Palette[] = [
+    DEFAULT_PALETTES.light,
+    DEFAULT_PALETTES.dark,
+    { background: '#FDF6E3', text: '#073642', accent: '#B58900', link: '#268BD2', codeBackground: '#EEE8D5' },
+    { background: '#30302E', text: '#F8F8F2', accent: '#FFB86C', link: '#8BE9FD', codeBackground: '#232321' },
+    { background: '#FFFFFF', text: '#000000', accent: '#777777', link: '#0000EE', codeBackground: '#F4F4F4' },
+  ];
+
+  it.each(custom)('gives twelve different colours at 4.5:1 on the background %#', (p) => {
+    const slices = sliceColours(p);
+    expect(slices).toHaveLength(12);
+    expect(new Set(slices).size).toBe(12);
+    for (const slice of slices) {
+      expect(slice).toMatch(/^#[0-9A-F]{6}$/);
+      expect(contrastRatio(slice, p.background)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('starts from the accent when it already reads at 4.5:1', () => {
+    expect(sliceColours(DEFAULT_PALETTES.dark)[0]).toBe(DEFAULT_PALETTES.dark.accent);
   });
 });
 
