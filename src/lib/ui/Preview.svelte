@@ -14,7 +14,7 @@
   import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
   import { ImageLoader, ImageStopped } from '../render/imageLoader';
   import { renderMathIn } from '../render/mathDraw';
-  import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
+  import { lookKey, renderMermaidIn, type DiagramTheme } from '../render/mermaid';
   import { inMarkedBlock, markScrollables, wrapTables } from '../render/scrollables';
   import { settings, updateSettings } from '../settings/settings.svelte';
   import { resolvedTheme } from '../theme/theme';
@@ -205,21 +205,16 @@
     untrack(() => patch(next, path, remote));
   });
 
-  // Pie slices take their colours from the palette, so a palette change draws again too.
-  let palette = untrack(() => paletteKey(theme));
+  // The key holds the palette too, as pie slices take their colours from it.
+  let drawnKey = untrack(() => lookKey(theme));
   $effect(() => {
     const next = $resolvedTheme;
-    const nextPalette = paletteKey(next);
-    if (print || (next === theme && nextPalette === palette)) return;
+    const key = lookKey(next);
+    if (print || key === drawnKey) return;
     theme = next;
-    palette = nextPalette;
+    drawnKey = key;
     untrack(drawDiagrams);
   });
-
-  function paletteKey(name: DiagramTheme): string {
-    const { background, text, accent } = settings.palettes[name];
-    return `${background}:${text}:${accent}`;
-  }
 
   onMount(() => {
     if (print) return;

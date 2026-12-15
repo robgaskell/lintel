@@ -383,9 +383,8 @@ function accentTint(surface: string, p: Palette, most: number): string {
 }
 
 /**
- * Twelve chart colours from palette `p`: the accent's hue turned 150° at a time, each moved
- * toward the text's side until it reads at 4.5:1 on the background. Every slice then stands
- * out from the page, and a label in the background colour reads on every slice.
+ * Twelve chart colours: the accent's hue turned 150° at a time, each moved toward the text
+ * until it reads at 4.5:1 on the background, so a label in the background colour reads on it.
  */
 export function sliceColours(p: Palette): string[] {
   const [hue, saturation, lightness] = hsl(p.accent);

@@ -737,7 +737,7 @@ describe('Preview diagrams', () => {
     applyTheme(withTheme('light'));
     const was = settings.palettes.light;
     onTestFinished(() => void (settings.palettes.light = was));
-    const { container } = show(diagram('Palette'));
+    const { container } = show('```mermaid\npie\n  "A" : 1\n```\n');
     await vi.waitFor(() => expect(container.querySelector('.mermaid-diagram svg')).not.toBeNull());
 
     settings.palettes.light = { ...was, accent: '#B91C1C' };

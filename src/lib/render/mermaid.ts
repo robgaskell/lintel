@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify';
 import type { Mermaid } from 'mermaid';
 import { t, uiLanguage } from '../i18n/index.svelte';
-import { settings, type Palette } from '../settings/settings.svelte';
+import { settings } from '../settings/settings.svelte';
 import { sliceColours } from '../theme/theme';
 
 export type DiagramTheme = 'light' | 'dark';
@@ -14,30 +14,32 @@ type Labels = 'html' | 'svg';
 /**
  * Replaces each `pre.mermaid-src` in `container` with its diagram, or with an error box.
  * Known diagrams go in before this returns, so a re-render never flashes (Ruling 100).
- * Diagrams already drawn in another theme, palette or language are drawn again. Each call
- * makes the previous call's renders for this container stale (Ruling 115). Resolves to how
- * many it placed.
+ * Diagrams already drawn in another theme or language, or pies in another palette, are
+ * drawn again. Each call makes the previous call's renders for this container stale
+ * (Ruling 115). Resolves to how many it placed.
  */
 export async function renderMermaidIn(container: HTMLElement, theme: DiagramTheme): Promise<number> {
-  const look = lookFor(theme);
+  const key = lookKey(theme);
   const generation = (generations.get(container) ?? 0) + 1;
   generations.set(container, generation);
   const request: Request = { container, generation };
 
-  const blocks: { el: HTMLElement; source: string }[] = [];
+  const blocks: { el: HTMLElement; source: string; look: Look }[] = [];
   let diagrams = 0;
   for (const el of container.querySelectorAll<HTMLElement>('pre.mermaid-src')) {
-    blocks.push({ el, source: el.textContent ?? '' });
+    const source = el.textContent ?? '';
+    blocks.push({ el, source, look: lookOf(source, theme, key) });
     diagrams += 1;
   }
   for (const el of container.querySelectorAll<HTMLElement>('.mermaid-diagram, .mermaid-error')) {
     const drawn = drawnFrom.get(el);
     if (!drawn) continue;
     diagrams += 1;
-    if (drawn.look !== look.key || drawn.language !== uiLanguage.tag) blocks.push({ el, source: drawn.source });
+    const look = lookOf(drawn.source, theme, key);
+    if (drawn.look !== look.key || drawn.language !== uiLanguage.tag) blocks.push({ el, source: drawn.source, look });
   }
   capacity = Math.max(MIN_CACHED, diagrams + 16);
-  const placed = await Promise.all(blocks.map(({ el, source }) => place(el, source, look, request)));
+  const placed = await Promise.all(blocks.map(({ el, source, look }) => place(el, source, look, request)));
   return placed.filter(Boolean).length;
 }
 
@@ -51,32 +53,57 @@ export async function renderMermaidToSvg(
   options: { htmlLabels?: boolean } = {},
 ): Promise<string> {
   const labels: Labels = options.htmlLabels === false ? 'svg' : 'html';
-  const outcome = await outcomeFor(source, lookFor(theme), labels, null);
+  const outcome = await outcomeFor(source, lookOf(source, theme, lookKey(theme)), labels, null);
   if (outcome === null) throw new Error('The diagram render was cancelled.'); // not reached: no container
   if ('error' in outcome) throw new Error(outcome.error);
   return outcome.svg;
 }
 
-// The theme and the palette colours a diagram is drawn in; `key` names both.
-type Look = { theme: DiagramTheme; palette: Palette; key: string };
-
-function lookFor(theme: DiagramTheme): Look {
+/** The theme and the palette colours pie slices come from. A pie drawn under another key is drawn again. */
+export function lookKey(theme: DiagramTheme): string {
   const { background, text, accent } = settings.palettes[theme];
-  return { theme, palette: { ...settings.palettes[theme] }, key: `${theme}:${background}:${text}:${accent}` };
+  return `${theme}:${background}:${text}:${accent}`;
 }
 
-// Opacity 1, as mermaid's 0.7 would pull each slice back toward the page.
-function pieColours(p: Palette): Record<string, string> {
-  const slices = Object.fromEntries(sliceColours(p).map((colour, i) => [`pie${i + 1}`, colour]));
-  return {
-    ...slices,
-    pieOpacity: '1',
-    pieSectionTextColor: p.background,
-    pieStrokeColor: p.background,
-    pieOuterStrokeColor: p.background,
-    pieTitleTextColor: p.text,
-    pieLegendTextColor: p.text,
-  };
+// Only a pie takes palette colours, so other diagrams keep their key, and their cache, when it changes.
+type Look = { theme: DiagramTheme; pie: boolean; key: string };
+
+function lookOf(source: string, theme: DiagramTheme, key: string): Look {
+  const pie = isPie(source);
+  return { theme, pie, key: pie ? key : theme };
+}
+
+// Mermaid's own test, after the front matter, directives and comments it strips first.
+function isPie(source: string): boolean {
+  const body = source
+    .replace(/^\s*---\r?\n[\s\S]*?\r?\n---[^\n]*\n?/, '')
+    .replace(/%%\{[\s\S]*?\}%%/g, '')
+    .replace(/^\s*%%[^\n]*$/gm, '');
+  return /^\s*pie/.test(body);
+}
+
+let pieVariables: { key: string; variables: Record<string, string> } | null = null;
+
+// Opacity 1: mermaid's 0.7 would pull each slice back toward the page.
+function pieColours(theme: DiagramTheme): Record<string, string> {
+  const key = lookKey(theme);
+  if (pieVariables?.key !== key) {
+    const p = settings.palettes[theme];
+    const slices = Object.fromEntries(sliceColours(p).map((colour, i) => [`pie${i + 1}`, colour]));
+    pieVariables = {
+      key,
+      variables: {
+        ...slices,
+        pieOpacity: '1',
+        pieSectionTextColor: p.background,
+        pieStrokeColor: p.background,
+        pieOuterStrokeColor: p.background,
+        pieTitleTextColor: p.text,
+        pieLegendTextColor: p.text,
+      },
+    };
+  }
+  return pieVariables.variables;
 }
 
 // The call that asked for a render; null means a caller with no container, never stale.
@@ -330,7 +357,7 @@ async function renderOne(source: string, look: Look, labels: Labels): Promise<Ou
       securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: look.theme === 'dark' ? 'dark' : 'default',
-      themeVariables: pieColours(look.palette),
+      ...(look.pie ? { themeVariables: pieColours(look.theme) } : {}),
       // A 300-edge flowchart blocks the UI for seconds (Ruling 114).
       maxEdges: 200,
       maxTextSize: 20000,
