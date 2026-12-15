@@ -21,6 +21,7 @@ Each version's section becomes the notes of its GitHub release. See
 - A click beside the Rename field in Files, on the blank part of its row, no longer closes the field and opens the file.
 - In a small window, Recent folders in Files scroll inside the sidebar instead of running over the status bar.
 - Hiding the sidebar while it has focus moves focus to the document, instead of leaving nothing focused.
+- On macOS, right-clicking a misspelt word shows the spelling menu. The right-click selects the word, and Lintel took that as the cursor moving away, so no menu showed.
 
 ## [0.4.0] - 2026-12-15
 

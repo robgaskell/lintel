@@ -648,6 +648,24 @@ describe('spelling menu (spec item 8, Ruling 63)', () => {
     }
   });
 
+  // WebKit on macOS selects the word under a right-click; CodeMirror sees it after the event.
+  it('still shows the menu when the right-click selects the word or puts the cursor in it', async () => {
+    for (const selection of [{ anchor: 2, head: 5 }, { anchor: 5 }]) {
+      vi.mocked(Menu.new).mockClear();
+      tauri.popupMenu.mockClear();
+      const answer = deferredSuggestions();
+      const view = await spelt('a teh b');
+      mouseAt(view, 3);
+
+      contextMenuAt(view);
+      view.dispatch({ selection });
+      answer(['the']);
+
+      await vi.waitFor(() => expect(tauri.popupMenu).toHaveBeenCalledOnce());
+      expect(names()[0]).toBe(t('spell.menuHeading', { word: 'teh' }));
+    }
+  });
+
   it('adds and ignores the stem of a possessive, with either apostrophe (Ruling 76)', async () => {
     for (const word of ["Lintel's", 'Lintel’s']) {
       config.addWord.mockClear();

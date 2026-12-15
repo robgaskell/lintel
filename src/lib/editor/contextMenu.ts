@@ -108,7 +108,11 @@ async function showSpellingMenu(
 ): Promise<void> {
   const before = view.state;
   const suggestions = await withinLimit(spellingSuggestions(before, at.word));
-  const moved = view.state.doc !== before.doc || !view.state.selection.eq(before.selection);
+  // WebKit on macOS selects the word under a right-click, and CodeMirror takes that in after
+  // the event, so a selection inside the word is the click's own.
+  const { selection } = view.state;
+  const ownSelection = selection.ranges.every((range) => range.from >= at.from && range.to <= at.to);
+  const moved = view.state.doc !== before.doc || (!selection.eq(before.selection) && !ownSelection);
   if (moved || click !== rightClicks) return;
   const built = await buildSpellingMenu(view, at, suggestions, click);
   if (click !== rightClicks) {
