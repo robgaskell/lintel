@@ -241,10 +241,11 @@
     return true;
   }
 
-  // keepFocus stops the click focusing the row, so it is focused here (Ruling 49).
+  // The press focuses the row. Focusing it again by script would show the ring in WebKit.
   function onRowClick(event: MouseEvent, node: TreeNode) {
     if ((event.target as Element).closest('input')) return;
-    (event.currentTarget as HTMLElement).parentElement?.focus();
+    const item = (event.currentTarget as HTMLElement).parentElement;
+    if (item && document.activeElement !== item) item.focus();
     if (node.entry.kind === 'folder') void toggleFolder(node);
     else void openPaths([node.entry.path]);
   }

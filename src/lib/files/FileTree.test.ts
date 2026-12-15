@@ -618,6 +618,18 @@ describe('the mouse (sidebar spec item 8)', () => {
     expect(stops(container)).toEqual([item(container, 'todo.md')]);
   });
 
+  it('leaves focus that the press already put on the row alone, so WebKit shows no focus ring', async () => {
+    const { container } = await showNotes();
+    item(container, 'todo.md').focus();
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    onTestFinished(() => focus.mockRestore());
+
+    await fireEvent.click(rowOf(container, 'todo.md'));
+
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(item(container, 'todo.md'));
+  });
+
   it('toggles a folder on a click on its row or its twisty, and not on a click on a row inside it', async () => {
     const { container } = await showNotes();
     await fireEvent.click(rowOf(container, 'drafts'));
