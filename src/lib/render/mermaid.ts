@@ -14,9 +14,8 @@ type Labels = 'html' | 'svg';
 /**
  * Replaces each `pre.mermaid-src` in `container` with its diagram, or with an error box.
  * Known diagrams go in before this returns, so a re-render never flashes (Ruling 100).
- * Diagrams already drawn in another theme or language, or pies in another palette, are
- * drawn again. Each call makes the previous call's renders for this container stale
- * (Ruling 115). Resolves to how many it placed.
+ * A diagram drawn in another theme or language, or a pie in another palette, is drawn again.
+ * Each call makes the last call's renders here stale (Ruling 115). Resolves to how many it placed.
  */
 export async function renderMermaidIn(container: HTMLElement, theme: DiagramTheme): Promise<number> {
   const key = lookKey(theme);

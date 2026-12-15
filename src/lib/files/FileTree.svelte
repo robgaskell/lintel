@@ -241,7 +241,8 @@
     return true;
   }
 
-  // The press focuses the row. Focusing it again by script would show the ring in WebKit.
+  // The press focuses the row, and focusing it again would show the ring in WebKit. A click
+  // with no press, as a screen reader sends, still needs the focus here.
   function onRowClick(event: MouseEvent, node: TreeNode) {
     if ((event.target as Element).closest('input')) return;
     const item = (event.currentTarget as HTMLElement).parentElement;

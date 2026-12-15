@@ -253,11 +253,7 @@ describe('German names and keys', () => {
   // English says "from last session" in both; German says it one way too.
   it('words what is missing from the last session the same way for files and folders', () => {
     const messages: Record<string, unknown> = de.messages;
-    const session = Object.entries(messages)
-      .filter(([key]) => key === 'notice.missingFromSession' || key === 'notice.folderMissing')
-      .flatMap(([, value]) => (typeof value === 'string' ? [value] : Object.values(value as Record<string, string>)));
-    expect(session).toHaveLength(3);
-    for (const text of session) expect(text).toContain(' aus der letzten Sitzung ');
+    expect(messages['notice.folderMissing']).toBe('Der Ordner {name} aus der letzten Sitzung wurde nicht gefunden.');
     expect(messages['notice.missingFromSession']).toEqual({
       one: '{n} Datei aus der letzten Sitzung wurde nicht gefunden',
       other: '{n} Dateien aus der letzten Sitzung wurden nicht gefunden',

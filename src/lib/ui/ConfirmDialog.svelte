@@ -65,8 +65,7 @@
     background: rgb(0 0 0 / 0.25);
   }
 
-  /* Auto margins centre it. Unlike align-items: center, they never push its top out of
-     reach when it is taller than the window, so it scrolls whole (WCAG 1.4.10). */
+  /* Auto margins, not align-items: center, which cuts off the top of a box taller than the window. */
   .dialog {
     flex: none;
     box-sizing: border-box;

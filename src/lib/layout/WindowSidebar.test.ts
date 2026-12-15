@@ -500,8 +500,6 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
     expect(down.defaultPrevented).toBe(false);
   });
 
-  // A row focused by script after a cancelled press counts as keyboard focus in WebKit, so it
-  // showed the focus ring after a click. The browser's own press focus never shows it.
   it('lets a left press on a Files row focus the row, and still cancels a right press or a press on its button', () => {
     render(WindowSidebar, { panelId: 'a' });
     const holder = column()!.appendChild(document.createElement('div'));

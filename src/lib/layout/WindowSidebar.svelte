@@ -82,8 +82,8 @@
   }
 
   // A text field takes the press, so a click places the caret and a drag selects (Ruling 94).
-  // So does a left press on a Files row, which the click focuses anyway: focus set by script
-  // after a cancelled press counts as keyboard focus in WebKit, which then shows the ring.
+  // So does a left press on a Files row: WebKit shows the focus ring when script focuses it
+  // after a cancelled press.
   function keepFocus(event: MouseEvent) {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
