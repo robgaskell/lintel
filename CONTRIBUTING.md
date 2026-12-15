@@ -76,8 +76,9 @@ it and translate only the value. Do not add a key that `en.ts` lacks.
   screen, so voice control can find it. For example, the tab badge Aktualisiert is in the
   tab's name "notes.md, aktualisiert". These tests check it: `Tab.test.ts`,
   `Outline.test.ts`, `DocPane.test.ts`, `names.test.ts`, `StatusBar.test.ts`,
-  `LintList.test.ts`, `Toolbar.test.ts`, `SpellingSection.test.ts` and your copy of
-  `de.test.ts`. In the first eight, add your tag to the list of languages. Where a test
+  `LintList.test.ts`, `Toolbar.test.ts`, `SpellingSection.test.ts`,
+  `WindowSidebar.test.ts`, `FilesPanel.test.ts` and your copy of `de.test.ts`. In the
+  first ten, add your tag to the list of languages. Where a test
   lists the words each language shows, such as the tab badges in `Tab.test.ts`, add your
   language's words too.
 

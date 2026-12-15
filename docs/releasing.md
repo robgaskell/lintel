@@ -182,18 +182,21 @@ Change the version from the old one to the new one in all three of these files:
 
 Turn `## [Unreleased]` in `CHANGELOG.md` into the new version, as in "Before you tag:
 write the release notes" above. Then update `src-tauri/Cargo.lock`, check that nothing
-else changed, and commit. Set `new` to the new version first:
+else changed, and commit on a branch. `main` is protected, so the change goes in by pull
+request. Set `new` to the new version first:
 
 ```sh
 new=0.2.0
+git switch -c "release/v$new" main
 cargo check --manifest-path src-tauri/Cargo.toml
 git diff --stat    # the three files, CHANGELOG.md and src-tauri/Cargo.lock only
 git commit -am "Version $new"
-git push origin main
+git push -u origin "release/v$new"
+gh pr create --base main --title "Version $new" --body "Version $new"
 ```
 
-Wait for CI to pass on that commit, then tag `v$new` and publish it with steps 1 to 4
-above (`git tag "v$new" "$sha"`).
+When CI passes, merge the pull request. Then tag `v$new` on the squashed commit it makes
+on `main`, and publish it with steps 1 to 4 above (`git tag "v$new" "$sha"`).
 
 ### 3. Check the update on each system
 

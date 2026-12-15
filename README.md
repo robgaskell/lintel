@@ -8,7 +8,7 @@ Lintel is a desktop app for reading and editing Markdown files, for macOS, Windo
 Linux. Each file opens in a tab, which you can show as the raw Markdown, the rendered page,
 or both side by side. It checks your Markdown as you type and can fix what it finds.
 
-![Lintel showing a document in Split view: Markdown on the left, the rendered page with a diagram on the right](docs/images/lintel-split.png)
+![Lintel with the sidebar open beside a document in Split view: the Markdown next to the rendered page, which shows a diagram](docs/images/lintel-split.png)
 
 ## What it does
 
@@ -18,16 +18,18 @@ or both side by side. It checks your Markdown as you type and can fix what it fi
 - **Lint as you type.** 53 rules, each with its fixes, and **Fix all**. Set them up in
   Settings or with a `.markdownlint` file.
 - **Rich pages.** Mermaid diagrams, code highlighting and front matter.
-- **Sidebar.** Open a folder to see its Markdown files, or see the outline of the open
+- **Sidebar.** Open a folder to see its Markdown files as a tree, where you can make and
+  rename files and folders or move them to the Trash. Or see the outline of the open
   document.
 - **Maths.** Formulas between `$` signs, drawn on the page, in print and in exports.
 - **Spelling.** English (UK) or English (US), with suggestions and your own saved words.
 - **Task lists.** Tick a task in Read view and the document changes with it.
 - **Find** in both Edit and Read.
 - **Tabs and windows.** Split groups, several windows, and tabs you can drag between them.
-  Lintel reopens them all as you left them.
+  Lintel reopens them all as you left them, with each window's folder.
 - **Print, and export** to HTML or Word.
 - **Light and dark themes.**
+- **English and German.** Menus, labels and messages in either language.
 - **Live reload.** If another app changes an open file, Lintel shows the new version. If
   you have unsaved edits, it keeps them and lets you choose which version to keep.
 
@@ -77,7 +79,8 @@ The packages are built on Ubuntu 22.04.
 ## The `lintel` command
 
 `lintel notes.md` opens `notes.md` in Lintel from a terminal. If Lintel is already
-running, the file opens in a new tab.
+running, the file opens in a new tab. `lintel ~/notes` opens the folder in the sidebar's
+Files view.
 
 To add the command on any system, open Lintel's Settings, go to **Files**, and choose
 **Install command-line tool**. If the folder it uses is not on your PATH, Lintel says so.

@@ -1,15 +1,16 @@
-# Smoke test: Windows and Linux
+# Smoke test
 
-Run once, after the v0.2.0 tag, with builds installed from its draft release (see
+Run before you publish each release, with builds installed from its draft release (see
 docs/releasing.md), on:
 
+- a Mac, with the `.dmg`
 - Windows 10 or 11 (x64), with the `.exe`
 - Ubuntu 24.04 arm64, with the `arm64` `.deb`
 - an x64 Linux machine or VM, with the `amd64` `.deb`
 - an RPM system such as a Fedora VM, with the `.rpm` for its architecture
 
-"Linux" lines apply to every Linux system above. macOS is checked in each step as it is
-built. Mark each line pass or fail, and note what happened on a fail.
+Each line or section says which systems it covers. "Linux" lines apply to every Linux
+system above. Mark each line pass or fail, and note what happened on a fail.
 
 ## Installing (M8.2)
 
