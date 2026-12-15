@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import { homeDir } from '@tauri-apps/api/path';
   import { message } from '@tauri-apps/plugin-dialog';
   import { t, uiLanguage } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
   import { sidebar } from '../layout/sidebar.svelte';
+  import { homeFolder } from '../os/home';
   import { currentPlatform } from '../os/platform';
   import { getRecentFolders, onRecentChanged } from '../os/recent';
   import { settings } from '../settings/settings.svelte';
@@ -65,11 +65,7 @@
   });
   $effect(() => onRecentChanged(loadRecent));
 
-  onMount(() => {
-    homeDir()
-      .then((path) => (home = path))
-      .catch((err) => console.error('Could not find the home folder:', err));
-  });
+  onMount(() => void homeFolder().then((path) => (home = path)));
 
   function openRecent(path: string) {
     openRecentFolder(path).catch(showError);
