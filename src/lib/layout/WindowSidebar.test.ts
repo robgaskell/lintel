@@ -516,13 +516,12 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
   });
 
   // Ruling 122: a name field closes when it loses focus, so a press beside it must not take focus.
-  it('keeps focus in a New or Rename field on a click on its reason or its blank row, and lets a real row take focus', async () => {
+  it('keeps focus in a New or Rename field on a click on its reason or its blank row', async () => {
     render(WindowSidebar, { panelId: 'a' });
     const holder = column()!.appendChild(document.createElement('div'));
     holder.innerHTML = `<ul role="tree">
       <li role="treeitem" class="new"><div class="row"><span class="twisty"></span><input id="new"></div><p class="problem">Taken.</p></li>
       <li role="treeitem" tabindex="-1"><div class="row"><span class="twisty"></span><input id="rename"></div><p class="problem">Taken.</p></li>
-      <li role="treeitem" tabindex="-1" id="real"><div class="row"><span class="name">b.md</span></div></li>
     </ul>`;
     const [newField, renameField] = [holder.querySelector<HTMLElement>('#new')!, holder.querySelector<HTMLElement>('#rename')!];
 
@@ -534,8 +533,22 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
         expect(document.activeElement, target.className).toBe(field);
       }
     }
-    await mouseClick(holder.querySelector<HTMLElement>('.name')!);
-    expect(document.activeElement).not.toBe(renameField);
+  });
+
+  // The field would close as the button goes down and the rows below it move up, so the
+  // click would land on another row (0.4.0 cancelled every press).
+  it('cancels a press on a row while a New or Rename field is open', () => {
+    render(WindowSidebar, { panelId: 'a' });
+    const holder = column()!.appendChild(document.createElement('div'));
+    holder.innerHTML = `<ul role="tree">
+      <li role="treeitem" class="new"><div class="row"><input></div><p class="problem">Taken.</p></li>
+      <li role="treeitem" tabindex="-1"><div class="row"><span class="name">b.md</span></div></li>
+    </ul>`;
+
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    holder.querySelector('.name')!.dispatchEvent(down);
+
+    expect(down.defaultPrevented).toBe(true);
   });
 
   it('selects no text in a Files or Outline row, and still does in a name field', () => {
