@@ -179,11 +179,13 @@
 </div>
 
 <style>
+  /* With a folder the tree scrolls itself; with none, a short window scrolls the panel. */
   .files {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
     min-height: 0;
+    overflow-y: auto;
   }
 
   .note {

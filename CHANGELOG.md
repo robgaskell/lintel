@@ -19,6 +19,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Clicking a row in Files on macOS no longer shows the keyboard focus ring on it.
 - German: the notice about files missing from the last session now says „aus der letzten Sitzung“, as the one about a missing folder does.
 - A click beside the Rename field in Files, on the blank part of its row, no longer closes the field and opens the file.
+- In a small window, Recent folders in Files scroll inside the sidebar instead of running over the status bar.
 
 ## [0.4.0] - 2026-12-15
 
