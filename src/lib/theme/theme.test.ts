@@ -348,6 +348,11 @@ describe('sliceColours (WCAG 1.4.11)', () => {
     { background: '#FDF6E3', text: '#073642', accent: '#B58900', link: '#268BD2', codeBackground: '#EEE8D5' },
     { background: '#30302E', text: '#F8F8F2', accent: '#FFB86C', link: '#8BE9FD', codeBackground: '#232321' },
     { background: '#FFFFFF', text: '#000000', accent: '#777777', link: '#0000EE', codeBackground: '#F4F4F4' },
+    // White and black have no hue and sit at the ends of the lightness range.
+    ...(['#FFFFFF', '#000000'] as const).flatMap((accent) => [
+      { ...DEFAULT_PALETTES.light, accent },
+      { ...DEFAULT_PALETTES.dark, accent },
+    ]),
   ];
 
   it.each(custom)('gives twelve different colours at 4.5:1 on the background %#', (p) => {
@@ -358,6 +363,14 @@ describe('sliceColours (WCAG 1.4.11)', () => {
       expect(slice).toMatch(/^#[0-9A-F]{6}$/);
       expect(contrastRatio(slice, p.background)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  // Mid-grey text on mid-grey: only near-black or near-white reads at 4.5:1, and those have no hue.
+  it('gives twelve different colours at 3:1 or more when 4.5:1 would leave them alike', () => {
+    const p: Palette = { background: '#777777', text: '#888888', accent: '#2563EB', link: '#2563EB', codeBackground: '#777777' };
+    const slices = sliceColours(p);
+    expect(new Set(slices).size).toBe(12);
+    for (const slice of slices) expect(contrastRatio(slice, p.background)).toBeGreaterThanOrEqual(3);
   });
 
   it('starts from the accent when it already reads at 4.5:1', () => {

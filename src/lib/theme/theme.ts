@@ -22,6 +22,8 @@ const SYSTEM_EDIT_FONT = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace";
 const MIN_CONTRAST = 4.5;
 const MIN_BOUNDARY_CONTRAST = 3;
 const SEARCH_AMBER = '#FBBF24';
+const SLICE_DARKEST = 0.05;
+const SLICE_LIGHTEST = 0.95;
 const STORAGE_KEY = 'lintel:theme';
 
 const current = writable<ResolvedTheme>('light');
@@ -383,24 +385,30 @@ function accentTint(surface: string, p: Palette, most: number): string {
 }
 
 /**
- * Twelve chart colours: the accent's hue turned 150° at a time, each moved toward the text
- * until it reads at 4.5:1 on the background, so a label in the background colour reads on it.
+ * Twelve chart colours: the accent's hue turned 150° at a time, each moved away from the
+ * background until it reads at 4.5:1 on it, so a label in the background colour reads on it.
+ * When twelve different colours cannot all reach 4.5:1, they reach 3:1 (WCAG 1.4.11).
  */
 export function sliceColours(p: Palette): string[] {
   const [hue, saturation, lightness] = hsl(p.accent);
-  // A grey accent would give twelve greys.
+  // A grey, white or black accent would give twelve greys.
   const s = Math.max(saturation, 0.5);
-  const step = luminance(p.text) < luminance(p.background) ? -0.01 : 0.01;
-  return Array.from({ length: 12 }, (_, i) => {
-    const h = (hue + i * 150) % 360;
-    let l = lightness;
-    let colour = fromHsl(h, s, l);
-    while (contrastRatio(colour, p.background) < MIN_CONTRAST && l > 0 && l < 1) {
-      l = Math.min(1, Math.max(0, l + step));
-      colour = fromHsl(h, s, l);
-    }
-    return colour;
-  });
+  const step = contrastRatio('#000000', p.background) > contrastRatio('#FFFFFF', p.background) ? -1 : 1;
+  // Off the ends of the range, where every hue is black or white.
+  const start = Math.round(Math.min(SLICE_LIGHTEST, Math.max(SLICE_DARKEST, lightness)) * 100);
+  const hues = Array.from({ length: 12 }, (_, i) => (hue + i * 150) % 360);
+  const reaching = (needed: number) =>
+    hues.map((h) => {
+      let colour = fromHsl(h, s, start / 100);
+      for (let l = start; l >= SLICE_DARKEST * 100 && l <= SLICE_LIGHTEST * 100; l += step) {
+        colour = fromHsl(h, s, l / 100);
+        if (contrastRatio(colour, p.background) >= needed) break;
+      }
+      return colour;
+    });
+  const slices = reaching(MIN_CONTRAST);
+  const reached = slices.every((colour) => contrastRatio(colour, p.background) >= MIN_CONTRAST);
+  return reached && new Set(slices).size === slices.length ? slices : reaching(MIN_BOUNDARY_CONTRAST);
 }
 
 function hsl(hex: string): [number, number, number] {
