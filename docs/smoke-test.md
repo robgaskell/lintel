@@ -324,6 +324,7 @@ Run on macOS, Windows and Linux, with two documents open in one window.
 - [ ] Recent files (macOS and Linux): close every tab. Under Recent, a file in your home folder shows its folder as `~` or `~/…`, as Recent folders does in Files; pointing at it shows the full path. On Windows both lists show full paths.
 - [ ] Trash question (macOS, Windows and Linux): right-click a file in Files and choose Move to Trash. The question sits in the middle of the window. Make the window as small as it goes; on Windows, also try 200% display scaling. You can scroll to every part of it, its text wraps, and Cancel and Move to Trash stay whole.
 - [ ] Focus ring (macOS, Windows and Linux): type in a document, then click a file row in Files. The row is highlighted but has no focus ring. Press Down Arrow: the ring shows on the next row.
+- [ ] Hiding a focused sidebar (macOS, Windows and Linux): put focus on a row in Files, then choose View > Show Sidebar. The sidebar hides and the editor has focus; with no tab open, Open a file has it.
 
 ## Languages
 

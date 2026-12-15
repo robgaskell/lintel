@@ -20,6 +20,7 @@ Each version's section becomes the notes of its GitHub release. See
 - German: the notice about files missing from the last session now says „aus der letzten Sitzung“, as the one about a missing folder does.
 - A click beside the Rename field in Files, on the blank part of its row, no longer closes the field and opens the file.
 - In a small window, Recent folders in Files scroll inside the sidebar instead of running over the status bar.
+- Hiding the sidebar while it has focus moves focus to the document, instead of leaving nothing focused.
 
 ## [0.4.0] - 2026-12-15
 
