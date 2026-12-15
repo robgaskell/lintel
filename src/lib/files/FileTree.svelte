@@ -560,6 +560,8 @@
     outline: none;
   }
 
+  /* A right-click on macOS, or a double-click anywhere, would select part of a name. The
+     -webkit- form is for WebKit on macOS and Linux. */
   .row {
     display: flex;
     align-items: center;
@@ -569,6 +571,8 @@
     border-radius: 5px;
     color: var(--text);
     white-space: nowrap;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   .row:hover {
@@ -684,6 +688,8 @@
     background: var(--bg);
     color: var(--text);
     font: inherit;
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   .new input:focus-visible,

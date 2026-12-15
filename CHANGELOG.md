@@ -12,6 +12,7 @@ Each version's section becomes the notes of its GitHub release. See
 ### Fixed
 
 - Pie chart slices take their colours from the theme's palette, and each stands out clearly from the page. In the dark theme the first slice was almost black.
+- Right-clicking or double-clicking a row in Files no longer leaves part of its name selected.
 
 ## [0.4.0] - 2026-12-15
 

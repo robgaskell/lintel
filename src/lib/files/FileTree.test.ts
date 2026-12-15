@@ -312,6 +312,14 @@ describe('FileTree targets and tokens (sidebar spec items 8 and 18)', () => {
     expect(cssRule(css(), '.error')).toMatch(/color: var\(--sidebar-error\);/);
     expect(cssRule(css(), "[role='treeitem']:focus-visible > .row")).toMatch(/outline: 2px solid var\(--accent\);/);
   });
+
+  // WebKit on macOS selects the word under a right-click; every engine selects one on a double-click.
+  it('never selects a row name as text, but keeps the name fields selectable', () => {
+    for (const prefix of ['', '-webkit-']) {
+      expect(cssRule(css(), '.row')).toMatch(new RegExp(`(^|\\s)${prefix}user-select: none;`));
+      expect(cssRule(css(), 'input.rename')).toMatch(new RegExp(`(^|\\s)${prefix}user-select: text;`));
+    }
+  });
 });
 
 const focusOn = (root: ParentNode, name: string) => {
