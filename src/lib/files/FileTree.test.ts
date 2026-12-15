@@ -12,7 +12,7 @@ import { openPaths } from '../os/open';
 import { cssRule, readSource } from '../../test/source';
 import FileTree from './FileTree.svelte';
 import { RowFlags } from './rowFlags.svelte';
-import { startNew } from './fileActions';
+import { startNew, startRename } from './fileActions';
 import { askInPage, pendingTrashPrompt } from './trashPrompt.svelte';
 import { applyFolderChange, findNode, folderTree, listChildren, revealPath, selectedPath, setTreeRoot, toggleFolder, visibleRows } from './tree.svelte';
 import type { FolderEntry, FolderListing } from './types';
@@ -620,6 +620,22 @@ describe('the mouse (sidebar spec item 8)', () => {
 
     expect(focus).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(item(container, 'todo.md'));
+  });
+
+  // As a click on the New field's blank row does: neither opens the file nor closes the field.
+  it('keeps the Rename field open on a click on the blank part of its row', async () => {
+    const { container } = await showNotes();
+    startRename(findNode('/notes/todo.md')!);
+    flushSync();
+    const input = container.querySelector<HTMLInputElement>('input.rename')!;
+    await fireEvent.input(input, { target: { value: 'q/' } });
+
+    await fireEvent.click(rowOf(container, 'todo.md').querySelector('.twisty')!);
+    flushSync();
+
+    expect(openPaths).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input);
+    expect(container.querySelector('input.rename')).toBe(input);
   });
 
   it('toggles a folder on a click on its row or its twisty, and not on a click on a row inside it', async () => {

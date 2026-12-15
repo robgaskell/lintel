@@ -243,8 +243,9 @@
 
   // The press focuses the row, and focusing it again would show the ring in WebKit. A click
   // with no press, as a screen reader sends, still needs the focus here.
+  // A click on the row being renamed is a click beside its field, as on the New field's row.
   function onRowClick(event: MouseEvent, node: TreeNode) {
-    if ((event.target as Element).closest('input')) return;
+    if ((event.currentTarget as HTMLElement).querySelector('input')) return;
     const item = (event.currentTarget as HTMLElement).parentElement;
     if (item && document.activeElement !== item) item.focus();
     if (node.entry.kind === 'folder') void toggleFolder(node);

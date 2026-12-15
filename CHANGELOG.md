@@ -18,6 +18,7 @@ Each version's section becomes the notes of its GitHub release. See
 - The Move to Trash question sits in the middle of the window. In a small window it scrolls, so all of it can be read.
 - Clicking a row in Files on macOS no longer shows the keyboard focus ring on it.
 - German: the notice about files missing from the last session now says „aus der letzten Sitzung“, as the one about a missing folder does.
+- A click beside the Rename field in Files, on the blank part of its row, no longer closes the field and opens the file.
 
 ## [0.4.0] - 2026-12-15
 
