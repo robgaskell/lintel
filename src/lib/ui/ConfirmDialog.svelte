@@ -29,8 +29,15 @@
   }
 </script>
 
-<!-- A press on the backdrop would move focus out of the dialog. -->
-<div class="backdrop" role="presentation" onmousedown={(event) => event.preventDefault()}>
+<!-- A press on the backdrop itself would move focus out of the dialog. Presses inside it pass, so
+     its scrollbar still drags. -->
+<div
+  class="backdrop"
+  role="presentation"
+  onmousedown={(event) => {
+    if (event.target === event.currentTarget) event.preventDefault();
+  }}
+>
   <div
     class="dialog"
     role="alertdialog"
@@ -58,19 +65,19 @@
     /* Above every other layer, dockview's drop target (9999) included (Ruling 138 F3). */
     z-index: 10000;
     display: flex;
+    align-items: center;
     justify-content: center;
     box-sizing: border-box;
     padding: 16px;
-    overflow: auto;
     background: rgb(0 0 0 / 0.25);
   }
 
-  /* Auto margins, not align-items: center, which cuts off the top of a box taller than the window. */
   .dialog {
     flex: none;
     box-sizing: border-box;
-    margin: auto;
     width: min(420px, calc(100vw - 32px));
+    max-height: 100%;
+    overflow: auto;
     padding: 18px 20px 16px;
     border: 1px solid var(--border);
     border-radius: 10px;
