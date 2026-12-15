@@ -22,6 +22,7 @@ Each version's section becomes the notes of its GitHub release. See
 - In a small window, Recent folders in Files scroll inside the sidebar instead of running over the status bar.
 - Hiding the sidebar while it has focus moves focus to the document, instead of leaving nothing focused.
 - On macOS, right-clicking a misspelt word shows the spelling menu. The right-click selects the word, and Lintel took that as the cursor moving away, so no menu showed.
+- The remote images banner in a narrow pane, such as Split in a small window, puts its buttons below its text, so none is cut off.
 
 ## [0.4.0] - 2026-12-15
 

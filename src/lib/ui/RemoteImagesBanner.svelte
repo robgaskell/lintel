@@ -21,14 +21,16 @@
 </div>
 
 <style>
+  /* In a narrow pane, such as Split's preview, the buttons drop below the text. */
   .remote-images {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 6px 12px;
   }
 
   .text {
-    flex: 1;
+    flex: 1 1 14em;
     min-width: 0;
   }
 
