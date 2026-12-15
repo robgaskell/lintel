@@ -9,6 +9,8 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - A sidebar with two views, Files and Outline, in place of the outline down the side of the window. Outline shows the document's headings as before. The sidebar stays when no document is open, and it folds to a narrow strip. View > Files (Cmd+Shift+E on macOS, Ctrl+Shift+E on Windows and Linux) and View > Outline (Cmd+Shift+O or Ctrl+Shift+O) show the sidebar in that view and move focus into it.
@@ -217,7 +219,8 @@ an early preview.
 - Light and dark themes.
 - A daily check for updates, which you can turn off in Settings > Updates.
 
-[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/robgaskell/lintel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/robgaskell/lintel/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/robgaskell/lintel/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/robgaskell/lintel/compare/v0.2.2...v0.2.3
