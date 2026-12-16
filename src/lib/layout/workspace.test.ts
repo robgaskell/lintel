@@ -2564,3 +2564,119 @@ describe('tab names (spec item 1)', () => {
     });
   });
 });
+
+describe('the tab overflow button', () => {
+  const dockview = () => (ws as unknown as { api: DockviewApi }).api;
+
+  // jsdom has no layout: each tab is 100 px wide, the strip `width` wide and scrolled by `scrollLeft`.
+  function fakeStrip(group: DockviewGroupPanel, width: number, scrollLeft = 0): void {
+    const strip = group.model.tabsListElement;
+    const tabs = () => [...strip.querySelectorAll<HTMLElement>('.dv-tab')];
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, value: width });
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, get: () => tabs().length * 100 });
+    strip.getBoundingClientRect = () => new DOMRect(0, 0, width, 40);
+    tabs().forEach((tab, i) => (tab.getBoundingClientRect = () => new DOMRect(i * 100 - scrollLeft, 0, 100, 40)));
+  }
+
+  const scroll = (group: DockviewGroupPanel) => group.model.tabsListElement.dispatchEvent(new Event('scroll'));
+  const button = (group: DockviewGroupPanel) =>
+    group.element.querySelector<HTMLElement>('.dv-tabs-overflow-dropdown-root');
+
+  function openTabs(n: number): DocState[] {
+    const opened = Array.from({ length: n }, (_, i) => fileDoc(`${i + 1}.md`));
+    for (const doc of opened) ws.openDoc(doc);
+    return opened;
+  }
+
+  it('shows the number of tabs in the group, and keeps it as the strip scrolls', async () => {
+    openTabs(20);
+    await tick();
+    const group = dockview().groups[0]!;
+
+    // The last tab is in view: 17 of the 20 are not.
+    fakeStrip(group, 300, 1700);
+    scroll(group);
+    await tick();
+    expect(button(group)?.textContent).toBe('20');
+
+    // Scrolled left: tabs 10 and 11 in full, 9 and 12 cut off.
+    fakeStrip(group, 300, 950);
+    scroll(group);
+    await tick();
+    expect(button(group)?.textContent).toBe('20');
+    expect(button(group)?.getAttribute('role')).toBe('button');
+    expect(button(group)?.getAttribute('aria-label')).toBe('20 tabs');
+  });
+
+  it('counts again as tabs close, and goes once they all fit', async () => {
+    const opened = openTabs(5);
+    await tick();
+    const group = dockview().groups[0]!;
+    fakeStrip(group, 300);
+    scroll(group);
+    await tick();
+    expect(button(group)?.textContent).toBe('5');
+
+    await ws.closeDoc(opened[0]!.id);
+    await tick();
+    expect(button(group)?.textContent).toBe('4');
+    expect(button(group)?.getAttribute('aria-label')).toBe('4 tabs');
+
+    await ws.closeDoc(opened[1]!.id);
+    await tick();
+    expect(button(group)).toBeNull();
+  });
+
+  it('counts each group on its own after a tab moves to a new group', async () => {
+    const opened = openTabs(6);
+    await tick();
+    const first = dockview().groups[0]!;
+    fakeStrip(first, 300);
+    const panel = dockview().getPanel(opened[0]!.id)!;
+    panel.api.moveTo({ group: first, position: 'right' });
+    await tick();
+    const second = dockview().getPanel(opened[0]!.id)!.group;
+    expect(second).not.toBe(first);
+
+    fakeStrip(first, 300);
+    fakeStrip(second, 50);
+    scroll(first);
+    scroll(second);
+    await tick();
+    expect(button(first)?.textContent).toBe('5');
+    expect(button(second)?.textContent).toBe('1');
+    expect(button(second)?.getAttribute('aria-label')).toBe('1 tab');
+  });
+
+  it('lists every tab in the group, with the active one marked', async () => {
+    const opened = openTabs(6);
+    await tick();
+    const group = dockview().groups[0]!;
+    fakeStrip(group, 300, 300);
+    scroll(group);
+    await tick();
+
+    button(group)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const rows = [...host.querySelectorAll<HTMLElement>('.dv-tabs-overflow-container .dv-tab')];
+    expect(rows.map((row) => row.querySelector('.lintel-tab')?.getAttribute('data-doc-id'))).toEqual(
+      opened.map((doc) => doc.id),
+    );
+    expect(host.querySelector('.dv-tabs-overflow-container .dv-active-tab .lintel-tab')?.getAttribute('data-doc-id')).toBe(
+      opened[5]!.id,
+    );
+  });
+
+  it('names the button in the UI language', async () => {
+    onTestFinished(() => setUiLanguage('en'));
+    openTabs(5);
+    await tick();
+    const group = dockview().groups[0]!;
+    fakeStrip(group, 300);
+    scroll(group);
+    await tick();
+
+    setUiLanguage('de');
+    ws.refreshTabs();
+    expect(button(group)?.getAttribute('aria-label')).toBe('5 Tabs');
+  });
+});

@@ -23,6 +23,7 @@ Each version's section becomes the notes of its GitHub release. See
 - Hiding the sidebar while it has focus moves focus to the document, instead of leaving nothing focused.
 - On macOS, right-clicking a misspelt word shows the spelling menu. The right-click selects the word, and Lintel took that as the cursor moving away, so no menu showed.
 - The remote images banner in a narrow pane, such as Split in a small window, puts its buttons below its text, so none is cut off.
+- The number on the button at the end of the tab strip is the number of tabs in that group, and its list shows them all. It used to count only the tabs out of view, so it changed as you scrolled the strip.
 
 ## [0.4.0] - 2026-12-15
 

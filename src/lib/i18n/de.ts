@@ -39,6 +39,7 @@ const messages: Required<Translation> = {
   'a11y.tabChangedOnDisk': 'auf dem Datenträger geändert',
   'a11y.tabOpened': '{title} geöffnet',
   'a11y.tabClosed': '{title} geschlossen',
+  'a11y.tabCount': { one: '{n} Tab', other: '{n} Tabs' },
 
   'lint.lintMenu': 'Lint',
   'lint.nextLintProblem': 'Nächstes Lint-Problem',

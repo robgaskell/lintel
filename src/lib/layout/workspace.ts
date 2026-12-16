@@ -26,6 +26,7 @@ import { t } from '../i18n/index.svelte';
 import DocPane, { PANE_MOVED, readFocusTarget } from './DocPane.svelte';
 import Tab from './Tab.svelte';
 import { attachTabMenu, tabPanelId } from './tabMenu';
+import { countAllTabs, nameOverflowButton } from './tabCount';
 import './vendor/dockview.css';
 import './workspace.css';
 
@@ -66,6 +67,7 @@ export class Workspace {
   private readonly lastActivePanel = new Map<string, string>();
   private readonly focusListener: { dispose(): void };
   private readonly moveListener: { dispose(): void };
+  private readonly groupsListener: { dispose(): void };
   private readonly overlayListener: { dispose(): void };
   private readonly dropListener: { dispose(): void };
   private readonly dragListeners: { dispose(): void }[];
@@ -125,6 +127,8 @@ export class Workspace {
       this.panes.get(e.panel.id)?.querySelector('[data-doc-pane]')?.dispatchEvent(new Event(PANE_MOVED));
       if (!this.sorting) this.focusShownView(e.panel.id);
     });
+    // A move can make a group without onDidAddGroup, but never without a layout change.
+    this.groupsListener = this.api.onDidLayoutChange(() => this.api.groups.forEach(countAllTabs));
     // A group never shows two views of one doc (spec Non-goals). Refusing the overlay keeps the
     // drop zone from lighting up; refusing the drop as well is the backup.
     this.overlayListener = this.api.onWillShowOverlay((e) => {
@@ -405,6 +409,7 @@ export class Workspace {
   /** After a language change: dockview names a closed tab from its stored title. */
   refreshTabs(): void {
     for (const panel of this.api.panels) this.refreshTab(panel.id);
+    this.api.groups.forEach(nameOverflowButton);
   }
 
   dispose(): void {
@@ -421,6 +426,7 @@ export class Workspace {
     this.detachTabMenu();
     this.focusListener.dispose();
     this.moveListener.dispose();
+    this.groupsListener.dispose();
     this.overlayListener.dispose();
     this.dropListener.dispose();
     this.dragOutsideListeners.clear();
