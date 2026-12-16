@@ -49,6 +49,13 @@ describe('RemoteImagesBanner: target size and wrapping (spec item 10)', () => {
     expect(cssRule(css, '.close')).toMatch(/min-height: 24px;/);
   });
 
+  // Seen in Split at 500 px: the text ran under the buttons and Always load was cut off.
+  it('moves its buttons below the text when the pane is narrow', () => {
+    expect(cssRule(css, '.remote-images')).toMatch(/flex-wrap: wrap;/);
+    expect(cssRule(css, '.text')).toMatch(/flex: 1 1 \d+em;/);
+    expect(cssRule(css, '.action')).toMatch(/min-height: 24px;/);
+  });
+
   it('wraps its text instead of cutting it short', () => {
     expect(cssRule(css, '.text')).toMatch(/min-width: 0;/);
     expect(css).not.toMatch(/white-space: nowrap|text-overflow: ellipsis/);

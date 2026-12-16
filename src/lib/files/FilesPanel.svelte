@@ -1,17 +1,18 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import { homeDir } from '@tauri-apps/api/path';
   import { message } from '@tauri-apps/plugin-dialog';
   import { t, uiLanguage } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
   import { sidebar } from '../layout/sidebar.svelte';
+  import { homeFolder } from '../os/home';
   import { currentPlatform } from '../os/platform';
   import { getRecentFolders, onRecentChanged } from '../os/recent';
   import { settings } from '../settings/settings.svelte';
   import FileTree from './FileTree.svelte';
   import { focusFilesStop, startNew } from './fileActions';
   import { openTreeMenu } from './treeMenu';
-  import { chooseFolder, closeFolder, openRecentFolder, shortHome } from './folder';
+  import { chooseFolder, closeFolder, openRecentFolder } from './folder';
+  import { shortHome } from './paths';
   import { collapseAll, folderName, folderTree, listChildren, newField, setTreeRoot, sortTree, treeWritable } from './tree.svelte';
 
   // Every mode's panel is given the active panel; Files does not use it.
@@ -64,11 +65,7 @@
   });
   $effect(() => onRecentChanged(loadRecent));
 
-  onMount(() => {
-    homeDir()
-      .then((path) => (home = path))
-      .catch((err) => console.error('Could not find the home folder:', err));
-  });
+  onMount(() => void homeFolder().then((path) => (home = path)));
 
   function openRecent(path: string) {
     openRecentFolder(path).catch(showError);
@@ -182,11 +179,13 @@
 </div>
 
 <style>
+  /* With a folder the tree scrolls itself; with none, a short window scrolls the panel. */
   .files {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
     min-height: 0;
+    overflow-y: auto;
   }
 
   .note {

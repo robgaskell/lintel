@@ -5,7 +5,8 @@ import { setActiveDocSource } from '../editor/views';
 import { classifyPaths, listFolder, normalizePath, unwatchFolder, watchFolder } from '../ipc';
 import { sidebar, sidebarFocus } from '../layout/sidebar.svelte';
 import { fakeStore, resetFakes } from '../../test/fakes';
-import { chooseFolder, closeFolder, openFolder, openRecentFolder, shortHome } from './folder';
+import { chooseFolder, closeFolder, openFolder, openRecentFolder } from './folder';
+import { shortHome } from './paths';
 import { folderTree, setTreeRoot } from './tree.svelte';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn(), open: vi.fn(), save: vi.fn() }));

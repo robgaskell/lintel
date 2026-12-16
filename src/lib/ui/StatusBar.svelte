@@ -167,12 +167,13 @@
         <button
           type="button"
           class="link lint"
+          class:warn={lintCount > 0}
           aria-expanded={lintListOpen}
           aria-controls={lintListOpen ? 'lint-list' : undefined}
           onclick={onLintList}>{plural('status.lintWarnings', lintCount)}</button
         >
       {:else}
-        <span class="lint">{plural('status.lintWarnings', lintCount)}</span>
+        <span class="lint" class:warn={lintCount > 0}>{plural('status.lintWarnings', lintCount)}</span>
       {/if}
       {#if lintFixable && onFixAll}
         <button type="button" class="link" onclick={onFixAll}>{t('status.fixAll')}</button>
@@ -326,11 +327,16 @@
     flex: none;
   }
 
-  /* .link.lint outranks .link's accent colour. */
+  /* .link.lint outranks .link's accent colour. The weight does not change with the count,
+     so neither does its width. */
   .lint,
   .link.lint {
-    color: var(--lint-warning);
+    color: inherit;
     font-weight: 600;
+  }
+
+  .lint.warn {
+    color: var(--lint-warning);
   }
 
   /* Global: NoticeDetails renders it. As a button it keeps a 24 px target. */

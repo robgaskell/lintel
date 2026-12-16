@@ -93,6 +93,14 @@ describe('ConfirmDialog (sidebar spec item 14, Ruling 133)', () => {
     expect(document.activeElement).toBe(cancel);
   });
 
+  // Chromium sends a press on a scrollbar as a mousedown; cancelling it stops the drag.
+  it('lets a press on the dialog through, so its scrollbar can be dragged', () => {
+    const { container } = dialog();
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    container.querySelector('.dialog')!.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(false);
+  });
+
   it('gives its buttons a 24 by 24 px target and a visible focus ring (WCAG 2.5.8, 2.4.7)', () => {
     const button = cssRule(css(), 'button');
     expect(px(button.match(/min-width:\s*([\d.]+px)/)?.[1])).toBeGreaterThanOrEqual(24);
@@ -113,6 +121,18 @@ describe('the prompt layer (Ruling 138 F3)', () => {
   // An upper bound: dockview's var(--dv-overlay-z-index) is 999, and every number is added.
   const highest = (value: string) =>
     [...value.replace(/var\(--dv-overlay-z-index\)/g, '999').matchAll(/\d+/g)].reduce((sum, m) => sum + Number(m[0]), 0);
+
+  // jsdom lays nothing out, so the rules are checked.
+  it('sits in the middle of the window, and scrolls in a small window or at 200% zoom (WCAG 1.4.10)', () => {
+    const backdrop = cssRule(css(), '.backdrop');
+    expect(backdrop).toMatch(/align-items: center;/);
+    expect(backdrop).toMatch(/justify-content: center;/);
+    expect(backdrop).not.toMatch(/overflow/);
+    const box = cssRule(css(), '.dialog');
+    expect(box).toMatch(/max-height: 100%;/);
+    expect(box).toMatch(/overflow: auto;/);
+    expect(cssRule(css(), 'p')).toMatch(/overflow-wrap: anywhere;/);
+  });
 
   it('sits above every other layer in the app', () => {
     const prompt = Number(cssRule(css(), '.backdrop').match(/z-index:\s*(\d+)/)?.[1]);

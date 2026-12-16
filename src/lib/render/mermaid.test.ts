@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { within } from '@testing-library/svelte';
+import { DEFAULT_SETTINGS } from '../settings/settings.svelte';
+import { contrastRatio, sliceColours } from '../theme/theme';
 
 // Real mermaid cannot lay out under jsdom (no getBBox), so the module is mocked.
 const mermaid = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }));
@@ -89,6 +91,66 @@ describe('renderMermaidIn', () => {
     expect(mermaid.render).toHaveBeenCalledTimes(2);
     expect(container.querySelectorAll('.mermaid-diagram')).toHaveLength(1);
     expect(container.querySelector('svg')?.textContent).toBe('dark:graph TD; A-->B');
+  });
+
+  // theme.test.ts checks the contrast of sliceColours itself.
+  describe('pie slices (WCAG 1.4.11)', () => {
+    const CAKES = 'pie title Cake vote\n  "Lemon drizzle" : 42\n  "Victoria sponge" : 31\n  "Carrot" : 27';
+    const variables = () => mermaid.initialize.mock.calls.at(-1)![0].themeVariables;
+    const slices = (vars: Record<string, string>) => Array.from({ length: 12 }, (_, i) => vars[`pie${i + 1}`]);
+
+    it.each(['light', 'dark'] as const)('colours every slice from the %s palette, drawn opaque', async (name) => {
+      const palette = DEFAULT_SETTINGS.palettes[name];
+      await renderMermaidIn(page(CAKES), name);
+
+      expect(slices(variables())).toEqual(sliceColours(palette).slices);
+      expect(variables()).toMatchObject({ pieOpacity: '1', pieSectionTextColor: palette.background });
+    });
+
+    it('follows a custom palette, and draws only the pies again when it changes', async () => {
+      const { settings } = await import('../settings/settings.svelte');
+      const container = page(CAKES, 'graph TD; A');
+      await renderMermaidIn(container, 'dark');
+      settings.palettes.dark = { ...settings.palettes.dark, background: '#30302E', accent: '#FFB86C' };
+      await renderMermaidIn(container, 'dark');
+
+      expect(mermaid.render.mock.calls.map(([, src]) => src)).toEqual([CAKES, 'graph TD; A', CAKES]);
+      expect(slices(variables())).toEqual(sliceColours(settings.palettes.dark).slices);
+    });
+
+    // On mid-greys the labels cannot be in the background colour (WCAG 1.4.3).
+    it.each(['#767676', '#777777'])('labels every slice at 4.5:1 on %s', async (background) => {
+      const { settings } = await import('../settings/settings.svelte');
+      settings.palettes.dark = { ...settings.palettes.dark, background };
+      await renderMermaidIn(page(CAKES), 'dark');
+
+      const label = variables().pieSectionTextColor;
+      expect(label).toBe(sliceColours(settings.palettes.dark).label);
+      for (const slice of slices(variables())) expect(contrastRatio(label, slice)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    // Mermaid loads, and renders queue, after the key is read; the colours must match the key.
+    it('draws a pie in the palette of its key when the palette changes before it renders', async () => {
+      const { settings } = await import('../settings/settings.svelte');
+      const was = settings.palettes.dark;
+      const drawing = renderMermaidIn(page(CAKES), 'dark');
+      settings.palettes.dark = { ...was, accent: '#FFB86C' };
+      await drawing;
+
+      expect(slices(variables())).toEqual(sliceColours(was).slices);
+    });
+
+    it('finds a pie after front matter, a directive and comments', async () => {
+      await renderMermaidIn(page(`---\ntitle: Cakes\n---\n%%{init: {"pie": {"textPosition": 0.6}}}%%\n%% votes\n${CAKES}`), 'dark');
+
+      expect(variables()?.pie1).toBeDefined();
+    });
+
+    it("leaves other diagrams in mermaid's own colours", async () => {
+      await renderMermaidIn(page('gitGraph\n  commit'), 'dark');
+
+      expect(variables()).toBeUndefined();
+    });
   });
 
   it('keeps the block line on the diagram, so scroll sync still finds it', async () => {

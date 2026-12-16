@@ -576,6 +576,28 @@ describe('makeMenuHandlers', () => {
     expect(message).not.toHaveBeenCalled();
   });
 
+  // A menu item leaves focus where it was, which the hidden sidebar no longer shows (Ruling 84).
+  it.each([
+    ['in the sidebar', true],
+    ['elsewhere', false],
+  ])('gives focus to the document on hiding the sidebar only when focus was %s', async (_where, inside) => {
+    const d = deps();
+    const h = makeMenuHandlers(d);
+    const side = document.body.appendChild(document.createElement('div'));
+    side.className = 'sidebar';
+    const control = (inside ? side : document.body).appendChild(document.createElement('button'));
+    onTestFinished(() => {
+      side.remove();
+      control.remove();
+    });
+    control.focus();
+
+    h.toggleSidebar();
+    await vi.waitFor(() => expect(d.setSidebarChecked).toHaveBeenLastCalledWith(false));
+
+    expect(d.focusActiveView).toHaveBeenCalledTimes(inside ? 1 : 0);
+  });
+
   it.each([
     ['showFiles', 'files'],
     ['showOutline', 'outline'],

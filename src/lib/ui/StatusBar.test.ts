@@ -230,6 +230,19 @@ describe('StatusBar: the lint count keeps one place in every mode (v0.2.2 spec i
     for (const reading of [false, true]) expect(around(reading)).toEqual({ before: '', first: true, next: 'Fix all' });
   });
 
+  it('shows no warnings in the bar\'s own colour, and 1 or more in the warning colour', () => {
+    const css = readSource('src/lib/ui/StatusBar.svelte');
+    expect(cssRule(css, '.link.lint')).toMatch(/color: inherit;/);
+    expect(cssRule(css, '.lint.warn')).toMatch(/color: var\(--lint-warning\);/);
+    for (const onLintList of [() => {}, undefined]) {
+      for (const [count, warn] of [[0, false], [1, true], [2, true]] as const) {
+        const { container, unmount } = bar({ lintCount: count, onLintList });
+        expect(container.querySelector('.lint')!.classList.contains('warn'), `${count}`).toBe(warn);
+        unmount();
+      }
+    }
+  });
+
   it('starts the bar with the group that holds the count', () => {
     const { container } = bar({ lintCount: 2, onLintList: () => {} });
     expect(container.querySelector('footer')!.firstElementChild?.classList).toContain('left');

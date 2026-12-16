@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { cssRule, readSource } from '../../test/source';
 import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { message, open } from '@tauri-apps/plugin-dialog';
@@ -160,6 +161,15 @@ describe('FilesPanel with no folder (sidebar spec item 5)', () => {
     const style = getComputedStyle(getByRole('button', { name: 'Open Folder…' }));
     expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
     expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+  });
+});
+
+// jsdom lays nothing out, so the rule is checked. Seen at 480 by 320 in German.
+describe('FilesPanel in a small window', () => {
+  it('scrolls inside the sidebar, so recent folders never run over the status bar', () => {
+    const rule = cssRule(readSource('src/lib/files/FilesPanel.svelte').replace(/\r\n/g, '\n'), '.files');
+    expect(rule).toMatch(/min-height: 0;/);
+    expect(rule).toMatch(/overflow-y: auto;/);
   });
 });
 

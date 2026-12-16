@@ -82,8 +82,15 @@
   }
 
   // A text field takes the press, so a click places the caret and a drag selects (Ruling 94).
+  // So does a left press on a Files row: WebKit shows the focus ring when script focuses it
+  // after a cancelled press. Not while a name field is open: it would close as the button goes
+  // down, moving the rows up under the pointer (Ruling 122). The row's click handles it then.
   function keepFocus(event: MouseEvent) {
-    if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+    const tree = target?.closest('[role="tree"]');
+    const onRow = target?.closest('[role="treeitem"] > .row') && !target?.closest('button');
+    if (event.button === 0 && onRow && !tree?.querySelector('input')) return;
     event.preventDefault();
   }
 
@@ -177,7 +184,7 @@
 
 {#if sidebar.visible}
   <!-- A click anywhere in the sidebar keeps focus where it was, as in the window toolbar;
-       a picked heading or a strip mode button moves focus itself. -->
+       a Files row takes focus, and a picked heading or a strip mode button moves focus itself. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="sidebar"
@@ -273,6 +280,8 @@
 {/if}
 
 <style>
+  /* A double-click, or a right-click on macOS, would select part of a row's name. The
+     -webkit- form is for WebKit on macOS and Linux. */
   .sidebar {
     position: relative;
     display: flex;
@@ -282,6 +291,13 @@
     min-height: 0;
     background: var(--sidebar-bg);
     border-right: 1px solid var(--toolbar-border);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .sidebar :global(input) {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   /* The strip replaces v0.2's 28 px rail (spec item 2, frame 7). */

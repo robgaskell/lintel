@@ -3,10 +3,11 @@ import { flushSync } from 'svelte';
 import { fireEvent, render } from '@testing-library/svelte';
 import { cssRule, readSource } from '../../test/source';
 import EmptyState from './EmptyState.svelte';
-import { isMac } from '../os/platform';
+import { currentPlatform, isMac } from '../os/platform';
 import { registerLanguage, setUiLanguage } from '../i18n/index.svelte';
 
-vi.mock('../os/platform', () => ({ isMac: vi.fn(() => true) }));
+vi.mock('../os/platform', () => ({ isMac: vi.fn(() => true), currentPlatform: vi.fn(() => 'macos') }));
+vi.mock('@tauri-apps/api/path', () => ({ homeDir: vi.fn(async () => '/home/me') }));
 
 function empty(recent: string[] = []) {
   const props = { recent, onOpen: vi.fn(), onNew: vi.fn(), onOpenRecent: vi.fn() };
@@ -56,6 +57,22 @@ describe('EmptyState (Ruling 106)', () => {
     ]);
     await fireEvent.click(items[1]);
     expect(onOpenRecent).toHaveBeenCalledWith('/work/b.md');
+  });
+
+  // As the recent folders list does (sidebar spec item 5).
+  it.each([
+    ['macos', ['~', '~/notes', '/srv/me']],
+    ['linux', ['~', '~/notes', '/srv/me']],
+    ['windows', ['/home/me', '/home/me/notes', '/srv/me']],
+  ] as const)('shows the home folder as ~ on %s, as Recent folders does', async (platform, folders) => {
+    vi.mocked(currentPlatform).mockReturnValue(platform);
+    onTestFinished(() => void vi.mocked(currentPlatform).mockReturnValue('macos'));
+    const { container } = empty(['/home/me/a.md', '/home/me/notes/b.md', '/srv/me/c.md']);
+
+    await vi.waitFor(() =>
+      expect([...container.querySelectorAll('.recent .folder')].map((f) => f.textContent)).toEqual(folders),
+    );
+    expect(container.querySelector('.recent')?.getAttribute('title')).toBe('/home/me/a.md');
   });
 
   it('shows no recent section when there are none', () => {

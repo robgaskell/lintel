@@ -171,7 +171,13 @@ export function makeMenuHandlers({
   // The native item flips its own tick on click; setting it keeps the two in step.
   async function toggleSidebar() {
     // From Settings the sidebar stays as it is, so the flipped tick is put back (Ruling 157).
-    if (!(await focusedSettingsWindow())) sidebar.visible = !sidebar.visible;
+    if (!(await focusedSettingsWindow())) {
+      // Hidden first, so a name field that loses focus sees itself gone and does nothing (Ruling 99).
+      const hadFocus = sidebar.visible && document.querySelector('.sidebar')?.contains(document.activeElement);
+      sidebar.visible = !sidebar.visible;
+      // The item leaves focus in the sidebar it hides (Ruling 84).
+      if (hadFocus) focusActiveView();
+    }
     await setSidebarChecked(sidebar.visible);
   }
 

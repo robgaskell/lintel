@@ -14,7 +14,7 @@
   import { fetchRemoteImage, readImageAsDataUri } from '../ipc';
   import { ImageLoader, ImageStopped } from '../render/imageLoader';
   import { renderMathIn } from '../render/mathDraw';
-  import { renderMermaidIn, type DiagramTheme } from '../render/mermaid';
+  import { lookKey, renderMermaidIn, type DiagramTheme } from '../render/mermaid';
   import { inMarkedBlock, markScrollables, wrapTables } from '../render/scrollables';
   import { settings, updateSettings } from '../settings/settings.svelte';
   import { resolvedTheme } from '../theme/theme';
@@ -205,10 +205,14 @@
     untrack(() => patch(next, path, remote));
   });
 
+  // The key holds the palette too, as pie slices take their colours from it.
+  let drawnKey = untrack(() => lookKey(theme));
   $effect(() => {
     const next = $resolvedTheme;
-    if (print || next === theme) return;
+    const key = lookKey(next);
+    if (print || key === drawnKey) return;
     theme = next;
+    drawnKey = key;
     untrack(drawDiagrams);
   });
 

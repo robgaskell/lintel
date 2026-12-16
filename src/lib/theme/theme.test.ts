@@ -15,6 +15,7 @@ import {
   resolveTheme,
   restoreTheme,
   setsWindowAppearance,
+  sliceColours,
   type PairId,
 } from './theme';
 import { setWindowAppearance } from '../ipc';
@@ -337,6 +338,56 @@ describe('cssVariables', () => {
     for (const key of ['--bg', '--text', '--accent', '--link', '--code-bg', '--chrome', '--border', '--muted', '--font-read', '--font-edit', '--size-read', '--size-edit']) {
       expect(keys).toContain(key);
     }
+  });
+});
+
+describe('sliceColours (WCAG 1.4.11)', () => {
+  const custom: Palette[] = [
+    DEFAULT_PALETTES.light,
+    DEFAULT_PALETTES.dark,
+    { background: '#FDF6E3', text: '#073642', accent: '#B58900', link: '#268BD2', codeBackground: '#EEE8D5' },
+    { background: '#30302E', text: '#F8F8F2', accent: '#FFB86C', link: '#8BE9FD', codeBackground: '#232321' },
+    { background: '#FFFFFF', text: '#000000', accent: '#777777', link: '#0000EE', codeBackground: '#F4F4F4' },
+    // White and black have no hue and sit at the ends of the lightness range.
+    ...(['#FFFFFF', '#000000'] as const).flatMap((accent) => [
+      { ...DEFAULT_PALETTES.light, accent },
+      { ...DEFAULT_PALETTES.dark, accent },
+    ]),
+  ];
+
+  it.each(custom)('gives twelve different colours at 4.5:1 on the background %#', (p) => {
+    const { slices } = sliceColours(p);
+    expect(slices).toHaveLength(12);
+    expect(new Set(slices).size).toBe(12);
+    for (const slice of slices) {
+      expect(slice).toMatch(/^#[0-9A-F]{6}$/);
+      expect(contrastRatio(slice, p.background)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  // Greys from black to white, and #767676. On mid-greys only near-black or near-white reads at
+  // 4.5:1, and those have no hue, so the slices drop to 3:1 and the labels go black or white.
+  const greys = [...Array.from({ length: 16 }, (_, i) => i * 0x11), 0x76].map(
+    (v) => `#${v.toString(16).padStart(2, '0').repeat(3).toUpperCase()}`,
+  );
+  const pages = greys.flatMap((background) =>
+    ['#2563EB', '#FFB86C', '#777777', '#FFFFFF', '#000000'].map((accent) => ({
+      ...DEFAULT_PALETTES.light,
+      background,
+      accent,
+    })),
+  );
+  it.each(pages)('on $background with accent $accent, twelve colours at 3:1, each labelled at 4.5:1', (p) => {
+    const { slices, label } = sliceColours(p);
+    expect(new Set(slices).size).toBe(12);
+    for (const slice of slices) {
+      expect(contrastRatio(slice, p.background)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(label, slice)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('starts from the accent when it already reads at 4.5:1', () => {
+    expect(sliceColours(DEFAULT_PALETTES.dark).slices[0]).toBe(DEFAULT_PALETTES.dark.accent);
   });
 });
 

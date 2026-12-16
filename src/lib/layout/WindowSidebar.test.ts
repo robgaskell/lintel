@@ -500,6 +500,69 @@ describe('WindowSidebar fold strip (sidebar spec item 2)', () => {
     expect(down.defaultPrevented).toBe(false);
   });
 
+  it('lets a left press on a Files row focus the row, and still cancels a right press or a press on its button', () => {
+    render(WindowSidebar, { panelId: 'a' });
+    const holder = column()!.appendChild(document.createElement('div'));
+    holder.innerHTML = '<ul role="tree"><li role="treeitem" tabindex="-1"><div class="row"><span>a.md</span><button>Try Again</button></div></li></ul>';
+    const press = (target: Element, button: number) => {
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button });
+      target.dispatchEvent(down);
+      return down.defaultPrevented;
+    };
+
+    expect(press(holder.querySelector('span')!, 0)).toBe(false);
+    expect(press(holder.querySelector('span')!, 2)).toBe(true);
+    expect(press(holder.querySelector('button')!, 0)).toBe(true);
+  });
+
+  // Ruling 122: a name field closes when it loses focus, so a press beside it must not take focus.
+  it('keeps focus in a New or Rename field on a click on its reason or its blank row', async () => {
+    render(WindowSidebar, { panelId: 'a' });
+    const holder = column()!.appendChild(document.createElement('div'));
+    holder.innerHTML = `<ul role="tree">
+      <li role="treeitem" class="new"><div class="row"><span class="twisty"></span><input id="new"></div><p class="problem">Taken.</p></li>
+      <li role="treeitem" tabindex="-1"><div class="row"><span class="twisty"></span><input id="rename"></div><p class="problem">Taken.</p></li>
+    </ul>`;
+    const [newField, renameField] = [holder.querySelector<HTMLElement>('#new')!, holder.querySelector<HTMLElement>('#rename')!];
+
+    for (const field of [newField, renameField]) {
+      const item = field.closest('li')!;
+      for (const target of [item.querySelector<HTMLElement>('.problem')!, item.querySelector<HTMLElement>('.twisty')!]) {
+        field.focus();
+        await mouseClick(target);
+        expect(document.activeElement, target.className).toBe(field);
+      }
+    }
+  });
+
+  // The field would close as the button goes down and the rows below it move up, so the
+  // click would land on another row (0.4.0 cancelled every press).
+  it('cancels a press on a row while a New or Rename field is open', () => {
+    render(WindowSidebar, { panelId: 'a' });
+    const holder = column()!.appendChild(document.createElement('div'));
+    holder.innerHTML = `<ul role="tree">
+      <li role="treeitem" class="new"><div class="row"><input></div><p class="problem">Taken.</p></li>
+      <li role="treeitem" tabindex="-1"><div class="row"><span class="name">b.md</span></div></li>
+    </ul>`;
+
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    holder.querySelector('.name')!.dispatchEvent(down);
+
+    expect(down.defaultPrevented).toBe(true);
+  });
+
+  it('selects no text in a Files or Outline row, and still does in a name field', () => {
+    outlineSources.set('a', source('Intro'));
+    render(WindowSidebar, { panelId: 'a' });
+    const css = readSource('src/lib/layout/WindowSidebar.svelte').replace(/\r\n/g, '\n');
+
+    for (const prefix of ['', '-webkit-']) {
+      expect(cssRule(css, '.sidebar')).toMatch(new RegExp(`(^|\\s)${prefix}user-select: none;`));
+      expect(cssRule(css, '.sidebar :global(input)')).toMatch(new RegExp(`(^|\\s)${prefix}user-select: text;`));
+    }
+    expect(column()!.contains(nav()!.querySelector('a.row'))).toBe(true);
+  });
+
   it('still cancels a press on an element that is not editable', () => {
     render(WindowSidebar, { panelId: 'a' });
     const holder = column()!.appendChild(document.createElement('div'));

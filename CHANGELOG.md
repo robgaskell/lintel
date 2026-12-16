@@ -9,6 +9,21 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Fixed
+
+- Pie chart slices take their colours from the theme's palette, and each stands out clearly from the page. In the dark theme the first slice was almost black.
+- Right-clicking or double-clicking a row in Files or Outline no longer leaves part of its name selected.
+- "0 lint warnings" in the status bar is shown in the bar's normal text colour, not the orange of a real warning.
+- Recent files in an empty window show your home folder as `~` on macOS and Linux, as Recent folders in the sidebar already did.
+- The Move to Trash question sits in the middle of the window. In a small window it scrolls, so all of it can be read.
+- Clicking a row in Files on macOS no longer shows the keyboard focus ring on it.
+- German: the notice about files missing from the last session now says „aus der letzten Sitzung“, as the one about a missing folder does.
+- A click beside the Rename field in Files, on the blank part of its row, no longer closes the field and opens the file.
+- In a small window, Recent folders in Files scroll inside the sidebar instead of running over the status bar.
+- Hiding the sidebar while it has focus moves focus to the document, instead of leaving nothing focused.
+- On macOS, right-clicking a misspelt word shows the spelling menu. The right-click selects the word, and Lintel took that as the cursor moving away, so no menu showed.
+- The remote images banner in a narrow pane, such as Split in a small window, puts its buttons below its text, so none is cut off.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

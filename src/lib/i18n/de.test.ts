@@ -250,6 +250,16 @@ describe('German names and keys', () => {
     }
   });
 
+  // English says "from last session" in both; German says it one way too.
+  it('words what is missing from the last session the same way for files and folders', () => {
+    const messages: Record<string, unknown> = de.messages;
+    expect(messages['notice.folderMissing']).toBe('Der Ordner {name} aus der letzten Sitzung wurde nicht gefunden.');
+    expect(messages['notice.missingFromSession']).toEqual({
+      one: '{n} Datei aus der letzten Sitzung wurde nicht gefunden',
+      other: '{n} Dateien aus der letzten Sitzung wurden nicht gefunden',
+    });
+  });
+
   // The field and Rust both show errors.names.*, so the reasons match (Ruling 151).
   it('words each name refusal the same under the field and from Rust, with one word for an item (sidebar spec item 16)', () => {
     const messages: Record<string, unknown> = de.messages;

@@ -440,8 +440,8 @@ const messages: Required<Translation> = {
     other: 'Lintel öffnet einen Ordner pro Fenster. {n} Ordner wurden nicht geöffnet.',
   },
   'notice.missingFromSession': {
-    one: '{n} Datei der letzten Sitzung wurde nicht gefunden',
-    other: '{n} Dateien der letzten Sitzung wurden nicht gefunden',
+    one: '{n} Datei aus der letzten Sitzung wurde nicht gefunden',
+    other: '{n} Dateien aus der letzten Sitzung wurden nicht gefunden',
   },
   'notice.folderMissing': 'Der Ordner {name} aus der letzten Sitzung wurde nicht gefunden.',
   'notice.reloaded': '{title} neu vom Datenträger geladen',
