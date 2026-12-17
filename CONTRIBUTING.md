@@ -1,13 +1,14 @@
 # Contributing to Lintel
 
-Thank you for helping. This page says where each kind of help goes. How the code is laid
-out, the tool versions and the checks are in [AGENTS.md](AGENTS.md).
+This page says where each kind of help goes. The code layout, tool versions and checks are
+in [AGENTS.md](AGENTS.md).
 
 ## Report a bug or ask for a feature
 
-- **Bug:** open an [issue](https://github.com/robgaskell/lintel/issues/new/choose) with the
-  bug form. Say your system, the Lintel version (from **About Lintel**) and the steps that
-  show the problem. Check [known issues](docs/known-issues.md) first.
+- **Bug:** check [known issues](docs/known-issues.md), then open an
+  [issue](https://github.com/robgaskell/lintel/issues/new/choose) with the bug form. Give
+  your system, the Lintel version (from **About Lintel**) and the steps that show the
+  problem.
 - **Feature:** open an issue with the feature form. Say what you are trying to do, not only
   the change you want.
 - **Question:** ask in [Discussions](https://github.com/robgaskell/lintel/discussions).
@@ -15,23 +16,23 @@ out, the tool versions and the checks are in [AGENTS.md](AGENTS.md).
 
 ## Change the code or the docs
 
-1. For anything bigger than a small fix, open an issue first, so we can agree on the change
+1. For anything bigger than a small fix, open an issue first, so we agree on the change
    before you spend time on it.
 2. Fork the repository and make a branch from `main`.
 3. Use the pinned versions and run every check in AGENTS.md ("Before every push"). Each must
    pass.
-4. Add a test that fails without your change. Add a line under `## [Unreleased]` in
-   [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
+4. Add a test that fails without your change. For anything a user would notice, add a line
+   under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 5. Open a pull request against `main` and fill in its template.
 
-CI runs on macOS, Windows and Linux. A pull request from a first-time contributor waits for
-the maintainer to approve its CI run. The maintainer reviews every pull request and merges it
-as one squashed commit.
+CI runs on macOS, Windows and Linux. A first-time contributor's CI run waits for the
+maintainer's approval. The maintainer reviews every pull request and merges it as one
+squashed commit.
 
 ## Translating Lintel
 
-Lintel keeps all its words in one catalog for each language, in `src/lib/i18n/`. English is
-`en.ts` and German is `de.ts`. Open an issue before you start a new language.
+Each language has one catalog in `src/lib/i18n/`: English is `en.ts`, German is `de.ts`.
+Open an issue before you start a new language.
 
 ### Add a language
 
@@ -51,22 +52,20 @@ Lintel keeps all its words in one catalog for each language, in `src/lib/i18n/`.
 
 ### Keys and values
 
-Each entry has a key, such as `'status.saved'`, and a value. Keep every key as English has
-it and translate only the value. Do not add a key that `en.ts` lacks.
+Each entry has a key, such as `'status.saved'`, and a value. Keep every key as in English
+and translate only the value. Do not add a key that `en.ts` lacks.
 
-- **Placeholders.** `{title}` and other names in braces are filled in by Lintel, such as
-  `'{title}, Vorschau'`. Keep the names as they are. You may move one or leave it out, but
-  not add one English lacks.
+- **Placeholders.** Lintel fills in names in braces, such as `'{title}, Vorschau'`. Keep the
+  names as they are. You may move one or leave it out, but not add one English lacks.
 - **Plurals.** A count has one form for each plural category, such as
   `{ one: '{n} Wort', other: '{n} Wörter' }`. `{n}` is the count, written the way your
   language writes numbers (1.234 in German). Give every form your language needs. In Node
   or a browser console, `new Intl.PluralRules('<tag>').resolvedOptions().pluralCategories`
   lists them. Polish, for example, needs `one`, `few`, `many` and `other`.
-- **Markup.** Some sentences hold a part shown as a button, a link or bold text, marked like
-  `<open>Open a file</open>`. Use the same names as English, with none left out and none
-  added. `pnpm test` checks the names only, not how often each one appears, so use each name
-  as often as English does. Translate the text between the marks, and move them where your
-  sentence needs them.
+- **Markup.** Some sentences hold a button, link or bold part, marked like `<open>Open a file</open>`.
+  Use the same names as English, none left out and none added. `pnpm test` checks the names
+  only, not how often each appears, so use each name as often as English does. Translate the
+  text between the marks, and move the marks where your sentence needs them.
 - **Access keys.** In menu labels, `&` marks the letter that Alt and that letter choose on
   Windows and Linux, such as `'&Kopieren'`. macOS hides it. Use at most one `&` in a label,
   where English has one, and never give two items in one menu the same letter. **A real `&`
@@ -106,13 +105,13 @@ the app. Run its checks with:
 pnpm vitest run src/lib/i18n/window.xa.test.ts src/lib/i18n/settings.xa.test.ts
 ```
 
-These tests run without a real screen, so they cannot show text that is cut off. To check
-that your words fit, build Lintel as AGENTS.md says ("Running the app") and follow the
-"Languages" section of [docs/smoke-test.md](docs/smoke-test.md).
+These tests use no real screen, so they cannot show cut-off text. To check that your words
+fit, build Lintel as AGENTS.md says ("Running the app") and follow the "Languages" section
+of [docs/smoke-test.md](docs/smoke-test.md).
 
 ## Licence
 
-Lintel is released under the [MIT licence](LICENSE). By opening a pull request, you agree
-that your change is released under the same licence.
+Lintel is released under the [MIT licence](LICENSE). By opening a pull request, you agree to
+release your change under the same licence.
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
