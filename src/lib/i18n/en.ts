@@ -50,6 +50,8 @@ export const en = {
   // dockview's live region says these as a tab opens or closes.
   'a11y.tabOpened': '{title} opened',
   'a11y.tabClosed': '{title} closed',
+  // Names the button at the end of the tab strip, which shows only the number.
+  'a11y.tabCount': { one: '{n} tab', other: '{n} tabs' },
 
   // Lint menus and notices (spec item 8).
   'lint.lintMenu': 'Lint',
