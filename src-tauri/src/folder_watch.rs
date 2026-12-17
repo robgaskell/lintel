@@ -318,12 +318,17 @@ impl SetUp {
                 Err(errors) if !failed => {
                     failed = true;
                     stop_watching(&entries, &label, generation);
-                    errors.first().map(|err| {
-                        FolderSignal::Failed(FolderWatchFailed {
-                            root: root.to_string_lossy().into_owned(),
-                            error: watch_error(err),
+                    // The stop drops events not yet sent, which may include the root's removal.
+                    if root.exists() {
+                        errors.first().map(|err| {
+                            FolderSignal::Failed(FolderWatchFailed {
+                                root: root.to_string_lossy().into_owned(),
+                                error: watch_error(err),
+                            })
                         })
-                    })
+                    } else {
+                        Some(FolderSignal::Changed(root_gone_change(&root)))
+                    }
                 }
                 Err(_) => None,
             };
@@ -415,6 +420,15 @@ pub(crate) fn change_for(root: &Path, paths: Vec<PathBuf>, rescan: bool) -> Opti
         rescan,
         root_gone: !root.exists(),
     })
+}
+
+fn root_gone_change(root: &Path) -> FolderChange {
+    FolderChange {
+        root: root.to_string_lossy().into_owned(),
+        paths: Vec::new(),
+        rescan: false,
+        root_gone: true,
+    }
 }
 
 // Only the parts below the root count, so a root inside ~/.config is still watched.
@@ -1263,6 +1277,33 @@ mod tests {
             logged(&fake.log, &format!("dropped {}", path_str(&root)))
         });
         remove(&root);
+    }
+
+    // On Windows the error can come before the removal events, which the stop then loses.
+    #[test]
+    fn a_watch_error_after_the_root_was_deleted_reports_it_gone() {
+        let root = temp_dir("folder-watch");
+        let (start, fake) = fake_start();
+        let (app, heard) = app(start);
+        window(&app, "main");
+        watch_now(&app, "main", &root);
+        remove(&root);
+
+        fake.handle(
+            &root,
+            Err(vec![notify::Error::generic("Access is denied.")]),
+        );
+
+        let (_, signal) = heard.recv_timeout(WAIT).expect("a signal");
+        let FolderSignal::Changed(change) = signal else {
+            panic!("expected the root reported gone, got {signal:?}");
+        };
+        assert_eq!(change.root, path_str(&root));
+        assert!(change.root_gone);
+        no_signal(&heard);
+        wait_until("the dead watch is dropped", || {
+            logged(&fake.log, &format!("dropped {}", path_str(&root)))
+        });
     }
 
     #[test]
