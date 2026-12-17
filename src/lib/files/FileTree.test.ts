@@ -754,7 +754,9 @@ describe('the active file (sidebar spec item 8)', () => {
   });
 });
 
-describe('a tree of 5,000 rows (Ruling 54)', () => {
+// Mounting 5,000 rows under jsdom takes about 2 s on a laptop, and over 5 s on a shared
+// Windows runner. The tests count row updates, not time.
+describe('a tree of 5,000 rows (Ruling 54)', { timeout: 20_000 }, () => {
   const ROWS = 5000;
 
   async function bigTree() {

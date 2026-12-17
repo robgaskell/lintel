@@ -499,6 +499,17 @@ describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
   };
   // The deepest each shape may go: 40 levels (Rulings 32, 35), repeated to fill the limit.
   const deep = (open: string, inner: string, close: string, n: number) => open.repeat(n) + inner + close.repeat(n);
+  // The fastest of up to 5 runs. A pause on a shared runner slows one run; a slow layout
+  // is slow on every run.
+  const fastest = (budget: number, run: () => void) => {
+    let best = Infinity;
+    for (let i = 0; i < 5 && best >= budget; i++) {
+      const start = performance.now();
+      run();
+      best = Math.min(best, performance.now() - start);
+    }
+    return best;
+  };
   const shapes: [string, string][] = [
     ['x repeated', 'x'.repeat(4000)],
     ['braces 39 deep, repeated', fill((n) => deep('{', 'x', '}', 39).repeat(n))],
@@ -517,10 +528,8 @@ describe('renderMathIn: cost of the largest formulas left (Ruling 26)', () => {
     const box = preview(`$$\n${formula}\n$$\n`);
     const tree = (katex as unknown as { __renderToDomTree(s: string, o: object): unknown }).__renderToDomTree;
 
-    let start = performance.now();
-    tree(formula, { displayMode: true, maxSize: 10, maxExpand: 1000, strict: 'ignore' });
-    const katexTook = performance.now() - start;
-    start = performance.now();
+    const katexTook = fastest(50 * slower, () => tree(formula, { displayMode: true, maxSize: 10, maxExpand: 1000, strict: 'ignore' }));
+    const start = performance.now();
     renderMathIn(box);
     const drawTook = performance.now() - start;
 
