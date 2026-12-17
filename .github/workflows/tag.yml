@@ -1,0 +1,126 @@
+name: Tag
+
+# When a push to main brings a new version, wait for CI on that commit, tag it and start its
+# release. It polls CI instead of using workflow_run, because a CI re-run started with
+# GITHUB_TOKEN may never fire workflow_run. It runs nothing from the commit: it holds a write token.
+on:
+  push:
+    branches: [main]
+    paths: [src-tauri/tauri.conf.json]
+  # A retry by hand: it tags main's newest commit.
+  workflow_dispatch:
+
+# Two runs at once must not both try to create the tag.
+concurrency:
+  group: tag
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  tag:
+    name: tag and start the release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+    permissions:
+      contents: write
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Find the version and whether its tag exists
+        run: |
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/src-tauri/tauri.conf.json?ref=$SHA" -H 'Accept: application/vnd.github.raw+json' | jq -r .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "src-tauri/tauri.conf.json at $SHA has no valid version"; exit 1; }
+          tag="v$version"
+          # matching-refs matches by prefix, so v0.4.1 would also find v0.4.10.
+          found=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq "map(select(.ref == \"refs/tags/$tag\")) | length")
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          if [ "$found" = 0 ]; then
+            echo "EXISTS=false" >> "$GITHUB_ENV"
+          else
+            echo "EXISTS=true" >> "$GITHUB_ENV"
+            echo "$tag exists, so this version is tagged already. Nothing to do."
+          fi
+
+      - name: Wait for CI to pass on the commit
+        if: env.EXISTS == 'false'
+        run: |
+          # Test failures, concurrency cancels and approval-wait cancels lack this annotation.
+          no_runner() {
+            local failed id messages
+            failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/attempts/$2/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .check_run_url | split("/") | last')
+            [ -n "$failed" ] || return 1
+            for id in $failed; do
+              messages=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" --jq '.[].message')
+              grep -q 'was not acquired by Runner' <<< "$messages" || return 1
+            done
+          }
+
+          # A re-run joins its old concurrency group and would cancel a newer run there.
+          is_newest() {
+            [ "$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$2/runs" -f branch="$3" -f event="$4" -F per_page=1 --jq '.workflow_runs[0].id')" = "$1" ]
+          }
+
+          start=$SECONDS
+          reruns=0
+          seen_attempt=0
+          while :; do
+            run=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f head_sha="$SHA" -f branch=main -f event=push -F per_page=1 \
+              --jq '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion) \(.run_attempt)"') || run=""
+            read -r id status conclusion attempt <<< "$run"
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id"
+
+            if [ -z "$id" ] && [ $((SECONDS - start)) -ge 600 ]; then
+              echo "::error::No CI run on main for $SHA after 10 minutes. A commit that changes only docs has none."
+              exit 1
+            fi
+
+            # seen_attempt skips a finished attempt already handled, until its re-run shows up.
+            if [ -n "$id" ] && [ "$status" = completed ] && [ "$attempt" -gt "$seen_attempt" ]; then
+              seen_attempt=$attempt
+              if [ "$conclusion" = success ]; then
+                echo "CI passed on $SHA: $url"
+                exit 0
+              fi
+              if [ "$reruns" -lt 2 ] && no_runner "$id" "$attempt" && is_newest "$id" ci.yml main push; then
+                reruns=$((reruns + 1))
+                echo "No runner took a job in $url. Re-running its failed jobs ($reruns of 2)."
+                # rerun.yml may have re-run it first.
+                gh run rerun "$id" --failed || echo "Could not re-run $url. Waiting for it anyway."
+              else
+                echo "::error::CI ended $conclusion on $SHA: $url. Fix the cause, then run this workflow by hand on main."
+                exit 1
+              fi
+            fi
+
+            if [ $((SECONDS - start)) -ge 5400 ]; then
+              echo "::error::CI did not pass on $SHA within 90 minutes: $url. Run this workflow by hand on main once it passes."
+              exit 1
+            fi
+            sleep 60
+          done
+
+      # Fails until the "release tags" ruleset lets GitHub Actions create v* tags.
+      - name: Tag the commit
+        if: env.EXISTS == 'false'
+        run: |
+          # gh workflow run takes a short name, so a branch named like the tag could run instead.
+          branches=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$TAG" --jq "map(select(.ref == \"refs/heads/$TAG\")) | length")
+          if [ "$branches" != 0 ]; then
+            echo "::error::A branch named $TAG exists. Delete it, then run this workflow by hand on main."
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+
+      - name: Start the release
+        if: env.EXISTS == 'false'
+        run: |
+          gh workflow run release.yml --ref "$TAG"
+          echo "Started release.yml on $TAG. It waits for your approval before signing."

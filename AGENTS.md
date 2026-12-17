@@ -32,7 +32,7 @@ CI runs the same checks on macOS, Windows and Ubuntu for every pull request.
 ## Rules
 
 - Work on a branch and open a pull request against `main`. Never push to `main` directly. A pull request merges only when CI passes and the maintainer has approved it.
-- Only the maintainer makes tags and releases, and runs `release.yml`. Never read or print a secret, and never touch the signing key.
+- Only the maintainer starts a release: merging a version bump makes `tag.yml` tag it and run `release.yml`. Never make a tag or run `release.yml` yourself. Never read or print a secret, and never touch the signing key.
 - CI must cost nothing: standard runners only, and no scheduled jobs apart from CodeQL's default setup.
 - Never commit `docs/specs`, `docs/plans`, `docs/research` or `.plan-execution`. They are git-ignored on purpose; never use `git add -f`.
 - Settings and session files from earlier versions must still load.

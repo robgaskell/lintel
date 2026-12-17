@@ -1,16 +1,18 @@
 name: Release
 
-# A v* tag builds every installer, signs the updates and puts them on one draft release.
-# A manual run builds the same way, signs with a throwaway key and releases nothing.
+# A run on a v* tag builds every installer, signs the updates and puts them on one draft release.
+# tag.yml starts it with a dispatch, since a tag made with GITHUB_TOKEN starts no push run.
+# A manual run on a branch builds the same way, signs with a throwaway key and releases nothing.
 # Ruling 342: the signing key and a write token never reach a job that runs build code.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
+# Never cancel a tag run: it may be halfway through creating the draft.
 concurrency:
-  group: release-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
   contents: read
@@ -43,7 +45,7 @@ jobs:
 
       # latest.json takes its version from the app, so the tag must match it.
       - name: Tag matches the app version
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           test "$GITHUB_REF_NAME" = "v$version" || { echo "Tag $GITHUB_REF_NAME does not match app version $version"; exit 1; }
@@ -52,7 +54,7 @@ jobs:
       # main. The tag must be on main's history, or the release is not what main holds.
       # No token: the repository is public, and this job runs third-party install scripts.
       - name: Tag is on main
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           git fetch --no-tags --filter=tree:0 origin main
           git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "Tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on main. Tag main's merge commit."; exit 1; }
@@ -160,11 +162,13 @@ jobs:
       # The signing job checks these, so it signs the bytes built here.
       - name: Checksums
         working-directory: out
+        env:
+          BUNDLE: ${{ matrix.bundle }}
         run: |
           if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
-          $sum -- * > "../SHA256SUMS-${{ matrix.bundle }}"
-          mv "../SHA256SUMS-${{ matrix.bundle }}" .
-          cat "SHA256SUMS-${{ matrix.bundle }}"
+          $sum -- * > "../SHA256SUMS-$BUNDLE"
+          mv "../SHA256SUMS-$BUNDLE" .
+          cat "SHA256SUMS-$BUNDLE"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -176,11 +180,11 @@ jobs:
   # Runs no build code: first-party actions, sha256sum, npm to fetch the Tauri signer (checked
   # against pnpm-lock.yaml before use), the signer, and scripts/release.mjs (Node built-ins).
   # A tag run waits for the maintainer's approval in the release environment, which holds the key.
-  # A manual run has no environment: that environment allows v* tags only.
+  # A run on a branch has no environment: that environment allows v* tags only.
   sign:
     name: sign the updates
     needs: build
-    environment: ${{ github.event_name == 'push' && 'release' || '' }}
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -222,7 +226,7 @@ jobs:
           cat "$RUNNER_TEMP/updaters.txt"
 
       - name: Sign the updates
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -231,9 +235,9 @@ jobs:
             "$RUNNER_TEMP/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" "release/$file"
           done < "$RUNNER_TEMP/updaters.txt"
 
-      # The key is made here and thrown away with the runner, so a manual run needs no secret.
+      # The key is made here and thrown away with the runner, so a run on a branch needs no secret.
       - name: Sign the updates with a throwaway key
-        if: github.event_name != 'push'
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           signer="$RUNNER_TEMP/signer/node_modules/.bin/tauri"
           "$signer" signer generate --ci -p "" -w "$RUNNER_TEMP/dry-run-key/key"
@@ -246,7 +250,7 @@ jobs:
 
       # Fails unless every latest.json key has a signature that tauri.conf.json's key accepts.
       - name: Check latest.json and every signature
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           mkdir report
           node scripts/release.mjs check release > report/verification.txt
@@ -256,7 +260,7 @@ jobs:
 
       # The same check against the throwaway key.
       - name: Check latest.json and every throwaway signature
-        if: github.event_name != 'push'
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           mkdir report
           node scripts/release.mjs check release --pubkey-file "$RUNNER_TEMP/dry-run-key/key.pub" > report/verification.txt
@@ -265,16 +269,16 @@ jobs:
           cat report/verification.txt report/latest.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: release
           path: release/
           if-no-files-found: error
           retention-days: 3
 
-      # A manual run keeps no signed files: only latest.json and the check's report.
+      # A run on a branch keeps no signed files: only latest.json and the check's report.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'push'
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         with:
           name: dry-run-report
           path: report/
@@ -285,7 +289,7 @@ jobs:
   publish:
     name: draft release
     needs: sign
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:

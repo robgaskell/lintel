@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Changed
+
+- For maintainers: merging the pull request that changes the version now tags it and starts the release, once CI passes. CI and release jobs that no runner picked up are re-run by themselves.
+
 ### Fixed
 
 - Pie chart slices take their colours from the theme's palette, and each stands out clearly from the page. In the dark theme the first slice was almost black.
