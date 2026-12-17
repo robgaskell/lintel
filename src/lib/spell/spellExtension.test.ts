@@ -425,15 +425,17 @@ describe('spelling marks', () => {
   });
 
   it('clears marks out of view when the language changes without a refresh (Ruling 52)', async () => {
+    // A parse gets 20 ms of real time; on a busy runner the rest, and so the check of the
+    // view, waits for the parse worker's next slice.
     const v = mount('---\nlang: en-GB\n---\nthe color\n\n' + LONG + 'the colour');
-    await wait(0);
+    await waitForMarks(['color']);
     expect(marked()).toEqual(['color']);
     v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.length) });
     await wait(1000);
     expect(marked()).toEqual(['color']);
 
     v.dispatch({ changes: { from: 13, to: 15, insert: 'US' } });
-    await wait(300);
+    await waitForMarks(['colour']);
 
     expect(marked()).toEqual(['colour']);
   });

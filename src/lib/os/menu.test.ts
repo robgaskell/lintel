@@ -1609,13 +1609,16 @@ describe('syncAppMenu', () => {
   it('rebuilds once for a burst of changes', async () => {
     const stop = syncAppMenu(handlers(), vi.fn());
     await vi.waitFor(() => expect(getRecent).toHaveBeenCalledOnce());
+    // Fake time: on a busy runner, real 20 ms sleeps can add up past the 100 ms window.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
 
     // Spaced out like the writes of a multi-file open, so each would finish on its own.
     for (let i = 0; i < 3; i++) {
       for (const cb of recentList.changed) cb();
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await vi.advanceTimersByTimeAsync(20);
     }
-    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
 
     expect(getRecent).toHaveBeenCalledTimes(2);
     expect(Menu.new).toHaveBeenCalledTimes(2);
