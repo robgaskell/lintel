@@ -22,7 +22,8 @@ const view = EditorView.theme({
     { backgroundColor: 'var(--selection)' },
   '.cm-gutters': { backgroundColor: 'var(--editor-bg)', color: 'var(--muted)', border: 'none' },
   '.cm-lineNumbers .cm-gutterElement': { minWidth: '30px', padding: '0 14px 0 8px' },
-  '.cm-activeLine': { backgroundColor: 'var(--active-line)' },
+  // See-through, because the selection is drawn behind the lines.
+  '.cm-activeLine': { backgroundColor: 'var(--active-line-tint)' },
   // Only the focused editor shows its active line (spec item 3).
   '&:not(.cm-focused) .cm-activeLine': { backgroundColor: 'transparent' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--editor-text)' },

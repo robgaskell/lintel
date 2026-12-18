@@ -28,6 +28,7 @@ const TOKENS: Record<string, string> = {
   '--search-match-current': '#0b0b0b',
   '--preview-code-comment': '#0c0c0c',
   '--active-line': '#0d0d0d',
+  '--active-line-tint': 'rgba(13, 13, 13, 0.5)',
   '--lint-warning': '#0e0e0e',
   '--lint-active': '#0f0f0f',
   '--lint-card-shadow': '0px 1px 2px #111111',
@@ -216,6 +217,7 @@ describe('editorTheme (Rulings 92, 130)', () => {
   });
 
   // Spec item 3: an unfocused pane shows no active line. The gutter stays clear in both.
+  // The tint is see-through: the selection is drawn behind the lines.
   it('shows the active line only while the editor has focus', () => {
     const v = mount('text');
     const line = v.contentDOM.querySelector('.cm-activeLine')!;
@@ -224,7 +226,7 @@ describe('editorTheme (Rulings 92, 130)', () => {
 
     expect([background(line), background(gutter)]).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
     v.dom.classList.add('cm-focused');
-    expect([background(line), background(gutter)]).toEqual([rgb(TOKENS['--active-line']), 'rgba(0, 0, 0, 0)']);
+    expect([background(line), background(gutter)]).toEqual([TOKENS['--active-line-tint'], 'rgba(0, 0, 0, 0)']);
   });
 
   it('uses the focused selection colour while the editor has focus', () => {

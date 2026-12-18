@@ -30,6 +30,7 @@ Each version's section becomes the notes of its GitHub release. See
 - The remote images banner in a narrow pane, such as Split in a small window, puts its buttons below its text, so none is cut off.
 - The number on the button at the end of the tab strip is the number of tabs in that group, and its list shows them all. It used to count only the tabs out of view, so it changed as you scrolled the strip.
 - If the folder open in Files is deleted, Files says "This folder is no longer there". On Windows it sometimes said instead that Lintel cannot watch the folder for changes.
+- In Edit, a selection on the cursor's line now shows. The line's tint covered it, so a few words or a sentence looked unselected until the selection crossed a line break.
 
 ## [0.4.0] - 2026-12-15
 
