@@ -2,7 +2,9 @@
 
 Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds every installer, signs the updates and creates one **draft** release. Nothing reaches users until you publish the draft.
 
-## Before you tag: write the release notes
+You do not make the tag. When you merge the pull request that changes the version, `.github/workflows/tag.yml` tags it and starts the release.
+
+## Before you release: write the release notes
 
 The draft's notes are the version's section of `CHANGELOG.md`. The release script adds links to the README's install steps, the known issues, the code signing policy and the changes since the last version. Do not write those links yourself.
 
@@ -32,23 +34,50 @@ If they are still repository secrets (**Settings > Secrets and variables > Actio
 
 If you lose your own copy of the key, installed copies of Lintel can never update again. Keep it safe outside GitHub.
 
-Only the `sign the updates` job of a tag run uses the environment. It waits for your approval (step 3). The environment accepts `v*` tags only.
+Only the `sign the updates` job of a tag run uses the environment. It waits for your approval (step 2). The environment accepts `v*` tags only.
 
-A manual run (**Actions > Release > Run workflow**) is a dry run. It builds everything, signs with a throwaway key and checks each signature against that key. It uses no environment or secret, needs no approval and releases nothing. It does not test the real key: the tag run checks that before it creates the draft.
+A manual run on a branch (**Actions > Release > Run workflow**) is a dry run. On a `v*` tag it is a real release, like the run `tag.yml` starts. Tags older than `tag.yml` hold an older `release.yml`, where every manual run is a dry run. A dry run builds everything, signs with a throwaway key and checks each signature against that key. It uses no environment or secret, needs no approval and releases nothing. It does not test the real key: the tag run checks that before it creates the draft.
 
-## 1. Pick a commit whose CI passed
+## 1. Merge the version pull request
 
-The release stops unless `ci.yml` succeeded on the exact commit you tag. Two kinds of commit have no CI run of their own:
+Make the pull request as in "2. Make the new version" under "Testing the updater", and merge it. Then:
+
+1. CI runs on the merge commit on `main`, and `tag.yml` starts too, because the commit changes `src-tauri/tauri.conf.json`.
+2. If the tag `v<version>` does not exist yet, `tag.yml` waits up to 90 minutes for CI on that commit. If GitHub fails a CI job because no runner took it, `tag.yml` re-runs the failed jobs, up to twice.
+3. When CI passes, `tag.yml` tags the commit and starts `release.yml` on the tag.
+
+For other runs, `rerun.yml` re-runs jobs no runner took, once.
+
+Merge nothing else until the release has started. A newer push to `main` cancels CI on the version commit, and `tag.yml` then stops with an error.
+
+Set `new` to the version, such as `0.2.0`. The steps below use it:
+
+```sh
+new=0.2.0
+```
+
+### Once only: let GitHub Actions make tags
+
+The **release tags** ruleset lets only admins create `v*` tags, so `tag.yml` fails at "Tag the commit" until you allow it:
+
+1. Open **Settings > Rules > Rulesets > release tags**.
+2. Untick **Restrict creations** and save. Update, deletion and force-push stay blocked, so a tag, once made, cannot be moved or removed.
+
+### If no tag appears
+
+If `tag.yml` failed, its error says why. Fix the cause, then run it again on `main` (**Actions > Tag > Run workflow**). It tags `main`'s newest commit once CI passes on it.
+
+To tag by hand instead, tag `main`'s merge commit, never the pull request branch's last commit. The release stops unless `ci.yml` succeeded on the exact commit you tag, so check it first. Two kinds of commit have no CI run of their own:
 
 - a commit pushed together with later ones (only the last commit of a push is checked)
 - a commit that changes only `docs/` or `.md` files
 
-Check the commit, here `main`'s newest:
-
 ```sh
 git fetch origin
 sha=$(git rev-parse origin/main)
-gh run list --workflow ci.yml --commit "$sha" --status success
+gh run list --workflow ci.yml --commit "$sha" --status success   # must list a run
+git tag "v$new" "$sha"
+git push origin "v$new"
 ```
 
 If that lists nothing, run CI on it and wait for it to pass. This works while the commit is still the newest on `main`:
@@ -58,19 +87,9 @@ gh workflow run ci.yml --ref main
 gh run watch "$(gh run list --workflow ci.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 
-## 2. Tag it
+A tag you push starts the release itself. The tag must be `v` plus the `version` in `src-tauri/tauri.conf.json`, and it must be on `main`. The release stops before any build if it is not. If `tag.yml` made the tag but did not start the release, start it with `gh workflow run release.yml --ref "v$new"`.
 
-The tag must be `v` plus the `version` in `src-tauri/tauri.conf.json`, and it must be on `main`. A pull request reaches `main` as one squashed commit. Tag that commit (the `$sha` above), never the pull request branch's last commit. The release stops before any build if the tag is not on `main`.
-
-Set `new` to the version once, such as `0.2.0`, and use it in steps 2 to 4:
-
-```sh
-new=0.2.0
-git tag "v$new" "$sha"
-git push origin "v$new"
-```
-
-## 3. Approve signing, then check the run
+## 2. Approve signing, then check the run
 
 Each release waits for your approval before it signs.
 
@@ -105,7 +124,7 @@ gh run rerun <run-id> --failed
 
 After 3 days the files are gone. Re-run the whole workflow instead (`gh run rerun <run-id>`). It builds and signs everything again, and signing waits for your approval again.
 
-## 4. Smoke test, then publish
+## 3. Smoke test, then publish
 
 1. Download the draft's builds (`gh release download "v$new"`, or from the Releases page) and run `docs/smoke-test.md` with them.
 2. Check the draft's notes, which come from `CHANGELOG.md`. If they need a change, edit the draft and fix `CHANGELOG.md` on `main` too.
@@ -137,7 +156,7 @@ Change the version from the old one to the new one in all three files:
 - `src-tauri/Cargo.toml` (`version` under `[package]`)
 - `package.json` (`"version"`)
 
-Turn `## [Unreleased]` in `CHANGELOG.md` into the new version, as in "Before you tag: write the release notes". Then update `src-tauri/Cargo.lock`, check that nothing else changed, and commit:
+Turn `## [Unreleased]` in `CHANGELOG.md` into the new version, as in "Before you release: write the release notes". Then update `src-tauri/Cargo.lock`, check that nothing else changed, and open a pull request:
 
 ```sh
 cargo check --manifest-path src-tauri/Cargo.toml
@@ -147,7 +166,7 @@ git push -u origin "release/v$new"
 gh pr create --base main --title "Version $new" --body "Version $new"
 ```
 
-When CI passes, merge the pull request. Then tag `v$new` on the squashed commit it makes on `main`, and publish it with steps 1 to 4 above (`git tag "v$new" "$sha"`).
+Merge it when CI passes, then follow steps 1 to 3 above.
 
 ### 3. Check the update on each system
 

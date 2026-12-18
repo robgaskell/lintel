@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -286,6 +286,10 @@ const runOf = (job, pattern) => steps(job)[stepIndex(job, pattern)];
 // Any use of the secrets context: dot or index form, any spacing or case, in ${{ }} or not.
 const SECRET = /\bsecrets\b/i;
 const namesSecret = (value) => SECRET.test(JSON.stringify(value));
+// A run on a v* tag is a real release, whether a push or tag.yml's dispatch started it.
+const TAG = "startsWith(github.ref, 'refs/tags/v')";
+// YAML reads a bare leading ! as a tag, so the negation needs ${{ }}.
+const NOT_TAG = `\${{ !${TAG} }}`;
 
 test('the secret matcher catches every way a workflow can name a secret (M2.3 fix 1)', () => {
   const leaks = [
@@ -306,10 +310,9 @@ test('release.yml triggers on v* tag pushes and by hand only, with no path filte
   assert.deepEqual(workflow.on.push, { tags: ['v*'] });
 });
 
-test('release.yml cancels only runs of the same ref and the same event', () => {
-  assert.match(workflow.concurrency.group, /github\.ref/);
-  assert.match(workflow.concurrency.group, /github\.event_name/);
-  assert.equal(workflow.concurrency['cancel-in-progress'], true);
+test('release.yml queues runs of the same tag, and cancels only older dry runs of the same branch', () => {
+  assert.equal(workflow.concurrency.group, 'release-${{ github.ref }}');
+  assert.equal(workflow.concurrency['cancel-in-progress'], NOT_TAG);
 });
 
 test('no step is switched off or allowed to fail: each if is one of the per-OS or tag/manual conditions', () => {
@@ -318,8 +321,8 @@ test('no step is switched off or allowed to fail: each if is one of the per-OS o
     "runner.os == 'macOS'",
     "runner.os != 'macOS'",
     "runner.os == 'Windows'",
-    "github.event_name == 'push'",
-    "github.event_name != 'push'",
+    TAG,
+    NOT_TAG,
   ];
   for (const [name, job] of Object.entries(workflow.jobs)) {
     assert.equal(job['continue-on-error'], undefined, name);
@@ -359,9 +362,9 @@ test('only the publish job has any permission beyond read', () => {
   assert.deepEqual(workflow.jobs.publish.permissions, { contents: 'write', actions: 'read' });
 });
 
-test('the publish job runs only on a v* tag push, after signing, for the pushed tag', () => {
+test('the publish job runs only on a v* tag, after signing, for that tag', () => {
   const publish = workflow.jobs.publish;
-  assert.equal(publish.if, "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
+  assert.equal(publish.if, TAG);
   assert.equal(publish.needs, 'sign');
   assert.equal(publish.env.TAG, '${{ github.ref_name }}');
   assert.ok(!namesSecret(workflow.jobs.publish));
@@ -397,7 +400,7 @@ test('after creating it, publish checks there is exactly one release for the tag
 
 test('the check job fails a tag run whose tag is not v<app version>', () => {
   const step = runOf('check', /GITHUB_REF_NAME/);
-  assert.equal(step.if, "github.event_name == 'push'");
+  assert.equal(step.if, TAG);
   assert.match(step.run, /version=\$\(node -p "require\('\.\/src-tauri\/tauri\.conf\.json'\)\.version"\)/);
   assert.match(step.run, /test "\$GITHUB_REF_NAME" = "v\$version" \|\| \{[^}]*exit 1; \}/);
   assert.ok(stepIndex('check', /^node scripts\/notices\.mjs --check$/m) >= 0);
@@ -405,7 +408,7 @@ test('the check job fails a tag run whose tag is not v<app version>', () => {
 
 test('the check job fails a tag run whose commit is not on main', () => {
   const step = runOf('check', /merge-base --is-ancestor/);
-  assert.equal(step.if, "github.event_name == 'push'");
+  assert.equal(step.if, TAG);
   assert.equal(step.env, undefined, 'no token');
   assert.match(step.run, /^git fetch --no-tags --filter=tree:0 origin main$/m);
   assert.match(step.run, /git merge-base --is-ancestor "\$GITHUB_SHA" FETCH_HEAD \|\| \{[^}]*exit 1; \}/);
@@ -428,7 +431,7 @@ test('no job, step or workflow env outside the signer step names a secret', () =
     for (const step of jobSteps) {
       if (!namesSecret(step)) continue;
       assert.equal(name, 'sign');
-      assert.equal(step.if, "github.event_name == 'push'");
+      assert.equal(step.if, TAG);
       assert.match(step.run, /^\s*while read -r file; do\n\s*"\$RUNNER_TEMP\/signer\/node_modules\/\.bin\/tauri" signer sign --app-version "\$VERSION" "release\/\$file"\n\s*done < "\$RUNNER_TEMP\/updaters\.txt"\s*$/);
       assert.deepEqual(Object.keys(step.env).sort(), ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']);
     }
@@ -455,8 +458,8 @@ test('the sign job builds nothing and checks the bundles and the signer before s
   }
 });
 
-test('only a tag push runs the sign job in the release environment (M2.3, Ruling 22)', () => {
-  assert.equal(workflow.jobs.sign.environment, "${{ github.event_name == 'push' && 'release' || '' }}");
+test('only a tag run uses the release environment, for the sign job (M2.3, Ruling 22)', () => {
+  assert.equal(workflow.jobs.sign.environment, `\${{ ${TAG} && 'release' || '' }}`);
   for (const [name, job] of Object.entries(workflow.jobs)) {
     if (name !== 'sign') assert.equal(job.environment, undefined, name);
   }
@@ -464,23 +467,23 @@ test('only a tag push runs the sign job in the release environment (M2.3, Ruling
 
 test('a manual run signs with a throwaway key, checks against it, and names no secret (M2.3, Ruling 4)', () => {
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    for (const step of job.steps.filter((s) => s.if !== "github.event_name == 'push'")) {
+    for (const step of job.steps.filter((s) => s.if !== TAG)) {
       assert.ok(!namesSecret(step), `${name}: ${step.name ?? step.run ?? step.uses}`);
     }
   }
   const throwaway = runOf('sign', /signer generate/);
-  assert.equal(throwaway.if, "github.event_name != 'push'");
+  assert.equal(throwaway.if, NOT_TAG);
   assert.equal(throwaway.env, undefined);
   assert.match(
     throwaway.run,
     /"\$signer" signer generate --ci -p "" -w "\$RUNNER_TEMP\/dry-run-key\/key"\n\s*export TAURI_SIGNING_PRIVATE_KEY_PATH="\$RUNNER_TEMP\/dry-run-key\/key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=\n\s*while read -r file; do\n\s*"\$signer" signer sign --app-version "\$VERSION" "release\/\$file"\n\s*done < "\$RUNNER_TEMP\/updaters\.txt"/,
   );
   const check = runOf('sign', /--pubkey-file/);
-  assert.equal(check.if, "github.event_name != 'push'");
+  assert.equal(check.if, NOT_TAG);
   assert.match(check.run, /^node scripts\/release\.mjs check release --pubkey-file "\$RUNNER_TEMP\/dry-run-key\/key\.pub" > report\/verification\.txt$/m);
   // A tag run keeps tauri.conf.json's key.
   const tagCheck = runOf('sign', /^node scripts\/release\.mjs check release >/m);
-  assert.equal(tagCheck.if, "github.event_name == 'push'");
+  assert.equal(tagCheck.if, TAG);
   assert.doesNotMatch(tagCheck.run, /--pubkey-file|dry-run-key/);
   assert.doesNotMatch(jobText('publish'), /--pubkey-file|dry-run-key/);
 });
@@ -496,14 +499,113 @@ test('the sign job installs the signer with --ignore-scripts, then runs check-si
 test('a manual run uploads only latest.json and the verification report, never signed files', () => {
   const uploads = steps('sign').filter((s) => s.uses?.startsWith('actions/upload-artifact@'));
   const signed = uploads.find((s) => s.with.path === 'release/');
-  assert.equal(signed.if, "github.event_name == 'push'");
+  assert.equal(signed.if, TAG);
   const report = uploads.find((s) => s !== signed);
-  assert.equal(report.if, "github.event_name != 'push'");
+  assert.equal(report.if, NOT_TAG);
   assert.equal(report.with.path, 'report/');
   const writes = runOf('sign', /--pubkey-file/).run;
   assert.match(writes, /cp release\/latest\.json report\//);
   assert.doesNotMatch(writes, /\.sig|cp release\/\*|cp -r release/);
   assert.equal(uploads.length, 2);
+});
+
+const WORKFLOWS = fileURLToPath(new URL('../.github/workflows/', import.meta.url));
+const loadWorkflow = (file) => parse(readFileSync(join(WORKFLOWS, file), 'utf8'));
+const runText = (job) => job.steps.map((s) => s.run ?? '').join('\n');
+// A guard is an if whose body ends the step: one message line, then the exit.
+const guard = (condition, exit) => new RegExp(`${condition}; then\\n\\s*echo [^\\n]*\\n\\s*exit ${exit}\\n\\s*fi\\n`);
+const shellFunction = (text, name) => text.match(new RegExp(`^\\s*${name}\\(\\) \\{\\n[\\s\\S]*?^\\s*\\}$`, 'm'))?.[0];
+
+test('no run: block in any workflow puts ${{ }} in the shell; values go through env', () => {
+  for (const file of readdirSync(WORKFLOWS).filter((f) => f.endsWith('.yml'))) {
+    for (const [name, job] of Object.entries(loadWorkflow(file).jobs)) {
+      for (const step of job.steps ?? []) assert.doesNotMatch(step.run ?? '', /\$\{\{/, `${file} ${name}: ${step.name ?? step.run}`);
+    }
+  }
+});
+
+test('tag.yml and rerun.yml name the CI and Release workflows by their real names', () => {
+  assert.equal(loadWorkflow('ci.yml').name, 'CI');
+  assert.equal(workflow.name, 'Release');
+  assert.deepEqual(loadWorkflow('rerun.yml').on.workflow_run.workflows, ['CI', 'Release']);
+  const tagRun = runText(loadWorkflow('tag.yml').jobs.tag);
+  assert.match(tagRun, /actions\/workflows\/ci\.yml\/runs" \\\n\s*-f head_sha="\$SHA" -f branch=main -f event=push/);
+});
+
+test('tag.yml runs on a push to main that changes tauri.conf.json, or by hand on main, one run at a time', () => {
+  const tag = loadWorkflow('tag.yml');
+  assert.deepEqual(tag.on, { push: { branches: ['main'], paths: ['src-tauri/tauri.conf.json'] }, workflow_dispatch: null });
+  assert.equal(tag.jobs.tag.if, "github.ref == 'refs/heads/main'");
+  assert.deepEqual(tag.concurrency, { group: 'tag', 'cancel-in-progress': false });
+  assert.deepEqual(tag.permissions, {});
+  assert.deepEqual(tag.jobs.tag.permissions, { contents: 'write', actions: 'write', checks: 'read' });
+  assert.match(tag.jobs.tag['runs-on'], /^ubuntu-/);
+  assert.equal(tag.jobs.tag.env.SHA, '${{ github.sha }}');
+});
+
+test('tag.yml runs no code from the commit, and stops at once if the version is tagged already', () => {
+  const job = loadWorkflow('tag.yml').jobs.tag;
+  assert.ok(job.steps.every((s) => s.uses === undefined), 'no action, so no checkout');
+  assert.doesNotMatch(JSON.stringify(job), /secrets\.|pnpm|node |npm /);
+  const find = job.steps[0].run;
+  assert.match(find, /contents\/src-tauri\/tauri\.conf\.json\?ref=\$SHA/);
+  assert.ok(find.includes(String.raw`[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {`));
+  assert.ok(find.includes(String.raw`git/matching-refs/tags/$tag" --jq "map(select(.ref == \"refs/tags/$tag\")) | length")`));
+  assert.match(find, /if \[ "\$found" = 0 \]; then\n\s*echo "EXISTS=false" >> "\$GITHUB_ENV"\n\s*else\n\s*echo "EXISTS=true" >> "\$GITHUB_ENV"/);
+  assert.equal(job.steps[0].if, undefined);
+  assert.deepEqual(job.steps.slice(1).map((s) => s.if), Array(3).fill("env.EXISTS == 'false'"));
+});
+
+test('tag.yml tags only after CI passes, re-runs no-runner failures at most twice, and fails on anything else', () => {
+  const [, wait, tagStep, start] = loadWorkflow('tag.yml').jobs.tag.steps;
+  assert.match(wait.run, guard('if \\[ "\\$conclusion" = success \\]', 0));
+  assert.match(
+    wait.run,
+    /if \[ "\$reruns" -lt 2 \] && no_runner "\$id" "\$attempt" && is_newest "\$id" ci\.yml main push; then\n(?:[^\n]*\n){3}\s*gh run rerun "\$id" --failed [^\n]*\n\s*else\n\s*echo "::error::[^\n]*\n\s*exit 1\n/,
+  );
+  assert.equal(wait.run.match(/gh run rerun/g).length, 1);
+  assert.match(wait.run, /\[ "\$attempt" -gt "\$seen_attempt" \]/);
+  assert.match(wait.run, /-ge 5400 \]; then\n\s*echo "::error::[^\n]*\n\s*exit 1\n/);
+  assert.match(wait.run, /\n\s*sleep 60\n\s*done\n/);
+  assert.match(tagStep.run, guard('if \\[ "\\$branches" != 0 \\]', 1));
+  assert.match(tagStep.run, /fi\n\s*gh api "repos\/\$GITHUB_REPOSITORY\/git\/refs" -f ref="refs\/tags\/\$TAG" -f sha="\$SHA" --silent\n/);
+  assert.match(start.run, /^gh workflow run release\.yml --ref "\$TAG"$/m);
+});
+
+test('rerun.yml retries a failed CI or Release run once, and only when no runner took a job', () => {
+  const rerun = loadWorkflow('rerun.yml');
+  assert.deepEqual(rerun.on, { workflow_run: { workflows: ['CI', 'Release'], types: ['completed'] } });
+  const job = rerun.jobs.rerun;
+  assert.equal(
+    job.if,
+    "github.event.workflow_run.run_attempt == 1 && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')",
+  );
+  assert.deepEqual(rerun.permissions, {});
+  assert.deepEqual(job.permissions, { actions: 'write', checks: 'read', contents: 'read' });
+  assert.ok(job.steps.every((s) => s.uses === undefined), 'no action, so no checkout');
+  const run = runText(job);
+  const runner = run.search(guard('if ! no_runner "\\$RUN_ID" 1', 0));
+  const version = run.search(guard('if \\[ "\\$\\(version_at "\\$SHA"\\)" != "\\$\\(version_at "\\$parent"\\)" \\]', 0));
+  const newest = run.search(guard('if ! is_newest "\\$RUN_ID" "\\$WORKFLOW_ID" "\\$BRANCH" "\\$EVENT"', 0));
+  assert.ok(runner > 0 && version > runner && newest > version, `${runner} ${version} ${newest}`);
+  // Nothing may run between the newest-run check and the re-run.
+  assert.match(run, new RegExp(`${guard('if ! is_newest "\\$RUN_ID" "\\$WORKFLOW_ID" "\\$BRANCH" "\\$EVENT"', 0).source}\\s*gh run rerun "\\$RUN_ID" --failed\\n`));
+  assert.equal(run.match(/gh run rerun/g).length, 1);
+  assert.match(run, /if \[ "\$WORKFLOW_NAME" = CI \] && \[ "\$EVENT" = push \] && \[ "\$BRANCH" = main \]; then/);
+});
+
+test('tag.yml and rerun.yml share one no-runner check, which needs the annotation on every failed job', () => {
+  const tagRun = runText(loadWorkflow('tag.yml').jobs.tag);
+  const rerunRun = runText(loadWorkflow('rerun.yml').jobs.rerun);
+  for (const name of ['no_runner', 'is_newest']) {
+    assert.ok(shellFunction(tagRun, name), name);
+    assert.equal(shellFunction(tagRun, name), shellFunction(rerunRun, name), name);
+  }
+  const check = shellFunction(rerunRun, 'no_runner');
+  assert.match(check, /select\(\.conclusion == "failure" or \.conclusion == "cancelled" or \.conclusion == "timed_out"\)/);
+  assert.match(check, /\[ -n "\$failed" \] \|\| return 1\n/);
+  assert.match(check, /grep -q 'was not acquired by Runner' <<< "\$messages" \|\| return 1\n/);
+  assert.match(shellFunction(rerunRun, 'is_newest'), /--jq '\.workflow_runs\[0\]\.id'\)" = "\$1" \]/);
 });
 
 // M1.4: release notes come from CHANGELOG.md.

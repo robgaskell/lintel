@@ -1,0 +1,76 @@
+name: Re-run jobs no runner took
+
+# Hosted runners sometimes never pick a job up, most often on macOS, and GitHub then fails it.
+# This re-runs such a run's failed jobs, once. It never re-runs a real failure, or a run
+# that a newer push cancelled.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: re-run jobs no runner took
+    if: github.event.workflow_run.run_attempt == 1 && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+      WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Re-run the failed jobs if no runner took any of them
+        run: |
+          # Test failures, concurrency cancels and approval-wait cancels lack this annotation.
+          no_runner() {
+            local failed id messages
+            failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/attempts/$2/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .check_run_url | split("/") | last')
+            [ -n "$failed" ] || return 1
+            for id in $failed; do
+              messages=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" --jq '.[].message')
+              grep -q 'was not acquired by Runner' <<< "$messages" || return 1
+            done
+          }
+
+          # A re-run joins its old concurrency group and would cancel a newer run there.
+          is_newest() {
+            [ "$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$2/runs" -f branch="$3" -f event="$4" -F per_page=1 --jq '.workflow_runs[0].id')" = "$1" ]
+          }
+
+          version_at() {
+            gh api "repos/$GITHUB_REPOSITORY/contents/src-tauri/tauri.conf.json?ref=$1" -H 'Accept: application/vnd.github.raw+json' | jq -r .version
+          }
+
+          if ! no_runner "$RUN_ID" 1; then
+            echo "No job failed for want of a runner, or another job failed for real. Not re-running."
+            exit 0
+          fi
+
+          # tag.yml waits on CI for a commit that changes the version, and re-runs it itself.
+          if [ "$WORKFLOW_NAME" = CI ] && [ "$EVENT" = push ] && [ "$BRANCH" = main ]; then
+            parent=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA" --jq '.parents[0].sha')
+            if [ "$(version_at "$SHA")" != "$(version_at "$parent")" ]; then
+              echo "$SHA changes the version, so tag.yml re-runs its CI. Not re-running."
+              exit 0
+            fi
+          fi
+
+          # Checked last, but a push in the seconds before the re-run can still be cancelled by it.
+          if ! is_newest "$RUN_ID" "$WORKFLOW_ID" "$BRANCH" "$EVENT"; then
+            echo "A newer run of this workflow, branch and event exists. Not re-running."
+            exit 0
+          fi
+          gh run rerun "$RUN_ID" --failed
+          echo "Re-ran the failed jobs of run $RUN_ID."
