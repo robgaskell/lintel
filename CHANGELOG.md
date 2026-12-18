@@ -9,8 +9,13 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Added
+
+- With no folder open, Files offers Open This File's Folder when the active tab is a saved file. It opens the folder the file is in, so you can see the files beside it.
+
 ### Changed
 
+- With no folder open, Files shows its line and buttons in the middle of the panel.
 - For maintainers: merging the pull request that changes the version now tags it and starts the release, once CI passes. CI and release jobs that no runner picked up are re-run by themselves.
 
 ### Fixed

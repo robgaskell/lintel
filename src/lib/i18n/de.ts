@@ -524,6 +524,7 @@ const messages: Required<Translation> = {
   'sidebar.resize': 'Größe der Seitenleiste ändern',
   'files.noFolder': 'Kein Ordner geöffnet.',
   'files.openFolder': 'Ordner öffnen …',
+  'files.openFileFolder': 'Ordner dieser Datei öffnen',
   'files.closeFolder': 'Ordner schließen',
   'files.recentFolders': 'Zuletzt geöffnete Ordner',
   'files.tree': 'Dateien in {name}',
