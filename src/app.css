@@ -20,6 +20,7 @@
   --size-read: 16px;
   --size-edit: 14px;
   --active-line: #f4f7fe;
+  --active-line-tint: rgba(37, 99, 235, 0.05);
   --muted-strong: #484847;
   --inset: #e9e9e9;
   --accent-tint: #dde4f5;
@@ -47,6 +48,7 @@
     --size-read: 16px;
     --size-edit: 14px;
     --active-line: #21242a;
+    --active-line-tint: rgba(138, 180, 255, 0.08);
     --muted-strong: #bbbbba;
     --inset: #222221;
     --accent-tint: #2c3543;
