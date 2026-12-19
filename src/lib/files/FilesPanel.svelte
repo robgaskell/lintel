@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { message } from '@tauri-apps/plugin-dialog';
+  import { docs } from '../docs/store.svelte';
+  import { docIdOfPanel } from '../editor/views';
   import { t, uiLanguage } from '../i18n/index.svelte';
   import { uiErrorText } from '../i18n/uiError';
   import { sidebar } from '../layout/sidebar.svelte';
@@ -11,12 +13,12 @@
   import FileTree from './FileTree.svelte';
   import { focusFilesStop, startNew } from './fileActions';
   import { openTreeMenu } from './treeMenu';
-  import { chooseFolder, closeFolder, openRecentFolder } from './folder';
+  import { chooseFolder, closeFolder, fileFolder, openFolder, openRecentFolder } from './folder';
   import { shortHome } from './paths';
   import { collapseAll, folderName, folderTree, listChildren, newField, setTreeRoot, sortTree, treeWritable } from './tree.svelte';
 
-  // Every mode's panel is given the active panel; Files does not use it.
-  let {}: { panelId: string | null } = $props();
+  // The active panel, whose file's folder Files offers to open.
+  let { panelId }: { panelId: string | null } = $props();
 
   // The tree outlives the panel, so switching modes does not list the folder again.
   $effect(() => {
@@ -35,6 +37,13 @@
 
   function pickFolder() {
     chooseFolder().catch(showError);
+  }
+
+  const activePath = $derived(panelId === null ? null : (docs.get(docIdOfPanel(panelId))?.path ?? null));
+  const activeFolder = $derived(activePath === null ? null : fileFolder(activePath));
+
+  function openActiveFolder() {
+    if (activeFolder !== null) openFolder(activeFolder).catch(showError);
   }
 
   // As many as File > Open Recent shows (spec item 13).
@@ -124,24 +133,29 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="files" bind:this={panel} oncontextmenu={onContextMenu}>
   {#if sidebar.folder === null}
-    <p class="note">{t('files.noFolder')}</p>
-    <!-- data-sidebar-stop: sidebarStop's F6 stop in Files with no folder (spec item 17). -->
-    <div class="actions">
-      <button type="button" class="primary" data-sidebar-stop onclick={pickFolder}>{t('files.openFolder')}</button>
+    <div class="empty">
+      <p class="note">{t('files.noFolder')}</p>
+      <!-- data-sidebar-stop: sidebarStop's F6 stop in Files with no folder (spec item 17). -->
+      <div class="actions">
+        <button type="button" class="primary" data-sidebar-stop onclick={pickFolder}>{t('files.openFolder')}</button>
+        {#if activeFolder !== null}
+          <button type="button" title={activeFolder} onclick={openActiveFolder}>{t('files.openFileFolder')}</button>
+        {/if}
+      </div>
+      {#if shownRecent.length > 0}
+        <h2 class="recent-head" id="{uid}-recent">{t('files.recentFolders')}</h2>
+        <ul class="recent" aria-labelledby="{uid}-recent">
+          {#each shownRecent as path (path)}
+            <li>
+              <button type="button" title={path} onclick={() => openRecent(path)}>
+                <span class="recent-name">{folderName(path)}</span>
+                <span class="recent-path">{shortHome(path, home, platform)}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </div>
-    {#if shownRecent.length > 0}
-      <h2 class="recent-head" id="{uid}-recent">{t('files.recentFolders')}</h2>
-      <ul class="recent" aria-labelledby="{uid}-recent">
-        {#each shownRecent as path (path)}
-          <li>
-            <button type="button" title={path} onclick={() => openRecent(path)}>
-              <span class="recent-name">{folderName(path)}</span>
-              <span class="recent-path">{shortHome(path, home, platform)}</span>
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
   {:else}
     <div class="head">
       <span class="name" title={sidebar.folder}>{folderName(sidebar.folder)}</span>
@@ -229,6 +243,20 @@
   .actions button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  /* With no folder, the line and its buttons sit in the middle of the panel. */
+  .empty {
+    margin: auto 0;
+  }
+
+  .empty .note {
+    text-align: center;
+  }
+
+  .empty .actions {
+    flex-direction: column;
+    align-items: center;
   }
 
   /* Frame 3's list: each folder's name over its path. */

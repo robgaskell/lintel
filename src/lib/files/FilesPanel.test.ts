@@ -11,6 +11,7 @@ import { homeDir } from '@tauri-apps/api/path';
 import { fakeStore, resetFakes } from '../../test/fakes';
 import { settings } from '../settings/settings.svelte';
 import { sidebar } from '../layout/sidebar.svelte';
+import { docs, type DocState } from '../docs/store.svelte';
 import FilesPanel from './FilesPanel.svelte';
 import { closeFolder, openFolder } from './folder';
 import { recentMayHaveChanged } from '../os/recent';
@@ -161,6 +162,85 @@ describe('FilesPanel with no folder (sidebar spec item 5)', () => {
     const style = getComputedStyle(getByRole('button', { name: 'Open Folder…' }));
     expect(Math.max(px(style.width), px(style.minWidth))).toBeGreaterThanOrEqual(24);
     expect(Math.max(px(style.height), px(style.minHeight))).toBeGreaterThanOrEqual(24);
+  });
+});
+
+describe("FilesPanel's Open This File's Folder, with no folder open", () => {
+  function activeDoc(path: string | null) {
+    docs.set('a', { id: 'a', path, text: '', savedText: '' } as DocState);
+    onTestFinished(() => void docs.delete('a'));
+  }
+
+  it.each([
+    ['en', "Open This File's Folder"],
+    ['de', 'Ordner dieser Datei öffnen'],
+  ])("offers it under Open Folder… when the active tab is a saved file, in '%s'", (tag, name) => {
+    setUiLanguage(tag);
+    onTestFinished(() => setUiLanguage('en'));
+    activeDoc('/home/me/notes/todo.md');
+    const { container, getByRole } = render(FilesPanel, { panelId: 'a' });
+
+    const buttons = [...container.querySelectorAll('.actions button')];
+    expect(buttons.at(-1)).toBe(getByRole('button', { name }));
+    expect(buttons.at(-1)!.getAttribute('title')).toBe('/home/me/notes');
+  });
+
+  it("opens the active file's folder in Files", async () => {
+    activeDoc('/home/me/notes/todo.md');
+    const { container, getByRole } = render(FilesPanel, { panelId: 'a' });
+
+    await fireEvent.click(getByRole('button', { name: "Open This File's Folder" }));
+    await settle();
+    flushSync();
+
+    expect(sidebar.folder).toBe('/home/me/notes');
+    expect(container.querySelector('[role="tree"]')).not.toBeNull();
+  });
+
+  it('follows the active tab, and a second view of the same file', () => {
+    activeDoc('/home/me/notes/todo.md');
+    docs.set('b', { id: 'b', path: '/home/me/notes/drafts/b.md', text: '', savedText: '' } as DocState);
+    onTestFinished(() => void docs.delete('b'));
+    const { getByRole, rerender } = render(FilesPanel, { panelId: 'a' });
+    expect(getByRole('button', { name: "Open This File's Folder" }).title).toBe('/home/me/notes');
+
+    void rerender({ panelId: 'b~2' });
+    flushSync();
+    expect(getByRole('button', { name: "Open This File's Folder" }).title).toBe('/home/me/notes/drafts');
+  });
+
+  it('is not offered for an unsaved tab, or with no tab', () => {
+    activeDoc(null);
+    for (const panelId of ['a', null]) {
+      const { queryByRole, unmount } = render(FilesPanel, { panelId });
+      expect(queryByRole('button', { name: "Open This File's Folder" }), String(panelId)).toBeNull();
+      unmount();
+    }
+  });
+
+  it('shows a failed open in a dialog', async () => {
+    activeDoc('/home/me/gone/todo.md');
+    vi.mocked(normalizePath).mockRejectedValueOnce(failure('folders.notFound', 'gone'));
+    const { getByRole } = render(FilesPanel, { panelId: 'a' });
+
+    await fireEvent.click(getByRole('button', { name: "Open This File's Folder" }));
+    await settle();
+
+    expect(message).toHaveBeenCalledWith(expect.stringContaining('gone'), { title: 'Lintel', kind: 'error' });
+  });
+});
+
+// jsdom lays nothing out, so the rules are checked.
+describe('FilesPanel with no folder, laid out', () => {
+  const source = () => readSource('src/lib/files/FilesPanel.svelte').replace(/\r\n/g, '\n');
+
+  it('puts the line and its buttons in the middle of the panel', () => {
+    expect(cssRule(source(), '.empty')).toMatch(/margin: auto 0;/);
+    expect(cssRule(source(), '.empty .note')).toMatch(/text-align: center;/);
+    expect(cssRule(source(), '.empty .actions')).toMatch(/align-items: center;/);
+    const { container } = render(FilesPanel, { panelId: null });
+    expect(container.querySelector('.empty .note')).not.toBeNull();
+    expect(container.querySelector('.empty .actions')).not.toBeNull();
   });
 });
 

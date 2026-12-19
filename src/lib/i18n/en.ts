@@ -582,6 +582,7 @@ export const en = {
   'sidebar.resize': 'Resize sidebar',
   'files.noFolder': 'No folder open.',
   'files.openFolder': 'Open Folder…',
+  'files.openFileFolder': "Open This File's Folder",
   'files.closeFolder': 'Close Folder',
   'files.recentFolders': 'Recent folders',
   // The open folder's tree: its name, the header button and the states in place of rows.

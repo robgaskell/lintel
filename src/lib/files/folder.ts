@@ -113,13 +113,13 @@ function startFolder(): string | undefined {
   if (sidebar.folder !== null) return sidebar.folder;
   const id = activeDocId();
   const path = id === null ? null : (docs.get(id)?.path ?? null);
-  return path === null ? undefined : parentFolder(path);
+  return path === null ? undefined : (fileFolder(path) ?? undefined);
 }
 
-// A drive or `/` keeps its separator, so C:\a.md starts in C:\, not C:.
-function parentFolder(path: string): string | undefined {
+/** The folder a saved file is in. A drive or `/` keeps its separator, so C:\a.md gives C:\, not C:. */
+export function fileFolder(path: string): string | null {
   const cut = lastSeparator(path);
-  if (cut < 0) return undefined;
+  if (cut < 0) return null;
   const root = cut === 0 || (cut === 2 && path[1] === ':');
   return path.slice(0, root ? cut + 1 : cut);
 }

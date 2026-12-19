@@ -304,6 +304,8 @@ Setup: two documents open in one window. Run every check on macOS, Windows and L
   - A second window has Close Folder greyed out until it has a folder.
   - The Files panel's Open Folder… button opens the picker in `notes`.
   - Focus a tree row, choose Close Folder. Pass: Files says "No folder open.", focus is on Open Folder…, tabs stay, Close Folder is greyed out.
+  - Pass: "No folder open." and its buttons sit in the middle of the panel.
+  - With a saved file active, Files also shows Open This File's Folder under Open Folder…; hovering it shows the folder's path. Click it. Pass: Files shows that folder's tree. With an unsaved tab active, the button is not there. German: "Ordner dieser Datei öffnen".
   - German: "Ordner öffnen …", "Ordner schließen".
 - [ ] Folders from outside: with Lintel running and the sidebar hidden, run `lintel ~/notes` in a terminal. Pass: sidebar shows unfolded in Files with `notes`, the terminal keeps focus, `notes` is first in recent folders.
   - Windows and Linux: quit Lintel, run `lintel ~/notes a.md`. Pass: `a.md` in a tab, `notes` in Files.
@@ -321,7 +323,7 @@ Setup: two documents open in one window. Run every check on macOS, Windows and L
   - Open `notes`, rename `c` in a file manager, switch back. Pass: File > Open Recent no longer lists `c`, though a folder is open.
   - Replace folder `d` with a file `d`, switch back. Pass: `d` goes and never opens as a folder.
   - Restart with a folder open. Pass: order kept. Open Recent > Clear Menu: both lists empty.
-  - Keyboard: Tab from Open Folder… reaches each recent folder with a 2 px accent ring. A screen reader reads "Recent folders" and each entry's name and path. German heading: "Zuletzt geöffnete Ordner".
+  - Keyboard: Tab from Open Folder… reaches Open This File's Folder, if shown, then each recent folder with a 2 px accent ring. A screen reader reads "Recent folders" and each entry's name and path. German heading: "Zuletzt geöffnete Ordner".
 - [ ] Files tree order: open a folder `notes` that holds `todo.md`, `README.md` and `drafts` (with `chapter-2.md`, `chapter-10.md`, `Chapter-3.md`). Pass: folders before files; numbers count as numbers and case is ignored, so in `drafts` the order is `chapter-2.md`, `Chapter-3.md`, `chapter-10.md`.
 - [ ] Files active file: open `drafts/chapter-10.md` and `todo.md`, close `drafts`, cursor in `todo.md`. Switch to the `chapter-10.md` tab. Pass: `drafts` opens, `chapter-10.md` is highlighted and in view, cursor stays in the editor. Type without saving: ● shows after its name; Save: it goes.
 - [ ] Files after outside changes: open `notes` and `drafts` in the tree. Use a file manager.
