@@ -231,6 +231,25 @@ describe('cssVariables', () => {
     });
   });
 
+  // The selection is drawn behind the lines, so a solid tint would hide it on the cursor line.
+  it('makes the active line a see-through tint that looks like --active-line on the background', () => {
+    for (const [palette, resolved] of [
+      [DEFAULT_PALETTES.light, 'light'],
+      [DEFAULT_PALETTES.dark, 'dark'],
+      [SEPIA, 'light'],
+      [NAVY, 'dark'],
+    ] as const) {
+      const vars = cssVariables(withPalette(resolved, palette), resolved);
+      const m = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(vars['--active-line-tint']);
+      expect(m, vars['--active-line-tint']).not.toBeNull();
+      const alpha = Number(m![4]);
+      expect(alpha).toBeLessThan(1);
+      const bg = [1, 3, 5].map((i) => parseInt(vars['--bg'].slice(i, i + 2), 16));
+      const seen = [1, 3, 5].map((i) => parseInt(vars['--active-line'].slice(i, i + 2), 16));
+      bg.forEach((b, i) => expect(Math.abs(b + (Number(m![i + 1]) - b) * alpha - seen[i]), palette.background).toBeLessThanOrEqual(1));
+    }
+  });
+
   it('keeps default dark markdown marks on the cursor line at 4.5:1 (Ruling 149)', () => {
     const vars = cssVariables(settingsWith({}), 'dark');
     expect(contrastRatio(vars['--muted'], vars['--active-line'])).toBeGreaterThanOrEqual(4.5);
@@ -694,6 +713,26 @@ describe('restoreTheme (Ruling 150)', () => {
     expect(root.style.getPropertyValue('--bg')).toBe('#0B1B33');
     expect(border).toMatch(/^#[0-9A-F]{6}$/);
     expect(root.style.getPropertyValue('--control-border')).toBe(border);
+  });
+
+  // 0.4.0 and earlier saved no see-through active-line tint.
+  it('restores a 0.4.0 record, which has no active-line tint, and derives one', () => {
+    const vars: Record<string, string> = { ...cssVariables(withPalette('dark', NAVY), 'dark') };
+    const tint = vars['--active-line-tint'];
+    delete vars['--active-line-tint'];
+    localStorage.setItem('lintel:theme', JSON.stringify({ theme: 'dark', choice: 'dark', vars }));
+
+    restoreTheme();
+
+    expect(root.dataset.theme).toBe('dark');
+    expect(tint).toMatch(/^rgba\(/);
+    expect(root.style.getPropertyValue('--active-line-tint')).toBe(tint);
+  });
+
+  it('refuses an active-line tint that is not an rgba() colour', () => {
+    localStorage.setItem('lintel:theme', saved({ vars: { '--active-line-tint': 'red; color: red' } }));
+    restoreTheme();
+    expect(root.dataset.theme).toBeUndefined();
   });
 
   it('refuses a 0.2.4 record with a key it never had, or missing a second key (Ruling 60)', () => {

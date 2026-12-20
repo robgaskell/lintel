@@ -135,7 +135,7 @@ export function cssVariables(s: Settings, resolved: ResolvedTheme): Record<strin
   const p = s.palettes[resolved];
   const dark = resolved === 'dark';
   const chrome = chromeFor(p, dark);
-  const activeLine = mix(p.background, p.accent, dark ? 0.08 : 0.05);
+  const activeLine = mix(p.background, p.accent, activeLineAmount(dark));
   const muted = mutedFor(p.background, p.text, [chrome, p.background, activeLine]);
   const controlBorder = controlBorderFor(p.background, p.text, [p.background, chrome]);
   return {
@@ -153,6 +153,8 @@ export function cssVariables(s: Settings, resolved: ResolvedTheme): Record<strin
     '--size-read': `${s.fontSize}px`,
     '--size-edit': editorFont(s).size,
     '--active-line': activeLine,
+    // The editor paints this see-through version, so the selection behind it shows.
+    [ACTIVE_LINE_TINT]: rgba(p.accent, activeLineAmount(dark)),
     '--muted-strong': mix(muted, p.text, 0.5),
     '--inset': mix(chrome, p.text, 0.06),
     '--accent-tint': accentTint(chrome, p, dark ? 0.2 : 0.12),
@@ -203,7 +205,7 @@ export function restoreTheme({ defaultPalettes = false } = {}): void {
   if (!isSavedTheme(saved)) return;
   const vars = defaultPalettes
     ? cssVariables({ ...DEFAULT_SETTINGS, theme: saved.theme } as Settings, saved.theme)
-    : withControlBorder(saved.vars);
+    : withDerived(saved.vars, saved.theme);
   paint(saved.theme, vars);
   setWindowTheme(saved.choice);
   setWindowBackground(vars['--bg']);
@@ -285,6 +287,7 @@ const HOVER = /^rgba\((\d{1,3}), (\d{1,3}), (\d{1,3}), (0|1|0?\.\d+)\)$/;
 const PX = /^(\d{1,2})px$/;
 // 0.2.4 saved every variable but this one (Ruling 60).
 const CONTROL_BORDER = '--control-border';
+const ACTIVE_LINE_TINT = '--active-line-tint';
 
 function isSavedValue(name: string, value: unknown): boolean {
   if (typeof value !== 'string') return false;
@@ -298,7 +301,8 @@ function isSavedValue(name: string, value: unknown): boolean {
       return pxIn(value, 10, 22);
     case '--scheme':
       return value === 'light' || value === 'dark';
-    case '--hover': {
+    case '--hover':
+    case ACTIVE_LINE_TINT: {
       const m = HOVER.exec(value);
       return m !== null && m.slice(1, 4).every((c) => Number(c) <= 255);
     }
@@ -329,7 +333,7 @@ function isSavedTheme(value: unknown): value is SavedTheme {
   if (typeof vars !== 'object' || vars === null) return false;
   const saved = vars as Record<string, unknown>;
   const known = Object.keys(cssVariables(DEFAULT_SETTINGS as Settings, theme)).filter(
-    (name) => name !== CONTROL_BORDER || CONTROL_BORDER in saved,
+    (name) => (name !== CONTROL_BORDER && name !== ACTIVE_LINE_TINT) || name in saved,
   );
   return (
     Object.keys(saved).length === known.length &&
@@ -337,10 +341,17 @@ function isSavedTheme(value: unknown): value is SavedTheme {
   );
 }
 
-// The colours it is made from are in every saved record, 0.2.4's too.
-function withControlBorder(vars: Record<string, string>): Record<string, string> {
-  if (CONTROL_BORDER in vars) return vars;
-  return { ...vars, [CONTROL_BORDER]: controlBorderFor(vars['--bg'], vars['--text'], [vars['--bg'], vars['--chrome']]) };
+// 0.2.4 saved no control border, and 0.4.0 no active-line tint. The colours they are
+// made from are in every saved record.
+function withDerived(vars: Record<string, string>, theme: ResolvedTheme): Record<string, string> {
+  const out = { ...vars };
+  out[CONTROL_BORDER] ??= controlBorderFor(vars['--bg'], vars['--text'], [vars['--bg'], vars['--chrome']]);
+  out[ACTIVE_LINE_TINT] ??= rgba(vars['--accent'], activeLineAmount(theme === 'dark'));
+  return out;
+}
+
+function activeLineAmount(dark: boolean): number {
+  return dark ? 0.08 : 0.05;
 }
 
 // Light chrome is a shade toward the text; dark chrome a shade toward black, unless the
