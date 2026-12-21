@@ -9,6 +9,10 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-20
+
+A button in Files that opens the current file's folder, a visible selection on the cursor's line, and fixes found while taking the 0.4.0 screenshots.
+
 ### Added
 
 - With no folder open, Files offers Open This File's Folder when the active tab is a saved file. It opens the folder the file is in, so you can see the files beside it.
@@ -247,7 +251,8 @@ an early preview.
 - Light and dark themes.
 - A daily check for updates, which you can turn off in Settings > Updates.
 
-[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/robgaskell/lintel/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/robgaskell/lintel/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/robgaskell/lintel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/robgaskell/lintel/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/robgaskell/lintel/compare/v0.2.3...v0.2.4
