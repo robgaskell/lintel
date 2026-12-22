@@ -3,8 +3,9 @@ name: CI
 on:
   # Every pull request runs CI, docs-only ones too: main's ruleset requires these checks.
   pull_request:
+  # Pull requests cover other branches; main's own run is the one tag.yml waits for.
   push:
-    branches: ['**']
+    branches: [main]
     paths-ignore: ['docs/**', '**.md']
   workflow_dispatch:
 
@@ -21,8 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pushes to branches other than main get fast Linux-only feedback.
-        os: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '["ubuntu-22.04"]' || '["macos-latest", "windows-latest", "ubuntu-22.04", "ubuntu-22.04-arm"]') }}
+        os: [macos-latest, windows-latest, ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

@@ -1367,12 +1367,22 @@ mod tests {
                     .unwrap()
                     .push(serde_json::from_str(e.payload()).unwrap())
             });
+            app.listen_any(FLUSH, |_| {});
             (app, heard)
         }
 
-        fn wait_for(heard: &Heard, count: usize) -> Vec<serde_json::Value> {
+        // An answer sent while another event is being delivered can wait in tauri's
+        // queue until the next event that has a listener. Each poll sends one.
+        const FLUSH: &str = "test-flush";
+
+        fn wait_for(
+            app: &tauri::App<tauri::test::MockRuntime>,
+            heard: &Heard,
+            count: usize,
+        ) -> Vec<serde_json::Value> {
             let start = Instant::now();
             while heard.lock().unwrap().len() < count && start.elapsed() < Duration::from_secs(5) {
+                app.emit(FLUSH, ()).unwrap();
                 std::thread::sleep(Duration::from_millis(10));
             }
             let mut answers = heard.lock().unwrap().clone();
@@ -1396,7 +1406,7 @@ mod tests {
             ask("format-disk", "r3");
 
             assert_eq!(
-                wait_for(&heard, 3),
+                wait_for(&app, &heard, 3),
                 [
                     serde_json::json!({ "requestId": "r1", "ok": true, "code": "uiError.plain", "args": { "text": "Installed." }, "message": "Installed." }),
                     serde_json::json!({ "requestId": "r2", "ok": false, "code": "uiError.plain", "args": { "text": "Refused." }, "message": "Refused." }),
@@ -1416,7 +1426,7 @@ mod tests {
             let request = serde_json::json!({ "action": "nothing", "requestId": "s1" });
             app.emit(OS_ACTION, request).unwrap();
             assert_eq!(
-                wait_for(&heard, 1),
+                wait_for(&app, &heard, 1),
                 [
                     serde_json::json!({ "requestId": "s1", "ok": false, "code": "os.unknownAction", "args": { "action": "nothing" }, "message": "Lintel does not know the action nothing." })
                 ]
