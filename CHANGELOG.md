@@ -15,7 +15,7 @@ Each version's section becomes the notes of its GitHub release. See
 
 ### Fixed
 
-- For maintainers: the Rust test of the Settings actions no longer fails at random in CI.
+- For maintainers: the Rust tests of the Settings actions and of live reload no longer fail at random.
 
 ## [0.4.1] - 2026-12-20
 

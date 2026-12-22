@@ -1781,6 +1781,8 @@ mod tests {
         });
         let heard_while_busy = notices.try_recv().ok();
         drop(busy);
+        // Starting the folder's OS watch alone can take seconds here.
+        watcher.flush();
 
         assert_eq!(saved, Some(Ok(hash("mine"))), "the save waited");
         assert_eq!(heard_while_busy, None, "the re-check ran on the saving thread");
@@ -1816,6 +1818,8 @@ mod tests {
         // As if the file changed after watch() read it, since a real write has an event.
         watcher.lock().by_key.values_mut().next().unwrap().hash = Some(hash("old"));
         drop(busy);
+        // Starting the folder's OS watch alone can take seconds here.
+        watcher.flush();
 
         assert_eq!(watched, Some(Ok(())), "watch waited");
         let notice = next(&notices, "a change before the OS watch started");
