@@ -9,6 +9,14 @@ Each version's section becomes the notes of its GitHub release. See
 
 ## [Unreleased]
 
+### Changed
+
+- For maintainers: CI now runs on pull requests and on main only, not on every branch push. Each pull request had been running a second, Linux-only CI.
+
+### Fixed
+
+- For maintainers: the Rust test of the Settings actions no longer fails at random in CI.
+
 ## [0.4.1] - 2026-12-20
 
 A button in Files that opens the current file's folder, a visible selection on the cursor's line, and fixes found while taking the 0.4.0 screenshots.
